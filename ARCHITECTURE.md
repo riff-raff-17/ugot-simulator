@@ -1,0 +1,96 @@
+# Architecture
+
+How the simulator is built, and the rules every change keeps. What it
+does for users is in the [README](README.md); what the real robot does,
+which the simulator copies, is in [Robot behaviour](docs/robot-behaviour.md).
+
+## Design goals
+
+- Students' programs run unchanged, except for the address passed to
+  `initialize()` (invariant: sdk-unmodified).
+- Setup a student can do alone: one install command, one command to
+  start, and messages that say what went wrong in their terms.
+- Room to grow: the other models, sensors, the camera and vision,
+  audio, the screen and lights, arenas students and teachers design,
+  and a 3D view are added without reworking what came before.
+
+## Overview
+
+```
+student program
+   │  SDK
+   ▼  gRPC, port 50051
+┌─ simulator process ─────────────────────────┐
+│  fake robot: request handlers               │
+│     │ commands               ▲ readings     │
+│     ▼                        │              │
+│  simulation: clock, robot, arena            │
+│     │ state                                 │
+│     ▼                                       │
+│  view server ──── HTTP ────▶ browser (view) │
+└─────────────────────────────────────────────┘
+```
+
+One process, started by one command, holds three parts:
+
+- **Fake robot**: a catch-all gRPC handler built from the service
+  definitions in the installed SDK, so every request has a handler
+  (invariant: every-request-answered). Requests the simulation models
+  go to it; the rest get a default response and a warning.
+- **Simulation**: steps the robot and arena on a clock that keeps to
+  wall-clock time (invariant: real-time). Motion is ideal: see
+  [0003](docs/decisions/0003-ideal-motion-no-physics-engine.md).
+- **View server**: serves the view and sends it the simulation's state.
+  The view only reads state, so a 3D view can be added beside the 2D
+  one without changing the simulation.
+
+Why a fake robot rather than a replacement SDK:
+[0001](docs/decisions/0001-fake-robot-behind-real-sdk.md). Why Python
+and a browser view:
+[0002](docs/decisions/0002-python-simulator-browser-view.md).
+
+## Platforms and SDK versions
+
+- Students run it on macOS and Windows; development also happens on
+  Linux.
+- Installed with pip next to the SDK, and started with one command.
+- Built against `ugot` 0.2.13. A new SDK release may change the
+  protocol, so each supported version is tested.
+
+## Invariants
+
+- **sdk-unmodified**: Students' programs run against the released
+  `ugot` package as installed from PyPI. The simulator never patches,
+  wraps or replaces it.
+- **every-request-answered**: Every request the SDK can send gets a
+  response the SDK accepts. One the simulator doesn't model also gets
+  a warning naming it, and the student's program keeps running.
+- **real-time**: Simulated time runs at wall-clock speed, because the
+  SDK and students' programs wait with real `time.sleep()`.
+- **moves-answer-when-done**: A timed or distance move's request is
+  answered only when the move has ended, as on the real robot (see
+  [Robot behaviour](docs/robot-behaviour.md)).
+
+## Glossary
+
+- **SDK**: the `ugot` Python package from UBTECH that students' programs
+  import.
+- **Student program**: a `.py` script or Jupyter notebook that uses the
+  SDK.
+- **Robot**: the physical UGOT robot.
+- **Fake robot**: the simulator's gRPC server, which stands in for the
+  robot on port 50051.
+- **Request**: one gRPC call from the SDK to the robot or fake robot.
+  Most SDK methods send one.
+- **Model**: the robot's build as the SDK names it (`mecanum`,
+  `balance`, ...), which the `getDeviceModel` request reports.
+- **Arena**: the simulated floor with its walls and obstacles.
+- **Simulation**: the arena, the simulated robot in it and the clock
+  that moves it.
+- **View**: the web page that shows the simulation.
+
+## Decisions
+
+- [0001: A fake robot behind the real SDK](docs/decisions/0001-fake-robot-behind-real-sdk.md)
+- [0002: Python simulator with a browser view](docs/decisions/0002-python-simulator-browser-view.md)
+- [0003: Ideal motion, no physics engine](docs/decisions/0003-ideal-motion-no-physics-engine.md)
