@@ -1,0 +1,29 @@
+[project]
+name = "ugot-simulator"
+version = "0.1.0"
+description = "A simulated UGOT robot for programs written with UBTECH's ugot SDK"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "ugot>=0.2.13",
+]
+
+[project.scripts]
+ugot-sim = "ugot_simulator.__main__:main"
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.ruff.format]
+# Code samples in docs stay as written, rather than restyled to ruff's.
+exclude = ["*.md"]
+
+[tool.ruff.lint]
+extend-select = ["I", "UP", "B"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+]

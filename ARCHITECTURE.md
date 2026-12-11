@@ -54,8 +54,10 @@ and a browser view:
 - Students run it on macOS and Windows; development also happens on
   Linux.
 - Installed with pip next to the SDK, and started with one command.
-- Built against `ugot` 0.2.13. A new SDK release may change the
-  protocol, so each supported version is tested.
+- Built against `ugot` 0.2.13, and accepts any later release: see
+  [0004](docs/decisions/0004-any-ugot-from-0-2-13.md). A new SDK
+  release may change the protocol, so each supported version is
+  tested.
 
 ## Invariants
 
@@ -94,3 +96,4 @@ and a browser view:
 - [0001: A fake robot behind the real SDK](docs/decisions/0001-fake-robot-behind-real-sdk.md)
 - [0002: Python simulator with a browser view](docs/decisions/0002-python-simulator-browser-view.md)
 - [0003: Ideal motion, no physics engine](docs/decisions/0003-ideal-motion-no-physics-engine.md)
+- [0004: Accept any ugot from 0.2.13 on](docs/decisions/0004-any-ugot-from-0-2-13.md)
