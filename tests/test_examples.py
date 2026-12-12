@@ -81,6 +81,30 @@ def test_example_ends_where_expected_and_stopped(name, simulation, caplog):
     assert warnings(caplog) == []
 
 
+@pytest.mark.parametrize(
+    "path", sorted(EXAMPLES.glob("*.ipynb")), ids=lambda path: path.name
+)
+def test_notebook_is_saved_without_outputs_or_local_details(path):
+    """Editors save their kernel's name, the Python version and each
+    cell's outputs into a notebook they run; students get it clean.
+    """
+    notebook = json.loads(path.read_text(encoding="utf-8"))
+
+    assert notebook["metadata"] == {
+        "kernelspec": {
+            "display_name": "Python 3",
+            "language": "python",
+            "name": "python3",
+        },
+        "language_info": {"name": "python"},
+    }
+    for cell in notebook["cells"]:
+        assert cell["metadata"] == {}, cell["id"]
+        if cell["cell_type"] == "code":
+            assert cell["outputs"] == [], cell["id"]
+            assert cell["execution_count"] is None, cell["id"]
+
+
 @pytest.fixture
 def kernel():
     """Starts ipykernel's own kernel, run by this Python, and returns a
