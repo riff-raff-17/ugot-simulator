@@ -39,7 +39,7 @@ keeps running, and the simulator tells you which call it skipped.
 
 ## Requirements
 
-macOS or Windows, with Python 3.10 or later and the `ugot` package.
+macOS or Windows, with Python 3.11 or later and the `ugot` package.
 
 ## More
 

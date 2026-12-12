@@ -5,7 +5,7 @@ description = "A simulated UGOT robot for programs written with UBTECH's ugot SD
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "grpcio",
     "protobuf",
