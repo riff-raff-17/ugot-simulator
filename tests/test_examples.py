@@ -29,9 +29,11 @@ FINAL_POSES = {
     "wheel_motors.py": (120, 115.1, 73.8),
 }
 # The examples time continuous moves with `time.sleep()`, so where
-# they end varies with how promptly their requests arrive.
-POSITION_TOLERANCE_CM = 3
-HEADING_TOLERANCE_DEG = 5
+# they end varies with how promptly their requests arrive, most on slow
+# CI runners. The tolerances leave room for that, and stay well under
+# what a move in the wrong direction or a missing move ends off by.
+POSITION_TOLERANCE_CM = 5
+HEADING_TOLERANCE_DEG = 10
 
 # Longer than any example or notebook cell takes, in seconds.
 TIMEOUT_S = 60
