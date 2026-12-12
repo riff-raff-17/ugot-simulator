@@ -28,6 +28,7 @@ extend-select = ["I", "UP", "B"]
 
 [dependency-groups]
 dev = [
+    "ipykernel>=7.4.0",
     "pytest>=9.2.0",
     "ruff>=0.17.7",
 ]

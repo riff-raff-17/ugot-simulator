@@ -1,0 +1,135 @@
+"""The student programs in `examples/`, run against the simulator as a
+student runs them: each `.py` file with Python, and the notebook's cells
+one at a time in a Jupyter kernel.
+"""
+
+import json
+import logging
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+from jupyter_client import KernelManager
+from jupyter_client.kernelspec import KernelSpecManager
+
+from ugot_simulator import fake_robot, mecanum
+from ugot_simulator.arena import default_arena
+from ugot_simulator.simulation import WHEELS_STILL, Simulation
+
+EXAMPLES = Path(__file__).parent.parent / "examples"
+NOTEBOOK = EXAMPLES / "drive_in_a_notebook.ipynb"
+
+# Where each `.py` example leaves the robot, started in the default
+# arena: x and y in centimetres, and the heading in degrees.
+FINAL_POSES = {
+    "drive_square.py": (120, 90, 0),
+    "strafe_and_arc.py": (121.4, 118.6, 90),
+    "wheel_motors.py": (120, 115.1, 73.8),
+}
+# The examples time continuous moves with `time.sleep()`, so where
+# they end varies with how promptly their requests arrive.
+POSITION_TOLERANCE_CM = 3
+HEADING_TOLERANCE_DEG = 5
+
+# Longer than any example or notebook cell takes, in seconds.
+TIMEOUT_S = 60
+
+
+@pytest.fixture
+def simulation():
+    simulation = Simulation(
+        default_arena(), mecanum.OUTLINE_CM, mecanum.motion_from_wheels
+    )
+    simulation.start()
+    server = fake_robot.serve("127.0.0.1", simulation)
+    yield simulation
+    server.stop(grace=None).wait()
+    simulation.close()
+
+
+def warnings(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+
+
+def test_every_example_is_tested():
+    examples = {p.name for p in EXAMPLES.iterdir() if p.suffix in (".py", ".ipynb")}
+    assert examples == {*FINAL_POSES, NOTEBOOK.name}
+
+
+@pytest.mark.parametrize("name", FINAL_POSES)
+def test_example_ends_where_expected_and_stopped(name, simulation, caplog):
+    result = subprocess.run(
+        [sys.executable, EXAMPLES / name],
+        capture_output=True,
+        text=True,
+        timeout=TIMEOUT_S,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    snapshot = simulation.snapshot()
+    x_cm, y_cm, heading_deg = FINAL_POSES[name]
+    assert (snapshot.pose.x_cm, snapshot.pose.y_cm) == pytest.approx(
+        (x_cm, y_cm), abs=POSITION_TOLERANCE_CM
+    )
+    heading_off = (snapshot.pose.heading_deg - heading_deg + 180) % 360 - 180
+    assert abs(heading_off) <= HEADING_TOLERANCE_DEG
+    assert snapshot.motion.wheel_rpm == WHEELS_STILL
+    assert not snapshot.blocked
+    assert warnings(caplog) == []
+
+
+@pytest.fixture
+def kernel():
+    """Starts ipykernel's own kernel, run by this Python, and returns a
+    client for it. Without `kernel_dirs`, a `python3` kernel installed
+    on this computer would be used instead, with another Python.
+    """
+    manager = KernelManager(
+        kernel_name="python3", kernel_spec_manager=KernelSpecManager(kernel_dirs=[])
+    )
+    manager.start_kernel()
+    client = manager.client()
+    client.start_channels()
+    try:
+        client.wait_for_ready(timeout=TIMEOUT_S)
+        yield client
+    finally:
+        client.stop_channels()
+        # Killed, so the SDK's cleanup sends nothing as the test ends.
+        manager.shutdown_kernel(now=True)
+
+
+def run_cell(kernel, source: str) -> None:
+    reply = kernel.execute_interactive(
+        source, timeout=TIMEOUT_S, output_hook=lambda message: None
+    )
+    content = reply["content"]
+    assert content["status"] == "ok", f"{content['ename']}: {content['evalue']}"
+
+
+def test_notebook_move_outlasts_its_cell_until_got_is_replaced(
+    simulation, kernel, caplog
+):
+    cells = {
+        cell["id"]: "".join(cell["source"])
+        for cell in json.loads(NOTEBOOK.read_text(encoding="utf-8"))["cells"]
+    }
+
+    run_cell(kernel, cells["connect"])
+    run_cell(kernel, cells["spin"])
+    heading_deg = simulation.snapshot().pose.heading_deg
+    time.sleep(0.5)
+    assert simulation.snapshot().pose.heading_deg > heading_deg
+
+    # Replacing `got` discards the old one, whose clients' `__del__`
+    # send the SDK's stop requests.
+    run_cell(kernel, cells["connect"])
+    assert simulation.snapshot().motion.wheel_rpm == WHEELS_STILL
+
+    run_cell(kernel, cells["spin"])
+    run_cell(kernel, cells["stop"])
+    assert simulation.snapshot().motion.wheel_rpm == WHEELS_STILL
+    assert warnings(caplog) == []
