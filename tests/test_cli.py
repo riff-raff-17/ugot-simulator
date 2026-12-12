@@ -58,13 +58,19 @@ def test_runs_a_program_then_stops_on_ctrl_c():
 
 
 def test_reports_a_port_in_use():
-    server = fake_robot.serve("127.0.0.1")
+    # The port is held by another process, not a server in this one: on
+    # macOS, gRPC in a process that forks logs to the child's stderr.
+    first = subprocess.Popen(
+        COMMANDS[0], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
+    )
     try:
+        assert "The simulator is running" in first.stdout.readline()
         result = subprocess.run(
             COMMANDS[0], check=False, capture_output=True, text=True
         )
     finally:
-        server.stop(grace=None).wait()
+        first.terminate()
+        first.wait(timeout=10)
 
     assert result.returncode == 1
     assert result.stderr == (
