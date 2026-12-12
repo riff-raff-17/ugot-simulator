@@ -36,7 +36,7 @@ One process, started by one command, holds three parts:
 - **Fake robot**: a catch-all gRPC handler built from the service
   definitions in the installed SDK, so every request has a handler
   (invariant: every-request-answered). Requests the simulation models
-  go to it; the rest get a default response and a warning.
+  go to it; the rest get a default response.
 - **Simulation**: steps the robot and arena on a clock that keeps to
   wall-clock time (invariant: real-time). Motion is ideal: see
   [0003](docs/decisions/0003-ideal-motion-no-physics-engine.md).
@@ -69,8 +69,10 @@ and a browser view:
   `ugot` package as installed from PyPI. The simulator never patches,
   wraps or replaces it.
 - **every-request-answered**: Every request the SDK can send gets a
-  response the SDK accepts. One the simulator doesn't model also gets
-  a warning naming it, and the student's program keeps running.
+  response the SDK accepts, and the student's program keeps running. A
+  request the simulator doesn't model gets a warning naming it the
+  first time it's sent in a run, unless the SDK sent it on its own, as
+  its cleanup does when a program ends.
 - **real-time**: Simulated time runs at wall-clock speed, because the
   SDK and students' programs wait with real `time.sleep()`.
 - **moves-answer-when-done**: A timed or distance move's request is
