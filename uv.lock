@@ -797,6 +797,8 @@ name = "ugot-simulator"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "grpcio" },
+    { name = "protobuf" },
     { name = "ugot" },
 ]
 
@@ -807,7 +809,11 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "ugot", specifier = ">=0.2.13" }]
+requires-dist = [
+    { name = "grpcio" },
+    { name = "protobuf" },
+    { name = "ugot", specifier = ">=0.2.13" },
+]
 
 [package.metadata.requires-dev]
 dev = [
