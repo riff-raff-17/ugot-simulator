@@ -1,0 +1,497 @@
+// The view's page: connects to the view server's `/state` stream
+// (view_server.py's module docstring has its events), draws the robot
+// in the arena smoothly between states, and keeps the panel up to date.
+
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { buildArena, disposeArena, sceneX, sceneZ } from './arena.js';
+import { Robot } from './robot.js';
+
+// How far behind the newest state the robot is drawn, in seconds. The
+// robot is drawn between the two states either side of that moment, so
+// this covers the time between states (`SEND_INTERVAL_S` in
+// view_server.py) and a late one.
+const DRAW_DELAY_S = 0.1;
+// How much later, in seconds per state, the estimate of when states
+// arrive may move (see `onState`).
+const ARRIVAL_DRIFT_S = 0.001;
+// States kept while none are drawn, as in a hidden tab.
+const MAX_STATES = 400;
+
+// The trail: its most segments, before the oldest half is dropped; the
+// length of a segment, in cm; its width, in cm; and its height above
+// the mat, in cm.
+const TRAIL_SEGMENTS = 20000;
+const TRAIL_STEP_CM = 1;
+const TRAIL_WIDTH_CM = 1.2;
+const TRAIL_HEIGHT_CM = 0.1;
+
+// Where the follow camera sits, in cm from the robot, and how fast it
+// catches up, per second.
+const FOLLOW_BEHIND_CM = 45;
+const FOLLOW_ABOVE_CM = 75;
+const FOLLOW_AHEAD_CM = 20;
+const FOLLOW_RATE = 4;
+
+const elements = Object.fromEntries(
+  ['connection', 'doing', 'move-left', 'blocked', 'time', 'position', 'heading',
+    'wheels', 'warnings', 'clear-trail', 'no-webgl', 'scene']
+    .map((id) => [id, document.getElementById(id)]),
+);
+const cameraButtons = document.querySelectorAll('[data-camera]');
+
+// The arena from the last `arena` event, in arena.py's coordinates.
+let arena = null;
+// States received and not yet drawn past, oldest first; the first is
+// the last one drawn past.
+let states = [];
+// The page's clock (performance.now(), in seconds) minus the
+// simulation's `time_s`, when states arrive quickest.
+let arrivalOffsetS = null;
+// The simulation time last drawn.
+let drawnTimeS = null;
+// The 3D scene, or `null` in a browser without WebGL2.
+let view = null;
+
+// Requires `View` and `Trail` to be defined, which classes aren't
+// until their declarations run.
+function start() {
+  if (hasWebGL2()) {
+    view = new View(elements.scene);
+    requestAnimationFrame(frame);
+  } else {
+    elements['no-webgl'].hidden = false;
+  }
+  for (const button of cameraButtons) {
+    button.disabled = !view;
+    button.addEventListener('click', () => {
+      for (const other of cameraButtons) {
+        other.setAttribute('aria-pressed', String(other === button));
+      }
+      view.setCamera(button.dataset.camera);
+    });
+  }
+  elements['clear-trail'].disabled = !view;
+  elements['clear-trail'].addEventListener('click', () => view.trail.clear());
+  connect();
+}
+
+function connect() {
+  const source = new EventSource('state');
+  source.addEventListener('open', () => {
+    elements.connection.textContent = 'Connected to the simulator.';
+    elements.connection.classList.add('connected');
+  });
+  source.addEventListener('error', () => {
+    elements.connection.textContent =
+      'Not connected. Is the simulator running? Trying again…';
+    elements.connection.classList.remove('connected');
+  });
+  source.addEventListener('arena', (event) => onArena(JSON.parse(event.data)));
+  source.addEventListener('warning', (event) => onWarning(JSON.parse(event.data)));
+  source.addEventListener('state', (event) => onState(JSON.parse(event.data)));
+}
+
+function onArena(message) {
+  arena = message.arena;
+  view?.setArena(message);
+  // The server sends every warning again after this.
+  elements.warnings.replaceChildren(noneYet());
+}
+
+function onWarning({ message }) {
+  elements.warnings.querySelector('.none')?.remove();
+  const item = document.createElement('li');
+  item.textContent = message;
+  elements.warnings.append(item);
+}
+
+function onState(state) {
+  const last = states[states.length - 1];
+  if (last && state.time_s < last.time_s) {
+    // The simulator restarted.
+    states = [];
+    arrivalOffsetS = null;
+    drawnTimeS = null;
+    view?.trail.clear();
+  }
+  // A state that arrives late would make the robot jump, so the robot
+  // is drawn by when states arrive quickest; a slow drift later lets
+  // that follow a page that has become slower to receive them.
+  const offsetS = performance.now() / 1000 - state.time_s;
+  if (arrivalOffsetS === null || offsetS < arrivalOffsetS || offsetS - arrivalOffsetS > 1) {
+    arrivalOffsetS = offsetS;
+  } else {
+    arrivalOffsetS += Math.min(ARRIVAL_DRIFT_S, offsetS - arrivalOffsetS);
+  }
+  states.push(state);
+  while (states.length > MAX_STATES) passed(states.shift());
+  showInPanel(state);
+}
+
+function frame(nowMs) {
+  requestAnimationFrame(frame);
+  const drawn = drawnAt(nowMs / 1000);
+  // Whole turns each wheel has made since the last frame.
+  let turns = [0, 0, 0, 0];
+  if (drawn) {
+    if (drawnTimeS !== null && drawn.time_s > drawnTimeS) {
+      const elapsedS = drawn.time_s - drawnTimeS;
+      turns = drawn.wheel_rpm.map((rpm) => (rpm / 60) * elapsedS);
+    }
+    drawnTimeS = drawn.time_s;
+  }
+  view.render(drawn, turns, nowMs / 1000);
+}
+
+// Returns the robot `DRAW_DELAY_S` behind the simulation's time at
+// `nowS`, as `arrivalOffsetS` estimates it, between the two states
+// either side; or `null` before the first state.
+function drawnAt(nowS) {
+  if (arrivalOffsetS === null || states.length === 0) return null;
+  const timeS = nowS - arrivalOffsetS - DRAW_DELAY_S;
+  while (states.length > 1 && states[1].time_s <= timeS) passed(states.shift());
+  const [before, after] = states;
+  if (!after || timeS <= before.time_s) {
+    return { time_s: before.time_s, ...before.pose, wheel_rpm: before.motion.wheel_rpm };
+  }
+  const f = (timeS - before.time_s) / (after.time_s - before.time_s);
+  const between = (key) => before.pose[key] + f * (after.pose[key] - before.pose[key]);
+  return {
+    time_s: timeS,
+    x_cm: between('x_cm'),
+    y_cm: between('y_cm'),
+    // Headings aren't wrapped (arena.py's `Pose`), so this never turns
+    // the long way round.
+    heading_deg: between('heading_deg'),
+    wheel_rpm: before.motion.wheel_rpm,
+  };
+}
+
+// Records a state the drawn robot has moved past.
+function passed(state) {
+  if (view && arena) {
+    view.trail.add(sceneX(arena, state.pose.x_cm), sceneZ(arena, state.pose.y_cm));
+  }
+}
+
+function showInPanel(state) {
+  const { motion, pose } = state;
+  elements.doing.textContent = describe(motion);
+  const moving = elements.doing.textContent !== 'Stopped';
+  if (state.move_left_s !== null) {
+    elements['move-left'].textContent =
+      `This move ends in ${format(Math.max(state.move_left_s, 0))} s.`;
+  } else {
+    elements['move-left'].textContent = moving ? 'Keeps going until the next command.' : '';
+  }
+  elements.blocked.hidden = !state.blocked;
+  elements.time.textContent = `${format(state.time_s)} s`;
+  elements.position.textContent = `x ${format(pose.x_cm)} cm, y ${format(pose.y_cm)} cm`;
+  // Shown from -180° to 180°, positive turned left.
+  const heading = ((((pose.heading_deg + 180) % 360) + 360) % 360) - 180;
+  elements.heading.textContent = `${format(heading)}°`;
+  const [lf, rf, lb, rb] = motion.wheel_rpm.map((rpm) => format(rpm, 0).padStart(4));
+  elements.wheels.textContent = `LF ${lf}   RF ${rf}\nLB ${lb}   RB ${rb}  RPM`;
+}
+
+function describe(motion) {
+  const parts = [];
+  if (motion.forward_cm_s !== 0) {
+    const way = motion.forward_cm_s > 0 ? 'forward' : 'backward';
+    parts.push(`${way} at ${format(Math.abs(motion.forward_cm_s))} cm/s`);
+  }
+  if (motion.right_cm_s !== 0) {
+    const way = motion.right_cm_s > 0 ? 'right' : 'left';
+    parts.push(`${way} at ${format(Math.abs(motion.right_cm_s))} cm/s`);
+  }
+  let text = parts.length ? `Moving ${parts.join(' and ')}` : '';
+  if (motion.left_turn_deg_s !== 0) {
+    const way = motion.left_turn_deg_s > 0 ? 'left' : 'right';
+    const turning = `turning ${way} at ${format(Math.abs(motion.left_turn_deg_s))}°/s`;
+    text = text ? `${text}, ${turning}` : `T${turning.slice(1)}`;
+  }
+  return text || 'Stopped';
+}
+
+// Returns `value` to `digits` decimal places, without a "-0".
+function format(value, digits = 1) {
+  const text = value.toFixed(digits);
+  return Number(text) === 0 ? (0).toFixed(digits) : text;
+}
+
+function noneYet() {
+  const item = document.createElement('li');
+  item.className = 'none';
+  item.textContent = 'None so far.';
+  return item;
+}
+
+function hasWebGL2() {
+  try {
+    return Boolean(document.createElement('canvas').getContext('webgl2'));
+  } catch {
+    return false;
+  }
+}
+
+// The 3D scene: the arena, the robot, its trail, and the cameras.
+class View {
+  constructor(container) {
+    this._container = container;
+    this._renderer = new THREE.WebGLRenderer({ antialias: true });
+    this._renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this._renderer.shadowMap.enabled = true;
+    this._renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    container.append(this._renderer.domElement);
+
+    this._scene = new THREE.Scene();
+    this._scene.background = new THREE.Color(0xdde3ea);
+    this._scene.add(new THREE.HemisphereLight(0xffffff, 0xb4bcc6, 1.8));
+    this._sun = new THREE.DirectionalLight(0xffffff, 2.2);
+    this._sun.castShadow = true;
+    this._sun.shadow.mapSize.set(2048, 2048);
+    this._sun.shadow.normalBias = 0.3;
+    this._scene.add(this._sun, this._sun.target);
+
+    const canvas = this._renderer.domElement;
+    this._orbitCamera = new THREE.PerspectiveCamera(45, 1, 1, 5000);
+    this._orbitControls = new OrbitControls(this._orbitCamera, canvas);
+    this._orbitControls.enableDamping = true;
+    // Never below the mat.
+    this._orbitControls.maxPolarAngle = 0.48 * Math.PI;
+
+    // Looks straight down, with the arena's +y up the screen.
+    this._topCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 5000);
+    this._topCamera.up.set(0, 0, -1);
+    this._topControls = new OrbitControls(this._topCamera, canvas);
+    this._topControls.enableRotate = false;
+    this._topControls.screenSpacePanning = true;
+    this._topControls.enabled = false;
+
+    this._followCamera = new THREE.PerspectiveCamera(50, 1, 1, 5000);
+    this._followLook = new THREE.Vector3();
+    // Whether the follow camera jumps to the robot, rather than
+    // catching up.
+    this._followJumps = true;
+
+    this._mode = 'orbit';
+    this.trail = new Trail(this._scene);
+    this._arenaGroup = null;
+    this._arenaJson = null;
+    this._robot = null;
+    this._lastFrameS = null;
+
+    new ResizeObserver(() => this._resize()).observe(container);
+  }
+
+  // Builds the arena and the robot from an `arena` event's message.
+  setArena(message) {
+    if (this._arenaGroup) {
+      this._scene.remove(this._arenaGroup);
+      disposeArena(this._arenaGroup);
+    }
+    if (this._robot) {
+      this._scene.remove(this._robot.object);
+      this._robot.dispose();
+    }
+    const arena = message.arena;
+    this._arena = arena;
+    this._arenaGroup = buildArena(arena, this._renderer.capabilities.getMaxAnisotropy());
+    this._scene.add(this._arenaGroup);
+    this._robot = new Robot(message.robot);
+    this._robot.object.visible = false;
+    this._scene.add(this._robot.object);
+
+    // A reconnection to the same arena keeps the cameras and the trail.
+    const arenaJson = JSON.stringify(arena);
+    if (arenaJson === this._arenaJson) return;
+    this._arenaJson = arenaJson;
+    this.trail.clear();
+
+    const size = Math.max(arena.width_cm, arena.depth_cm);
+    this._orbitCamera.position.set(0, 0.75 * size, 0.85 * size);
+    this._orbitControls.target.set(0, 0, 0);
+    this._orbitControls.maxDistance = 4 * size;
+    this._orbitControls.update();
+    this._topCamera.position.set(0, 2 * size, 0);
+    this._topCamera.zoom = 1;
+    this._topControls.target.set(0, 0, 0);
+    this._topControls.update();
+
+    this._sun.position.set(-0.4 * size, 1.2 * size, 0.6 * size);
+    const shadow = this._sun.shadow.camera;
+    shadow.left = shadow.bottom = -0.75 * size;
+    shadow.right = shadow.top = 0.75 * size;
+    shadow.far = 3 * size;
+    shadow.updateProjectionMatrix();
+    this._resize();
+  }
+
+  // `mode` is 'orbit', 'top' or 'follow'.
+  setCamera(mode) {
+    this._mode = mode;
+    this._orbitControls.enabled = mode === 'orbit';
+    this._topControls.enabled = mode === 'top';
+    this._followJumps = true;
+  }
+
+  // Draws a frame at the page's time `nowS`, in seconds, with the robot
+  // at `drawn` (from `drawnAt`, or `null` for no robot yet), its wheels
+  // turned on by `turns`.
+  render(drawn, turns, nowS) {
+    const frameS = this._lastFrameS === null ? 0 : nowS - this._lastFrameS;
+    this._lastFrameS = nowS;
+    if (this._robot && drawn) {
+      const x = sceneX(this._arena, drawn.x_cm);
+      const z = sceneZ(this._arena, drawn.y_cm);
+      this._robot.object.visible = true;
+      this._robot.setPose(x, z, THREE.MathUtils.degToRad(drawn.heading_deg));
+      this._robot.spin(turns);
+      this.trail.setTip(x, z);
+    }
+
+    let camera = this._orbitCamera;
+    if (this._mode === 'orbit') {
+      this._orbitControls.update();
+    } else if (this._mode === 'top') {
+      this._topControls.update();
+      camera = this._topCamera;
+    } else {
+      this._follow(frameS);
+      camera = this._followCamera;
+    }
+    this._renderer.render(this._scene, camera);
+  }
+
+  _follow(frameS) {
+    if (!this._robot) return;
+    const robot = this._robot.object;
+    const heading = robot.rotation.y;
+    const forwardX = -Math.sin(heading);
+    const forwardZ = -Math.cos(heading);
+    const position = robot.position;
+    const eye = new THREE.Vector3(
+      position.x - forwardX * FOLLOW_BEHIND_CM,
+      FOLLOW_ABOVE_CM,
+      position.z - forwardZ * FOLLOW_BEHIND_CM,
+    );
+    const look = new THREE.Vector3(
+      position.x + forwardX * FOLLOW_AHEAD_CM,
+      0,
+      position.z + forwardZ * FOLLOW_AHEAD_CM,
+    );
+    const catchUp = this._followJumps ? 1 : 1 - Math.exp(-FOLLOW_RATE * frameS);
+    this._followJumps = false;
+    this._followCamera.position.lerp(eye, catchUp);
+    this._followLook.lerp(look, catchUp);
+    this._followCamera.lookAt(this._followLook);
+  }
+
+  _resize() {
+    const width = this._container.clientWidth;
+    const height = this._container.clientHeight;
+    if (width === 0 || height === 0) return;
+    this._renderer.setSize(width, height);
+    const aspect = width / height;
+    for (const camera of [this._orbitCamera, this._followCamera]) {
+      camera.aspect = aspect;
+      camera.updateProjectionMatrix();
+    }
+    if (this._arena) {
+      // The arena and its walls, with a margin, as large as fits.
+      const halfWidth = 0.55 * this._arena.width_cm + 2;
+      const halfDepth = 0.55 * this._arena.depth_cm + 2;
+      const halfHeight = Math.max(halfDepth, halfWidth / aspect);
+      this._topCamera.left = -halfHeight * aspect;
+      this._topCamera.right = halfHeight * aspect;
+      this._topCamera.top = halfHeight;
+      this._topCamera.bottom = -halfHeight;
+      this._topCamera.updateProjectionMatrix();
+    }
+  }
+}
+
+// The path the robot has driven: a flat ribbon on the mat, a segment
+// for each `TRAIL_STEP_CM` driven, then one on to the robot.
+class Trail {
+  constructor(scene) {
+    // Two triangles, of three points of x, y, z, per segment.
+    this._floats = 18;
+    this._positions = new Float32Array(TRAIL_SEGMENTS * this._floats);
+    this._attribute = new THREE.BufferAttribute(this._positions, 3);
+    this._attribute.setUsage(THREE.DynamicDrawUsage);
+    this._geometry = new THREE.BufferGeometry();
+    this._geometry.setAttribute('position', this._attribute);
+    const mesh = new THREE.Mesh(
+      this._geometry,
+      new THREE.MeshBasicMaterial({
+        color: 0x14b8a6,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      }),
+    );
+    // Its bounds change every frame.
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+    this.clear();
+  }
+
+  clear() {
+    this._segments = 0;
+    this._last = null;
+    this._geometry.setDrawRange(0, 0);
+  }
+
+  // Adds a point the robot has passed, in scene coordinates.
+  add(x, z) {
+    if (this._last === null) {
+      this._last = [x, z];
+      return;
+    }
+    if (Math.hypot(x - this._last[0], z - this._last[1]) < TRAIL_STEP_CM) return;
+    // Keeps a segment free for the one on to the robot.
+    if (this._segments === TRAIL_SEGMENTS - 1) {
+      const dropped = Math.floor(this._segments / 2);
+      this._positions.copyWithin(0, dropped * this._floats, this._segments * this._floats);
+      this._segments -= dropped;
+      this._attribute.addUpdateRange(0, this._segments * this._floats);
+    }
+    this._write(this._segments, this._last, [x, z]);
+    this._segments += 1;
+    this._last = [x, z];
+  }
+
+  // Draws the trail on to the robot at `x`, `z`.
+  setTip(x, z) {
+    let segments = this._segments;
+    if (this._last !== null && (x !== this._last[0] || z !== this._last[1])) {
+      this._write(segments, this._last, [x, z]);
+      segments += 1;
+    }
+    this._geometry.setDrawRange(0, segments * 6);
+    this._attribute.needsUpdate = true;
+  }
+
+  _write(segment, [x0, z0], [x1, z1]) {
+    const length = Math.hypot(x1 - x0, z1 - z0);
+    // Half the width, across the segment.
+    const acrossX = (-(z1 - z0) / length) * (TRAIL_WIDTH_CM / 2);
+    const acrossZ = ((x1 - x0) / length) * (TRAIL_WIDTH_CM / 2);
+    const y = TRAIL_HEIGHT_CM;
+    const start = segment * this._floats;
+    this._positions.set([
+      x0 + acrossX, y, z0 + acrossZ,
+      x0 - acrossX, y, z0 - acrossZ,
+      x1 + acrossX, y, z1 + acrossZ,
+      x1 + acrossX, y, z1 + acrossZ,
+      x0 - acrossX, y, z0 - acrossZ,
+      x1 - acrossX, y, z1 - acrossZ,
+    ], start);
+    this._attribute.addUpdateRange(start, this._floats);
+  }
+}
+
+start();

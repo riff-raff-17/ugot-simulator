@@ -70,6 +70,6 @@ its own sign, about 15% below what 8 cm wheels need for the commanded
 speed: 20 to 21 RPM at 10 cm/s. Distance and angle moves take about
 0.5 s longer than distance over speed.
 
-Measurements, in centimetres: 29 long and 21 wide overall, wheels 8 in
-diameter, wheel centres 18 apart side to side and 21 apart front to
-back. The distance sensor is on the front.
+Measurements, in centimetres: 29 long, 21 wide and 12 high overall,
+wheels 8 in diameter and 3 wide, wheel centres 18 apart side to side
+and 21 apart front to back. The distance sensor is on the front.

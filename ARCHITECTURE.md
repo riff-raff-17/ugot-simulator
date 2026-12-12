@@ -43,7 +43,9 @@ One process, started by one command, holds three parts:
   lock guards its state, which commands change as they arrive rather
   than on a tick, and a move's request waits until the move ends
   (invariant: moves-answer-when-done); why is in `simulation.py`.
-- **View server**: serves the view and sends it the simulation's state.
+- **View server**: serves the view on port 8050, at the fake robot's
+  address, and streams it the simulation's state as server-sent events
+  ([0008](docs/decisions/0008-view-state-by-server-sent-events.md)).
   The view draws it in 3D with three.js
   ([0005](docs/decisions/0005-low-poly-3d-view-with-three-js.md)),
   copied into the package
@@ -113,3 +115,4 @@ and a browser view:
 - [0005: Low-poly 3D view with three.js](docs/decisions/0005-low-poly-3d-view-with-three-js.md)
 - [0006: three.js in the package, no JavaScript build](docs/decisions/0006-three-js-in-the-package-no-js-build.md)
 - [0007: Require Python 3.11 or later](docs/decisions/0007-require-python-3-11.md)
+- [0008: The view gets the state by server-sent events](docs/decisions/0008-view-state-by-server-sent-events.md)

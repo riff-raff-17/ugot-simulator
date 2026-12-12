@@ -1,0 +1,163 @@
+"""The view server, serving a simulation on a clock the tests set."""
+
+import http.client
+import json
+import logging
+import posixpath
+import re
+
+import pytest
+
+from ugot_simulator import mecanum, view_server
+from ugot_simulator.arena import default_arena
+from ugot_simulator.simulation import Simulation
+
+# Longer than any response here takes, in seconds.
+TIMEOUT_S = 5
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now_s = 100.0
+
+    def __call__(self) -> float:
+        return self.now_s
+
+
+@pytest.fixture
+def served():
+    clock = Clock()
+    simulation = Simulation(default_arena(), mecanum.OUTLINE_CM, clock)
+    warning_log = view_server.WarningLog()
+    server = view_server.ViewServer("127.0.0.1", 0, simulation, warning_log)
+    server.start()
+    yield server, simulation, clock, warning_log
+    server.close()
+
+
+def get(server: view_server.ViewServer, path: str) -> http.client.HTTPResponse:
+    connection = http.client.HTTPConnection("127.0.0.1", server.port, TIMEOUT_S)
+    connection.request("GET", path)
+    return connection.getresponse()
+
+
+def next_event(stream: http.client.HTTPResponse, name: str) -> dict:
+    """Returns the data of the next event called `name` in `stream`."""
+    event = data = None
+    while True:
+        line = stream.readline().decode()
+        if not line:
+            raise EOFError(f"the stream ended before a {name} event")
+        field, _, value = line.rstrip("\n").partition(": ")
+        if field == "event":
+            event = value
+        elif field == "data":
+            data = value
+        elif field == "":
+            if event == name:
+                return json.loads(data)
+            event = data = None
+
+
+def test_every_module_the_page_loads_is_served(served):
+    server, *_ = served
+    page = get(server, "/")
+    assert page.status == 200
+    assert page.getheader("Content-Type") == "text/html; charset=utf-8"
+    html = page.read().decode()
+    import_map = json.loads(
+        re.search(r'<script type="importmap">(.*?)</script>', html, re.DOTALL)[1]
+    )["imports"]
+    [entry] = re.findall(r'<script type="module" src="\./([^"]+)"', html)
+
+    def resolve(specifier: str, importer: str) -> str:
+        if specifier.startswith("."):
+            return posixpath.normpath(
+                posixpath.join(posixpath.dirname(importer), specifier)
+            )
+        for prefix, target in import_map.items():
+            if specifier == prefix or (
+                prefix.endswith("/") and specifier.startswith(prefix)
+            ):
+                return resolve(
+                    "./" + target.removeprefix("./") + specifier[len(prefix) :], "/"
+                )
+        raise AssertionError(
+            f"{importer} imports {specifier}, which the page can't find"
+        )
+
+    loaded = set()
+    to_load = [resolve(f"./{entry}", "/")]
+    while to_load:
+        path = to_load.pop()
+        if path in loaded:
+            continue
+        loaded.add(path)
+        response = get(server, path)
+        assert response.status == 200, path
+        assert response.getheader("Content-Type") == "text/javascript; charset=utf-8"
+        source = response.read().decode()
+        for specifier in re.findall(r"""\bfrom\s*['"]([^'"]+)['"]""", source):
+            to_load.append(resolve(specifier, path))
+
+    assert {
+        "/view.js",
+        "/three/three.core.js",
+        "/three/addons/controls/OrbitControls.js",
+    } <= loaded
+
+
+@pytest.mark.parametrize(
+    "path", ["/missing.js", "/../view_server.py", "/three/LICENSE", "/three/README.md"]
+)
+def test_only_the_views_pages_and_modules_are_served(served, path):
+    server, *_ = served
+    assert get(server, path).status == 404
+
+
+def test_stream_sends_the_arena_then_the_state(served):
+    server, simulation, clock, _ = served
+    simulation.drive(mecanum.motion(0, 10, 0))
+    clock.now_s += 2
+    stream = get(server, "/state")
+    assert stream.getheader("Content-Type") == "text/event-stream"
+
+    arena = next_event(stream, "arena")
+    assert arena["arena"]["wall_height_cm"] == default_arena().wall_height_cm
+    assert arena["arena"]["obstacles"][0]["height_cm"] == 30
+    assert arena["robot"]["height_cm"] == mecanum.HEIGHT_CM
+
+    state = next_event(stream, "state")
+    assert state["time_s"] == pytest.approx(2)
+    assert state["pose"] == pytest.approx({"x_cm": 120, "y_cm": 110, "heading_deg": 0})
+    assert state["motion"]["forward_cm_s"] == 10
+    assert state["motion"]["wheel_rpm"] == pytest.approx(
+        list(mecanum.motion(0, 10, 0).wheel_rpm)
+    )
+    assert state["move_left_s"] is None
+    assert state["blocked"] is False
+
+
+def test_stream_sends_warnings_from_before_and_after_it_opened(served):
+    server, _, _, warning_log = served
+    logger = logging.getLogger("test_view_server")
+    logger.addHandler(warning_log)
+    try:
+        logger.warning("before %s", "opening")
+        stream = get(server, "/state")
+        assert next_event(stream, "warning") == {"message": "before opening"}
+        logger.info("not a warning")
+        logger.warning("after")
+        assert next_event(stream, "warning") == {"message": "after"}
+    finally:
+        logger.removeHandler(warning_log)
+
+
+def test_closing_ends_the_streams(served):
+    server, *_ = served
+    stream = get(server, "/state")
+    next_event(stream, "state")
+    server.close()
+
+    with pytest.raises(EOFError):
+        next_event(stream, "never sent")

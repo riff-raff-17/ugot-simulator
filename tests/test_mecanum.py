@@ -13,7 +13,9 @@ from ugot_simulator.arena import Arena, Obstacle, Pose
 from ugot_simulator.simulation import WHEELS_STILL, Simulation, Wheels
 
 START = Pose(200, 200, 0)
-OPEN_ARENA = Arena(width_cm=400, depth_cm=400, obstacles=(), start=START)
+OPEN_ARENA = Arena(
+    width_cm=400, depth_cm=400, wall_height_cm=15, obstacles=(), start=START
+)
 
 # Longer than any move in these tests takes, in seconds.
 MOVE_TIMEOUT_S = 5
@@ -101,7 +103,7 @@ def test_distance_and_angle_moves_end_exactly(simulator, move, x_cm, y_cm, headi
 
     snapshot = simulation.snapshot()
     assert_pose(snapshot.pose, x_cm, y_cm, heading_deg)
-    assert snapshot.wheel_rpm == WHEELS_STILL
+    assert snapshot.motion.wheel_rpm == WHEELS_STILL
 
 
 def test_timed_move_answers_when_done(simulator):
@@ -156,8 +158,8 @@ def test_continuous_move_keeps_going_until_stopped(simulator, drive, stop, wheel
     time.sleep(0.1)
 
     assert moving.pose != START
-    assert signs(moving.wheel_rpm) == wheel_signs
-    assert stopped.wheel_rpm == WHEELS_STILL
+    assert signs(moving.motion.wheel_rpm) == wheel_signs
+    assert stopped.motion.wheel_rpm == WHEELS_STILL
     assert simulation.snapshot().pose == stopped.pose
 
 
@@ -200,16 +202,22 @@ def test_continuous_move_keeps_a_timed_move_waiting(simulator):
     time.sleep(1.2)
 
     assert timed.is_alive()
-    assert signs(simulation.snapshot().wheel_rpm) == (-1, -1, -1, -1)
+    assert signs(simulation.snapshot().motion.wheel_rpm) == (-1, -1, -1, -1)
     got.mecanum_stop()
     timed.join(MOVE_TIMEOUT_S)
     assert not timed.is_alive()
 
 
 def test_obstacle_stops_a_distance_move(simulator):
-    obstacle = Obstacle(200, 200 + mecanum.OUTLINE_CM[0] / 2 + 5 + 10, 60, 20)
+    obstacle = Obstacle(200, 200 + mecanum.OUTLINE_CM[0] / 2 + 5 + 10, 60, 20, 30)
     simulation, got = simulator(
-        Arena(width_cm=400, depth_cm=400, obstacles=(obstacle,), start=START)
+        Arena(
+            width_cm=400,
+            depth_cm=400,
+            wall_height_cm=15,
+            obstacles=(obstacle,),
+            start=START,
+        )
     )
     got.mecanum_move_speed_times(0, 80, 20, 1)
 

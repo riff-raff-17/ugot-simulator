@@ -40,6 +40,7 @@ class Obstacle:
     # Its size along x and along y.
     width_cm: float
     depth_cm: float
+    height_cm: float
 
 
 @dataclass(frozen=True)
@@ -48,6 +49,7 @@ class Arena:
 
     width_cm: float
     depth_cm: float
+    wall_height_cm: float
     obstacles: tuple[Obstacle, ...]
     # Where the robot starts.
     start: Pose
@@ -98,6 +100,7 @@ def default_arena() -> Arena:
     return Arena(
         width_cm=240,
         depth_cm=180,
-        obstacles=(Obstacle(50, 140, 30, 30), Obstacle(190, 40, 30, 30)),
+        wall_height_cm=15,
+        obstacles=(Obstacle(50, 140, 30, 30, 30), Obstacle(190, 40, 30, 30, 30)),
         start=Pose(120, 90, 0),
     )

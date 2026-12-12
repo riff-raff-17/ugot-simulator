@@ -20,7 +20,9 @@ if TYPE_CHECKING:
 
 # The robot's length and width overall.
 OUTLINE_CM = (29.0, 21.0)
+HEIGHT_CM = 12.0
 WHEEL_DIAMETER_CM = 8.0
+WHEEL_WIDTH_CM = 3.0
 # Between wheel centres: side to side, and front to back.
 TRACK_CM = 18.0
 WHEELBASE_CM = 21.0
@@ -136,7 +138,7 @@ class _Handlers:
             return None
         params = request.params
         # These speeds roll the robot forward when positive, as
-        # `Snapshot.wheel_rpm`'s do; the motors' own sign differs.
+        # `Motion.wheel_rpm`'s do; the motors' own sign differs.
         wheel_rpm = Wheels(
             params.lf_joint, params.rf_joint, params.lb_joint, params.rb_joint
         )
