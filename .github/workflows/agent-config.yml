@@ -1,0 +1,26 @@
+# Runs on GitHub's runners for every pull request: fails if the tree
+# holds Claude Code configuration, which each contributor keeps in
+# their own checkout (see AGENTS.md). Blocks merging only while it's a
+# required status check on main.
+
+name: Agent config
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  no-agent-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fail on Claude Code configuration
+        run: |
+          found=$(git ls-files | grep -iE \
+            '(^|/)\.claude/|(^|/)CLAUDE(\.local)?\.md$|^\.mcp\.json$|^\.worktreeinclude$' || true)
+          if [ -n "$found" ]; then
+            echo "::error::Claude Code configuration stays in each contributor's own checkout. Remove these from the pull request:"
+            echo "$found"
+            exit 1
+          fi
