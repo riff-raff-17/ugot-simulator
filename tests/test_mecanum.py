@@ -1,0 +1,229 @@
+"""The mecanum chassis: its kinematics, and the robot driven through the SDK."""
+
+import logging
+import math
+import threading
+import time
+
+import pytest
+from ugot import ugot
+
+from ugot_simulator import fake_robot, mecanum
+from ugot_simulator.arena import Arena, Obstacle, Pose
+from ugot_simulator.simulation import WHEELS_STILL, Simulation, Wheels
+
+START = Pose(200, 200, 0)
+OPEN_ARENA = Arena(width_cm=400, depth_cm=400, obstacles=(), start=START)
+
+# Longer than any move in these tests takes, in seconds.
+MOVE_TIMEOUT_S = 5
+
+
+@pytest.fixture
+def simulator():
+    """Starts a simulator in an arena, default `OPEN_ARENA`, and returns
+    its simulation and an SDK connected to it.
+    """
+    running = []
+
+    def start(arena: Arena = OPEN_ARENA) -> tuple[Simulation, ugot.UGOT]:
+        simulation = Simulation(arena, mecanum.OUTLINE_CM)
+        simulation.start()
+        running.append((fake_robot.serve("127.0.0.1", simulation), simulation))
+        got = ugot.UGOT()
+        got.initialize("127.0.0.1")
+        return simulation, got
+
+    yield start
+    for server, simulation in running:
+        server.stop(grace=None).wait()
+        simulation.close()
+
+
+def in_thread(call) -> threading.Thread:
+    thread = threading.Thread(target=call, daemon=True)
+    thread.start()
+    return thread
+
+
+def assert_pose(pose: Pose, x_cm: float, y_cm: float, heading_deg: float) -> None:
+    assert (pose.x_cm, pose.y_cm, pose.heading_deg) == pytest.approx(
+        (x_cm, y_cm, heading_deg), abs=1e-6
+    )
+
+
+def signs(wheels: Wheels) -> tuple[int, ...]:
+    return tuple(int(math.copysign(1, rpm)) if rpm else 0 for rpm in wheels)
+
+
+# Kinematics
+
+
+def test_forward_turns_every_wheel_at_the_speed_over_its_circumference():
+    rpm = 10 / (math.pi * mecanum.WHEEL_DIAMETER_CM) * 60
+    assert mecanum.motion(0, 10, 0).wheel_rpm == pytest.approx((rpm,) * 4)
+
+
+def test_wheel_directions_match_the_robot():
+    """docs/robot-behaviour.md › Mecanum robot."""
+    assert signs(mecanum.motion(10, 0, 0).wheel_rpm) == (1, -1, -1, 1)
+    assert signs(mecanum.motion(0, 0, 45).wheel_rpm) == (-1, 1, -1, 1)
+
+
+@pytest.mark.parametrize("velocity", [(10, 0, 0), (0, 10, 0), (0, 0, 45), (3, -7, 20)])
+def test_motion_from_wheels_inverts_motion(velocity):
+    driven = mecanum.motion_from_wheels(mecanum.motion(*velocity).wheel_rpm)
+    assert (
+        driven.right_cm_s,
+        driven.forward_cm_s,
+        driven.left_turn_deg_s,
+    ) == pytest.approx(velocity)
+
+
+# Through the SDK
+
+
+@pytest.mark.parametrize(
+    "move, x_cm, y_cm, heading_deg",
+    [
+        (lambda got: got.mecanum_move_speed_times(0, 80, 8, 1), 200, 208, 0),
+        (lambda got: got.mecanum_move_speed_times(1, 80, 8, 1), 200, 192, 0),
+        (lambda got: got.mecanum_translate_speed_times(90, 80, 8, 1), 208, 200, 0),
+        (lambda got: got.mecanum_translate_speed_times(-90, 80, 8, 1), 192, 200, 0),
+        (lambda got: got.mecanum_turn_speed_times(2, 280, 28, 2), 200, 200, 28),
+        (lambda got: got.mecanum_turn_speed_times(3, 280, 28, 2), 200, 200, -28),
+    ],
+    ids=["forward", "backward", "right", "left", "turn left", "turn right"],
+)
+def test_distance_and_angle_moves_end_exactly(simulator, move, x_cm, y_cm, heading_deg):
+    simulation, got = simulator()
+    move(got)
+
+    snapshot = simulation.snapshot()
+    assert_pose(snapshot.pose, x_cm, y_cm, heading_deg)
+    assert snapshot.wheel_rpm == WHEELS_STILL
+
+
+def test_timed_move_answers_when_done(simulator):
+    """Guards invariant: moves-answer-when-done."""
+    simulation, got = simulator()
+    started = time.monotonic()
+    got.mecanum_move_speed_times(0, 10, 1, 0)
+
+    assert 1 <= time.monotonic() - started < 1 + MOVE_TIMEOUT_S
+    assert_pose(simulation.snapshot().pose, 200, 210, 0)
+
+
+def test_distance_move_at_speed_0_ends_at_once(simulator):
+    simulation, got = simulator()
+    got.mecanum_move_speed_times(0, 0, 20, 1)
+    assert_pose(simulation.snapshot().pose, 200, 200, 0)
+
+
+@pytest.mark.parametrize(
+    "drive, stop, wheel_signs",
+    [
+        (
+            lambda got: got.mecanum_move_xyz(10, 0, 0),
+            lambda got: got.mecanum_stop(),
+            (1, -1, -1, 1),
+        ),
+        (
+            lambda got: got.mecanum_move_speed(0, 10),
+            lambda got: got.stop_chassis(),
+            (1, 1, 1, 1),
+        ),
+        (
+            lambda got: got.mecanum_turn_speed(2, 45),
+            lambda got: got.mecanum_stop(),
+            (-1, 1, -1, 1),
+        ),
+        (
+            lambda got: got.mecanum_motor_control(60, 60, 60, 60),
+            lambda got: got.mecanum_stop(),
+            (1, 1, 1, 1),
+        ),
+    ],
+    ids=["xyz", "move speed", "turn speed", "motor control"],
+)
+def test_continuous_move_keeps_going_until_stopped(simulator, drive, stop, wheel_signs):
+    simulation, got = simulator()
+    drive(got)
+    time.sleep(0.2)
+    moving = simulation.snapshot()
+    stop(got)
+    stopped = simulation.snapshot()
+    time.sleep(0.1)
+
+    assert moving.pose != START
+    assert signs(moving.wheel_rpm) == wheel_signs
+    assert stopped.wheel_rpm == WHEELS_STILL
+    assert simulation.snapshot().pose == stopped.pose
+
+
+def test_motor_control_drives_at_the_wheels_speed(simulator):
+    simulation, got = simulator()
+    got.mecanum_motor_control(60, 60, 60, 60)
+    time.sleep(0.2)
+    got.mecanum_stop()
+
+    assert simulation.snapshot().pose.y_cm > 200
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        lambda got: got.mecanum_stop(),
+        lambda got: got.mecanum_move_speed_times(0, 80, 8, 1),
+        lambda got: got.mecanum_motor_control(-20, -20, -20, -20),
+    ],
+    ids=["stop", "distance move", "motor control"],
+)
+def test_command_ends_a_timed_move_in_progress(simulator, command):
+    """These answer the move's request at once: docs/robot-behaviour.md › Requests."""
+    _, got = simulator()
+    timed = in_thread(lambda: got.mecanum_move_speed_times(0, 10, 10, 0))
+    time.sleep(0.2)
+    command(got)
+
+    timed.join(MOVE_TIMEOUT_S)
+    assert not timed.is_alive()
+    got.mecanum_stop()
+
+
+def test_continuous_move_keeps_a_timed_move_waiting(simulator):
+    """The move's request waits past its time: docs/robot-behaviour.md › Requests."""
+    simulation, got = simulator()
+    timed = in_thread(lambda: got.mecanum_move_speed_times(0, 10, 1, 0))
+    time.sleep(0.2)
+    got.mecanum_move_xyz(0, -10, 0)
+    time.sleep(1.2)
+
+    assert timed.is_alive()
+    assert signs(simulation.snapshot().wheel_rpm) == (-1, -1, -1, -1)
+    got.mecanum_stop()
+    timed.join(MOVE_TIMEOUT_S)
+    assert not timed.is_alive()
+
+
+def test_obstacle_stops_a_distance_move(simulator):
+    obstacle = Obstacle(200, 200 + mecanum.OUTLINE_CM[0] / 2 + 5 + 10, 60, 20)
+    simulation, got = simulator(
+        Arena(width_cm=400, depth_cm=400, obstacles=(obstacle,), start=START)
+    )
+    got.mecanum_move_speed_times(0, 80, 20, 1)
+
+    assert simulation.snapshot().pose.y_cm == pytest.approx(205, abs=0.01)
+
+
+def test_another_models_request_is_skipped_with_a_warning(simulator, caplog):
+    simulation, got = simulator()
+    got.balance_move_speed(0, 10)
+    time.sleep(0.1)
+
+    assert simulation.snapshot().pose == START
+    assert any(
+        "modelCommonControl" in r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.WARNING
+    )

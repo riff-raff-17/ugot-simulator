@@ -1,0 +1,302 @@
+"""The simulation: the robot moving in the arena, on a clock that keeps
+to wall-clock time (invariant: real-time).
+
+`Simulation` keeps the robot's state behind one lock, shared by the gRPC
+handler threads that command it, its ticker thread, and readers of
+`Simulation.snapshot`. The state isn't only stepped on the ticker's
+tick: anything that touches it first brings it up to the clock's time,
+so a command takes effect from the moment it arrives and a timed move
+ends exactly at its time, however late a thread runs. The tick only
+keeps the state fresh and bounds how much catching up one call does.
+Stepping on the tick alone would end moves up to a tick late, with
+distances that depend on thread scheduling.
+
+Motion is ideal (ADR-0003): the robot moves at exactly the velocity
+commanded, and walls and obstacles cut short the part of a step that
+would go into them.
+"""
+
+import math
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from typing import NamedTuple
+
+from ugot_simulator.arena import Arena, Pose
+
+# How often the ticker brings the state up to date, in seconds.
+TICK_S = 0.02
+
+# The most a step of motion moves the robot, so it can't pass through
+# a thin obstacle or turn through a corner in one step.
+MAX_STEP_CM = 1.0
+MAX_STEP_DEG = 2.0
+
+# Halvings that find how far a blocked step can go; each halves the gap
+# left between the robot and what blocks it.
+_BISECTIONS = 10
+
+
+class Wheels(NamedTuple):
+    """One value for each wheel of the mecanum chassis, in the order of
+    `mecanum_motor_control`'s arguments.
+    """
+
+    lf: float
+    rf: float
+    lb: float
+    rb: float
+
+
+WHEELS_STILL = Wheels(0.0, 0.0, 0.0, 0.0)
+
+
+@dataclass(frozen=True)
+class Motion:
+    """A velocity in the robot's own frame, which it keeps until another
+    replaces it.
+    """
+
+    right_cm_s: float = 0.0
+    forward_cm_s: float = 0.0
+    left_turn_deg_s: float = 0.0
+    # Shown, not used to move: see `Snapshot.wheel_rpm`.
+    wheel_rpm: Wheels = WHEELS_STILL
+
+
+STOPPED = Motion()
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    """The simulation's state at one moment, as the view reads it."""
+
+    # Since the simulation was made.
+    time_s: float
+    pose: Pose
+    # Positive rolls the robot forward, on every wheel. The wheel
+    # motors' own sign isn't this on every wheel
+    # (docs/robot-behaviour.md › Mecanum robot), so whatever reports a
+    # motor's speed, such as an answer to `getMotionInfo`, converts.
+    wheel_rpm: Wheels
+    # A wall or obstacle cut short the last step of motion.
+    blocked: bool
+
+
+class Simulation:
+    """The robot in the arena, moved by commands from any thread.
+
+    A move is a motion that ends on its own after a time; its request
+    waits with `wait` until the move is over (invariant:
+    moves-answer-when-done). Which commands end a move is the robot's
+    behaviour: docs/robot-behaviour.md › Requests.
+
+    A move blocked by a wall or obstacle still ends at its time, with
+    its wheels turning. The robot's wheels turn against a wall too, but
+    when its blocked moves end follows no rule we know
+    (docs/robot-behaviour.md › Requests), so ideal motion (ADR-0003)
+    keeps the time the move would take unblocked.
+    """
+
+    def __init__(
+        self,
+        arena: Arena,
+        outline_cm: tuple[float, float],
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """`outline_cm` is the robot's length and width. `clock` returns
+        seconds and never goes back.
+
+        Raises `ValueError` when the arena's start overlaps a wall or
+        an obstacle.
+        """
+        self.arena = arena
+        self._length_cm, self._width_cm = outline_cm
+        if arena.blocks(arena.start, self._length_cm, self._width_cm):
+            raise ValueError("the robot's start overlaps a wall or an obstacle")
+        self._clock = clock
+        self._start_s = clock()
+        # The clock time the state below is at.
+        self._time_s = self._start_s
+        self._pose = arena.start
+        self._motion = STOPPED
+        self._blocked = False
+        self._next_move = 0
+        # Moves whose requests haven't been answered.
+        self._waiting: set[int] = set()
+        # The move the robot is making, and the clock time it ends.
+        self._timed: tuple[int, float] | None = None
+        self._changed = threading.Condition()
+        self._closed = False
+        self._ticker: threading.Thread | None = None
+
+    def start(self) -> None:
+        """Starts the ticker thread."""
+        self._ticker = threading.Thread(
+            target=self._tick, name="simulation ticker", daemon=True
+        )
+        self._ticker.start()
+
+    def close(self) -> None:
+        """Stops the ticker, and lets every `wait` return."""
+        with self._changed:
+            self._closed = True
+            self._changed.notify_all()
+        if self._ticker is not None:
+            self._ticker.join()
+
+    def drive(self, motion: Motion) -> None:
+        """Keeps to `motion` until another command. A move in progress
+        stops moving the robot, but its request keeps waiting.
+        """
+        with self._changed:
+            self._advance_to(self._clock())
+            self._motion = motion
+            self._timed = None
+
+    def start_move(self, motion: Motion, duration_s: float) -> int:
+        """Keeps to `motion` for `duration_s`, then stops, and returns the
+        move's ID for `wait`. Ends the moves waiting before it.
+        """
+        with self._changed:
+            self._advance_to(self._clock())
+            self._end_moves()
+            move = self._next_move
+            self._next_move += 1
+            self._waiting.add(move)
+            self._motion = motion
+            self._timed = (move, self._time_s + max(duration_s, 0.0))
+            self._advance_to(self._time_s)  # Ends a move of no duration.
+            return move
+
+    def end_moves(self) -> None:
+        """Ends the moves waiting, without changing the motion."""
+        with self._changed:
+            self._advance_to(self._clock())
+            self._end_moves()
+
+    def stop(self) -> None:
+        """Stops the robot, and ends the moves waiting."""
+        with self._changed:
+            self._advance_to(self._clock())
+            self._end_moves()
+            self._motion = STOPPED
+            self._timed = None
+
+    def wait(self, move: int, timeout_s: float) -> bool:
+        """Waits up to `timeout_s` of wall-clock time for `move` to end.
+        Returns whether it has ended, or the simulation has closed.
+        """
+        deadline = time.monotonic() + timeout_s
+        with self._changed:
+            while True:
+                self._advance_to(self._clock())
+                if move not in self._waiting or self._closed:
+                    return True
+                left_s = deadline - time.monotonic()
+                if left_s <= 0:
+                    return False
+                if self._timed is not None and self._timed[0] == move:
+                    left_s = min(left_s, self._timed[1] - self._time_s)
+                self._changed.wait(left_s)
+
+    def snapshot(self) -> Snapshot:
+        """Returns the state at the clock's time now."""
+        with self._changed:
+            self._advance_to(self._clock())
+            return Snapshot(
+                time_s=self._time_s - self._start_s,
+                pose=self._pose,
+                wheel_rpm=self._motion.wheel_rpm,
+                blocked=self._blocked,
+            )
+
+    def _tick(self) -> None:
+        with self._changed:
+            while not self._closed:
+                self._advance_to(self._clock())
+                self._changed.wait(TICK_S)
+
+    # The methods below require the lock.
+
+    def _end_moves(self) -> None:
+        if self._waiting:
+            self._waiting.clear()
+            self._changed.notify_all()
+
+    def _advance_to(self, now_s: float) -> None:
+        while True:
+            if self._timed is not None and self._timed[1] <= self._time_s:
+                move, _ = self._timed
+                self._timed = None
+                self._motion = STOPPED
+                self._blocked = False
+                self._waiting.discard(move)
+                self._changed.notify_all()
+            if self._time_s >= now_s:
+                return
+            end_s = now_s if self._timed is None else min(now_s, self._timed[1])
+            self._move_for(end_s - self._time_s)
+            self._time_s = end_s
+
+    def _move_for(self, duration_s: float) -> None:
+        motion = self._motion
+        speed = math.hypot(motion.right_cm_s, motion.forward_cm_s)
+        if speed == 0 and motion.left_turn_deg_s == 0:
+            self._blocked = False
+            return
+        steps = max(
+            1,
+            math.ceil(speed * duration_s / MAX_STEP_CM),
+            math.ceil(abs(motion.left_turn_deg_s) * duration_s / MAX_STEP_DEG),
+        )
+        for _ in range(steps):
+            self._step(motion, duration_s / steps)
+
+    def _step(self, motion: Motion, duration_s: float) -> None:
+        pose = self._pose
+        turn_deg = motion.left_turn_deg_s * duration_s
+        # The heading halfway through the step, which keeps a turning
+        # move's arc true.
+        middle = replace(pose, heading_deg=pose.heading_deg + turn_deg / 2)
+        forward_x, forward_y = middle.forward()
+        right_x, right_y = middle.right()
+        dx = (
+            motion.right_cm_s * right_x + motion.forward_cm_s * forward_x
+        ) * duration_s
+        dy = (
+            motion.right_cm_s * right_y + motion.forward_cm_s * forward_y
+        ) * duration_s
+
+        whole = Pose(pose.x_cm + dx, pose.y_cm + dy, pose.heading_deg + turn_deg)
+        if not self._blocks(whole):
+            self._pose = whole
+            self._blocked = False
+            return
+        # Blocked: the robot slides along what blocks it, taking as much
+        # of each part of the step as fits.
+        self._blocked = True
+        for part in ((dx, 0.0, 0.0), (0.0, dy, 0.0), (0.0, 0.0, turn_deg)):
+            self._pose = self._furthest(self._pose, part)
+
+    def _furthest(self, pose: Pose, part: tuple[float, float, float]) -> Pose:
+        def moved(fraction: float) -> Pose:
+            dx, dy, turn_deg = (fraction * value for value in part)
+            return Pose(pose.x_cm + dx, pose.y_cm + dy, pose.heading_deg + turn_deg)
+
+        if not any(part):
+            return pose
+        if not self._blocks(moved(1.0)):
+            return moved(1.0)
+        fits, blocked = 0.0, 1.0
+        for _ in range(_BISECTIONS):
+            middle = (fits + blocked) / 2
+            if self._blocks(moved(middle)):
+                blocked = middle
+            else:
+                fits = middle
+        return moved(fits)
+
+    def _blocks(self, pose: Pose) -> bool:
+        return self.arena.blocks(pose, self._length_cm, self._width_cm)

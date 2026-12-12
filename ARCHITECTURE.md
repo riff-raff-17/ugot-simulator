@@ -39,7 +39,10 @@ One process, started by one command, holds three parts:
   go to it; the rest get a default response.
 - **Simulation**: steps the robot and arena on a clock that keeps to
   wall-clock time (invariant: real-time). Motion is ideal: see
-  [0003](docs/decisions/0003-ideal-motion-no-physics-engine.md).
+  [0003](docs/decisions/0003-ideal-motion-no-physics-engine.md). One
+  lock guards its state, which commands change as they arrive rather
+  than on a tick, and a move's request waits until the move ends
+  (invariant: moves-answer-when-done); why is in `simulation.py`.
 - **View server**: serves the view and sends it the simulation's state.
   The view draws it in 3D with three.js
   ([0005](docs/decisions/0005-low-poly-3d-view-with-three-js.md)),
@@ -92,6 +95,8 @@ and a browser view:
   robot on port 50051.
 - **Request**: one gRPC call from the SDK to the robot or fake robot.
   Most SDK methods send one.
+- **Move**: a movement that ends on its own, after a time, a distance
+  or an angle. One that keeps going is a continuous move.
 - **Model**: the robot's build as the SDK names it (`mecanum`,
   `balance`, ...), which the `getDeviceModel` request reports.
 - **Arena**: the simulated floor with its walls and obstacles.

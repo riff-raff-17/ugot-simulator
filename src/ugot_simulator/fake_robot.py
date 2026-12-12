@@ -20,6 +20,9 @@ from google.protobuf import descriptor, message_factory, text_format
 from google.protobuf.message import Message
 from ugot.grpc_pb import device_pb2
 
+from ugot_simulator import mecanum
+from ugot_simulator.simulation import Simulation
+
 # The SDK always connects to this port.
 PORT = 50051
 
@@ -34,8 +37,10 @@ MAX_WORKERS = 16
 
 log = logging.getLogger(__name__)
 
-# Answers a request; gets the request's message, returns the response's.
-Handler = Callable[[Message, grpc.ServicerContext], Message]
+# Answers a request; gets the request's message, returns the response's,
+# or `None` for a request it doesn't model, which gets the default
+# response and warning instead.
+Handler = Callable[[Message, grpc.ServicerContext], Message | None]
 
 # Requests the SDK's cleanup sends when a program ends, in text format.
 # Unless a handler models them, they're answered with defaults and no
@@ -95,11 +100,12 @@ class FakeRobot(grpc.GenericRpcHandler):
     Responses that stream end with no messages.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, simulation: Simulation) -> None:
         self._methods = sdk_methods()
         self._handlers: dict[str, Handler] = {
             "/DevicePackage.DeviceServiceGrpc/getDeviceModel": _get_device_model,
             "/DevicePackage.DeviceServiceGrpc/getLanguage": _get_language,
+            **mecanum.handlers(simulation),
         }
         self._cleanup_requests = {
             path: text_format.Parse(
@@ -132,15 +138,18 @@ class FakeRobot(grpc.GenericRpcHandler):
             )
 
         handler = self._handlers.get(path)
-        if handler is None:
 
-            def handler(request: Message, context) -> Message:
-                if request != self._cleanup_requests.get(path):
-                    self._warn_once(path, request)
-                return response_class(**_DEFAULT_FIELDS.get(path, {}))
+        def answer(request: Message, context) -> Message:
+            if handler is not None:
+                response = handler(request, context)
+                if response is not None:
+                    return response
+            if request != self._cleanup_requests.get(path):
+                self._warn_once(path, request)
+            return response_class(**_DEFAULT_FIELDS.get(path, {}))
 
         return grpc.unary_unary_rpc_method_handler(
-            handler,
+            answer,
             request_deserializer=request_class.FromString,
             response_serializer=response_class.SerializeToString,
         )
@@ -161,8 +170,9 @@ class FakeRobot(grpc.GenericRpcHandler):
         )
 
 
-def serve(host: str) -> grpc.Server:
-    """Starts a `FakeRobot` server on `host` and `PORT`.
+def serve(host: str, simulation: Simulation) -> grpc.Server:
+    """Starts a `FakeRobot` server on `host` and `PORT`, commanding
+    `simulation`.
 
     Raises `OSError` when the port can't be opened, such as when another
     program already listens on it.
@@ -173,7 +183,7 @@ def serve(host: str) -> grpc.Server:
         # already on it, rather than failing.
         options=[("grpc.so_reuseport", 0)],
     )
-    server.add_generic_rpc_handlers((FakeRobot(),))
+    server.add_generic_rpc_handlers((FakeRobot(simulation),))
     try:
         server.add_insecure_port(f"{host}:{PORT}")
     except RuntimeError as error:

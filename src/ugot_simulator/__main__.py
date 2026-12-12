@@ -10,7 +10,9 @@ from importlib.metadata import version
 # reports in students' terms.
 os.environ.setdefault("GRPC_VERBOSITY", "NONE")
 
-from ugot_simulator import fake_robot
+from ugot_simulator import fake_robot, mecanum
+from ugot_simulator.arena import default_arena
+from ugot_simulator.simulation import Simulation
 
 log = logging.getLogger("ugot_simulator")
 
@@ -36,13 +38,15 @@ def main() -> None:
     if warning := fake_robot.ugot_version_warning():
         log.warning(warning)
 
+    simulation = Simulation(default_arena(), mecanum.OUTLINE_CM)
     try:
-        server = fake_robot.serve(args.host)
+        server = fake_robot.serve(args.host, simulation)
     except OSError:
         sys.exit(
             f"Can't start the simulator: port {fake_robot.PORT} on {args.host} "
             "is in use or not available. Is another simulator already running?"
         )
+    simulation.start()
     print(
         "The simulator is running. In your program, use "
         "got.initialize('127.0.0.1'). Press Ctrl+C to stop it.",
@@ -54,6 +58,7 @@ def main() -> None:
         print("Stopping the simulator.")
     finally:
         server.stop(grace=None)
+        simulation.close()
 
 
 if __name__ == "__main__":

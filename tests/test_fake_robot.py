@@ -4,14 +4,19 @@ from importlib.metadata import version
 import pytest
 from ugot import ugot
 
-from ugot_simulator import fake_robot
+from ugot_simulator import fake_robot, mecanum
+from ugot_simulator.arena import default_arena
+from ugot_simulator.simulation import Simulation
 
 
 @pytest.fixture
 def robot():
-    server = fake_robot.serve("127.0.0.1")
+    simulation = Simulation(default_arena(), mecanum.OUTLINE_CM)
+    simulation.start()
+    server = fake_robot.serve("127.0.0.1", simulation)
     yield server
     server.stop(grace=None).wait()
+    simulation.close()
 
 
 @pytest.fixture
