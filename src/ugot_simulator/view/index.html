@@ -1,0 +1,113 @@
+<!doctype html>
+<!-- The view: the page the view server serves at /. view.js draws it. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UGOT Simulator</title>
+<!-- No icon, so browsers don't ask the server for one. -->
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --panel: #ffffff;
+    --text: #1f2933;
+    --muted: #616e7c;
+    --accent: #2f80ed;
+    --warn-bg: #fff4e0;
+    --warn-text: #8a4b00;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 14px;
+    color: var(--text);
+  }
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; background: #dde3ea; }
+  #scene { flex: 1; position: relative; min-width: 0; }
+  #scene canvas { display: block; }
+  #no-webgl {
+    position: absolute; inset: 0; margin: auto; height: fit-content;
+    max-width: 28em; padding: 1em; text-align: center;
+  }
+  #panel {
+    width: 300px; flex: none; overflow-y: auto; padding: 16px;
+    box-sizing: border-box; background: var(--panel);
+    box-shadow: 0 0 12px rgba(0, 0, 0, 0.12);
+  }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  h2 {
+    font-size: 12px; margin: 20px 0 6px; color: var(--muted);
+    text-transform: uppercase; letter-spacing: 0.05em;
+  }
+  p { margin: 4px 0; }
+  #connection { color: var(--muted); }
+  #connection.connected { color: #1e7b45; }
+  .buttons { display: flex; gap: 6px; flex-wrap: wrap; }
+  button {
+    font: inherit; padding: 5px 10px; border-radius: 6px; cursor: pointer;
+    border: 1px solid #c4ccd6; background: #f5f7fa; color: var(--text);
+  }
+  button[aria-pressed="true"] {
+    background: var(--accent); border-color: var(--accent); color: #fff;
+  }
+  #doing { font-weight: 600; }
+  #blocked {
+    background: var(--warn-bg); color: var(--warn-text);
+    padding: 4px 8px; border-radius: 6px;
+  }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 8px 0; }
+  dt { color: var(--muted); }
+  dd { margin: 0; font-variant-numeric: tabular-nums; }
+  #wheels { white-space: pre; }
+  #warnings { padding: 0; margin: 0; list-style: none; }
+  #warnings li {
+    background: var(--warn-bg); color: var(--warn-text);
+    padding: 6px 8px; border-radius: 6px; margin-bottom: 6px;
+    overflow-wrap: anywhere;
+  }
+  #warnings li.none { background: none; color: var(--muted); padding: 0; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./three/three.module.js",
+    "three/addons/": "./three/addons/"
+  }
+}
+</script>
+<script type="module" src="./view.js"></script>
+</head>
+<body>
+<main id="scene">
+  <p id="no-webgl" hidden>
+    This browser can't draw the 3D view: it needs WebGL2. Try an
+    up-to-date Chrome, Edge, Firefox or Safari. The panel still shows
+    what the robot is doing.
+  </p>
+</main>
+<aside id="panel">
+  <h1>UGOT Simulator</h1>
+  <p id="connection">Connecting to the simulator…</p>
+
+  <h2>Camera</h2>
+  <div class="buttons" role="group" aria-label="Camera">
+    <button type="button" data-camera="orbit" aria-pressed="true">Orbit</button>
+    <button type="button" data-camera="top" aria-pressed="false">Top-down</button>
+    <button type="button" data-camera="follow" aria-pressed="false">Follow</button>
+  </div>
+  <p><button type="button" id="clear-trail">Clear trail</button></p>
+
+  <h2>Robot</h2>
+  <p id="doing">Waiting for the simulator</p>
+  <p id="move-left"></p>
+  <p id="blocked" hidden>Pushing against a wall or a box</p>
+  <dl>
+    <dt>Time</dt><dd id="time"></dd>
+    <dt>Position</dt><dd id="position"></dd>
+    <dt>Heading</dt><dd id="heading"></dd>
+    <dt>Wheels</dt><dd id="wheels"></dd>
+  </dl>
+
+  <h2>Warnings</h2>
+  <ul id="warnings"><li class="none">None so far.</li></ul>
+</aside>
+</body>
+</html>

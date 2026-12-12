@@ -1,13 +1,16 @@
+import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
+import urllib.request
 from importlib.metadata import version
 from pathlib import Path
 
 import pytest
 
-from ugot_simulator import fake_robot
+from ugot_simulator import fake_robot, view_server
 
 # Both ways a student can start the simulator.
 COMMANDS = [
@@ -76,4 +79,41 @@ def test_reports_a_port_in_use():
     assert result.stderr == (
         f"Can't start the simulator: port {fake_robot.PORT} on 127.0.0.1 is in "
         "use or not available. Is another simulator already running?\n"
+    )
+
+
+def test_serves_the_view_at_the_address_it_prints():
+    simulator = subprocess.Popen(
+        COMMANDS[0], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
+    )
+    try:
+        first_line = simulator.stdout.readline()
+        assert "The simulator is running" in first_line
+        # The address ends the line, for terminals that make it a link.
+        [address] = re.findall(r"http://\S+$", first_line.rstrip("\n"))
+        with urllib.request.urlopen(address, timeout=10) as page:
+            assert "<title>UGOT Simulator</title>" in page.read().decode()
+    finally:
+        simulator.terminate()
+        simulator.wait(timeout=10)
+
+
+def test_reports_the_views_port_in_use():
+    with socket.socket() as other_program:
+        if sys.platform != "win32":
+            # As `view_server.ViewServer` does, so a test that just
+            # closed a connection on the port doesn't stop this one
+            # listening on it.
+            other_program.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        other_program.bind(("127.0.0.1", view_server.PORT))
+        other_program.listen()
+        result = subprocess.run(
+            COMMANDS[0], check=False, capture_output=True, text=True, timeout=30
+        )
+
+    assert result.returncode == 1
+    assert result.stderr == (
+        f"Can't start the simulator: port {view_server.PORT} on 127.0.0.1, for its "
+        "view, is in use or not available. Close the program using it, and try "
+        "again.\n"
     )

@@ -61,7 +61,10 @@ class Motion:
     right_cm_s: float = 0.0
     forward_cm_s: float = 0.0
     left_turn_deg_s: float = 0.0
-    # Shown, not used to move: see `Snapshot.wheel_rpm`.
+    # Shown, not used to move. Positive rolls the robot forward, on
+    # every wheel. The wheel motors' own sign isn't this on every wheel
+    # (docs/robot-behaviour.md › Mecanum robot), so whatever reports a
+    # motor's speed, such as an answer to `getMotionInfo`, converts.
     wheel_rpm: Wheels = WHEELS_STILL
 
 
@@ -75,11 +78,12 @@ class Snapshot:
     # Since the simulation was made.
     time_s: float
     pose: Pose
-    # Positive rolls the robot forward, on every wheel. The wheel
-    # motors' own sign isn't this on every wheel
-    # (docs/robot-behaviour.md › Mecanum robot), so whatever reports a
-    # motor's speed, such as an answer to `getMotionInfo`, converts.
-    wheel_rpm: Wheels
+    # What the robot is commanded to do, which it keeps doing while
+    # `blocked`.
+    motion: Motion
+    # Seconds until the move in progress ends, or `None` when the motion
+    # keeps going until another command.
+    move_left_s: float | None
     # A wall or obstacle cut short the last step of motion.
     blocked: bool
 
@@ -208,7 +212,10 @@ class Simulation:
             return Snapshot(
                 time_s=self._time_s - self._start_s,
                 pose=self._pose,
-                wheel_rpm=self._motion.wheel_rpm,
+                motion=self._motion,
+                move_left_s=(
+                    None if self._timed is None else self._timed[1] - self._time_s
+                ),
                 blocked=self._blocked,
             )
 

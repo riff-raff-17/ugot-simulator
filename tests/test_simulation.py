@@ -30,7 +30,9 @@ CENTRE = Pose(100, 100, 0)
 
 
 def empty_arena(start: Pose = CENTRE) -> Arena:
-    return Arena(width_cm=200, depth_cm=200, obstacles=(), start=start)
+    return Arena(
+        width_cm=200, depth_cm=200, wall_height_cm=15, obstacles=(), start=start
+    )
 
 
 def assert_pose(pose: Pose, x_cm: float, y_cm: float, heading_deg: float) -> None:
@@ -82,7 +84,19 @@ def test_move_ends_exactly_at_its_time_then_stops():
     assert simulation.wait(move, 0)
     snapshot = simulation.snapshot()
     assert_pose(snapshot.pose, 100, 110, 0)
-    assert snapshot.wheel_rpm == WHEELS_STILL
+    assert snapshot.motion.wheel_rpm == WHEELS_STILL
+
+
+def test_snapshot_shows_the_time_left_in_a_move_only():
+    simulation, clock = simulation_in(empty_arena())
+    simulation.start_move(mecanum.motion(0, 10, 0), 2)
+    clock.now_s += 0.5
+
+    snapshot = simulation.snapshot()
+    assert snapshot.move_left_s == pytest.approx(1.5)
+    assert snapshot.motion == mecanum.motion(0, 10, 0)
+    simulation.drive(mecanum.motion(0, -10, 0))
+    assert simulation.snapshot().move_left_s is None
 
 
 def test_move_of_no_duration_ends_at_once():
@@ -115,7 +129,7 @@ def test_continuous_drive_keeps_a_move_waiting_until_stopped():
 
     simulation.stop()
     assert simulation.wait(move, 0)
-    assert simulation.snapshot().wheel_rpm == WHEELS_STILL
+    assert simulation.snapshot().motion.wheel_rpm == WHEELS_STILL
 
 
 def test_end_moves_keeps_the_motion():
@@ -145,7 +159,7 @@ def test_wall_stops_the_robot_touching_it():
     assert snapshot.pose.y_cm <= 200 - HALF_LENGTH_CM
     assert snapshot.blocked
     # The wheels keep turning against the wall.
-    assert snapshot.wheel_rpm == mecanum.motion(0, 50, 0).wheel_rpm
+    assert snapshot.motion.wheel_rpm == mecanum.motion(0, 50, 0).wheel_rpm
 
 
 def test_robot_slides_along_a_wall():
@@ -175,7 +189,8 @@ def test_obstacle_stops_the_robot_at_its_face():
     arena = Arena(
         width_cm=200,
         depth_cm=200,
-        obstacles=(Obstacle(100, 150, 40, 20),),
+        wall_height_cm=15,
+        obstacles=(Obstacle(100, 150, 40, 20, 30),),
         start=Pose(100, 100, 0),
     )
     simulation, clock = simulation_in(arena)
@@ -206,7 +221,8 @@ def test_turned_robot_is_blocked_by_its_corner():
     arena = Arena(
         width_cm=200,
         depth_cm=200,
-        obstacles=(Obstacle(100, near_side_cm + 5, 40, 10),),
+        wall_height_cm=15,
+        obstacles=(Obstacle(100, near_side_cm + 5, 40, 10, 30),),
         start=Pose(100, 100, 0),
     )
     assert not arena.blocks(Pose(100, 100, 0), *mecanum.OUTLINE_CM)
