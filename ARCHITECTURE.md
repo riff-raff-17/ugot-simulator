@@ -11,8 +11,8 @@ which the simulator copies, is in [Robot behaviour](docs/robot-behaviour.md).
 - Setup a student can do alone: one install command, one command to
   start, and messages that say what went wrong in their terms.
 - Room to grow: the other models, sensors, the camera and vision,
-  audio, the screen and lights, arenas students and teachers design,
-  and a 3D view are added without reworking what came before.
+  audio, the screen and lights, and arenas students and teachers
+  design are added without reworking what came before.
 
 ## Overview
 
@@ -36,18 +36,22 @@ One process, started by one command, holds three parts:
 - **Fake robot**: a catch-all gRPC handler built from the service
   definitions in the installed SDK, so every request has a handler
   (invariant: every-request-answered). Requests the simulation models
-  go to it; the rest get a default response and a warning.
+  go to it; the rest get a default response.
 - **Simulation**: steps the robot and arena on a clock that keeps to
   wall-clock time (invariant: real-time). Motion is ideal: see
   [0003](docs/decisions/0003-ideal-motion-no-physics-engine.md).
 - **View server**: serves the view and sends it the simulation's state.
-  The view only reads state, so a 3D view can be added beside the 2D
-  one without changing the simulation.
+  The view draws it in 3D with three.js
+  ([0005](docs/decisions/0005-low-poly-3d-view-with-three-js.md)),
+  copied into the package
+  ([0006](docs/decisions/0006-three-js-in-the-package-no-js-build.md)).
+  It only reads state, so it can change without changing the
+  simulation.
 
 Why a fake robot rather than a replacement SDK:
 [0001](docs/decisions/0001-fake-robot-behind-real-sdk.md). Why Python
 and a browser view:
-[0002](docs/decisions/0002-python-simulator-browser-view.md).
+[0005](docs/decisions/0005-low-poly-3d-view-with-three-js.md).
 
 ## Platforms and SDK versions
 
@@ -65,8 +69,10 @@ and a browser view:
   `ugot` package as installed from PyPI. The simulator never patches,
   wraps or replaces it.
 - **every-request-answered**: Every request the SDK can send gets a
-  response the SDK accepts. One the simulator doesn't model also gets
-  a warning naming it, and the student's program keeps running.
+  response the SDK accepts, and the student's program keeps running. A
+  request the simulator doesn't model gets a warning naming it the
+  first time it's sent in a run, unless the SDK sent it on its own, as
+  its cleanup does when a program ends.
 - **real-time**: Simulated time runs at wall-clock speed, because the
   SDK and students' programs wait with real `time.sleep()`.
 - **moves-answer-when-done**: A timed or distance move's request is
@@ -94,6 +100,8 @@ and a browser view:
 ## Decisions
 
 - [0001: A fake robot behind the real SDK](docs/decisions/0001-fake-robot-behind-real-sdk.md)
-- [0002: Python simulator with a browser view](docs/decisions/0002-python-simulator-browser-view.md)
+- [0002: Python simulator with a browser view](docs/decisions/0002-python-simulator-browser-view.md) (superseded by 0005)
 - [0003: Ideal motion, no physics engine](docs/decisions/0003-ideal-motion-no-physics-engine.md)
 - [0004: Accept any ugot from 0.2.13 on](docs/decisions/0004-any-ugot-from-0-2-13.md)
+- [0005: Low-poly 3D view with three.js](docs/decisions/0005-low-poly-3d-view-with-three-js.md)
+- [0006: three.js in the package, no JavaScript build](docs/decisions/0006-three-js-in-the-package-no-js-build.md)

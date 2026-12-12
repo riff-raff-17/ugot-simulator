@@ -1,6 +1,6 @@
 # 0002: Python simulator with a browser view
 
-Status: Accepted
+Status: Superseded by 0005
 
 ## Context
 

@@ -27,12 +27,12 @@ timings on the robot itself. Why:
 ## What it simulates
 
 First, the mecanum chassis: driving, turning and strafing, and its
-wheel motors, in an arena with walls and obstacles, shown in your
-browser.
+wheel motors, in an arena with walls and obstacles, shown in 3D in
+your browser.
 
 Planned after that: the other models (balance, transform,
 wheel-legged, spider, dog, engineer), sensors, the camera and vision,
-audio, the screen and lights, arenas you design, and a 3D view.
+audio, the screen and lights, and arenas you design.
 
 Calls the simulator doesn't simulate yet still work: your program
 keeps running, and the simulator tells you which call it skipped.
