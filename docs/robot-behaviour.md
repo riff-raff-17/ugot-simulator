@@ -9,6 +9,19 @@ here is tested on one before it's relied on.
 
 - Every movement method whose name ends in `_times` (by time or by
   distance) doesn't return until the move has ended.
+- In the `_times` methods, `unit` 0 is seconds, 1 centimetres and 2
+  degrees. A distance or angle move at speed 0 returns at once.
+- A timed, distance or angle move ends early, and its request is
+  answered, when a stop, another such move or `mecanum_motor_control`
+  is sent. A continuous move or `mecanum_move_xyz` takes over its
+  motion, but its request keeps waiting, past its time, until one of
+  those is sent.
+- Moving while turning (`mecanum_move_turn`, `mecanum_move_xyz`) drives
+  an arc: the speeds are in the robot's own frame.
+- Against a wall, a timed move ends on time. In a distance move the
+  wheels keep turning against the wall, and when the move ends varies:
+  a 20 cm move at 10 cm/s, which takes 2.55 s unblocked, ended after
+  2.9 to 4.8 s, and once hadn't ended after 3 s.
 - A continuous move keeps going until a request stops it. When a `.py`
   program ends, the SDK's cleanup sends stop requests and the robot
   stops; a notebook's program doesn't end when its cells finish, so the
@@ -45,7 +58,17 @@ Wheel motors, seen from above with the front at the top:
 | Front right | 61 | forwards                 |
 
 `mecanum_motor_control` with four equal positive speeds drives the
-robot straight forwards.
+robot straight forwards: at 60 RPM, about 25 cm/s, as 8 cm wheels
+would.
+
+Strafing right turns the front left and back right wheels forwards and
+the others backwards. Turning left turns the left wheels backwards and
+the right ones forwards.
+
+During a chassis move, `read_motor_speed` reports each wheel motor in
+its own sign, about 15% below what 8 cm wheels need for the commanded
+speed: 20 to 21 RPM at 10 cm/s. Distance and angle moves take about
+0.5 s longer than distance over speed.
 
 Measurements, in centimetres: 29 long and 21 wide overall, wheels 8 in
 diameter, wheel centres 18 apart side to side and 21 apart front to

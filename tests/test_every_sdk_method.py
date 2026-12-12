@@ -6,7 +6,9 @@ import threading
 import pytest
 from ugot import ugot
 
-from ugot_simulator import fake_robot
+from ugot_simulator import fake_robot, mecanum
+from ugot_simulator.arena import default_arena
+from ugot_simulator.simulation import Simulation
 
 # An argument the SDK accepts for each parameter name of `ugot.UGOT`'s
 # public methods. A new SDK method with a new name fails
@@ -92,9 +94,12 @@ CALL_TIMEOUT_S = 15
 
 @pytest.fixture(scope="module")
 def robot():
-    server = fake_robot.serve("127.0.0.1")
+    simulation = Simulation(default_arena(), mecanum.OUTLINE_CM)
+    simulation.start()
+    server = fake_robot.serve("127.0.0.1", simulation)
     yield server
     server.stop(grace=None).wait()
+    simulation.close()
 
 
 @pytest.fixture(scope="module")

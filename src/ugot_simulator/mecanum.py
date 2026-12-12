@@ -1,0 +1,151 @@
+"""The mecanum chassis: its size, the kinematics between its body's
+velocity and its wheels' speeds, and the handlers for its requests.
+
+Sizes and directions are the robot's: docs/robot-behaviour.md ›
+Mecanum robot.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import TYPE_CHECKING
+
+from google.protobuf.message import Message
+from ugot.grpc_pb import model_pb2
+
+from ugot_simulator.simulation import Motion, Simulation, Wheels
+
+if TYPE_CHECKING:
+    from ugot_simulator.fake_robot import Handler
+
+# The robot's length and width overall.
+OUTLINE_CM = (29.0, 21.0)
+WHEEL_DIAMETER_CM = 8.0
+# Between wheel centres: side to side, and front to back.
+TRACK_CM = 18.0
+WHEELBASE_CM = 21.0
+
+# How far, along the ground, a wheel turning at 1 RPM rolls in a second.
+_CM_S_PER_RPM = math.pi * WHEEL_DIAMETER_CM / 60
+# A wheel's speed along the ground, per radian per second the chassis
+# turns at: its distance from the centre along x plus along y.
+_TURN_LEVER_CM = (TRACK_CM + WHEELBASE_CM) / 2
+
+# How often a handler waiting for a move checks that the student's
+# program is still connected, in seconds.
+_CONNECTED_CHECK_S = 0.1
+
+_SERVICE = "/ModelPackage.ModelServiceGrpc"
+
+
+def motion(right_cm_s: float, forward_cm_s: float, left_turn_deg_s: float) -> Motion:
+    """Returns the motion at a velocity, with the wheel speeds that drive
+    it, in the directions docs/robot-behaviour.md › Mecanum robot gives.
+    """
+    turn = math.radians(left_turn_deg_s) * _TURN_LEVER_CM
+    speeds_cm_s = Wheels(
+        lf=forward_cm_s + right_cm_s - turn,
+        rf=forward_cm_s - right_cm_s + turn,
+        lb=forward_cm_s - right_cm_s - turn,
+        rb=forward_cm_s + right_cm_s + turn,
+    )
+    return Motion(
+        right_cm_s,
+        forward_cm_s,
+        left_turn_deg_s,
+        Wheels(*(speed / _CM_S_PER_RPM for speed in speeds_cm_s)),
+    )
+
+
+def motion_from_wheels(wheel_rpm: Wheels) -> Motion:
+    """Returns the motion the wheels drive at `wheel_rpm`, the inverse
+    of `motion`.
+    """
+    lf, rf, lb, rb = (rpm * _CM_S_PER_RPM for rpm in wheel_rpm)
+    return Motion(
+        right_cm_s=(lf - rf - lb + rb) / 4,
+        forward_cm_s=(lf + rf + lb + rb) / 4,
+        left_turn_deg_s=math.degrees((-lf + rf - lb + rb) / 4 / _TURN_LEVER_CM),
+        wheel_rpm=wheel_rpm,
+    )
+
+
+def handlers(simulation: Simulation) -> dict[str, Handler]:
+    """Returns the handlers for the mecanum's requests, by gRPC path.
+    Each returns `None` for a request to another model.
+    """
+    mecanum = _Handlers(simulation)
+    return {
+        f"{_SERVICE}/modelCommonControl": mecanum.common_control,
+        f"{_SERVICE}/mecanumXYZControl": mecanum.xyz_control,
+        f"{_SERVICE}/mecanumMotorControl": mecanum.motor_control,
+        f"{_SERVICE}/mecanumStop": mecanum.stop,
+    }
+
+
+def _duration_s(params: Message) -> float | None:
+    """Returns how long a `modelCommonControl` move lasts, or `None` for
+    one that keeps going. A move by distance or angle at speed 0 ends at
+    once, as the robot's does (docs/robot-behaviour.md › Requests).
+    """
+    if params.time > 0:
+        return params.time
+    if params.mileage > 0:
+        return params.mileage / params.linear_speed if params.linear_speed else 0.0
+    if params.target_angle > 0:
+        speed = abs(params.rotate_speed)
+        return params.target_angle / speed if speed else 0.0
+    return None
+
+
+class _Handlers:
+    def __init__(self, simulation: Simulation) -> None:
+        self._simulation = simulation
+
+    def common_control(self, request: Message, context) -> Message | None:
+        if request.type != "mecanum":
+            return None
+        params = request.params
+        direction = math.radians(params.direction)
+        commanded = motion(
+            params.linear_speed * math.sin(direction),
+            params.linear_speed * math.cos(direction),
+            params.rotate_speed,
+        )
+        duration_s = _duration_s(params)
+        if duration_s is None:
+            self._simulation.drive(commanded)
+            return model_pb2.ModelCommonResponse()
+        move = self._simulation.start_move(commanded, duration_s)
+        # A program that has gone, such as one stopped with Ctrl+C,
+        # leaves the move to the SDK's cleanup, which stops it.
+        while not self._simulation.wait(move, _CONNECTED_CHECK_S):
+            if not context.is_active():
+                break
+        return model_pb2.ModelCommonResponse()
+
+    def xyz_control(self, request: Message, context) -> Message | None:
+        if request.type != "mecanum":
+            return None
+        params = request.params
+        self._simulation.drive(motion(params.linear_x, params.linear_y, params.angle_z))
+        return model_pb2.ModelCommonResponse()
+
+    def motor_control(self, request: Message, context) -> Message | None:
+        if request.type != "mecanum":
+            return None
+        params = request.params
+        # These speeds roll the robot forward when positive, as
+        # `Snapshot.wheel_rpm`'s do; the motors' own sign differs.
+        wheel_rpm = Wheels(
+            params.lf_joint, params.rf_joint, params.lb_joint, params.rb_joint
+        )
+        self._simulation.end_moves()
+        self._simulation.drive(motion_from_wheels(wheel_rpm))
+        return model_pb2.ModelCommonResponse()
+
+    def stop(self, request: Message, context) -> Message | None:
+        if request.type not in ("mecanum", "all"):
+            return None
+        self._simulation.stop()
+        return model_pb2.ModelCommonResponse()
