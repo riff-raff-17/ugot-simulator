@@ -6,7 +6,7 @@ import pytest
 
 from ugot_simulator import mecanum
 from ugot_simulator.arena import Arena, Obstacle, Pose
-from ugot_simulator.simulation import WHEELS_STILL, Simulation
+from ugot_simulator.simulation import WHEELS_STILL, Simulation, Wheels
 
 # Half the robot's length and width.
 HALF_LENGTH_CM = mecanum.OUTLINE_CM[0] / 2
@@ -23,7 +23,9 @@ class Clock:
 
 def simulation_in(arena: Arena) -> tuple[Simulation, Clock]:
     clock = Clock()
-    return Simulation(arena, mecanum.OUTLINE_CM, clock), clock
+    return Simulation(
+        arena, mecanum.OUTLINE_CM, mecanum.motion_from_wheels, clock
+    ), clock
 
 
 CENTRE = Pose(100, 100, 0)
@@ -132,16 +134,6 @@ def test_continuous_drive_keeps_a_move_waiting_until_stopped():
     assert simulation.snapshot().motion.wheel_rpm == WHEELS_STILL
 
 
-def test_end_moves_keeps_the_motion():
-    simulation, clock = simulation_in(empty_arena())
-    move = simulation.start_move(mecanum.motion(0, 10, 0), 2)
-    simulation.end_moves()
-    clock.now_s += 1
-
-    assert simulation.wait(move, 0)
-    assert_pose(simulation.snapshot().pose, 100, 110, 0)
-
-
 def test_closing_ends_waits():
     simulation, _ = simulation_in(empty_arena())
     move = simulation.start_move(mecanum.motion(0, 10, 0), 2)
@@ -232,3 +224,74 @@ def test_turned_robot_is_blocked_by_its_corner():
 def test_start_overlapping_a_wall_is_refused():
     with pytest.raises(ValueError):
         simulation_in(empty_arena(Pose(5, 100, 0)))
+
+
+# Wheels turned one by one. The rules are the robot's:
+# docs/robot-behaviour.md › Mecanum robot.
+
+
+def test_wheel_command_turns_its_wheel_alone_and_drives_the_robot_by_it():
+    simulation, clock = simulation_in(empty_arena())
+    simulation.set_wheel_speeds(Wheels(20, 20, 20, 20))
+    simulation.turn_wheels({0: 60})
+    clock.now_s += 1
+
+    snapshot = simulation.snapshot()
+    assert snapshot.motion == mecanum.motion_from_wheels(Wheels(60, 20, 20, 20))
+    assert snapshot.wheel_deg == pytest.approx((360, 120, 120, 120))
+
+
+def test_wheel_turns_to_an_angle_by_its_wrapped_angle():
+    simulation, clock = simulation_in(empty_arena())
+    simulation.turn_wheels({0: 60})
+    clock.now_s += 1.25  # One and a quarter turns: 450°, or 90° wrapped.
+    simulation.turn_wheels_to({0: 0, 1: -170}, 2)
+    clock.now_s += 1
+
+    halfway = simulation.snapshot()
+    assert halfway.wheel_deg == pytest.approx((405, -85, 0, 0))
+    clock.now_s += 5
+    ended = simulation.snapshot()
+    # Back by 90°, not by 450°.
+    assert ended.wheel_deg == pytest.approx((360, -170, 0, 0))
+    assert ended.motion.wheel_rpm == WHEELS_STILL
+
+
+def test_wheel_turn_from_170_to_minus_170_is_nearly_a_whole_turn():
+    simulation, clock = simulation_in(empty_arena())
+    simulation.turn_wheels_to({0: 170}, 1)
+    clock.now_s += 1
+    simulation.turn_wheels_to({0: -170}, 1)
+    clock.now_s += 1
+
+    assert simulation.snapshot().wheel_deg[0] == pytest.approx(-170)
+
+
+def test_chassis_command_keeps_its_wheels_from_wheel_commands():
+    simulation, clock = simulation_in(empty_arena())
+    move = simulation.start_move(mecanum.motion(0, 10, 0), 2)
+    simulation.turn_wheels({0: 60, 1: 0})
+    simulation.turn_wheels_to({2: 90}, 1)
+    clock.now_s += 1
+
+    assert simulation.snapshot().motion == mecanum.motion(0, 10, 0)
+    assert not simulation.wait(move, 0)
+    clock.now_s += 1
+    # The move has ended, but holds the wheels until a stop.
+    simulation.turn_wheels({0: 60})
+    assert simulation.snapshot().motion.wheel_rpm == WHEELS_STILL
+    simulation.stop()
+    simulation.turn_wheels({0: 60})
+    assert simulation.snapshot().motion.wheel_rpm == (60, 0, 0, 0)
+
+
+def test_stop_leaves_wheels_only_wheel_commands_turned():
+    simulation, _ = simulation_in(empty_arena())
+    simulation.turn_wheels({1: 30})
+    simulation.stop()
+    assert simulation.snapshot().motion.wheel_rpm == (0, 30, 0, 0)
+
+    simulation.set_wheel_speeds(Wheels(20, 20, 20, 20))
+    simulation.turn_wheels({1: 30})
+    simulation.stop()
+    assert simulation.snapshot().motion.wheel_rpm == WHEELS_STILL

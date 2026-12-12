@@ -116,3 +116,4 @@ and a browser view:
 - [0006: three.js in the package, no JavaScript build](docs/decisions/0006-three-js-in-the-package-no-js-build.md)
 - [0007: Require Python 3.11 or later](docs/decisions/0007-require-python-3-11.md)
 - [0008: The view gets the state by server-sent events](docs/decisions/0008-view-state-by-server-sent-events.md)
+- [0009: Wheel readings report the simulated speed](docs/decisions/0009-wheel-readings-report-the-simulated-speed.md)

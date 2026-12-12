@@ -41,7 +41,9 @@ def main() -> None:
     if warning := fake_robot.ugot_version_warning():
         log.warning(warning)
 
-    simulation = Simulation(default_arena(), mecanum.OUTLINE_CM)
+    simulation = Simulation(
+        default_arena(), mecanum.OUTLINE_CM, mecanum.motion_from_wheels
+    )
     try:
         server = fake_robot.serve(args.host, simulation)
     except OSError:
