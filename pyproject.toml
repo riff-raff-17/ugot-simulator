@@ -5,6 +5,8 @@ description = "A simulated UGOT robot for programs written with UBTECH's ugot SD
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
+    "grpcio",
+    "protobuf",
     "ugot>=0.2.13",
 ]
 

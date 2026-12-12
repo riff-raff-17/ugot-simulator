@@ -30,6 +30,8 @@ here is tested on one before it's relied on.
   `read_motor_speed` reports the speed that was set.
 - `turn_motor_angle` turns to an absolute angle, not by one, and
   `read_motor_angle` reports angles from -180 to 180.
+- A robot built as a mecanum answers `getDeviceModel` with the name
+  `mecanum`, and `getLanguage` with code 0 and language `Global`.
 
 ## Mecanum robot
 

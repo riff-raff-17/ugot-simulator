@@ -1,7 +1,18 @@
 """The `ugot-sim` command, also run as `python -m ugot_simulator`."""
 
 import argparse
+import logging
+import os
+import sys
 from importlib.metadata import version
+
+# gRPC's own log, read when gRPC loads, repeats errors this command
+# reports in students' terms.
+os.environ.setdefault("GRPC_VERBOSITY", "NONE")
+
+from ugot_simulator import fake_robot
+
+log = logging.getLogger("ugot_simulator")
 
 
 def main() -> None:
@@ -12,8 +23,37 @@ def main() -> None:
     parser.add_argument(
         "--version", action="version", version=f"%(prog)s {version('ugot-simulator')}"
     )
-    parser.parse_args()
-    print("Nothing to run yet: the simulator is still being built.")
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        metavar="ADDRESS",
+        help="the address to listen on (default: %(default)s, this computer "
+        "only); 0.0.0.0 lets other computers connect",
+    )
+    args = parser.parse_args()
+
+    logging.basicConfig(format="%(levelname)s: %(message)s", level=logging.INFO)
+    if warning := fake_robot.ugot_version_warning():
+        log.warning(warning)
+
+    try:
+        server = fake_robot.serve(args.host)
+    except OSError:
+        sys.exit(
+            f"Can't start the simulator: port {fake_robot.PORT} on {args.host} "
+            "is in use or not available. Is another simulator already running?"
+        )
+    print(
+        "The simulator is running. In your program, use "
+        "got.initialize('127.0.0.1'). Press Ctrl+C to stop it.",
+        flush=True,
+    )
+    try:
+        server.wait_for_termination()
+    except KeyboardInterrupt:
+        print("Stopping the simulator.")
+    finally:
+        server.stop(grace=None)
 
 
 if __name__ == "__main__":
