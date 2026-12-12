@@ -29,7 +29,7 @@ def simulator():
     running = []
 
     def start(arena: Arena = OPEN_ARENA) -> tuple[Simulation, ugot.UGOT]:
-        simulation = Simulation(arena, mecanum.OUTLINE_CM)
+        simulation = Simulation(arena, mecanum.OUTLINE_CM, mecanum.motion_from_wheels)
         simulation.start()
         running.append((fake_robot.serve("127.0.0.1", simulation), simulation))
         got = ugot.UGOT()
@@ -232,6 +232,96 @@ def test_another_models_request_is_skipped_with_a_warning(simulator, caplog):
     assert simulation.snapshot().pose == START
     assert any(
         "modelCommonControl" in r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.WARNING
+    )
+
+
+# Wheel motors through the SDK: docs/robot-behaviour.md › Mecanum robot.
+
+WHEEL_IDS = list(mecanum.WHEEL_IDS)
+
+
+def test_motor_speeds_read_in_each_motors_own_sign(simulator):
+    _, got = simulator()
+    got.mecanum_motor_control(20, 20, 20, 20)
+    assert got.read_motor_speed(WHEEL_IDS) == {
+        "11": -20,
+        "31": -20,
+        "41": 20,
+        "61": 20,
+    }
+    got.turn_motor_speed(11, 30)
+    assert got.read_motor_speed(11) == {"11": 30}
+    got.mecanum_stop()
+    got.stop_all_servos()
+
+
+def test_wheel_motors_drive_the_robot(simulator):
+    simulation, got = simulator()
+    got.turn_motor_speed([11, 31], -60)
+    got.turn_motor_speed([41, 61], 60)
+
+    motion = simulation.snapshot().motion
+    # At 60 RPM, a wheel's circumference a second.
+    forward_cm_s = math.pi * mecanum.WHEEL_DIAMETER_CM
+    assert (motion.right_cm_s, motion.forward_cm_s, motion.left_turn_deg_s) == (
+        pytest.approx((0, forward_cm_s, 0))
+    )
+    got.stop_motor(WHEEL_IDS)
+    assert simulation.snapshot().motion.wheel_rpm == WHEELS_STILL
+
+
+def test_motor_turns_to_an_angle_read_in_its_own_sign(simulator):
+    simulation, got = simulator()
+    got.turn_motor_angle([11, 61], 90, 100, wait=True)
+    time.sleep(0.05)
+
+    assert got.read_motor_angle(WHEEL_IDS) == {"11": 90, "31": 0, "41": 0, "61": 90}
+    assert simulation.snapshot().wheel_deg == pytest.approx((-90, 90, 0, 0))
+
+
+def test_reading_a_motors_angle_stops_it(simulator):
+    _, got = simulator()
+    got.turn_motor_speed(WHEEL_IDS, 30)
+    got.read_motor_angle(11)
+
+    assert got.read_motor_speed(WHEEL_IDS) == {"11": 0, "31": 30, "41": 30, "61": 30}
+    got.stop_all_servos()
+
+
+def test_chassis_move_keeps_its_wheels_from_motor_commands(simulator):
+    simulation, got = simulator()
+    got.mecanum_move_speed(0, 10)
+    moving = simulation.snapshot().motion
+    got.turn_motor_speed(11, 40)
+    got.turn_motor_angle(31, 90, 100)
+    got.read_motor_angle(WHEEL_IDS)
+    got.stop_all_servos()
+
+    assert simulation.snapshot().motion == moving
+    got.mecanum_stop()
+
+
+def test_mecanum_stop_leaves_wheels_turned_by_turn_motor_speed(simulator):
+    simulation, got = simulator()
+    got.turn_motor_speed(11, 30)
+    got.mecanum_stop()
+
+    assert got.read_motor_speed(11) == {"11": 30}
+    got.stop_all_servos()
+    assert simulation.snapshot().motion.wheel_rpm == WHEELS_STILL
+
+
+def test_motor_request_naming_another_device_is_skipped_with_a_warning(
+    simulator, caplog
+):
+    simulation, got = simulator()
+    got.turn_motor_speed([11, 21], 30)
+
+    assert simulation.snapshot().motion.wheel_rpm == WHEELS_STILL
+    assert any(
+        "setServoRotateBySpeed" in r.getMessage()
         for r in caplog.records
         if r.levelno == logging.WARNING
     )

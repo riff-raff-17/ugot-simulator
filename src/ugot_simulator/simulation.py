@@ -14,6 +14,12 @@ distances that depend on thread scheduling.
 Motion is ideal (ADR-0003): the robot moves at exactly the velocity
 commanded, and walls and obstacles cut short the part of a step that
 would go into them.
+
+What wheel commands (`turn_wheels`, `turn_wheels_to`) and `stop` do
+to the wheels depends on what set them last, as on the robot
+(docs/robot-behaviour.md › Mecanum robot): see `_Chassis`. Wheels
+turned one by one move the robot at the motion their speeds drive,
+which the simulation's kinematics give.
 """
 
 import math
@@ -21,6 +27,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from enum import Enum, auto
 from typing import NamedTuple
 
 from ugot_simulator.arena import Arena, Pose
@@ -32,6 +39,9 @@ TICK_S = 0.02
 # a thin obstacle or turn through a corner in one step.
 MAX_STEP_CM = 1.0
 MAX_STEP_DEG = 2.0
+
+# Degrees a wheel turns in a second, per RPM.
+_DEG_S_PER_RPM = 360 / 60
 
 # Halvings that find how far a blocked step can go; each halves the gap
 # left between the robot and what blocks it.
@@ -61,7 +71,8 @@ class Motion:
     right_cm_s: float = 0.0
     forward_cm_s: float = 0.0
     left_turn_deg_s: float = 0.0
-    # Shown, not used to move. Positive rolls the robot forward, on
+    # Turns the wheels; the velocity above moves the robot, whichever
+    # gave the other (`Kinematics`). Positive rolls the robot forward, on
     # every wheel. The wheel motors' own sign isn't this on every wheel
     # (docs/robot-behaviour.md › Mecanum robot), so whatever reports a
     # motor's speed, such as an answer to `getMotionInfo`, converts.
@@ -69,6 +80,32 @@ class Motion:
 
 
 STOPPED = Motion()
+
+# Returns the motion wheels turning at the given speeds drive, keeping
+# those speeds as its `wheel_rpm`.
+Kinematics = Callable[[Wheels], Motion]
+
+
+def wrap_deg(deg: float) -> float:
+    """Returns the same angle, from -180 up to 180."""
+    return (deg + 180) % 360 - 180
+
+
+class _Chassis(Enum):
+    """What holds the wheels, which decides what wheel commands and
+    `Simulation.stop` do to them.
+    """
+
+    # Nothing since the last stop: only wheel commands have turned the
+    # wheels, and a stop leaves them turning.
+    FREE = auto()
+    # `Simulation.set_wheel_speeds`: wheel commands change the wheels one
+    # by one, and a stop stops them all.
+    WHEEL_SPEEDS = auto()
+    # A chassis command (`Simulation.drive`, `Simulation.start_move`),
+    # until a stop, even once its move has ended: wheel commands don't
+    # change the wheels.
+    MOVE = auto()
 
 
 @dataclass(frozen=True)
@@ -86,6 +123,9 @@ class Snapshot:
     move_left_s: float | None
     # A wall or obstacle cut short the last step of motion.
     blocked: bool
+    # How far each wheel has turned since the simulation was made, in
+    # degrees, positive rolling the robot forward, as `Motion.wheel_rpm`.
+    wheel_deg: Wheels
 
 
 class Simulation:
@@ -107,10 +147,12 @@ class Simulation:
         self,
         arena: Arena,
         outline_cm: tuple[float, float],
+        kinematics: Kinematics,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        """`outline_cm` is the robot's length and width. `clock` returns
-        seconds and never goes back.
+        """`outline_cm` is the robot's length and width. `kinematics`
+        gives the motion the wheels drive when they're turned one by one.
+        `clock` returns seconds and never goes back.
 
         Raises `ValueError` when the arena's start overlaps a wall or
         an obstacle.
@@ -119,6 +161,7 @@ class Simulation:
         self._length_cm, self._width_cm = outline_cm
         if arena.blocks(arena.start, self._length_cm, self._width_cm):
             raise ValueError("the robot's start overlaps a wall or an obstacle")
+        self._kinematics = kinematics
         self._clock = clock
         self._start_s = clock()
         # The clock time the state below is at.
@@ -126,6 +169,11 @@ class Simulation:
         self._pose = arena.start
         self._motion = STOPPED
         self._blocked = False
+        self._chassis = _Chassis.FREE
+        self._wheel_deg = [0.0] * len(WHEELS_STILL)
+        # Wheels turning to an angle, by index in `Wheels`: the clock
+        # time each gets there, and its `_wheel_deg` then.
+        self._wheel_turns: dict[int, tuple[float, float]] = {}
         self._next_move = 0
         # Moves whose requests haven't been answered.
         self._waiting: set[int] = set()
@@ -151,13 +199,15 @@ class Simulation:
             self._ticker.join()
 
     def drive(self, motion: Motion) -> None:
-        """Keeps to `motion` until another command. A move in progress
-        stops moving the robot, but its request keeps waiting.
+        """Keeps to `motion` until another command, as a chassis command.
+        A move in progress stops moving the robot, but its request keeps
+        waiting.
         """
         with self._changed:
             self._advance_to(self._clock())
             self._motion = motion
             self._timed = None
+            self._chassis_takes_wheels()
 
     def start_move(self, motion: Motion, duration_s: float) -> int:
         """Keeps to `motion` for `duration_s`, then stops, and returns the
@@ -171,22 +221,79 @@ class Simulation:
             self._waiting.add(move)
             self._motion = motion
             self._timed = (move, self._time_s + max(duration_s, 0.0))
+            self._chassis_takes_wheels()
             self._advance_to(self._time_s)  # Ends a move of no duration.
             return move
 
-    def end_moves(self) -> None:
-        """Ends the moves waiting, without changing the motion."""
+    def set_wheel_speeds(self, wheel_rpm: Wheels) -> None:
+        """Turns the wheels at `wheel_rpm` until another command, which
+        wheel commands change one by one. Ends the moves waiting.
+        """
         with self._changed:
             self._advance_to(self._clock())
             self._end_moves()
+            self._timed = None
+            self._chassis = _Chassis.WHEEL_SPEEDS
+            self._wheel_turns.clear()
+            self._motion = self._kinematics(wheel_rpm)
+
+    def turn_wheels(self, wheel_rpm: dict[int, float]) -> None:
+        """A wheel command: turns each wheel in `wheel_rpm`, by its index
+        in `Wheels`, at its speed until another command, 0 stopping it.
+        The other wheels keep their speeds. Does nothing while a chassis
+        command holds the wheels.
+        """
+        with self._changed:
+            self._advance_to(self._clock())
+            if self._chassis is _Chassis.MOVE:
+                return
+            speeds = list(self._motion.wheel_rpm)
+            for wheel, rpm in wheel_rpm.items():
+                speeds[wheel] = rpm
+                self._wheel_turns.pop(wheel, None)
+            self._motion = self._kinematics(Wheels(*speeds))
+
+    def turn_wheels_to(self, wheel_deg: dict[int, float], duration_s: float) -> None:
+        """A wheel command: turns each wheel in `wheel_deg`, by its index
+        in `Wheels`, to its angle from -180 to 180, at the speed that
+        gets it there in `duration_s`, then stops it. Each turns by its
+        angle less the `wrap_deg` of its own, as the robot's motors do,
+        so 170 to -170 is nearly a whole turn. The other wheels keep
+        their speeds. Does nothing while a chassis command holds the
+        wheels.
+        """
+        with self._changed:
+            self._advance_to(self._clock())
+            if self._chassis is _Chassis.MOVE:
+                return
+            duration_s = max(duration_s, 0.0)
+            speeds = list(self._motion.wheel_rpm)
+            for wheel, target_deg in wheel_deg.items():
+                turn_deg = target_deg - wrap_deg(self._wheel_deg[wheel])
+                if duration_s == 0:
+                    self._wheel_deg[wheel] += turn_deg
+                    self._wheel_turns.pop(wheel, None)
+                    speeds[wheel] = 0.0
+                    continue
+                self._wheel_turns[wheel] = (
+                    self._time_s + duration_s,
+                    self._wheel_deg[wheel] + turn_deg,
+                )
+                speeds[wheel] = turn_deg / duration_s / _DEG_S_PER_RPM
+            self._motion = self._kinematics(Wheels(*speeds))
 
     def stop(self) -> None:
-        """Stops the robot, and ends the moves waiting."""
+        """Stops the chassis, and ends the moves waiting. Wheels only
+        wheel commands have turned since the last stop keep turning.
+        """
         with self._changed:
             self._advance_to(self._clock())
             self._end_moves()
-            self._motion = STOPPED
             self._timed = None
+            if self._chassis is not _Chassis.FREE:
+                self._chassis = _Chassis.FREE
+                self._wheel_turns.clear()
+                self._motion = STOPPED
 
     def wait(self, move: int, timeout_s: float) -> bool:
         """Waits up to `timeout_s` of wall-clock time for `move` to end.
@@ -217,6 +324,7 @@ class Simulation:
                     None if self._timed is None else self._timed[1] - self._time_s
                 ),
                 blocked=self._blocked,
+                wheel_deg=Wheels(*self._wheel_deg),
             )
 
     def _tick(self) -> None:
@@ -232,6 +340,10 @@ class Simulation:
             self._waiting.clear()
             self._changed.notify_all()
 
+    def _chassis_takes_wheels(self) -> None:
+        self._chassis = _Chassis.MOVE
+        self._wheel_turns.clear()
+
     def _advance_to(self, now_s: float) -> None:
         while True:
             if self._timed is not None and self._timed[1] <= self._time_s:
@@ -241,11 +353,35 @@ class Simulation:
                 self._blocked = False
                 self._waiting.discard(move)
                 self._changed.notify_all()
+            self._end_wheel_turns()
             if self._time_s >= now_s:
                 return
-            end_s = now_s if self._timed is None else min(now_s, self._timed[1])
-            self._move_for(end_s - self._time_s)
+            end_s = min(
+                [
+                    now_s,
+                    *(() if self._timed is None else (self._timed[1],)),
+                    *(end_s for end_s, _ in self._wheel_turns.values()),
+                ]
+            )
+            duration_s = end_s - self._time_s
+            self._move_for(duration_s)
+            for wheel, rpm in enumerate(self._motion.wheel_rpm):
+                self._wheel_deg[wheel] += rpm * _DEG_S_PER_RPM * duration_s
             self._time_s = end_s
+
+    def _end_wheel_turns(self) -> None:
+        ended = [
+            wheel
+            for wheel, (end_s, _) in self._wheel_turns.items()
+            if end_s <= self._time_s
+        ]
+        if not ended:
+            return
+        speeds = list(self._motion.wheel_rpm)
+        for wheel in ended:
+            _, self._wheel_deg[wheel] = self._wheel_turns.pop(wheel)
+            speeds[wheel] = 0.0
+        self._motion = self._kinematics(Wheels(*speeds))
 
     def _move_for(self, duration_s: float) -> None:
         motion = self._motion

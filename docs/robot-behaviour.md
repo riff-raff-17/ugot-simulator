@@ -39,10 +39,15 @@ here is tested on one before it's relied on.
   to 250.0, and reads 250.0 with nothing in range.
 - A device's ID is its port number followed by its place in the chain
   on that port: 12 is the second device on port 1.
-- `turn_motor_speed` and `mecanum_motor_control` speeds are in RPM, and
-  `read_motor_speed` reports the speed that was set.
-- `turn_motor_angle` turns to an absolute angle, not by one, and
-  `read_motor_angle` reports angles from -180 to 180.
+- `turn_motor_speed` and `mecanum_motor_control` speeds are in RPM.
+  `read_motor_speed` reports the speed the motor measures, about 10%
+  under the speed set: 17 to 18 RPM at 20.
+- `turn_motor_angle` turns to an absolute angle, by that angle less the
+  one `read_motor_angle` would report, so 170 to -170 is nearly a whole
+  turn, never the short way. `read_motor_angle` reports angles from
+  -180 to 180, wrapping with each whole turn, from wherever the motor
+  was at power-on. A motor's angle rises as it turns at a positive
+  speed.
 - A robot built as a mecanum answers `getDeviceModel` with the name
   `mecanum`, and `getLanguage` with code 0 and language `Global`.
 
@@ -66,9 +71,30 @@ the others backwards. Turning left turns the left wheels backwards and
 the right ones forwards.
 
 During a chassis move, `read_motor_speed` reports each wheel motor in
-its own sign, about 15% below what 8 cm wheels need for the commanded
-speed: 20 to 21 RPM at 10 cm/s. Distance and angle moves take about
+its own sign, below what 8 cm wheels need for the commanded speed: 18
+to 21 RPM at 10 cm/s, where they need 23.9. Distance and angle moves take about
 0.5 s longer than distance over speed.
+
+A chassis move (any `mecanum_` move but `mecanum_motor_control`)
+holds all four wheels until `mecanum_stop`, even once a timed move has
+ended. Meanwhile `turn_motor_speed`, `turn_motor_angle`, `stop_motor`
+and angle readings leave the wheels as they are, beyond a jump of a
+moment, and don't end a timed move; `stop_all_servos` neither stops a
+move nor lets go of the wheels.
+
+Otherwise each wheel keeps the speed it was last given:
+`mecanum_motor_control` sets all four, and `turn_motor_speed`,
+`turn_motor_angle` and `stop_motor` the wheels they name, the others
+keeping theirs. `stop_all_servos` stops them all. After
+`mecanum_motor_control`, `mecanum_stop` stops every wheel, those
+`turn_motor_speed` set since included; without it, `mecanum_stop`
+leaves wheels `turn_motor_speed` set turning. Reading a wheel's angle
+stops it, and a `turn_motor_angle` in progress on it. A chassis move
+takes over every wheel.
+
+On the floor, all four wheels at 20 RPM forwards for 2 s drove the
+robot 17.5 cm; the front left alone mostly slipped, turning the robot
+slightly right.
 
 Measurements, in centimetres: 29 long, 21 wide and 12 high overall,
 wheels 8 in diameter and 3 wide, wheel centres 18 apart side to side

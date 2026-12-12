@@ -27,7 +27,9 @@ class Clock:
 @pytest.fixture
 def served():
     clock = Clock()
-    simulation = Simulation(default_arena(), mecanum.OUTLINE_CM, clock)
+    simulation = Simulation(
+        default_arena(), mecanum.OUTLINE_CM, mecanum.motion_from_wheels, clock
+    )
     warning_log = view_server.WarningLog()
     server = view_server.ViewServer("127.0.0.1", 0, simulation, warning_log)
     server.start()

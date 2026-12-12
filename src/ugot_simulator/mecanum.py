@@ -1,5 +1,6 @@
 """The mecanum chassis: its size, the kinematics between its body's
-velocity and its wheels' speeds, and the handlers for its requests.
+velocity and its wheels' speeds, and the handlers for its requests,
+its wheel motors' included.
 
 Sizes and directions are the robot's: docs/robot-behaviour.md ›
 Mecanum robot.
@@ -11,9 +12,9 @@ import math
 from typing import TYPE_CHECKING
 
 from google.protobuf.message import Message
-from ugot.grpc_pb import model_pb2
+from ugot.grpc_pb import model_pb2, servo_pb2
 
-from ugot_simulator.simulation import Motion, Simulation, Wheels
+from ugot_simulator.simulation import Motion, Simulation, Wheels, wrap_deg
 
 if TYPE_CHECKING:
     from ugot_simulator.fake_robot import Handler
@@ -27,6 +28,17 @@ WHEEL_WIDTH_CM = 3.0
 TRACK_CM = 18.0
 WHEELBASE_CM = 21.0
 
+# The wheel motors' IDs.
+WHEEL_IDS = Wheels(lf=11, rf=61, lb=31, rb=41)
+# A wheel motor's own sign: its speed, per RPM of its wheel rolling the
+# robot forward, and likewise its angle.
+_MOTOR_SIGNS = Wheels(lf=-1, rf=1, lb=-1, rb=1)
+_WHEEL_BY_ID = {str(device_id): wheel for wheel, device_id in enumerate(WHEEL_IDS)}
+# The `dev` the SDK sends for a motor, rather than a servo.
+_MOTOR_DEV = 4
+# The SDK sends `turn_motor_angle`'s duration in steps of this.
+_ANGLE_DURATION_STEP_S = 0.02
+
 # How far, along the ground, a wheel turning at 1 RPM rolls in a second.
 _CM_S_PER_RPM = math.pi * WHEEL_DIAMETER_CM / 60
 # A wheel's speed along the ground, per radian per second the chassis
@@ -38,6 +50,7 @@ _TURN_LEVER_CM = (TRACK_CM + WHEELBASE_CM) / 2
 _CONNECTED_CHECK_S = 0.1
 
 _SERVICE = "/ModelPackage.ModelServiceGrpc"
+_SERVO_SERVICE = "/ServoPackage.ServoServiceGrpc"
 
 
 def motion(right_cm_s: float, forward_cm_s: float, left_turn_deg_s: float) -> Motion:
@@ -82,6 +95,11 @@ def handlers(simulation: Simulation) -> dict[str, Handler]:
         f"{_SERVICE}/mecanumXYZControl": mecanum.xyz_control,
         f"{_SERVICE}/mecanumMotorControl": mecanum.motor_control,
         f"{_SERVICE}/mecanumStop": mecanum.stop,
+        f"{_SERVO_SERVICE}/setServoRotateBySpeed": mecanum.turn_motor_speed,
+        f"{_SERVO_SERVICE}/setServoRotateByAngle": mecanum.turn_motor_angle,
+        f"{_SERVO_SERVICE}/stopServoRotate": mecanum.stop_motors,
+        f"{_SERVO_SERVICE}/getMotionInfo": mecanum.read_motor_speed,
+        f"{_SERVO_SERVICE}/getServoAngle": mecanum.read_motor_angle,
     }
 
 
@@ -98,6 +116,20 @@ def _duration_s(params: Message) -> float | None:
         speed = abs(params.rotate_speed)
         return params.target_angle / speed if speed else 0.0
     return None
+
+
+def _wheels(devices) -> list[int] | None:
+    """Returns the index in `Wheels` of each device in `devices`, or
+    `None` unless they're all wheel motors. A request that names any
+    other device is left unmodelled, wheels and all.
+    """
+    wheels = [
+        _WHEEL_BY_ID.get(device.deviceId) if device.dev == _MOTOR_DEV else None
+        for device in devices
+    ]
+    if not wheels or None in wheels:
+        return None
+    return wheels
 
 
 class _Handlers:
@@ -142,8 +174,7 @@ class _Handlers:
         wheel_rpm = Wheels(
             params.lf_joint, params.rf_joint, params.lb_joint, params.rb_joint
         )
-        self._simulation.end_moves()
-        self._simulation.drive(motion_from_wheels(wheel_rpm))
+        self._simulation.set_wheel_speeds(wheel_rpm)
         return model_pb2.ModelCommonResponse()
 
     def stop(self, request: Message, context) -> Message | None:
@@ -151,3 +182,79 @@ class _Handlers:
             return None
         self._simulation.stop()
         return model_pb2.ModelCommonResponse()
+
+    # The wheel motors' requests, which say nothing about the model:
+    # each returns `None` unless it names wheel motors alone.
+
+    def turn_motor_speed(self, request: Message, context) -> Message | None:
+        wheels = _wheels(request.servo_rotate)
+        if wheels is None:
+            return None
+        self._simulation.turn_wheels(
+            {
+                wheel: info.speed * _MOTOR_SIGNS[wheel]
+                for wheel, info in zip(wheels, request.servo_rotate, strict=True)
+            }
+        )
+        return servo_pb2.ServoRotateResponse()
+
+    def turn_motor_angle(self, request: Message, context) -> Message | None:
+        wheels = _wheels(request.servo_rotate)
+        if wheels is None:
+            return None
+        by_duration: dict[int, dict[int, float]] = {}
+        for wheel, info in zip(wheels, request.servo_rotate, strict=True):
+            by_duration.setdefault(info.duration, {})[wheel] = (
+                info.angle * _MOTOR_SIGNS[wheel]
+            )
+        for steps, wheel_deg in by_duration.items():
+            self._simulation.turn_wheels_to(wheel_deg, steps * _ANGLE_DURATION_STEP_S)
+        return servo_pb2.ServoRotateResponse()
+
+    def stop_motors(self, request: Message, context) -> Message | None:
+        # `is_all` stops the servos too, none of which are simulated.
+        wheels = (
+            range(len(WHEEL_IDS)) if request.is_all else _wheels(request.servo_list)
+        )
+        if wheels is None:
+            return None
+        self._simulation.turn_wheels(dict.fromkeys(wheels, 0.0))
+        return servo_pb2.ServoCommonResponse()
+
+    def read_motor_speed(self, request: Message, context) -> Message | None:
+        wheels = _wheels(request.motion_info)
+        if wheels is None:
+            return None
+        # The speed simulated, where the robot reports the one it
+        # measures, which falls short of it (ADR-0009).
+        wheel_rpm = self._simulation.snapshot().motion.wheel_rpm
+        return servo_pb2.GetMotionInfoResponse(
+            motion_list=[
+                servo_pb2.GetMotionInfo(
+                    deviceId=info.deviceId,
+                    speed=round(wheel_rpm[wheel] * _MOTOR_SIGNS[wheel]),
+                )
+                for wheel, info in zip(wheels, request.motion_info, strict=True)
+            ]
+        )
+
+    def read_motor_angle(self, request: Message, context) -> Message | None:
+        wheels = _wheels(request.angle_info)
+        if wheels is None:
+            return None
+        wheel_deg = self._simulation.snapshot().wheel_deg
+        # Reading a wheel motor's angle stops it, unless a chassis
+        # command holds the wheels (docs/robot-behaviour.md › Mecanum
+        # robot).
+        self._simulation.turn_wheels(dict.fromkeys(wheels, 0.0))
+        return servo_pb2.ServoGetAngleResponse(
+            angle_list=[
+                servo_pb2.ServoAngleInfo(
+                    deviceId=info.deviceId,
+                    angle=round(
+                        wrap_deg(round(wheel_deg[wheel] * _MOTOR_SIGNS[wheel]))
+                    ),
+                )
+                for wheel, info in zip(wheels, request.angle_info, strict=True)
+            ]
+        )
