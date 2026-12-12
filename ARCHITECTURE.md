@@ -58,6 +58,8 @@ and a browser view:
 - Students run it on macOS and Windows; development also happens on
   Linux.
 - Installed with pip next to the SDK, and started with one command.
+  Needs Python 3.11 or later: see
+  [0007](docs/decisions/0007-require-python-3-11.md).
 - Built against `ugot` 0.2.13, and accepts any later release: see
   [0004](docs/decisions/0004-any-ugot-from-0-2-13.md). A new SDK
   release may change the protocol, so each supported version is
@@ -105,3 +107,4 @@ and a browser view:
 - [0004: Accept any ugot from 0.2.13 on](docs/decisions/0004-any-ugot-from-0-2-13.md)
 - [0005: Low-poly 3D view with three.js](docs/decisions/0005-low-poly-3d-view-with-three-js.md)
 - [0006: three.js in the package, no JavaScript build](docs/decisions/0006-three-js-in-the-package-no-js-build.md)
+- [0007: Require Python 3.11 or later](docs/decisions/0007-require-python-3-11.md)
