@@ -1,0 +1,13 @@
+# Opens pull requests that update the actions the workflows pin to exact
+# commits. Python dependencies change through uv, apart from the security
+# updates Dependabot opens for them, which are a repository setting.
+
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
