@@ -30,12 +30,7 @@ def simulator():
     running = []
 
     def start(arena: Arena = OPEN_ARENA) -> tuple[Simulation, ugot.UGOT]:
-        simulation = Simulation(
-            arena,
-            mecanum.OUTLINE_CM,
-            mecanum.motion_from_wheels,
-            distance_sensor=mecanum.DISTANCE_SENSOR,
-        )
+        simulation = mecanum.simulation(arena)
         simulation.start()
         running.append((fake_robot.serve("127.0.0.1", simulation), simulation))
         got = ugot.UGOT()

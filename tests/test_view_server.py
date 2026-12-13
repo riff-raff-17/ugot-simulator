@@ -10,7 +10,6 @@ import pytest
 
 from ugot_simulator import mecanum, view_server
 from ugot_simulator.arena import default_arena
-from ugot_simulator.simulation import Simulation
 
 # Longer than any response here takes, in seconds.
 TIMEOUT_S = 5
@@ -27,13 +26,7 @@ class Clock:
 @pytest.fixture
 def served():
     clock = Clock()
-    simulation = Simulation(
-        default_arena(),
-        mecanum.OUTLINE_CM,
-        mecanum.motion_from_wheels,
-        clock,
-        distance_sensor=mecanum.DISTANCE_SENSOR,
-    )
+    simulation = mecanum.simulation(default_arena(), clock)
     warning_log = view_server.WarningLog()
     server = view_server.ViewServer("127.0.0.1", 0, simulation, warning_log)
     server.start()
