@@ -12,6 +12,10 @@ dependencies = [
     "ugot>=0.2.13",
 ]
 
+[project.urls]
+Source = "https://github.com/riff-raff-17/ugot-simulator"
+Issues = "https://github.com/riff-raff-17/ugot-simulator/issues"
+
 [project.scripts]
 ugot-sim = "ugot_simulator.__main__:main"
 
