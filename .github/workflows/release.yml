@@ -1,0 +1,61 @@
+# Publishes a release to PyPI. To release: set `version` in
+# pyproject.toml (`uv version --bump minor`, say) in a pull request;
+# once it's merged, tag main's commit `v` plus that version (`v0.1.0`)
+# and push the tag; then approve the run's `pypi` deployment in the
+# Actions tab.
+#
+# The wheel and sdist are built here, from a clean checkout, rather than
+# on a laptop, whose build would take in stray files such as Finder's
+# `.DS_Store`. PyPI trusts this workflow's `pypi` environment (trusted
+# publishing), so no token is stored anywhere; only the publish job may
+# ask for one.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Check the tag matches the version
+        run: |
+          version=$(uv version --short)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match version $version in pyproject.toml"
+            exit 1
+          fi
+      - run: uv run --locked pytest
+      - run: uv build
+      # As a student gets it: the wheel alone, with its dependencies'
+      # newest releases rather than the locked ones.
+      - name: Check the wheel installs and starts
+        run: uv run --isolated --no-project --with dist/*.whl ugot-sim --version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/ugot-simulator/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv publish --trusted-publishing always
