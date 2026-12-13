@@ -143,6 +143,10 @@ class Snapshot:
     wheel_deg: Wheels
     # What the distance sensor reads, or `None` for a robot without one.
     distance_cm: float | None
+    # How fast the robot turned over the last stretch of time simulated,
+    # in degrees per second, positive left: `motion.left_turn_deg_s`,
+    # unless a wall or obstacle cut the turn short.
+    turn_deg_s: float
 
 
 class Simulation:
@@ -187,6 +191,7 @@ class Simulation:
         # The clock time the state below is at.
         self._time_s = self._start_s
         self._pose = arena.start
+        self._turn_deg_s = 0.0
         self._motion = STOPPED
         self._blocked = False
         self._chassis = _Chassis.FREE
@@ -346,6 +351,7 @@ class Simulation:
                 blocked=self._blocked,
                 wheel_deg=Wheels(*self._wheel_deg),
                 distance_cm=self._distance_cm(),
+                turn_deg_s=self._turn_deg_s,
             )
 
     def _tick(self) -> None:
@@ -385,7 +391,9 @@ class Simulation:
                 ]
             )
             duration_s = end_s - self._time_s
+            heading_deg = self._pose.heading_deg
             self._move_for(duration_s)
+            self._turn_deg_s = (self._pose.heading_deg - heading_deg) / duration_s
             for wheel, rpm in enumerate(self._motion.wheel_rpm):
                 self._wheel_deg[wheel] += rpm * _DEG_S_PER_RPM * duration_s
             self._time_s = end_s
