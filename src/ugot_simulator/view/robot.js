@@ -74,12 +74,13 @@ export class Robot {
     this.object.rotation.y = headingRad;
   }
 
-  // Turns each wheel on by `turnsForward[i]` whole turns, positive
-  // rolling the robot forward.
-  spin(turnsForward) {
-    turnsForward.forEach((turns, i) => {
+  // Turns each wheel to `wheelDeg[i]`, in degrees from where it was
+  // built, positive rolling the robot forward, as `Snapshot.wheel_deg`
+  // in simulation.py.
+  setWheelAngles(wheelDeg) {
+    wheelDeg.forEach((deg, i) => {
       // Rolling forward, towards -z, is a negative turn about x.
-      this.wheels[i].rotation.x -= turns * 2 * Math.PI;
+      this.wheels[i].rotation.x = -THREE.MathUtils.degToRad(deg);
     });
   }
 
