@@ -8,6 +8,8 @@ import logging
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -16,7 +18,7 @@ from jupyter_client.kernelspec import KernelSpecManager
 
 from ugot_simulator import fake_robot, mecanum
 from ugot_simulator.arena import default_arena
-from ugot_simulator.simulation import WHEELS_STILL
+from ugot_simulator.simulation import WHEELS_STILL, Simulation
 
 EXAMPLES = Path(__file__).parent.parent / "examples"
 NOTEBOOK = EXAMPLES / "drive_in_a_notebook.ipynb"
@@ -39,14 +41,31 @@ HEADING_TOLERANCE_DEG = 10
 TIMEOUT_S = 60
 
 
-@pytest.fixture
-def simulation():
+@contextmanager
+def serving(keep_position: bool = False) -> Iterator[Simulation]:
+    """Serves a simulation in the default arena while the `with` block
+    runs. `keep_position` is `fake_robot.serve`'s.
+    """
     simulation = mecanum.simulation(default_arena())
     simulation.start()
-    server = fake_robot.serve("127.0.0.1", simulation)
-    yield simulation
-    server.stop(grace=None).wait()
-    simulation.close()
+    server = fake_robot.serve("127.0.0.1", simulation, keep_position)
+    try:
+        yield simulation
+    finally:
+        server.stop(grace=None).wait()
+        simulation.close()
+
+
+@pytest.fixture
+def simulation():
+    with serving() as simulation:
+        yield simulation
+
+
+@pytest.fixture
+def simulation_keeping_position():
+    with serving(keep_position=True) as simulation:
+        yield simulation
 
 
 def warnings(caplog) -> list[str]:
@@ -135,8 +154,11 @@ def run_cell(kernel, source: str) -> None:
 
 
 def test_notebook_move_outlasts_its_cell_until_got_is_replaced(
-    simulation, kernel, caplog
+    simulation_keeping_position, kernel, caplog
 ):
+    # Keeping position, so that running the first cell again stops the
+    # robot by the SDK's stop requests alone, as it does the robot.
+    simulation = simulation_keeping_position
     cells = {
         cell["id"]: "".join(cell["source"])
         for cell in json.loads(NOTEBOOK.read_text(encoding="utf-8"))["cells"]

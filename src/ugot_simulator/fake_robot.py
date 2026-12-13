@@ -385,13 +385,18 @@ class FakeRobot(grpc.GenericRpcHandler):
     first time those methods are named.
 
     Responses that stream end with no messages.
+
+    A `getLanguage` request is taken as a program starting, and starts
+    the simulation again (ADR-0013), unless `keep_position`.
     """
 
-    def __init__(self, simulation: Simulation) -> None:
+    def __init__(self, simulation: Simulation, keep_position: bool = False) -> None:
         self._methods = sdk_methods()
+        self._simulation = simulation
+        self._keep_position = keep_position
         self._handlers: dict[str, Handler] = {
             "/DevicePackage.DeviceServiceGrpc/getDeviceModel": _get_device_model,
-            "/DevicePackage.DeviceServiceGrpc/getLanguage": _get_language,
+            "/DevicePackage.DeviceServiceGrpc/getLanguage": self._get_language,
             **mecanum.handlers(simulation),
         }
         self._cleanup_requests = {
@@ -441,6 +446,14 @@ class FakeRobot(grpc.GenericRpcHandler):
             response_serializer=response_class.SerializeToString,
         )
 
+    def _get_language(self, request: Message, context) -> Message:
+        # The SDK sends this from `initialize` alone, as `_SENT_BY`
+        # records, so it marks a program starting.
+        if not self._keep_position:
+            self._simulation.reset()
+        # The robot's answer: docs/robot-behaviour.md › Requests.
+        return device_pb2.GetLangResponse(code=0, lang="Global")
+
     def _warn_once(self, path: str, request: Message) -> None:
         name = _sent_by(path, request)
         with self._warned_lock:
@@ -457,9 +470,11 @@ class FakeRobot(grpc.GenericRpcHandler):
         )
 
 
-def serve(host: str, simulation: Simulation) -> grpc.Server:
+def serve(
+    host: str, simulation: Simulation, keep_position: bool = False
+) -> grpc.Server:
     """Starts a `FakeRobot` server on `host` and `PORT`, commanding
-    `simulation`.
+    `simulation`, with `keep_position` as `FakeRobot` takes it.
 
     Raises `OSError` when the port can't be opened, such as when another
     program already listens on it.
@@ -470,7 +485,7 @@ def serve(host: str, simulation: Simulation) -> grpc.Server:
         # already on it, rather than failing.
         options=[("grpc.so_reuseport", 0)],
     )
-    server.add_generic_rpc_handlers((FakeRobot(simulation),))
+    server.add_generic_rpc_handlers((FakeRobot(simulation, keep_position),))
     try:
         server.add_insecure_port(f"{host}:{PORT}")
     except RuntimeError as error:
@@ -514,12 +529,8 @@ def _device_kind(devices) -> str | None:
     return "motor" if devices[0].dev == mecanum.MOTOR_DEV else "servo"
 
 
-# The answers below are the robot's: see docs/robot-behaviour.md.
+# The answer below is the robot's: see docs/robot-behaviour.md.
 
 
 def _get_device_model(request: Message, context) -> Message:
     return device_pb2.DeviceModelResponse(name="mecanum")
-
-
-def _get_language(request: Message, context) -> Message:
-    return device_pb2.GetLangResponse(code=0, lang="Global")
