@@ -23,9 +23,7 @@ class Clock:
 
 def simulation_in(arena: Arena) -> tuple[Simulation, Clock]:
     clock = Clock()
-    return Simulation(
-        arena, mecanum.OUTLINE_CM, mecanum.motion_from_wheels, clock
-    ), clock
+    return mecanum.simulation(arena, clock), clock
 
 
 CENTRE = Pose(100, 100, 0)

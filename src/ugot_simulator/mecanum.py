@@ -10,6 +10,8 @@ Mecanum robot.
 from __future__ import annotations
 
 import math
+import time
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from google.protobuf.message import Message
@@ -24,6 +26,7 @@ from ugot_simulator.simulation import (
 )
 
 if TYPE_CHECKING:
+    from ugot_simulator.arena import Arena
     from ugot_simulator.fake_robot import Handler
 
 # The robot's length and width overall.
@@ -67,6 +70,19 @@ _CONNECTED_CHECK_S = 0.1
 _SERVICE = "/ModelPackage.ModelServiceGrpc"
 _SERVO_SERVICE = "/ServoPackage.ServoServiceGrpc"
 _SENSOR_SERVICE = "/SensorPackage.SensorServiceGrpc"
+
+
+def simulation(arena: Arena, clock: Callable[[], float] = time.monotonic) -> Simulation:
+    """Returns a simulation of the mecanum robot in `arena`, on `clock`, as
+    `Simulation` takes it. Raises as `Simulation` does.
+    """
+    return Simulation(
+        arena,
+        OUTLINE_CM,
+        motion_from_wheels,
+        clock,
+        distance_sensor=DISTANCE_SENSOR,
+    )
 
 
 def motion(right_cm_s: float, forward_cm_s: float, left_turn_deg_s: float) -> Motion:

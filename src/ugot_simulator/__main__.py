@@ -12,7 +12,6 @@ os.environ.setdefault("GRPC_VERBOSITY", "NONE")
 
 from ugot_simulator import fake_robot, mecanum, view_server
 from ugot_simulator.arena import default_arena
-from ugot_simulator.simulation import Simulation
 
 log = logging.getLogger("ugot_simulator")
 
@@ -41,12 +40,7 @@ def main() -> None:
     if warning := fake_robot.ugot_version_warning():
         log.warning(warning)
 
-    simulation = Simulation(
-        default_arena(),
-        mecanum.OUTLINE_CM,
-        mecanum.motion_from_wheels,
-        distance_sensor=mecanum.DISTANCE_SENSOR,
-    )
+    simulation = mecanum.simulation(default_arena())
     try:
         server = fake_robot.serve(args.host, simulation)
     except OSError:

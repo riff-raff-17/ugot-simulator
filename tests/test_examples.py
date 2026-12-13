@@ -16,7 +16,7 @@ from jupyter_client.kernelspec import KernelSpecManager
 
 from ugot_simulator import fake_robot, mecanum
 from ugot_simulator.arena import default_arena
-from ugot_simulator.simulation import WHEELS_STILL, Simulation
+from ugot_simulator.simulation import WHEELS_STILL
 
 EXAMPLES = Path(__file__).parent.parent / "examples"
 NOTEBOOK = EXAMPLES / "drive_in_a_notebook.ipynb"
@@ -41,12 +41,7 @@ TIMEOUT_S = 60
 
 @pytest.fixture
 def simulation():
-    simulation = Simulation(
-        default_arena(),
-        mecanum.OUTLINE_CM,
-        mecanum.motion_from_wheels,
-        distance_sensor=mecanum.DISTANCE_SENSOR,
-    )
+    simulation = mecanum.simulation(default_arena())
     simulation.start()
     server = fake_robot.serve("127.0.0.1", simulation)
     yield simulation
