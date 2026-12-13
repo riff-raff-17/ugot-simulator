@@ -4,6 +4,7 @@ import argparse
 import logging
 import os
 import socket
+import struct
 import sys
 from importlib.metadata import version
 
@@ -33,6 +34,11 @@ def _require_no_listener(host: str, port: int) -> None:
     opens too. Opening the port without `SO_REUSEADDR` would find it on
     macOS, but would also refuse a port whose last simulator's closed
     connections linger, which `ViewServer.allow_reuse_address` is for.
+
+    A connection that reaches itself isn't a program accepting one. The
+    system picks the connection's own port from a range that holds
+    `fake_robot.PORT`; if it picks the port being connected to, and
+    nothing listens there, the socket connects to itself.
     """
     # Every address has none to connect to; this computer's own is the
     # one a student's program and browser use.
@@ -41,8 +47,16 @@ def _require_no_listener(host: str, port: int) -> None:
         connection = socket.create_connection((address, port), _CONNECT_TIMEOUT_S)
     except OSError:
         return
-    connection.close()
-    raise OSError(f"a program already listens on {address}:{port}")
+    with connection:
+        to_itself = connection.getsockname() == connection.getpeername()
+        if to_itself:
+            # Closed with a reset, which frees the port at once: closed
+            # the usual way, the system holds the port for a while yet,
+            # and the simulator couldn't open it.
+            linger = struct.pack("hh" if sys.platform == "win32" else "ii", 1, 0)
+            connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
+    if not to_itself:
+        raise OSError(f"a program already listens on {address}:{port}")
 
 
 def main() -> None:
