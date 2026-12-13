@@ -98,4 +98,7 @@ slightly right.
 
 Measurements, in centimetres: 29 long, 21 wide and 12 high overall,
 wheels 8 in diameter and 3 wide, wheel centres 18 apart side to side
-and 21 apart front to back. The distance sensor is on the front.
+and 21 apart front to back. The controller block is 14 long, 9.5 wide
+and 7.5 high, 4 above the floor, and the motors are 4 in diameter. The
+camera is low on the front, with the distance sensor, the same size,
+stacked on it.

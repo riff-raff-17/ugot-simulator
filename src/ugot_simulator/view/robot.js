@@ -1,6 +1,8 @@
 // The mecanum robot in 3D, built from simple shapes at its measured
-// size (the `arena` event's `robot`), not a copy of UBTECH's design
-// (ADR-0005).
+// size, not a copy of UBTECH's design (ADR-0005): the parts it's built
+// from (the controller, four motors on arms, the wheels, the camera and
+// the distance sensor) where they sit on the robot, in flat colours,
+// without its logos, styling or detail.
 //
 // In the robot's own frame, as in the scene (arena.js): forward is -z,
 // right is +x and up is +y, with its centre on the floor at the origin.
@@ -8,16 +10,39 @@
 import * as THREE from 'three';
 
 const COLOURS = {
-  body: 0xf5f7fa,
-  shell: 0x2f80ed,
-  hub: 0x52606d,
-  roller: 0x1f2933,
-  sensor: 0x26323f,
-  lens: 0x9be7ff,
+  body: 0x62656b,
+  dark: 0x45484e,
+  panel: 0x303338,
+  roller: 0x36383d,
+  orange: 0xc47e5f,
+  teal: 0x6ee6e4,
+  mark: 0xe4e7eb,
 };
 
-// Rollers on each wheel; enough to see a slow wheel turn.
-const ROLLERS = 8;
+// Sizes the `arena` event's `robot` leaves out, in cm: measured where
+// docs/robot-behaviour.md › Mecanum robot gives them, otherwise read
+// off photos of the robot.
+//
+// The controller block: its lower part, between the motors, and the
+// controller on top, from `BODY_BOTTOM` to `BODY_TOP` above the floor.
+const BODY_BOTTOM = 4;
+const BODY_TOP = 11.5;
+const CONTROLLER = { length: 14, width: 9.5 };
+const LOWER_BODY = { length: 9, width: 6, height: 3.5 };
+const MOTOR_DIAMETER = 4;
+// How far each motor's centre is ahead of or behind the robot's.
+const MOTOR_OFFSET = 3.7;
+// The camera, and the distance sensor stacked on it, are each `size`
+// square across the front and `depth` deep; `front` is how far their
+// faces are ahead of the robot's centre, and `bottom` the camera's
+// height above the floor.
+const FRONT_MODULE = { size: 3.4, depth: 2.4, front: 8.8, bottom: 3.3 };
+
+// Rollers on each wheel, as on the robot.
+const ROLLERS = 12;
+// Sides on round parts: enough to read as round, few enough to stay
+// low-poly.
+const SEGMENTS = 16;
 
 export class Robot {
   // `shape` is the `arena` event's `robot`.
@@ -30,13 +55,16 @@ export class Robot {
       ]),
     );
     this._buildBody(shape);
+    this._buildFront();
     // In the order of `Wheels` in simulation.py: lf, rf, lb, rb.
-    this.wheels = [
+    const corners = [
       [-1, -1],
       [1, -1],
       [-1, 1],
       [1, 1],
-    ].map(([side, end]) => this._buildWheel(shape, side, end));
+    ];
+    for (const [side, end] of corners) this._buildDrive(shape, side, end);
+    this.wheels = corners.map(([side, end]) => this._buildWheel(shape, side, end));
   }
 
   // Places the robot's centre at scene `x`, `z`, facing `headingRad`
@@ -70,59 +98,146 @@ export class Robot {
     return mesh;
   }
 
+  // A flat ring of radii `inner` to `outer` at `x`, facing out to
+  // `side` (-1 for left, 1 for right).
+  _ring(inner, outer, material, side, x) {
+    const ring = this._mesh(new THREE.RingGeometry(inner, outer, SEGMENTS), material, x, 0, 0);
+    // The ring faces +z; turned to face out.
+    ring.rotation.y = (side * Math.PI) / 2;
+    ring.castShadow = false;
+    return ring;
+  }
+
   _buildBody(shape) {
-    const radius = shape.wheel_diameter_cm / 2;
-    // Between the wheels' inner faces, less a gap.
-    const innerWidth = shape.track_cm - shape.wheel_width_cm - 0.6;
-    const length = shape.length_cm;
+    const lowerTop = BODY_BOTTOM + LOWER_BODY.height;
+    this.object.add(this._mesh(
+      roundedBlock(LOWER_BODY.width, LOWER_BODY.height, LOWER_BODY.length, 1.5),
+      'body', 0, (BODY_BOTTOM + lowerTop) / 2, 0,
+    ));
+    this.object.add(this._mesh(
+      roundedBlock(CONTROLLER.width, BODY_TOP - lowerTop, CONTROLLER.length, 3.5),
+      'body', 0, (lowerTop + BODY_TOP) / 2, 0,
+    ));
+    // The controller's dark top, set back a little, up to the robot's
+    // height.
     const top = shape.height_cm;
-
-    // The chassis plate the wheels hang from.
-    const plateBottom = radius - 1.5;
-    const plateTop = radius + 1.5;
+    const panelZ = 0.8;
     this.object.add(this._mesh(
-      new THREE.BoxGeometry(innerWidth, plateTop - plateBottom, length - 1),
-      'body', 0, (plateBottom + plateTop) / 2, 0,
-    ));
-    // The shell on top, and its cap.
-    const capHeight = 1;
-    const shellTop = top - capHeight;
-    this.object.add(this._mesh(
-      new THREE.BoxGeometry(innerWidth - 1.5, shellTop - plateTop, length * 0.68),
-      'shell', 0, (plateTop + shellTop) / 2, length * 0.04,
-    ));
-    this.object.add(this._mesh(
-      new THREE.BoxGeometry(innerWidth - 3.5, capHeight, length * 0.55),
-      'body', 0, shellTop + capHeight / 2, length * 0.04,
+      roundedBlock(CONTROLLER.width - 2.5, top - BODY_TOP, CONTROLLER.length - 4, 2.5),
+      'panel', 0, (BODY_TOP + top) / 2, panelZ,
     ));
 
-    // An arrow on the cap, pointing forward, to show the heading from
-    // above.
+    // An arrow on the top, pointing forward, to show the heading from
+    // above. The robot has none.
     const arrow = new THREE.Shape();
-    arrow.moveTo(0, 4);
-    arrow.lineTo(3, -1.5);
-    arrow.lineTo(-3, -1.5);
+    arrow.moveTo(0, 3);
+    arrow.lineTo(2.2, -1.5);
+    arrow.lineTo(-2.2, -1.5);
     arrow.closePath();
-    const arrowMesh = this._mesh(new THREE.ShapeGeometry(arrow), 'shell', 0, top + 0.02, 0);
+    const arrowMesh = this._mesh(new THREE.ShapeGeometry(arrow), 'mark', 0, top + 0.02, panelZ);
     // The shape is drawn in x, y, facing +z; laid flat facing up, its +y
     // points forward.
     arrowMesh.rotation.x = -Math.PI / 2;
     arrowMesh.castShadow = false;
     this.object.add(arrowMesh);
+  }
 
-    // The distance sensor on the front, with its two lenses.
-    const sensorY = plateTop + 1.8;
-    const front = -length / 2;
+  // The camera low on the front, with the distance sensor stacked on it.
+  _buildFront() {
+    const { size, depth, front, bottom } = FRONT_MODULE;
+    const z = -front + depth / 2;
+    // Rounded at the edges seen from the front.
+    const block = (width, height, length, radius) =>
+      roundedBlock(width, length, height, radius).rotateX(Math.PI / 2);
+
+    // The camera: a dark face in an orange frame, on a mount back to the
+    // lower body.
+    const cameraY = bottom + size / 2;
     this.object.add(this._mesh(
-      new THREE.BoxGeometry(7, 3, 1.6), 'sensor', 0, sensorY, front + 0.8,
+      block(size - 0.3, size - 0.3, depth, 0.6), 'body', 0, cameraY, z,
     ));
-    for (const x of [-1.8, 1.8]) {
-      const lens = this._mesh(
-        new THREE.CylinderGeometry(0.9, 0.9, 0.4, 12), 'lens', x, sensorY, front - 0.15,
-      );
-      lens.rotation.x = Math.PI / 2;
-      this.object.add(lens);
-    }
+    const mountBack = -LOWER_BODY.length / 2 + 0.5;
+    this.object.add(this._mesh(
+      new THREE.BoxGeometry(2, 2, mountBack - (z + depth / 2)),
+      'dark', 0, cameraY, (z + depth / 2 + mountBack) / 2,
+    ));
+    const frameDepth = 0.6;
+    this.object.add(this._mesh(
+      block(size, size, frameDepth, 0.7), 'orange', 0, cameraY, -front + frameDepth / 2,
+    ));
+    this.object.add(this._mesh(
+      block(size - 1, size - 1, 0.1, 0.4), 'panel', 0, cameraY, -front - 0.05,
+    ));
+
+    // The distance sensor: orange, with a dark slit across its face.
+    const sensorY = bottom + size * 1.5;
+    this.object.add(this._mesh(block(size, size, depth, 0.7), 'orange', 0, sensorY, z));
+    this.object.add(this._mesh(
+      new THREE.BoxGeometry(size * 0.65, 0.45, 0.1), 'panel', 0, sensorY, -front - 0.05,
+    ));
+  }
+
+  // The motor beside the body that drives a wheel, and the arm from it
+  // down to the wheel; `side` and `end` as `_buildWheel`'s.
+  _buildDrive(shape, side, end) {
+    const radius = MOTOR_DIAMETER / 2;
+    const motorY = BODY_BOTTOM + radius;
+    const motorZ = end * MOTOR_OFFSET;
+    // The arm runs just inside the wheel; the motor fills the space
+    // between it and the lower body.
+    const armWidth = 2.6;
+    const armOuter = (shape.track_cm - shape.wheel_width_cm) / 2 - 0.3;
+    const armX = side * (armOuter - armWidth / 2);
+    const motorInner = LOWER_BODY.width / 2;
+    const motorOuter = armOuter - armWidth;
+
+    const motor = this._mesh(
+      new THREE.CylinderGeometry(radius, radius, motorOuter - motorInner, SEGMENTS),
+      'body', (side * (motorInner + motorOuter)) / 2, motorY, motorZ,
+    );
+    motor.rotation.z = Math.PI / 2;
+    this.object.add(motor);
+
+    // The arm's round end over the motor, with a ring on its outer face.
+    const boss = this._mesh(
+      new THREE.CylinderGeometry(radius, radius, armWidth, SEGMENTS),
+      'body', armX, motorY, motorZ,
+    );
+    boss.rotation.z = Math.PI / 2;
+    this.object.add(boss);
+    const ring = this._ring(radius * 0.5, radius * 0.7, 'orange', side, 0);
+    ring.position.set(armX + side * (armWidth / 2 + 0.02), motorY, motorZ);
+    this.object.add(ring);
+
+    // The arm, from the motor's centre down to the wheel's axle and a
+    // little past it. `toward` turns the arm's +z towards the robot's
+    // end, keeping its +y up; `slope` tilts it down to the axle.
+    const axleY = shape.wheel_diameter_cm / 2;
+    const axleZ = (end * shape.wheelbase_cm) / 2;
+    const run = Math.abs(axleZ - motorZ);
+    const drop = motorY - axleY;
+    const length = Math.hypot(run, drop) + 1.7;
+    const toward = new THREE.Group();
+    toward.position.set(armX, motorY, motorZ);
+    toward.rotation.y = end < 0 ? Math.PI : 0;
+    const slope = new THREE.Group();
+    slope.rotation.x = Math.atan2(drop, run);
+    toward.add(slope);
+    const thickness = 2;
+    slope.add(this._mesh(
+      new THREE.BoxGeometry(armWidth, thickness, length), 'body', 0, 0, length / 2,
+    ));
+    // A dark strip along its top, with an orange line down the middle.
+    const stripLength = length * 0.55;
+    slope.add(this._mesh(
+      new THREE.BoxGeometry(armWidth - 0.6, 0.2, stripLength),
+      'dark', 0, thickness / 2 + 0.1, stripLength / 2 + 0.5,
+    ));
+    slope.add(this._mesh(
+      new THREE.BoxGeometry(0.3, 0.22, stripLength * 0.8),
+      'orange', 0, thickness / 2 + 0.12, stripLength / 2 + 0.5,
+    ));
+    this.object.add(toward);
   }
 
   // `side` is -1 for left and 1 for right; `end` is -1 for front and 1
@@ -136,24 +251,52 @@ export class Robot {
       radius,
       (end * shape.wheelbase_cm) / 2,
     );
+    // Round parts here are built around y, then turned to the axle, x.
+    const axial = (mesh) => {
+      mesh.rotation.z = Math.PI / 2;
+      wheel.add(mesh);
+    };
 
-    const hub = this._mesh(
-      new THREE.CylinderGeometry(radius * 0.75, radius * 0.75, width * 0.9, 16),
-      'hub', 0, 0, 0,
+    axial(this._mesh(
+      new THREE.CylinderGeometry(radius * 0.6, radius * 0.6, width, SEGMENTS), 'dark', 0, 0, 0,
+    ));
+    // A plate at each face, between the rollers' ends.
+    const plateWidth = 0.4;
+    for (const face of [-1, 1]) {
+      axial(this._mesh(
+        new THREE.CylinderGeometry(radius * 0.92, radius * 0.92, plateWidth, ROLLERS),
+        'body', face * (width / 2 - plateWidth / 2), 0, 0,
+      ));
+    }
+    // On the outer face: a dark centre, rings, and a bar across it that
+    // shows the wheel turning.
+    const face = side * (width / 2);
+    axial(this._mesh(
+      new THREE.CylinderGeometry(radius * 0.44, radius * 0.44, 0.1, SEGMENTS),
+      'panel', face, 0, 0,
+    ));
+    wheel.add(this._ring(radius * 0.66, radius * 0.72, 'teal', side, face + side * 0.06));
+    wheel.add(this._ring(radius * 0.28, radius * 0.34, 'teal', side, face + side * 0.06));
+    const bar = this._mesh(
+      new THREE.BoxGeometry(0.3, radius * 1.3, 0.45), 'body', face + side * 0.15, 0, 0,
     );
-    hub.rotation.z = Math.PI / 2;
-    wheel.add(hub);
+    bar.rotation.x = Math.PI / 4;
+    wheel.add(bar);
 
     // Rollers at 45°, the wheels on one diagonal mirroring the other's,
-    // as mecanum wheels are. Which diagonal has which isn't checked
-    // against the robot.
-    const thickness = radius * 0.3;
-    const tilt = (side * end > 0 ? 1 : -1) * (Math.PI / 4);
-    const rollerGeometry = new THREE.BoxGeometry(width * 1.15, thickness, radius * 0.45);
+    // as mecanum wheels are. Seen from above, the top rollers of the
+    // front left and back right wheels run from front left to back
+    // right, as on the robot, and as `mecanum.motion`'s wheel speeds
+    // need.
+    const rollerRadius = 0.8;
+    const tilt = -side * end * (Math.PI / 4);
+    const rollerGeometry = new THREE.CylinderGeometry(
+      rollerRadius, rollerRadius, width, 8,
+    ).rotateZ(Math.PI / 2);
     for (let i = 0; i < ROLLERS; i++) {
       const pivot = new THREE.Group();
       pivot.rotation.x = (i / ROLLERS) * 2 * Math.PI;
-      const roller = this._mesh(rollerGeometry, 'roller', 0, radius - thickness / 2, 0);
+      const roller = this._mesh(rollerGeometry, 'roller', 0, radius - rollerRadius, 0);
       roller.rotation.y = tilt;
       pivot.add(roller);
       wheel.add(pivot);
@@ -161,4 +304,30 @@ export class Robot {
     this.object.add(wheel);
     return wheel;
   }
+}
+
+// A box `width` by `height` by `depth` (along x, y and z), centred on
+// the origin, with its upright edges rounded to `radius`.
+function roundedBlock(width, height, depth, radius) {
+  const w = width / 2 - radius;
+  const d = depth / 2 - radius;
+  const outline = new THREE.Shape();
+  outline.moveTo(-w, -depth / 2);
+  outline.lineTo(w, -depth / 2);
+  outline.absarc(w, -d, radius, -Math.PI / 2, 0);
+  outline.lineTo(width / 2, d);
+  outline.absarc(w, d, radius, 0, Math.PI / 2);
+  outline.lineTo(-w, depth / 2);
+  outline.absarc(-w, d, radius, Math.PI / 2, Math.PI);
+  outline.lineTo(-width / 2, -d);
+  outline.absarc(-w, -d, radius, Math.PI, 1.5 * Math.PI);
+  const geometry = new THREE.ExtrudeGeometry(outline, {
+    depth: height,
+    bevelEnabled: false,
+    curveSegments: 3,
+  });
+  // Extruded from the outline in x, y along +z: stood up and centred.
+  geometry.rotateX(-Math.PI / 2);
+  geometry.translate(0, -height / 2, 0);
+  return geometry;
 }
