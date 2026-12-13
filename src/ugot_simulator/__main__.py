@@ -3,6 +3,7 @@
 import argparse
 import logging
 import os
+import socket
 import sys
 from importlib.metadata import version
 
@@ -14,6 +15,34 @@ from ugot_simulator import fake_robot, mecanum, view_server
 from ugot_simulator.arena import default_arena
 
 log = logging.getLogger("ugot_simulator")
+
+# How long `_require_no_listener` waits to connect, in seconds. A
+# program listening on this computer accepts at once; the limit is for
+# a port with no listener, which Windows can take seconds to refuse.
+_CONNECT_TIMEOUT_S = 0.25
+
+
+def _require_no_listener(host: str, port: int) -> None:
+    """Raises `OSError` when a program already accepts connections on
+    `port` at `host`, or at 127.0.0.1 when `host` is `0.0.0.0`.
+
+    Opening the port doesn't find every such program: macOS and Windows
+    let a server at one address open a port that a program listening on
+    every address holds, and connections to that address then reach the
+    server alone. Connecting finds it on each platform, for a port gRPC
+    opens too. Opening the port without `SO_REUSEADDR` would find it on
+    macOS, but would also refuse a port whose last simulator's closed
+    connections linger, which `ViewServer.allow_reuse_address` is for.
+    """
+    # Every address has none to connect to; this computer's own is the
+    # one a student's program and browser use.
+    address = "127.0.0.1" if host == "0.0.0.0" else host
+    try:
+        connection = socket.create_connection((address, port), _CONNECT_TIMEOUT_S)
+    except OSError:
+        return
+    connection.close()
+    raise OSError(f"a program already listens on {address}:{port}")
 
 
 def main() -> None:
@@ -48,6 +77,7 @@ def main() -> None:
 
     simulation = mecanum.simulation(default_arena())
     try:
+        _require_no_listener(args.host, fake_robot.PORT)
         server = fake_robot.serve(args.host, simulation, args.keep_position)
     except OSError:
         sys.exit(
@@ -55,15 +85,16 @@ def main() -> None:
             "is in use or not available. Is another simulator already running?"
         )
     try:
+        _require_no_listener(args.host, view_server.PORT)
         view = view_server.ViewServer(
             args.host, view_server.PORT, simulation, warning_log
         )
     except OSError:
         server.stop(grace=None)
         sys.exit(
-            f"Can't start the simulator: port {view_server.PORT} on {args.host}, "
-            "for its view, is in use or not available. Close the program "
-            "using it, and try again."
+            f"Can't start the simulator: port {view_server.PORT} on {args.host} "
+            "is in use or not available. Close the program using it, and try "
+            "again."
         )
     simulation.start()
     view.start()
