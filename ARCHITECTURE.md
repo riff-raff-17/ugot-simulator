@@ -77,9 +77,11 @@ and a browser view:
   wraps or replaces it.
 - **every-request-answered**: Every request the SDK can send gets a
   response the SDK accepts, and the student's program keeps running. A
-  request the simulator doesn't model gets a warning naming it the
-  first time it's sent in a run, unless the SDK sent it on its own, as
-  its cleanup does when a program ends.
+  request the simulator doesn't model gets a warning naming the SDK
+  methods that send it
+  ([0010](docs/decisions/0010-skipped-call-warnings-name-sdk-methods.md)),
+  the first time those methods are named in a run, unless the SDK sent
+  it on its own, as its cleanup does when a program ends.
 - **real-time**: Simulated time runs at wall-clock speed, because the
   SDK and students' programs wait with real `time.sleep()`.
 - **moves-answer-when-done**: A timed or distance move's request is
@@ -117,3 +119,4 @@ and a browser view:
 - [0007: Require Python 3.11 or later](docs/decisions/0007-require-python-3-11.md)
 - [0008: The view gets the state by server-sent events](docs/decisions/0008-view-state-by-server-sent-events.md)
 - [0009: Wheel readings report the simulated speed](docs/decisions/0009-wheel-readings-report-the-simulated-speed.md)
+- [0010: Skipped-call warnings name SDK methods from a table](docs/decisions/0010-skipped-call-warnings-name-sdk-methods.md)
