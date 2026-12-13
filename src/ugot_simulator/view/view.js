@@ -48,8 +48,6 @@ let states = [];
 // The page's clock (performance.now(), in seconds) minus the
 // simulation's `time_s`, when states arrive quickest.
 let arrivalOffsetS = null;
-// The simulation time last drawn.
-let drawnTimeS = null;
 // The 3D scene, or `null` in a browser without WebGL2.
 let view = null;
 
@@ -112,7 +110,6 @@ function onState(state) {
     // The simulator restarted.
     states = [];
     arrivalOffsetS = null;
-    drawnTimeS = null;
     view?.trail.clear();
   }
   // A state that arrives late would make the robot jump, so the robot
@@ -131,17 +128,7 @@ function onState(state) {
 
 function frame(nowMs) {
   requestAnimationFrame(frame);
-  const drawn = drawnAt(nowMs / 1000);
-  // Whole turns each wheel has made since the last frame.
-  let turns = [0, 0, 0, 0];
-  if (drawn) {
-    if (drawnTimeS !== null && drawn.time_s > drawnTimeS) {
-      const elapsedS = drawn.time_s - drawnTimeS;
-      turns = drawn.wheel_rpm.map((rpm) => (rpm / 60) * elapsedS);
-    }
-    drawnTimeS = drawn.time_s;
-  }
-  view.render(drawn, turns, nowMs / 1000);
+  view.render(drawnAt(nowMs / 1000), nowMs / 1000);
 }
 
 // Returns the robot `DRAW_DELAY_S` behind the simulation's time at
@@ -153,18 +140,18 @@ function drawnAt(nowS) {
   while (states.length > 1 && states[1].time_s <= timeS) passed(states.shift());
   const [before, after] = states;
   if (!after || timeS <= before.time_s) {
-    return { time_s: before.time_s, ...before.pose, wheel_rpm: before.motion.wheel_rpm };
+    return { time_s: before.time_s, ...before.pose, wheel_deg: before.wheel_deg };
   }
   const f = (timeS - before.time_s) / (after.time_s - before.time_s);
-  const between = (key) => before.pose[key] + f * (after.pose[key] - before.pose[key]);
+  const between = (from, to) => from + f * (to - from);
   return {
     time_s: timeS,
-    x_cm: between('x_cm'),
-    y_cm: between('y_cm'),
-    // Headings aren't wrapped (arena.py's `Pose`), so this never turns
-    // the long way round.
-    heading_deg: between('heading_deg'),
-    wheel_rpm: before.motion.wheel_rpm,
+    x_cm: between(before.pose.x_cm, after.pose.x_cm),
+    y_cm: between(before.pose.y_cm, after.pose.y_cm),
+    // Headings and wheel angles aren't wrapped (arena.py's `Pose`,
+    // simulation.py's `Snapshot`), so neither turns the long way round.
+    heading_deg: between(before.pose.heading_deg, after.pose.heading_deg),
+    wheel_deg: before.wheel_deg.map((deg, i) => between(deg, after.wheel_deg[i])),
   };
 }
 
@@ -337,9 +324,8 @@ class View {
   }
 
   // Draws a frame at the page's time `nowS`, in seconds, with the robot
-  // at `drawn` (from `drawnAt`, or `null` for no robot yet), its wheels
-  // turned on by `turns`.
-  render(drawn, turns, nowS) {
+  // at `drawn` (from `drawnAt`, or `null` for no robot yet).
+  render(drawn, nowS) {
     const frameS = this._lastFrameS === null ? 0 : nowS - this._lastFrameS;
     this._lastFrameS = nowS;
     if (this._robot && drawn) {
@@ -347,7 +333,7 @@ class View {
       const z = sceneZ(this._arena, drawn.y_cm);
       this._robot.object.visible = true;
       this._robot.setPose(x, z, THREE.MathUtils.degToRad(drawn.heading_deg));
-      this._robot.spin(turns);
+      this._robot.setWheelAngles(drawn.wheel_deg);
       this.trail.setTip(x, z);
     }
 

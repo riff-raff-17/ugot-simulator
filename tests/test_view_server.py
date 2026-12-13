@@ -138,6 +138,7 @@ def test_stream_sends_the_arena_then_the_state(served):
     )
     assert state["move_left_s"] is None
     assert state["blocked"] is False
+    assert state["wheel_deg"] == pytest.approx(list(simulation.snapshot().wheel_deg))
 
 
 def test_stream_sends_warnings_from_before_and_after_it_opened(served):
