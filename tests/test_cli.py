@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from ugot_simulator import __main__ as command
 from ugot_simulator import fake_robot, view_server
 
 # Both ways a student can start the simulator.
@@ -113,7 +114,43 @@ def test_reports_the_views_port_in_use():
 
     assert result.returncode == 1
     assert result.stderr == (
-        f"Can't start the simulator: port {view_server.PORT} on 127.0.0.1, for its "
-        "view, is in use or not available. Close the program using it, and try "
-        "again.\n"
+        f"Can't start the simulator: port {view_server.PORT} on 127.0.0.1 is in "
+        "use or not available. Close the program using it, and try again.\n"
     )
+
+
+@pytest.mark.parametrize("port", [fake_robot.PORT, view_server.PORT])
+def test_reports_a_port_a_program_listens_on_at_every_address(port):
+    """As `python -m http.server` listens. macOS and Windows let the
+    simulator open such a port at 127.0.0.1 too.
+    """
+    with socket.socket() as other_program:
+        if sys.platform != "win32":
+            other_program.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        other_program.bind(("0.0.0.0", port))
+        other_program.listen()
+        result = subprocess.run(
+            COMMANDS[0], check=False, capture_output=True, text=True, timeout=30
+        )
+
+    assert result.returncode == 1
+    assert result.stderr.startswith(
+        f"Can't start the simulator: port {port} on 127.0.0.1"
+    )
+
+
+@pytest.mark.parametrize("listens_on", ["127.0.0.1", "0.0.0.0"])
+@pytest.mark.parametrize("host", ["127.0.0.1", "0.0.0.0"])
+def test_listener_check_raises_while_a_program_listens(listens_on, host):
+    """On Linux, where opening the port fails,
+    `test_reports_a_port_a_program_listens_on_at_every_address` passes
+    without the check.
+    """
+    with socket.socket() as other_program:
+        other_program.bind((listens_on, 0))
+        other_program.listen()
+        port = other_program.getsockname()[1]
+        with pytest.raises(OSError):
+            command._require_no_listener(host, port)
+
+    command._require_no_listener(host, port)
