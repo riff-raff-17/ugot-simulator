@@ -40,7 +40,22 @@
   p { margin: 4px 0; }
   #connection { color: var(--muted); }
   #connection.connected { color: #1e7b45; }
-  .buttons { display: flex; gap: 6px; flex-wrap: wrap; }
+  /* One control of joined buttons, one of them pressed. */
+  .segmented { display: inline-flex; }
+  .segmented button { border-radius: 0; }
+  .segmented button + button { margin-left: -1px; }
+  .segmented button:first-child { border-radius: 6px 0 0 6px; }
+  .segmented button:last-child { border-radius: 0 6px 6px 0; }
+  .segmented button[aria-pressed="true"] { position: relative; }
+  .show { display: grid; gap: 4px; }
+  .show label { display: flex; align-items: center; gap: 6px; }
+  .show .row { display: flex; align-items: center; }
+  /* A one-off action beside a setting, unlike the toggles. */
+  button.link {
+    margin-left: auto; padding: 0; border: none; background: none;
+    color: var(--accent); text-decoration: underline;
+  }
+  button.link:disabled { color: var(--muted); cursor: default; }
   button {
     font: inherit; padding: 5px 10px; border-radius: 6px; cursor: pointer;
     border: 1px solid #c4ccd6; background: #f5f7fa; color: var(--text);
@@ -88,12 +103,22 @@
   <p id="connection">Connecting to the simulator…</p>
 
   <h2>Camera</h2>
-  <div class="buttons" role="group" aria-label="Camera">
+  <div class="segmented" role="group" aria-label="Camera">
     <button type="button" data-camera="orbit" aria-pressed="true">Orbit</button>
     <button type="button" data-camera="top" aria-pressed="false">Top-down</button>
     <button type="button" data-camera="follow" aria-pressed="false">Follow</button>
   </div>
-  <p><button type="button" id="clear-trail">Clear trail</button></p>
+
+  <h2>Show</h2>
+  <!-- autocomplete="off": the page starts with everything shown, so a
+       reload mustn't restore an unticked box. -->
+  <div class="show">
+    <div class="row">
+      <label><input type="checkbox" id="trail" checked autocomplete="off"> Trail</label>
+      <button type="button" id="clear-trail" class="link">Clear</button>
+    </div>
+    <label><input type="checkbox" id="beam" checked autocomplete="off"> Distance beam</label>
+  </div>
 
   <h2>Robot</h2>
   <p id="doing">Waiting for the simulator</p>
@@ -104,6 +129,7 @@
     <dt>Position</dt><dd id="position"></dd>
     <dt>Heading</dt><dd id="heading"></dd>
     <dt>Wheels</dt><dd id="wheels"></dd>
+    <dt>Distance</dt><dd id="distance"></dd>
   </dl>
 
   <h2>Warnings</h2>

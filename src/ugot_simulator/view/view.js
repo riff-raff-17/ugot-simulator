@@ -35,7 +35,8 @@ const FOLLOW_RATE = 4;
 
 const elements = Object.fromEntries(
   ['connection', 'doing', 'move-left', 'blocked', 'time', 'position', 'heading',
-    'wheels', 'warnings', 'clear-trail', 'no-webgl', 'scene']
+    'wheels', 'distance', 'warnings', 'trail', 'clear-trail', 'beam', 'no-webgl',
+    'scene']
     .map((id) => [id, document.getElementById(id)]),
 );
 const cameraButtons = document.querySelectorAll('[data-camera]');
@@ -69,8 +70,12 @@ function start() {
       view.setCamera(button.dataset.camera);
     });
   }
-  elements['clear-trail'].disabled = !view;
+  for (const id of ['trail', 'clear-trail', 'beam']) elements[id].disabled = !view;
+  elements.trail.addEventListener('change', () => view.trail.setShown(elements.trail.checked));
   elements['clear-trail'].addEventListener('click', () => view.trail.clear());
+  elements.beam.addEventListener('change', () => {
+    view.beamShown = elements.beam.checked;
+  });
   connect();
 }
 
@@ -140,7 +145,12 @@ function drawnAt(nowS) {
   while (states.length > 1 && states[1].time_s <= timeS) passed(states.shift());
   const [before, after] = states;
   if (!after || timeS <= before.time_s) {
-    return { time_s: before.time_s, ...before.pose, wheel_deg: before.wheel_deg };
+    return {
+      time_s: before.time_s,
+      ...before.pose,
+      wheel_deg: before.wheel_deg,
+      distance_cm: before.distance_cm,
+    };
   }
   const f = (timeS - before.time_s) / (after.time_s - before.time_s);
   const between = (from, to) => from + f * (to - from);
@@ -152,6 +162,9 @@ function drawnAt(nowS) {
     // simulation.py's `Snapshot`), so neither turns the long way round.
     heading_deg: between(before.pose.heading_deg, after.pose.heading_deg),
     wheel_deg: before.wheel_deg.map((deg, i) => between(deg, after.wheel_deg[i])),
+    distance_cm: before.distance_cm === null || after.distance_cm === null
+      ? before.distance_cm
+      : between(before.distance_cm, after.distance_cm),
   };
 }
 
@@ -180,6 +193,8 @@ function showInPanel(state) {
   elements.heading.textContent = `${format(heading)}°`;
   const [lf, rf, lb, rb] = motion.wheel_rpm.map((rpm) => format(rpm, 0).padStart(4));
   elements.wheels.textContent = `LF ${lf}   RF ${rf}\nLB ${lb}   RB ${rb}  RPM`;
+  elements.distance.textContent =
+    state.distance_cm === null ? 'No sensor' : `${format(state.distance_cm)} cm`;
 }
 
 function describe(motion) {
@@ -226,6 +241,8 @@ function hasWebGL2() {
 class View {
   constructor(container) {
     this._container = container;
+    // Whether the distance sensor's beam is drawn.
+    this.beamShown = true;
     this._renderer = new THREE.WebGLRenderer({ antialias: true });
     this._renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this._renderer.shadowMap.enabled = true;
@@ -334,6 +351,7 @@ class View {
       this._robot.object.visible = true;
       this._robot.setPose(x, z, THREE.MathUtils.degToRad(drawn.heading_deg));
       this._robot.setWheelAngles(drawn.wheel_deg);
+      this._robot.setDistance(this.beamShown ? drawn.distance_cm : null);
       this.trail.setTip(x, z);
     }
 
@@ -422,7 +440,13 @@ class Trail {
     // Its bounds change every frame.
     mesh.frustumCulled = false;
     scene.add(mesh);
+    this._mesh = mesh;
     this.clear();
+  }
+
+  // Draws the trail or hides it; hidden, it still grows.
+  setShown(shown) {
+    this._mesh.visible = shown;
   }
 
   clear() {

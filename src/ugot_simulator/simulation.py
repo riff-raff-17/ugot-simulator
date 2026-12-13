@@ -109,6 +109,21 @@ class _Chassis(Enum):
 
 
 @dataclass(frozen=True)
+class DistanceSensor:
+    """Where a distance sensor sits on the robot, facing straight ahead,
+    and the most it reads. It reads along the line straight ahead of its
+    face (docs/robot-behaviour.md › Requests), and ideally (ADR-0011).
+    """
+
+    # Its face's centre: how far ahead of the robot's centre, and how
+    # high above the floor.
+    ahead_cm: float
+    height_cm: float
+    # What it reads with nothing nearer.
+    range_cm: float
+
+
+@dataclass(frozen=True)
 class Snapshot:
     """The simulation's state at one moment, as the view reads it."""
 
@@ -126,6 +141,8 @@ class Snapshot:
     # How far each wheel has turned since the simulation was made, in
     # degrees, positive rolling the robot forward, as `Motion.wheel_rpm`.
     wheel_deg: Wheels
+    # What the distance sensor reads, or `None` for a robot without one.
+    distance_cm: float | None
 
 
 class Simulation:
@@ -149,10 +166,12 @@ class Simulation:
         outline_cm: tuple[float, float],
         kinematics: Kinematics,
         clock: Callable[[], float] = time.monotonic,
+        distance_sensor: DistanceSensor | None = None,
     ) -> None:
         """`outline_cm` is the robot's length and width. `kinematics`
         gives the motion the wheels drive when they're turned one by one.
-        `clock` returns seconds and never goes back.
+        `clock` returns seconds and never goes back. `distance_sensor` is
+        the robot's, if it has one.
 
         Raises `ValueError` when the arena's start overlaps a wall or
         an obstacle.
@@ -163,6 +182,7 @@ class Simulation:
             raise ValueError("the robot's start overlaps a wall or an obstacle")
         self._kinematics = kinematics
         self._clock = clock
+        self._distance_sensor = distance_sensor
         self._start_s = clock()
         # The clock time the state below is at.
         self._time_s = self._start_s
@@ -325,6 +345,7 @@ class Simulation:
                 ),
                 blocked=self._blocked,
                 wheel_deg=Wheels(*self._wheel_deg),
+                distance_cm=self._distance_cm(),
             )
 
     def _tick(self) -> None:
@@ -368,6 +389,19 @@ class Simulation:
             for wheel, rpm in enumerate(self._motion.wheel_rpm):
                 self._wheel_deg[wheel] += rpm * _DEG_S_PER_RPM * duration_s
             self._time_s = end_s
+
+    def _distance_cm(self) -> float | None:
+        sensor = self._distance_sensor
+        if sensor is None:
+            return None
+        forward_x, forward_y = self._pose.forward()
+        face = replace(
+            self._pose,
+            x_cm=self._pose.x_cm + sensor.ahead_cm * forward_x,
+            y_cm=self._pose.y_cm + sensor.ahead_cm * forward_y,
+        )
+        distance_cm = self.arena.distance_ahead_cm(face, sensor.height_cm)
+        return min(distance_cm, sensor.range_cm)
 
     def _end_wheel_turns(self) -> None:
         ended = [

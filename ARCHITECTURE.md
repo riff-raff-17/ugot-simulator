@@ -120,3 +120,4 @@ and a browser view:
 - [0008: The view gets the state by server-sent events](docs/decisions/0008-view-state-by-server-sent-events.md)
 - [0009: Wheel readings report the simulated speed](docs/decisions/0009-wheel-readings-report-the-simulated-speed.md)
 - [0010: Skipped-call warnings name SDK methods from a table](docs/decisions/0010-skipped-call-warnings-name-sdk-methods.md)
+- [0011: The distance sensor reads one exact ray](docs/decisions/0011-distance-sensor-reads-one-exact-ray.md)

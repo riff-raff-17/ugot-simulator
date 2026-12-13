@@ -42,7 +42,10 @@ TIMEOUT_S = 60
 @pytest.fixture
 def simulation():
     simulation = Simulation(
-        default_arena(), mecanum.OUTLINE_CM, mecanum.motion_from_wheels
+        default_arena(),
+        mecanum.OUTLINE_CM,
+        mecanum.motion_from_wheels,
+        distance_sensor=mecanum.DISTANCE_SENSOR,
     )
     simulation.start()
     server = fake_robot.serve("127.0.0.1", simulation)

@@ -4,6 +4,7 @@ import logging
 import math
 import threading
 import time
+from dataclasses import replace
 
 import pytest
 from ugot import ugot
@@ -29,7 +30,12 @@ def simulator():
     running = []
 
     def start(arena: Arena = OPEN_ARENA) -> tuple[Simulation, ugot.UGOT]:
-        simulation = Simulation(arena, mecanum.OUTLINE_CM, mecanum.motion_from_wheels)
+        simulation = Simulation(
+            arena,
+            mecanum.OUTLINE_CM,
+            mecanum.motion_from_wheels,
+            distance_sensor=mecanum.DISTANCE_SENSOR,
+        )
         simulation.start()
         running.append((fake_robot.serve("127.0.0.1", simulation), simulation))
         got = ugot.UGOT()
@@ -325,3 +331,41 @@ def test_motor_request_naming_another_device_is_skipped_with_a_warning(
         for r in caplog.records
         if r.levelno == logging.WARNING
     )
+
+
+# The distance sensor through the SDK: docs/robot-behaviour.md › Requests.
+
+SENSOR_ID = mecanum.DISTANCE_SENSOR_ID
+SENSOR_AHEAD_CM = mecanum.DISTANCE_SENSOR.ahead_cm
+
+
+@pytest.mark.parametrize(
+    ("start", "expected_cm"),
+    [
+        (START, OPEN_ARENA.depth_cm - START.y_cm - SENSOR_AHEAD_CM),
+        (Pose(100, 200, 90), 100 - SENSOR_AHEAD_CM),
+        # Whole millimetres.
+        (Pose(200, 200.04, 0), OPEN_ARENA.depth_cm - 200 - SENSOR_AHEAD_CM),
+    ],
+    ids=["ahead", "turned left", "rounded"],
+)
+def test_distance_sensor_reads_from_its_face_to_the_wall_ahead(
+    simulator, start, expected_cm
+):
+    _, got = simulator(replace(OPEN_ARENA, start=start))
+    assert got.read_distance_data(SENSOR_ID) == expected_cm
+
+
+def test_distance_sensor_reads_an_obstacle_ahead(simulator):
+    _, got = simulator(replace(OPEN_ARENA, obstacles=(Obstacle(200, 260, 20, 20, 30),)))
+    assert got.read_distance_data(SENSOR_ID) == 250 - START.y_cm - SENSOR_AHEAD_CM
+
+
+def test_distance_sensor_reads_its_range_with_nothing_nearer(simulator):
+    _, got = simulator(replace(OPEN_ARENA, depth_cm=1000))
+    assert got.read_distance_data(SENSOR_ID) == mecanum.DISTANCE_SENSOR.range_cm
+
+
+def test_distance_sensor_with_another_id_reads_minus_1(simulator):
+    _, got = simulator()
+    assert got.read_distance_data(SENSOR_ID + 1) == -1

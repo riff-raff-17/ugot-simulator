@@ -1,6 +1,6 @@
 """The mecanum chassis: its size, the kinematics between its body's
-velocity and its wheels' speeds, and the handlers for its requests,
-its wheel motors' included.
+velocity and its wheels' speeds, its distance sensor, and the handlers
+for its requests, its wheel motors' and distance sensor's included.
 
 Sizes and directions are the robot's: docs/robot-behaviour.md ›
 Mecanum robot.
@@ -12,9 +12,15 @@ import math
 from typing import TYPE_CHECKING
 
 from google.protobuf.message import Message
-from ugot.grpc_pb import model_pb2, servo_pb2
+from ugot.grpc_pb import model_pb2, sensor_pb2, servo_pb2
 
-from ugot_simulator.simulation import Motion, Simulation, Wheels, wrap_deg
+from ugot_simulator.simulation import (
+    DistanceSensor,
+    Motion,
+    Simulation,
+    Wheels,
+    wrap_deg,
+)
 
 if TYPE_CHECKING:
     from ugot_simulator.fake_robot import Handler
@@ -30,6 +36,10 @@ WHEELBASE_CM = 21.0
 
 # The wheel motors' IDs.
 WHEEL_IDS = Wheels(lf=11, rf=61, lb=31, rb=41)
+# The distance sensor: its face is 18 cm ahead of the back of the
+# controller block, which is 14 long.
+DISTANCE_SENSOR = DistanceSensor(ahead_cm=18 - 14 / 2, height_cm=7.5, range_cm=250)
+DISTANCE_SENSOR_ID = 21
 # A wheel motor's own sign: its speed, per RPM of its wheel rolling the
 # robot forward, and likewise its angle.
 _MOTOR_SIGNS = Wheels(lf=-1, rf=1, lb=-1, rb=1)
@@ -51,6 +61,7 @@ _CONNECTED_CHECK_S = 0.1
 
 _SERVICE = "/ModelPackage.ModelServiceGrpc"
 _SERVO_SERVICE = "/ServoPackage.ServoServiceGrpc"
+_SENSOR_SERVICE = "/SensorPackage.SensorServiceGrpc"
 
 
 def motion(right_cm_s: float, forward_cm_s: float, left_turn_deg_s: float) -> Motion:
@@ -87,7 +98,8 @@ def motion_from_wheels(wheel_rpm: Wheels) -> Motion:
 
 def handlers(simulation: Simulation) -> dict[str, Handler]:
     """Returns the handlers for the mecanum's requests, by gRPC path.
-    Each returns `None` for a request to another model.
+    Each returns `None` for a request to another model, or to a device
+    `simulation` has none of.
     """
     mecanum = _Handlers(simulation)
     return {
@@ -100,6 +112,7 @@ def handlers(simulation: Simulation) -> dict[str, Handler]:
         f"{_SERVO_SERVICE}/stopServoRotate": mecanum.stop_motors,
         f"{_SERVO_SERVICE}/getMotionInfo": mecanum.read_motor_speed,
         f"{_SERVO_SERVICE}/getServoAngle": mecanum.read_motor_angle,
+        f"{_SENSOR_SERVICE}/getDistanceSensorValue": mecanum.read_distance,
     }
 
 
@@ -257,4 +270,23 @@ class _Handlers:
                 )
                 for wheel, info in zip(wheels, request.angle_info, strict=True)
             ]
+        )
+
+    def read_distance(self, request: Message, context) -> Message | None:
+        distance_cm = self._simulation.snapshot().distance_cm
+        if distance_cm is None:
+            return None
+        if request.deviceId != str(DISTANCE_SENSOR_ID):
+            # The SDK reads any code but 0, for the device asked for, as
+            # no reading (-1, as the robot's); which code the robot sends
+            # isn't known.
+            return sensor_pb2.DistanceSensorResponse(
+                code=1, data=sensor_pb2.DistanceSensorInfo(deviceId=request.deviceId)
+            )
+        # In whole millimetres, as the robot reads (docs/robot-behaviour.md
+        # › Requests).
+        return sensor_pb2.DistanceSensorResponse(
+            data=sensor_pb2.DistanceSensorInfo(
+                deviceId=request.deviceId, value=round(distance_cm * 10)
+            )
         )

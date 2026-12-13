@@ -28,7 +28,11 @@ class Clock:
 def served():
     clock = Clock()
     simulation = Simulation(
-        default_arena(), mecanum.OUTLINE_CM, mecanum.motion_from_wheels, clock
+        default_arena(),
+        mecanum.OUTLINE_CM,
+        mecanum.motion_from_wheels,
+        clock,
+        distance_sensor=mecanum.DISTANCE_SENSOR,
     )
     warning_log = view_server.WarningLog()
     server = view_server.ViewServer("127.0.0.1", 0, simulation, warning_log)
@@ -128,6 +132,9 @@ def test_stream_sends_the_arena_then_the_state(served):
     assert arena["arena"]["wall_height_cm"] == default_arena().wall_height_cm
     assert arena["arena"]["obstacles"][0]["height_cm"] == 30
     assert arena["robot"]["height_cm"] == mecanum.HEIGHT_CM
+    assert arena["robot"]["distance_sensor"]["ahead_cm"] == (
+        mecanum.DISTANCE_SENSOR.ahead_cm
+    )
 
     state = next_event(stream, "state")
     assert state["time_s"] == pytest.approx(2)
@@ -139,6 +146,7 @@ def test_stream_sends_the_arena_then_the_state(served):
     assert state["move_left_s"] is None
     assert state["blocked"] is False
     assert state["wheel_deg"] == pytest.approx(list(simulation.snapshot().wheel_deg))
+    assert state["distance_cm"] == pytest.approx(simulation.snapshot().distance_cm)
 
 
 def test_stream_sends_warnings_from_before_and_after_it_opened(served):
