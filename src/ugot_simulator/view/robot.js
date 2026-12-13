@@ -32,11 +32,13 @@ const LOWER_BODY = { length: 9, width: 6, height: 3.5 };
 const MOTOR_DIAMETER = 4;
 // How far each motor's centre is ahead of or behind the robot's.
 const MOTOR_OFFSET = 3.7;
-// The camera, and the distance sensor stacked on it, are each `size`
-// square across the front and `depth` deep; `front` is how far their
-// faces are ahead of the robot's centre, and `bottom` the camera's
-// height above the floor.
-const FRONT_MODULE = { size: 3.4, depth: 2.4, front: 8.8, bottom: 3.3 };
+// The camera, and the distance sensor above it, are each `size` square
+// across the front and `depth` deep. Their faces are as far ahead as
+// the `robot`'s `distance_sensor` says, and the camera's centre
+// `cameraCentre` above the floor.
+const FRONT_MODULE = { size: 3.4, depth: 2.4, cameraCentre: 3 };
+// The distance sensor's beam: its radius, its colour, and how opaque it is.
+const BEAM = { radius: 0.3, color: 0xe5484d, opacity: 0.6 };
 
 // Rollers on each wheel, as on the robot.
 const ROLLERS = 12;
@@ -55,7 +57,7 @@ export class Robot {
       ]),
     );
     this._buildBody(shape);
-    this._buildFront();
+    this._buildFront(shape);
     // In the order of `Wheels` in simulation.py: lf, rf, lb, rb.
     const corners = [
       [-1, -1],
@@ -84,11 +86,19 @@ export class Robot {
     });
   }
 
+  // Draws the distance sensor's beam `distanceCm` long, or none for
+  // `null`.
+  setDistance(distanceCm) {
+    this._beam.visible = distanceCm !== null;
+    if (distanceCm !== null) this._beam.scale.z = Math.max(distanceCm, 0.01);
+  }
+
   dispose() {
     this.object.traverse((object) => {
       if (object.isMesh) object.geometry.dispose();
     });
     for (const material of Object.values(this._materials)) material.dispose();
+    this._beam.material.dispose();
   }
 
   _mesh(geometry, material, x, y, z) {
@@ -143,9 +153,11 @@ export class Robot {
     this.object.add(arrowMesh);
   }
 
-  // The camera low on the front, with the distance sensor stacked on it.
-  _buildFront() {
-    const { size, depth, front, bottom } = FRONT_MODULE;
+  // The camera low on the front, with the distance sensor above it and
+  // its beam.
+  _buildFront(shape) {
+    const { size, depth, cameraCentre } = FRONT_MODULE;
+    const front = shape.distance_sensor.ahead_cm;
     const z = -front + depth / 2;
     // Rounded at the edges seen from the front.
     const block = (width, height, length, radius) =>
@@ -153,7 +165,7 @@ export class Robot {
 
     // The camera: a dark face in an orange frame, on a mount back to the
     // lower body.
-    const cameraY = bottom + size / 2;
+    const cameraY = cameraCentre;
     this.object.add(this._mesh(
       block(size - 0.3, size - 0.3, depth, 0.6), 'body', 0, cameraY, z,
     ));
@@ -170,12 +182,30 @@ export class Robot {
       block(size - 1, size - 1, 0.1, 0.4), 'panel', 0, cameraY, -front - 0.05,
     ));
 
-    // The distance sensor: orange, with a dark slit across its face.
-    const sensorY = bottom + size * 1.5;
+    // The distance sensor: orange, with a dark slit across its face, on
+    // a mount back to the controller block.
+    const sensorY = shape.distance_sensor.height_cm;
     this.object.add(this._mesh(block(size, size, depth, 0.7), 'orange', 0, sensorY, z));
     this.object.add(this._mesh(
       new THREE.BoxGeometry(size * 0.65, 0.45, 0.1), 'panel', 0, sensorY, -front - 0.05,
     ));
+    const sensorMountBack = -CONTROLLER.length / 2 + 0.5;
+    this.object.add(this._mesh(
+      new THREE.BoxGeometry(2, 2, sensorMountBack - (z + depth / 2)),
+      'dark', 0, sensorY, (z + depth / 2 + sensorMountBack) / 2,
+    ));
+
+    // The beam: 1 cm long, ahead of the sensor's face, until
+    // `setDistance` stretches it.
+    const beamGeometry = new THREE.CylinderGeometry(BEAM.radius, BEAM.radius, 1, 8)
+      .rotateX(Math.PI / 2)
+      .translate(0, 0, -0.5);
+    this._beam = new THREE.Mesh(beamGeometry, new THREE.MeshBasicMaterial({
+      color: BEAM.color, transparent: true, opacity: BEAM.opacity,
+    }));
+    this._beam.position.set(0, sensorY, -front - 0.1);
+    this._beam.visible = false;
+    this.object.add(this._beam);
   }
 
   // The motor beside the body that drives a wheel, and the arm from it

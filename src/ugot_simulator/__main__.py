@@ -42,7 +42,10 @@ def main() -> None:
         log.warning(warning)
 
     simulation = Simulation(
-        default_arena(), mecanum.OUTLINE_CM, mecanum.motion_from_wheels
+        default_arena(),
+        mecanum.OUTLINE_CM,
+        mecanum.motion_from_wheels,
+        distance_sensor=mecanum.DISTANCE_SENSOR,
     )
     try:
         server = fake_robot.serve(args.host, simulation)

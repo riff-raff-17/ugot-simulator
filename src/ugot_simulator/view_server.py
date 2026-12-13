@@ -85,6 +85,7 @@ def arena_message(simulation: Simulation) -> dict:
             "wheel_width_cm": mecanum.WHEEL_WIDTH_CM,
             "track_cm": mecanum.TRACK_CM,
             "wheelbase_cm": mecanum.WHEELBASE_CM,
+            "distance_sensor": asdict(mecanum.DISTANCE_SENSOR),
         },
     }
 

@@ -92,6 +92,47 @@ class Arena:
                 return True
         return False
 
+    def distance_ahead_cm(self, pose: Pose, height_cm: float) -> float:
+        """Returns how far it is from `pose`'s point, `height_cm` above the
+        floor, straight ahead along `pose.forward()`, to the nearest wall
+        or obstacle at least that high: `math.inf` when none is, and 0
+        from inside an obstacle. Requires the point to be inside the
+        arena.
+        """
+        dx, dy = pose.forward()
+        nearest = math.inf
+        if self.wall_height_cm >= height_cm:
+            for position, direction, size in (
+                (pose.x_cm, dx, self.width_cm),
+                (pose.y_cm, dy, self.depth_cm),
+            ):
+                if direction > 0:
+                    nearest = min(nearest, (size - position) / direction)
+                elif direction < 0:
+                    nearest = min(nearest, -position / direction)
+        for obstacle in self.obstacles:
+            if obstacle.height_cm < height_cm:
+                continue
+            # Slab test: the ray is inside the box between the latest of
+            # its entries into the box's two slabs and the earliest exit.
+            enter, leave = 0.0, math.inf
+            for position, direction, centre, size in (
+                (pose.x_cm, dx, obstacle.x_cm, obstacle.width_cm),
+                (pose.y_cm, dy, obstacle.y_cm, obstacle.depth_cm),
+            ):
+                low, high = centre - size / 2, centre + size / 2
+                if direction == 0:
+                    if not low <= position <= high:
+                        enter, leave = math.inf, 0.0
+                    continue
+                near, far = sorted(
+                    ((low - position) / direction, (high - position) / direction)
+                )
+                enter, leave = max(enter, near), min(leave, far)
+            if enter <= leave:
+                nearest = min(nearest, enter)
+        return nearest
+
 
 def default_arena() -> Arena:
     """Returns the arena the simulator starts with: two boxes, clear of

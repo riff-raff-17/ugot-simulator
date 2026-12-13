@@ -35,8 +35,24 @@ here is tested on one before it's relied on.
   positive turning left.
 - `mecanum_translate_speed`'s angle is 0° straight ahead and positive
   to the right: 90° strafes right.
-- The distance sensor reads centimetres to two decimal places, from 0
-  to 250.0, and reads 250.0 with nothing in range.
+- The distance sensor reads centimetres to one decimal place, from 0
+  to 250.0, and reads 250.0 with nothing in range; an ID with no
+  distance sensor reads -1. It reads along the line straight ahead of
+  its face: a wall square-on read 1 to 2 cm over at 20 and 50 cm, and
+  3 over at 100. Paper at 1 cm read 2.2, and touching, 0.0. A wall at
+  an angle reads the distance along that line, to 60° at least. A 7 cm
+  bottle 50 cm ahead was seen with its centre 10 cm off that line, and
+  not at 15.
+- `read_gyro_data`'s yaw is in degrees from -180 to 180, rising as the
+  robot turns left. It starts at 0 when the robot is switched on and
+  follows every turn since, by hand too; a program connecting doesn't
+  start it again. `gyro_z` is in radians per second, positive turning
+  left. Acceleration is in m/s², z about 9.9 at rest. Flat, pitch and
+  roll stay within 1.5° of 0.
+- `get_attitude`, flat and still, reports only screen up, except its
+  first reading after switch-on, which reports nothing. Turning and
+  driving don't count as shaking.
+- `get_peripheral_devices_list` reports each device's type and ID.
 - A device's ID is its port number followed by its place in the chain
   on that port: 12 is the second device on port 1.
 - `turn_motor_speed` and `mecanum_motor_control` speeds are in RPM.
@@ -92,6 +108,12 @@ leaves wheels `turn_motor_speed` set turning. Reading a wheel's angle
 stops it, and a `turn_motor_angle` in progress on it. A chassis move
 takes over every wheel.
 
+Its devices: the wheel motors, the battery (type `power`, ID 71), and
+an infrared distance sensor (type `Infrared`, ID 21).
+
+`mecanum_turn_speed` at 45°/s turned at about 38.5°/s, by the gyro and
+by eye; angle moves still turn the whole angle.
+
 On the floor, all four wheels at 20 RPM forwards for 2 s drove the
 robot 17.5 cm; the front left alone mostly slipped, turning the robot
 slightly right.
@@ -101,4 +123,7 @@ wheels 8 in diameter and 3 wide, wheel centres 18 apart side to side
 and 21 apart front to back. The controller block is 14 long, 9.5 wide
 and 7.5 high, 4 above the floor, and the motors are 4 in diameter. The
 camera is low on the front, with the distance sensor, the same size,
-stacked on it.
+stacked on it; the two modules can swap places, and this build has the
+distance sensor on top. Both faces are 18 ahead of the back of the
+controller block, the camera's centre 3 above the floor and the
+distance sensor's 7.5.
