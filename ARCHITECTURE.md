@@ -121,3 +121,4 @@ and a browser view:
 - [0009: Wheel readings report the simulated speed](docs/decisions/0009-wheel-readings-report-the-simulated-speed.md)
 - [0010: Skipped-call warnings name SDK methods from a table](docs/decisions/0010-skipped-call-warnings-name-sdk-methods.md)
 - [0011: The distance sensor reads one exact ray](docs/decisions/0011-distance-sensor-reads-one-exact-ray.md)
+- [0012: The gyro and attitude read ideally, flat on the floor](docs/decisions/0012-imu-reads-ideally-flat-on-the-floor.md)

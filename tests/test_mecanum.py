@@ -369,3 +369,55 @@ def test_distance_sensor_reads_its_range_with_nothing_nearer(simulator):
 def test_distance_sensor_with_another_id_reads_minus_1(simulator):
     _, got = simulator()
     assert got.read_distance_data(SENSOR_ID + 1) == -1
+
+
+# The gyro and attitude through the SDK: docs/robot-behaviour.md ›
+# Requests.
+
+# In `read_gyro_data`'s list.
+YAW, GYRO_Z = 2, 5
+
+
+@pytest.mark.parametrize("start_deg", [0, 30])
+def test_yaw_starts_at_0_and_follows_turns(simulator, start_deg):
+    _, got = simulator(replace(OPEN_ARENA, start=replace(START, heading_deg=start_deg)))
+    assert got.read_gyro_data()[YAW] == 0
+
+    got.mecanum_turn_speed_times(2, 90, 90, 2)  # Left 90°.
+    assert got.read_gyro_data()[YAW] == pytest.approx(90)
+    got.mecanum_turn_speed_times(3, 90, 120, 2)  # Right 120°.
+    assert got.read_gyro_data()[YAW] == pytest.approx(-30)
+
+
+def test_yaw_wraps_past_180(simulator):
+    _, got = simulator()
+    got.mecanum_turn_speed_times(2, 270, 270, 2)  # Left 270°.
+    assert got.read_gyro_data()[YAW] == pytest.approx(-90)
+
+
+def test_gyro_reads_the_turn_rate_in_radians_per_second(simulator):
+    _, got = simulator()
+    got.mecanum_turn_speed(2, 45)
+    time.sleep(0.1)
+    assert got.read_gyro_data()[GYRO_Z] == pytest.approx(math.radians(45), abs=0.01)
+
+    got.mecanum_stop()
+    assert got.read_gyro_data()[GYRO_Z] == 0
+
+
+def test_gyro_reads_no_turn_when_a_wall_stops_it(simulator):
+    # Square against the far wall, which a turn would push a corner into.
+    against = replace(START, y_cm=OPEN_ARENA.depth_cm - mecanum.OUTLINE_CM[0] / 2)
+    _, got = simulator(replace(OPEN_ARENA, start=against))
+    got.mecanum_turn_speed(2, 45)
+    time.sleep(0.1)
+
+    gyro = got.read_gyro_data()
+    assert (gyro[YAW], gyro[GYRO_Z]) == (0, 0)
+    got.mecanum_stop()
+
+
+def test_flat_and_still_it_reads_gravity_and_screen_up(simulator):
+    _, got = simulator()
+    assert got.read_gyro_data() == [0, 0, 0, 0, 0, 0, 0, 0, 9.81]
+    assert got.get_attitude() == [False, False, False, False, True, False, False]
