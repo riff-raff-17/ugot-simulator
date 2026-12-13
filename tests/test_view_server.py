@@ -149,10 +149,36 @@ def test_stream_sends_warnings_from_before_and_after_it_opened(served):
     try:
         logger.warning("before %s", "opening")
         stream = get(server, "/state")
-        assert next_event(stream, "warning") == {"message": "before opening"}
+        assert next_event(stream, "warning") == {
+            "message": "before opening",
+            "from_program": False,
+        }
         logger.info("not a warning")
         logger.warning("after")
-        assert next_event(stream, "warning") == {"message": "after"}
+        assert next_event(stream, "warning")["message"] == "after"
+    finally:
+        logger.removeHandler(warning_log)
+
+
+def test_program_starting_forgets_the_warnings_from_programs(served):
+    server, _, _, warning_log = served
+    logger = logging.getLogger("test_view_server")
+    logger.addHandler(warning_log)
+    try:
+        logger.warning("the simulator's")
+        logger.warning("a program's", extra={"from_program": True})
+        stream = get(server, "/state")
+        assert next_event(stream, "warning")["message"] == "the simulator's"
+        assert next_event(stream, "warning") == {
+            "message": "a program's",
+            "from_program": True,
+        }
+
+        warning_log.program_started()
+        assert next_event(stream, "program") == {}
+        logger.warning("the next program's", extra={"from_program": True})
+        assert next_event(stream, "warning")["message"] == "the simulator's"
+        assert next_event(stream, "warning")["message"] == "the next program's"
     finally:
         logger.removeHandler(warning_log)
 

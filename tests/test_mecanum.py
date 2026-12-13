@@ -448,3 +448,15 @@ def test_keep_position_leaves_the_robot_where_the_last_program_left_it(simulator
 
     got.initialize("127.0.0.1")
     assert_pose(simulation.snapshot().pose, 200, 208, 0)
+
+
+def test_keep_position_still_gives_warnings_again(simulator, caplog):
+    _, got = simulator(keep_position=True)
+    got.balance_move_speed(0, 10)
+
+    got.initialize("127.0.0.1")
+    got.balance_move_speed(0, 10)
+    skipped = [
+        r for r in caplog.records if "skipped: balance_move_speed," in r.getMessage()
+    ]
+    assert len(skipped) == 2

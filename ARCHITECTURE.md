@@ -81,9 +81,10 @@ and a browser view:
   response the SDK accepts, and the student's program keeps running. A
   request the simulator doesn't model gets a warning naming the SDK
   methods that send it
-  ([0010](docs/decisions/0010-skipped-call-warnings-name-sdk-methods.md)),
-  the first time those methods are named in a run, unless the SDK sent
-  it on its own, as its cleanup does when a program ends.
+  ([0014](docs/decisions/0014-skipped-call-warnings-once-for-each-program.md)),
+  the first time those methods are named since a program started,
+  unless the SDK sent it on its own, as its cleanup does when a program
+  ends.
 - **real-time**: Simulated time runs at wall-clock speed, because the
   SDK and students' programs wait with real `time.sleep()`.
 - **moves-answer-when-done**: A timed or distance move's request is
@@ -121,7 +122,8 @@ and a browser view:
 - [0007: Require Python 3.11 or later](docs/decisions/0007-require-python-3-11.md)
 - [0008: The view gets the state by server-sent events](docs/decisions/0008-view-state-by-server-sent-events.md)
 - [0009: Wheel readings report the simulated speed](docs/decisions/0009-wheel-readings-report-the-simulated-speed.md)
-- [0010: Skipped-call warnings name SDK methods from a table](docs/decisions/0010-skipped-call-warnings-name-sdk-methods.md)
+- [0010: Skipped-call warnings name SDK methods from a table](docs/decisions/0010-skipped-call-warnings-name-sdk-methods.md) (superseded by 0014)
 - [0011: The distance sensor reads one exact ray](docs/decisions/0011-distance-sensor-reads-one-exact-ray.md)
 - [0012: The gyro and attitude read ideally, flat on the floor](docs/decisions/0012-imu-reads-ideally-flat-on-the-floor.md)
 - [0013: A program starting starts the simulation again](docs/decisions/0013-a-program-starting-starts-the-simulation-again.md)
+- [0014: Skipped-call warnings name SDK methods, once for each program](docs/decisions/0014-skipped-call-warnings-once-for-each-program.md)

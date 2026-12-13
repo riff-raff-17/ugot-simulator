@@ -28,6 +28,30 @@ def test_unmodelled_request_warns_once_naming_the_methods_that_send_it(got, capl
     assert 'deviceId: "7"' in warning
 
 
+def test_warning_is_given_again_once_a_program_starts(got, caplog):
+    """A program's `initialize` marks its start (ADR-0014)."""
+    got.turn_servo_speed(7, 30)
+    got.initialize("127.0.0.1")
+    got.turn_servo_speed(7, 30)
+    got.turn_servo_speed(7, 30)
+
+    assert len([w for w in warnings(caplog) if "turn_servo_speed" in w]) == 2
+
+
+def test_skipped_calls_are_explained_once_for_each_program(got, caplog):
+    caplog.set_level(logging.INFO)
+
+    def explanations() -> int:
+        return sum("Skipped calls don't stop" in r.getMessage() for r in caplog.records)
+
+    got.turn_servo_speed(7, 30)
+    got.turn_motor_speed(12, 30)
+    assert explanations() == 1
+    got.initialize("127.0.0.1")
+    got.turn_servo_speed(7, 30)
+    assert explanations() == 2
+
+
 def test_methods_sharing_a_request_each_warn(got, caplog):
     got.turn_servo_speed(7, 30)
     got.turn_motor_speed(12, 30)

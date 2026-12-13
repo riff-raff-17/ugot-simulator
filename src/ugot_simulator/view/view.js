@@ -35,8 +35,8 @@ const FOLLOW_RATE = 4;
 
 const elements = Object.fromEntries(
   ['connection', 'doing', 'move-left', 'blocked', 'time', 'position', 'heading',
-    'wheels', 'distance', 'warnings', 'trail', 'clear-trail', 'beam', 'no-webgl',
-    'scene']
+    'wheels', 'distance', 'skipped-note', 'warnings', 'trail', 'clear-trail', 'beam',
+    'no-webgl', 'scene']
     .map((id) => [id, document.getElementById(id)]),
 );
 const cameraButtons = document.querySelectorAll('[data-camera]');
@@ -92,6 +92,7 @@ function connect() {
   });
   source.addEventListener('arena', (event) => onArena(JSON.parse(event.data)));
   source.addEventListener('warning', (event) => onWarning(JSON.parse(event.data)));
+  source.addEventListener('program', onProgram);
   source.addEventListener('state', (event) => onState(JSON.parse(event.data)));
 }
 
@@ -99,14 +100,26 @@ function onArena(message) {
   arena = message.arena;
   view?.setArena(message);
   // The server sends every warning again after this.
-  elements.warnings.replaceChildren(noneYet());
+  clearWarnings();
 }
 
-function onWarning({ message }) {
+function onProgram() {
+  // The server sends every warning it still keeps again after this.
+  clearWarnings();
+}
+
+function clearWarnings() {
+  elements.warnings.replaceChildren(noneYet());
+  elements['skipped-note'].hidden = true;
+}
+
+function onWarning({ message, from_program: fromProgram }) {
   elements.warnings.querySelector('.none')?.remove();
   const item = document.createElement('li');
   item.textContent = message;
   elements.warnings.append(item);
+  // The note explains skipped calls, which are the warnings programs draw.
+  if (fromProgram) elements['skipped-note'].hidden = false;
 }
 
 function onState(state) {
