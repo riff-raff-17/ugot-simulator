@@ -57,7 +57,7 @@ def test_runs_a_program_then_stops_on_ctrl_c():
     assert "Stopping the simulator." in stdout
     # The SDK's cleanup at exit adds no warnings to the program's one.
     [warning] = stderr.splitlines()
-    assert "setServoRotateBySpeed" in warning
+    assert "skipped: turn_servo_speed or" in warning
 
 
 def test_reports_a_port_in_use():

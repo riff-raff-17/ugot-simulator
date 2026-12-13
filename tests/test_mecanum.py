@@ -237,7 +237,7 @@ def test_another_models_request_is_skipped_with_a_warning(simulator, caplog):
 
     assert simulation.snapshot().pose == START
     assert any(
-        "modelCommonControl" in r.getMessage()
+        "skipped: balance_move_speed," in r.getMessage()
         for r in caplog.records
         if r.levelno == logging.WARNING
     )
@@ -327,7 +327,7 @@ def test_motor_request_naming_another_device_is_skipped_with_a_warning(
 
     assert simulation.snapshot().motion.wheel_rpm == WHEELS_STILL
     assert any(
-        "setServoRotateBySpeed" in r.getMessage()
+        "skipped: turn_motor_speed or" in r.getMessage()
         for r in caplog.records
         if r.levelno == logging.WARNING
     )

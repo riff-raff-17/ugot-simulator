@@ -45,7 +45,7 @@ DISTANCE_SENSOR_ID = 21
 _MOTOR_SIGNS = Wheels(lf=-1, rf=1, lb=-1, rb=1)
 _WHEEL_BY_ID = {str(device_id): wheel for wheel, device_id in enumerate(WHEEL_IDS)}
 # The `dev` the SDK sends for a motor, rather than a servo.
-_MOTOR_DEV = 4
+MOTOR_DEV = 4
 # The SDK sends `turn_motor_angle`'s duration in steps of this.
 _ANGLE_DURATION_STEP_S = 0.02
 
@@ -137,7 +137,7 @@ def _wheels(devices) -> list[int] | None:
     other device is left unmodelled, wheels and all.
     """
     wheels = [
-        _WHEEL_BY_ID.get(device.deviceId) if device.dev == _MOTOR_DEV else None
+        _WHEEL_BY_ID.get(device.deviceId) if device.dev == MOTOR_DEV else None
         for device in devices
     ]
     if not wheels or None in wheels:
