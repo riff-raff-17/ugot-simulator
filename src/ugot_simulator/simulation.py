@@ -143,9 +143,9 @@ class Snapshot:
     wheel_deg: Wheels
     # What the distance sensor reads, or `None` for a robot without one.
     distance_cm: float | None
-    # How fast the robot turned over the last stretch of time simulated,
-    # in degrees per second, positive left: `motion.left_turn_deg_s`,
-    # unless a wall or obstacle cut the turn short.
+    # How fast the robot is turning, in degrees per second, positive
+    # left: `motion.left_turn_deg_s`, unless a wall or obstacle cut the
+    # turn short over the last stretch of time simulated at `motion`.
     turn_deg_s: float
 
 
@@ -191,7 +191,9 @@ class Simulation:
         # The clock time the state below is at.
         self._time_s = self._start_s
         self._pose = arena.start
-        self._turn_deg_s = 0.0
+        # The motion the robot last moved at, over a stretch of time,
+        # and how fast it turned then, in degrees per second.
+        self._turned: tuple[Motion, float] = (STOPPED, 0.0)
         self._motion = STOPPED
         self._blocked = False
         self._chassis = _Chassis.FREE
@@ -351,7 +353,7 @@ class Simulation:
                 blocked=self._blocked,
                 wheel_deg=Wheels(*self._wheel_deg),
                 distance_cm=self._distance_cm(),
-                turn_deg_s=self._turn_deg_s,
+                turn_deg_s=self._turn_deg_s(),
             )
 
     def _tick(self) -> None:
@@ -393,7 +395,8 @@ class Simulation:
             duration_s = end_s - self._time_s
             heading_deg = self._pose.heading_deg
             self._move_for(duration_s)
-            self._turn_deg_s = (self._pose.heading_deg - heading_deg) / duration_s
+            turned_deg = self._pose.heading_deg - heading_deg
+            self._turned = (self._motion, turned_deg / duration_s)
             for wheel, rpm in enumerate(self._motion.wheel_rpm):
                 self._wheel_deg[wheel] += rpm * _DEG_S_PER_RPM * duration_s
             self._time_s = end_s
@@ -410,6 +413,14 @@ class Simulation:
         )
         distance_cm = self.arena.distance_ahead_cm(face, sensor.height_cm)
         return min(distance_cm, sensor.range_cm)
+
+    def _turn_deg_s(self) -> float:
+        motion, turn_deg_s = self._turned
+        # A motion no time has passed at yet, as when a command and a
+        # snapshot share a tick of a coarse clock, turns as commanded.
+        if motion != self._motion:
+            return self._motion.left_turn_deg_s
+        return turn_deg_s
 
     def _end_wheel_turns(self) -> None:
         ended = [

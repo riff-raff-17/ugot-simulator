@@ -89,6 +89,17 @@ def test_move_ends_exactly_at_its_time_then_stops():
     assert snapshot.motion.wheel_rpm == WHEELS_STILL
 
 
+def test_turn_rate_follows_a_new_motion_before_time_passes():
+    simulation, clock = simulation_in(empty_arena())
+    simulation.drive(mecanum.motion(0, 0, 45))
+    clock.now_s += 1
+    assert simulation.snapshot().turn_deg_s == pytest.approx(45)
+
+    # No time passes between these, as on a clock that ticks coarsely.
+    simulation.stop()
+    assert simulation.snapshot().turn_deg_s == 0
+
+
 def test_snapshot_shows_the_time_left_in_a_move_only():
     simulation, clock = simulation_in(empty_arena())
     simulation.start_move(mecanum.motion(0, 10, 0), 2)
