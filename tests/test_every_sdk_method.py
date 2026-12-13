@@ -5,6 +5,7 @@ import logging
 import re
 import threading
 
+import grpc
 import pytest
 from ugot import ugot
 
@@ -116,7 +117,15 @@ def robot():
 def got(robot):
     got = ugot.UGOT()
     got.initialize("127.0.0.1")
-    return got
+    yield got
+    # The SDK's clients send cleanup requests when they're deleted, which
+    # pytest does only after `robot` has stopped, and Windows takes
+    # seconds to refuse each one. Closed, their channels fail them at
+    # once.
+    for client in vars(got).values():
+        channel = getattr(client, "_channel", None)
+        if isinstance(channel, grpc.Channel):
+            channel.close()
 
 
 def call(got: ugot.UGOT, name: str, **arguments) -> None:
