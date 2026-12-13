@@ -11,7 +11,8 @@ from pathlib import Path
 import pytest
 
 from ugot_simulator import __main__ as command
-from ugot_simulator import fake_robot, view_server
+from ugot_simulator import fake_robot, mecanum, view_server
+from ugot_simulator.arena import default_arena
 
 # Both ways a student can start the simulator.
 COMMANDS = [
@@ -154,3 +155,23 @@ def test_listener_check_raises_while_a_program_listens(listens_on, host):
             command._require_no_listener(host, port)
 
     command._require_no_listener(host, port)
+
+
+def test_listener_check_isnt_fooled_by_a_connection_to_itself(monkeypatch):
+    """The system picks the check's own port from a range that holds
+    `fake_robot.PORT`, and with nothing listening there, a connection
+    from that port reaches itself.
+    """
+    connect = socket.create_connection
+    monkeypatch.setattr(
+        socket,
+        "create_connection",
+        lambda address, timeout: connect(address, timeout, source_address=address),
+    )
+    command._require_no_listener("127.0.0.1", fake_robot.PORT)
+    monkeypatch.undo()
+
+    # The simulator opens the port next, which a connection closed the
+    # usual way would still hold.
+    server = fake_robot.serve("127.0.0.1", mecanum.simulation(default_arena()))
+    server.stop(grace=None).wait()
