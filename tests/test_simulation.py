@@ -150,6 +150,27 @@ def test_closing_ends_waits():
     assert simulation.wait(move, 0)
 
 
+def test_reset_starts_again_at_the_arenas_start():
+    simulation, clock = simulation_in(empty_arena())
+    simulation.set_wheel_speeds(Wheels(20, 60, 20, 60))
+    clock.now_s += 3
+    move = simulation.start_move(mecanum.motion(0, 10, 0), 4)
+    clock.now_s += 1
+
+    simulation.reset()
+    assert simulation.wait(move, 0)
+    clock.now_s += 2
+    snapshot = simulation.snapshot()
+    assert snapshot.time_s == 2
+    assert snapshot.pose == CENTRE
+    assert snapshot.wheel_deg == WHEELS_STILL
+    assert snapshot.motion.wheel_rpm == WHEELS_STILL
+    assert snapshot.move_left_s is None
+    # The move no longer holds the wheels.
+    simulation.turn_wheels({0: 60})
+    assert simulation.snapshot().motion.wheel_rpm == (60, 0, 0, 0)
+
+
 def test_wall_stops_the_robot_touching_it():
     simulation, clock = simulation_in(empty_arena())
     simulation.drive(mecanum.motion(0, 50, 0))

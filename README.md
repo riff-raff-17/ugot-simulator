@@ -62,6 +62,10 @@ This installs UBTECH's `ugot` SDK too, if you don't have it yet.
    (see How it works, above), or one of the
    [examples](https://github.com/riff-raff-17/ugot-simulator/tree/main/examples).
 
+   Each time a program starts, the simulated robot goes back to its
+   start. To keep it where the last program left it, start the
+   simulator with `ugot-sim --keep-position`.
+
 ## What it simulates
 
 For now, the mecanum chassis: driving, turning and strafing, its

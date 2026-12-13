@@ -112,7 +112,7 @@ function onWarning({ message }) {
 function onState(state) {
   const last = states[states.length - 1];
   if (last && state.time_s < last.time_s) {
-    // The simulator restarted.
+    // The simulator restarted, or a program started (`Simulation.reset`).
     states = [];
     arrivalOffsetS = null;
     view?.trail.clear();

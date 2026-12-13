@@ -36,7 +36,9 @@ One process, started by one command, holds three parts:
 - **Fake robot**: a catch-all gRPC handler built from the service
   definitions in the installed SDK, so every request has a handler
   (invariant: every-request-answered). Requests the simulation models
-  go to it; the rest get a default response.
+  go to it; the rest get a default response. A program's
+  `initialize()` starts the simulation again
+  ([0013](docs/decisions/0013-a-program-starting-starts-the-simulation-again.md)).
 - **Simulation**: steps the robot and arena on a clock that keeps to
   wall-clock time (invariant: real-time). Motion is ideal: see
   [0003](docs/decisions/0003-ideal-motion-no-physics-engine.md). One
@@ -122,3 +124,4 @@ and a browser view:
 - [0010: Skipped-call warnings name SDK methods from a table](docs/decisions/0010-skipped-call-warnings-name-sdk-methods.md)
 - [0011: The distance sensor reads one exact ray](docs/decisions/0011-distance-sensor-reads-one-exact-ray.md)
 - [0012: The gyro and attitude read ideally, flat on the floor](docs/decisions/0012-imu-reads-ideally-flat-on-the-floor.md)
+- [0013: A program starting starts the simulation again](docs/decisions/0013-a-program-starting-starts-the-simulation-again.md)

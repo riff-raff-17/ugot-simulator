@@ -31,6 +31,12 @@ def main() -> None:
         help="the address to listen on (default: %(default)s, this computer "
         "only); 0.0.0.0 lets other computers connect",
     )
+    parser.add_argument(
+        "--keep-position",
+        action="store_true",
+        help="leave the robot where it is when a program starts, rather than "
+        "putting it back at the start",
+    )
     args = parser.parse_args()
 
     logging.basicConfig(format="%(levelname)s: %(message)s", level=logging.INFO)
@@ -42,7 +48,7 @@ def main() -> None:
 
     simulation = mecanum.simulation(default_arena())
     try:
-        server = fake_robot.serve(args.host, simulation)
+        server = fake_robot.serve(args.host, simulation, args.keep_position)
     except OSError:
         sys.exit(
             f"Can't start the simulator: port {fake_robot.PORT} on {args.host} "

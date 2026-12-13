@@ -127,7 +127,7 @@ class DistanceSensor:
 class Snapshot:
     """The simulation's state at one moment, as the view reads it."""
 
-    # Since the simulation was made.
+    # Since the simulation was made, or its last `Simulation.reset`.
     time_s: float
     pose: Pose
     # What the robot is commanded to do, which it keeps doing while
@@ -138,8 +138,8 @@ class Snapshot:
     move_left_s: float | None
     # A wall or obstacle cut short the last step of motion.
     blocked: bool
-    # How far each wheel has turned since the simulation was made, in
-    # degrees, positive rolling the robot forward, as `Motion.wheel_rpm`.
+    # How far each wheel has turned over `time_s`, in degrees, positive
+    # rolling the robot forward, as `Motion.wheel_rpm`.
     wheel_deg: Wheels
     # What the distance sensor reads, or `None` for a robot without one.
     distance_cm: float | None
@@ -187,10 +187,23 @@ class Simulation:
         self._kinematics = kinematics
         self._clock = clock
         self._distance_sensor = distance_sensor
-        self._start_s = clock()
+        self._next_move = 0
+        # Moves whose requests haven't been answered.
+        self._waiting: set[int] = set()
+        self._changed = threading.Condition()
+        self._closed = False
+        self._ticker: threading.Thread | None = None
+        self._start_again()
+
+    def _start_again(self) -> None:
+        """Sets the state `reset` returns to, as it is when the simulation
+        is made. Requires the lock, once another thread can reach the
+        simulation.
+        """
+        self._start_s = self._clock()
         # The clock time the state below is at.
         self._time_s = self._start_s
-        self._pose = arena.start
+        self._pose = self.arena.start
         # The motion the robot last moved at, over a stretch of time,
         # and how fast it turned then, in degrees per second.
         self._turned: tuple[Motion, float] = (STOPPED, 0.0)
@@ -201,14 +214,8 @@ class Simulation:
         # Wheels turning to an angle, by index in `Wheels`: the clock
         # time each gets there, and its `_wheel_deg` then.
         self._wheel_turns: dict[int, tuple[float, float]] = {}
-        self._next_move = 0
-        # Moves whose requests haven't been answered.
-        self._waiting: set[int] = set()
         # The move the robot is making, and the clock time it ends.
         self._timed: tuple[int, float] | None = None
-        self._changed = threading.Condition()
-        self._closed = False
-        self._ticker: threading.Thread | None = None
 
     def start(self) -> None:
         """Starts the ticker thread."""
@@ -224,6 +231,15 @@ class Simulation:
             self._changed.notify_all()
         if self._ticker is not None:
             self._ticker.join()
+
+    def reset(self) -> None:
+        """Starts the simulation again, as it was when made: the robot
+        stopped at the arena's start, its wheels at 0°, and
+        `Snapshot.time_s` at 0. Ends the moves waiting.
+        """
+        with self._changed:
+            self._end_moves()
+            self._start_again()
 
     def drive(self, motion: Motion) -> None:
         """Keeps to `motion` until another command, as a chassis command.
