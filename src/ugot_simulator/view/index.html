@@ -72,6 +72,7 @@
   dt { color: var(--muted); }
   dd { margin: 0; font-variant-numeric: tabular-nums; }
   #wheels { white-space: pre; }
+  #skipped-note { color: var(--muted); margin: 0 0 8px; }
   #warnings { padding: 0; margin: 0; list-style: none; }
   #warnings li {
     background: var(--warn-bg); color: var(--warn-text);
@@ -133,6 +134,9 @@
   </dl>
 
   <h2>Warnings</h2>
+  <p id="skipped-note" hidden>Your program carries on past a skipped call, and
+    any reading it asked for is 0 or empty. Each call is listed once for each
+    run of your program.</p>
   <ul id="warnings"><li class="none">None so far.</li></ul>
 </aside>
 </body>

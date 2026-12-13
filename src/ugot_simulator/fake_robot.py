@@ -69,7 +69,7 @@ _DEFAULT_FIELDS: dict[str, dict[str, object]] = {
 
 
 # The SDK's `UGOT` methods that send each request, by gRPC path, which
-# its warning names (ADR-0010): those of `ugot` 0.2.13, which
+# its warning names (ADR-0014): those of `ugot` 0.2.13, which
 # `test_every_sdk_method_completes` checks against the installed SDK.
 # Requests whose methods a field tells apart are in `_SENT_BY_FIELD`
 # instead. A request in neither, such as one a newer SDK adds, is named
@@ -382,18 +382,26 @@ class FakeRobot(grpc.GenericRpcHandler):
     """Answers every request: modelled ones by their handler, the rest
     with a default response and, unless it's in `_CLEANUP_REQUESTS`, a
     warning naming the `UGOT` methods that send it (`_sent_by`), the
-    first time those methods are named.
+    first time those methods are named since a program started
+    (ADR-0014).
 
     Responses that stream end with no messages.
 
-    A `getLanguage` request is taken as a program starting, and starts
-    the simulation again (ADR-0013), unless `keep_position`.
+    A `getLanguage` request is taken as a program starting: it starts
+    the simulation again (ADR-0013), unless `keep_position`, and calls
+    `on_program_start`.
     """
 
-    def __init__(self, simulation: Simulation, keep_position: bool = False) -> None:
+    def __init__(
+        self,
+        simulation: Simulation,
+        keep_position: bool = False,
+        on_program_start: Callable[[], None] | None = None,
+    ) -> None:
         self._methods = sdk_methods()
         self._simulation = simulation
         self._keep_position = keep_position
+        self._on_program_start = on_program_start
         self._handlers: dict[str, Handler] = {
             "/DevicePackage.DeviceServiceGrpc/getDeviceModel": _get_device_model,
             "/DevicePackage.DeviceServiceGrpc/getLanguage": self._get_language,
@@ -449,6 +457,10 @@ class FakeRobot(grpc.GenericRpcHandler):
     def _get_language(self, request: Message, context) -> Message:
         # The SDK sends this from `initialize` alone, as `_SENT_BY`
         # records, so it marks a program starting.
+        with self._warned_lock:
+            self._warned.clear()
+        if self._on_program_start is not None:
+            self._on_program_start()
         if not self._keep_position:
             self._simulation.reset()
         # The robot's answer: docs/robot-behaviour.md › Requests.
@@ -459,22 +471,35 @@ class FakeRobot(grpc.GenericRpcHandler):
         with self._warned_lock:
             if name in self._warned:
                 return
+            first = not self._warned
             self._warned.add(name)
         fields = text_format.MessageToString(request, as_one_line=True)
         log.warning(
-            "Not simulated yet, so skipped: %s%s. Your program carries on, and "
-            "any reading it asked for is 0 or empty. This warning isn't shown "
-            "again until the simulator restarts.",
+            "Not simulated yet, so skipped: %s%s.",
             name,
             f" ({fields})" if fields else "",
+            # `view_server.WarningLog` forgets these when a program starts.
+            extra={"from_program": True},
         )
+        if first:
+            # Information, which `view_server.WarningLog` doesn't keep: the
+            # view's `skipped-note` says this instead.
+            log.info(
+                "Skipped calls don't stop your program, and any reading they "
+                "asked for is 0 or empty. Each is reported once for each run of "
+                "your program."
+            )
 
 
 def serve(
-    host: str, simulation: Simulation, keep_position: bool = False
+    host: str,
+    simulation: Simulation,
+    keep_position: bool = False,
+    on_program_start: Callable[[], None] | None = None,
 ) -> grpc.Server:
     """Starts a `FakeRobot` server on `host` and `PORT`, commanding
-    `simulation`, with `keep_position` as `FakeRobot` takes it.
+    `simulation`, with `keep_position` and `on_program_start` as
+    `FakeRobot` takes them.
 
     Raises `OSError` when the port can't be opened, such as when another
     program already listens on it.
@@ -485,7 +510,9 @@ def serve(
         # already on it, rather than failing.
         options=[("grpc.so_reuseport", 0)],
     )
-    server.add_generic_rpc_handlers((FakeRobot(simulation, keep_position),))
+    server.add_generic_rpc_handlers(
+        (FakeRobot(simulation, keep_position, on_program_start),)
+    )
     try:
         server.add_insecure_port(f"{host}:{PORT}")
     except RuntimeError as error:

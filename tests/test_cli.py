@@ -56,9 +56,45 @@ def test_runs_a_program_then_stops_on_ctrl_c():
 
     assert simulator.returncode == 0
     assert "Stopping the simulator." in stdout
-    # The SDK's cleanup at exit adds no warnings to the program's one.
-    [warning] = stderr.splitlines()
+    # The SDK's cleanup at exit adds no warnings to the program's one,
+    # which is explained after it.
+    [warning, explanation] = stderr.splitlines()
     assert "skipped: turn_servo_speed or" in warning
+    assert explanation.startswith("INFO: Skipped calls don't stop your program")
+
+
+def test_program_run_again_is_warned_again_and_the_view_starts_over():
+    simulator = subprocess.Popen(
+        COMMANDS[0], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    )
+    try:
+        assert "The simulator is running" in simulator.stdout.readline()
+        for _ in range(2):
+            subprocess.run(
+                [sys.executable, "-c", STUDENT_PROGRAM], capture_output=True, check=True
+            )
+        # What a page opening now is sent, up to its first state.
+        events = []
+        with urllib.request.urlopen(
+            f"http://127.0.0.1:{view_server.PORT}/state", timeout=10
+        ) as stream:
+            for line in stream:
+                if line.startswith(b"event: "):
+                    events.append(line.decode().split()[1])
+                    if events[-1] == "state":
+                        break
+    finally:
+        simulator.terminate()
+        _, stderr = simulator.communicate(timeout=10)
+
+    # Each run's warning, and the explanation after it.
+    assert [line.split(":")[0] for line in stderr.splitlines()] == [
+        "WARNING",
+        "INFO",
+        "WARNING",
+        "INFO",
+    ]
+    assert events.count("warning") == 1
 
 
 def test_reports_a_port_in_use():

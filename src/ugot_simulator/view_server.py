@@ -7,12 +7,15 @@ sends, in this order:
 
 - `arena`, once: the arena and the robot's shape, as `arena_message`
   returns them.
-- `warning`: every warning logged so far, then each new one.
+- `warning`: every warning `WarningLog` keeps, then each new one, with
+  whether a program drew it.
+- `program`, each time `WarningLog.program_started` is called: the
+  page forgets the warnings it has, and those still kept follow again.
 - `state`: a `Snapshot`, as `state_message` returns it, every
   `SEND_INTERVAL_S`.
 
 A browser reconnects a stream that ends, such as when the simulator
-restarts, and gets all three again.
+restarts, and gets the arena, warnings and state again.
 """
 
 import json
@@ -52,23 +55,37 @@ _CONTENT_TYPES = {
 
 class WarningLog(logging.Handler):
     """Keeps the message of every warning logged, for pages that connect
-    later. Thread-safe.
+    later. A warning whose record has a true `from_program`, as
+    `FakeRobot` logs a skipped call's, is kept until `program_started`
+    (ADR-0014). Thread-safe.
     """
 
     def __init__(self) -> None:
         super().__init__(logging.WARNING)
-        self._messages: list[str] = []
+        # Each message, and its record's `from_program`.
+        self._messages: list[tuple[str, bool]] = []
+        self._programs = 0
         self._messages_lock = threading.Lock()
 
     def emit(self, record: logging.LogRecord) -> None:
         message = record.getMessage()
+        from_program = getattr(record, "from_program", False)
         with self._messages_lock:
-            self._messages.append(message)
+            self._messages.append((message, from_program))
 
-    def since(self, count: int) -> list[str]:
-        """Returns the messages after the first `count`, oldest first."""
+    def program_started(self) -> None:
+        """Forgets the warnings from programs."""
         with self._messages_lock:
-            return self._messages[count:]
+            self._messages = [kept for kept in self._messages if not kept[1]]
+            self._programs += 1
+
+    def read(self) -> tuple[int, list[tuple[str, bool]]]:
+        """Returns how many times `program_started` has been called, and
+        each message kept, oldest first, with its record's `from_program`.
+        Between two reads with the same count, messages are only added.
+        """
+        with self._messages_lock:
+            return self._programs, list(self._messages)
 
 
 def arena_message(simulation: Simulation) -> dict:
@@ -190,14 +207,21 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
+        programs_seen, _ = server.warning_log.read()
         warnings_sent = 0
         try:
             self.wfile.write(f"retry: {_RETRY_MS}\n\n".encode())
             self._send("arena", arena_message(server.simulation))
             while not server.closed.is_set():
-                for message in server.warning_log.since(warnings_sent):
-                    self._send("warning", {"message": message})
-                    warnings_sent += 1
+                programs, messages = server.warning_log.read()
+                if programs != programs_seen:
+                    self._send("program", {})
+                    programs_seen, warnings_sent = programs, 0
+                for message, from_program in messages[warnings_sent:]:
+                    self._send(
+                        "warning", {"message": message, "from_program": from_program}
+                    )
+                warnings_sent = len(messages)
                 self._send("state", state_message(server.simulation.snapshot()))
                 server.closed.wait(SEND_INTERVAL_S)
         except OSError:

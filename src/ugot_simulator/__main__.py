@@ -78,7 +78,9 @@ def main() -> None:
     simulation = mecanum.simulation(default_arena())
     try:
         _require_no_listener(args.host, fake_robot.PORT)
-        server = fake_robot.serve(args.host, simulation, args.keep_position)
+        server = fake_robot.serve(
+            args.host, simulation, args.keep_position, warning_log.program_started
+        )
     except OSError:
         sys.exit(
             f"Can't start the simulator: port {fake_robot.PORT} on {args.host} "

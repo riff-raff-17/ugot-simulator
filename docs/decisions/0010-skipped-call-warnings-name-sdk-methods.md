@@ -1,6 +1,6 @@
 # 0010: Skipped-call warnings name SDK methods from a table
 
-Status: Accepted
+Status: Superseded by 0014
 
 ## Context
 

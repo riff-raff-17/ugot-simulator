@@ -134,7 +134,7 @@ def call(got: ugot.UGOT, name: str, **arguments) -> None:
 def skipped(caplog) -> list[str]:
     """Returns the `UGOT` methods each skipped request's warning names."""
     return [
-        r.getMessage().removeprefix(SKIPPED).split(" (")[0].split(". ")[0]
+        r.getMessage().removeprefix(SKIPPED).split(" (")[0].removesuffix(".")
         for r in caplog.records
         if r.levelno == logging.WARNING and r.getMessage().startswith(SKIPPED)
     ]
