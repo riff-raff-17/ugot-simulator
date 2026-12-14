@@ -330,6 +330,22 @@ def test_motor_request_naming_another_device_is_skipped_with_a_warning(
     )
 
 
+def test_devices_are_listed_with_the_robots_types_and_ids(simulator):
+    """docs/robot-behaviour.md › Mecanum robot."""
+    _, got = simulator()
+    devices = got.get_peripheral_devices_list()
+
+    assert sorted((device["type"], device["deviceId"]) for device in devices) == [
+        ("Infrared", "21"),
+        ("motor", "11"),
+        ("motor", "31"),
+        ("motor", "41"),
+        ("motor", "61"),
+        ("power", "71"),
+    ]
+    assert all(device["firmware"] and not device["serial"] for device in devices)
+
+
 # The distance sensor through the SDK: docs/robot-behaviour.md › Requests.
 
 # The robot's, written out so that the simulator's are checked against

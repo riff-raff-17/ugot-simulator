@@ -52,7 +52,8 @@ here is tested on one before it's relied on.
 - `get_attitude`, flat and still, reports only screen up, except its
   first reading after switch-on, which reports nothing. Turning and
   driving don't count as shaking.
-- `get_peripheral_devices_list` reports each device's type and ID.
+- `get_peripheral_devices_list` reports each device's type, ID,
+  firmware version and serial number.
 - A device's ID is its port number followed by its place in the chain
   on that port: 12 is the second device on port 1.
 - `turn_motor_speed` and `mecanum_motor_control` speeds are in RPM.
@@ -88,8 +89,8 @@ the right ones forwards.
 
 During a chassis move, `read_motor_speed` reports each wheel motor in
 its own sign, below what 8 cm wheels need for the commanded speed: 18
-to 21 RPM at 10 cm/s, where they need 23.9. Distance and angle moves take about
-0.5 s longer than distance over speed.
+to 21 RPM at 10 cm/s, where they need 23.9. Distance and angle moves
+take about 0.5 s longer than distance over speed.
 
 A chassis move (any `mecanum_` move but `mecanum_motor_control`)
 holds all four wheels until `mecanum_stop`, even once a timed move has
@@ -108,8 +109,10 @@ leaves wheels `turn_motor_speed` set turning. Reading a wheel's angle
 stops it, and a `turn_motor_angle` in progress on it. A chassis move
 takes over every wheel.
 
-Its devices: the wheel motors, the battery (type `power`, ID 71), and
-an infrared distance sensor (type `Infrared`, ID 21).
+Its devices, in the order it lists them: the battery (type `power`,
+ID 71, firmware `1.0.17`), the wheel motors (type `motor`, IDs 41, 31,
+11 and 61, firmware `V2.1.7_S_20230529`), and an infrared distance
+sensor (type `Infrared`, ID 21, firmware `V1.1.8`).
 
 `mecanum_turn_speed` at 45°/s turned at about 38.5°/s, by the gyro and
 by eye; angle moves still turn the whole angle.
