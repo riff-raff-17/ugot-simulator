@@ -7,6 +7,7 @@ import json
 import logging
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -24,9 +25,10 @@ EXAMPLES = Path(__file__).parent.parent / "examples"
 NOTEBOOK = EXAMPLES / "drive_in_a_notebook.ipynb"
 
 # Where each `.py` example leaves the robot, started in the default
-# arena: x and y in centimetres, and the heading in degrees.
+# arena: x and y in centimetres, and the heading in degrees, which
+# counts whole turns, as `Pose.heading_deg` does.
 FINAL_POSES = {
-    "drive_square.py": (120, 90, 0),
+    "drive_square.py": (120, 90, -360),
     "strafe_and_arc.py": (121.4, 118.6, 90),
     "wheel_motors.py": (120, 115.1, 73.8),
 }
@@ -39,6 +41,9 @@ HEADING_TOLERANCE_DEG = 10
 
 # Longer than any example or notebook cell takes, in seconds.
 TIMEOUT_S = 60
+
+# How often `watching_for_blocks` looks, in seconds.
+BLOCK_CHECK_S = 0.02
 
 
 @contextmanager
@@ -68,6 +73,29 @@ def simulation_keeping_position():
         yield simulation
 
 
+@contextmanager
+def watching_for_blocks(simulation: Simulation) -> Iterator[threading.Event]:
+    """Returns an event that's set once a wall or obstacle is seen to
+    block the robot while the `with` block runs. `Snapshot.blocked`
+    alone says so only while the robot still moves against it.
+    """
+    blocked = threading.Event()
+    done = threading.Event()
+
+    def watch() -> None:
+        while not done.wait(BLOCK_CHECK_S):
+            if simulation.snapshot().blocked:
+                blocked.set()
+
+    watcher = threading.Thread(target=watch, daemon=True)
+    watcher.start()
+    try:
+        yield blocked
+    finally:
+        done.set()
+        watcher.join()
+
+
 def warnings(caplog) -> list[str]:
     return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
 
@@ -79,24 +107,26 @@ def test_every_example_is_tested():
 
 @pytest.mark.parametrize("name", FINAL_POSES)
 def test_example_ends_where_expected_and_stopped(name, simulation, caplog):
-    result = subprocess.run(
-        [sys.executable, EXAMPLES / name],
-        capture_output=True,
-        text=True,
-        timeout=TIMEOUT_S,
-        check=False,
-    )
+    with watching_for_blocks(simulation) as blocked:
+        result = subprocess.run(
+            [sys.executable, EXAMPLES / name],
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT_S,
+            check=False,
+        )
 
     assert result.returncode == 0, result.stderr
+    assert not blocked.is_set()
     snapshot = simulation.snapshot()
     x_cm, y_cm, heading_deg = FINAL_POSES[name]
     assert (snapshot.pose.x_cm, snapshot.pose.y_cm) == pytest.approx(
         (x_cm, y_cm), abs=POSITION_TOLERANCE_CM
     )
-    heading_off = (snapshot.pose.heading_deg - heading_deg + 180) % 360 - 180
-    assert abs(heading_off) <= HEADING_TOLERANCE_DEG
+    assert snapshot.pose.heading_deg == pytest.approx(
+        heading_deg, abs=HEADING_TOLERANCE_DEG
+    )
     assert snapshot.motion.wheel_rpm == WHEELS_STILL
-    assert not snapshot.blocked
     assert warnings(caplog) == []
 
 

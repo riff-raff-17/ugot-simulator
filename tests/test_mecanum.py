@@ -53,6 +53,14 @@ def in_thread(call) -> threading.Thread:
     return thread
 
 
+def wait_for_move(simulation: Simulation) -> None:
+    """Waits until a timed, distance or angle move is in progress."""
+    deadline = time.monotonic() + MOVE_TIMEOUT_S
+    while simulation.snapshot().move_left_s is None:
+        assert time.monotonic() < deadline, "no move started"
+        time.sleep(0.005)
+
+
 def assert_pose(pose: Pose, x_cm: float, y_cm: float, heading_deg: float) -> None:
     assert (pose.x_cm, pose.y_cm, pose.heading_deg) == pytest.approx(
         (x_cm, y_cm, heading_deg), abs=1e-6
@@ -169,12 +177,15 @@ def test_continuous_move_keeps_going_until_stopped(simulator, drive, stop, wheel
 
 
 def test_motor_control_drives_at_the_wheels_speed(simulator):
+    """The robot's speed at 60 RPM: docs/robot-behaviour.md › Mecanum robot."""
     simulation, got = simulator()
     got.mecanum_motor_control(60, 60, 60, 60)
-    time.sleep(0.2)
-    got.mecanum_stop()
 
-    assert simulation.snapshot().pose.y_cm > 200
+    motion = simulation.snapshot().motion
+    assert (motion.right_cm_s, motion.forward_cm_s, motion.left_turn_deg_s) == (
+        pytest.approx((0, 25.1, 0), abs=0.05)
+    )
+    got.mecanum_stop()
 
 
 @pytest.mark.parametrize(
@@ -188,9 +199,9 @@ def test_motor_control_drives_at_the_wheels_speed(simulator):
 )
 def test_command_ends_a_timed_move_in_progress(simulator, command):
     """These answer the move's request at once: docs/robot-behaviour.md › Requests."""
-    _, got = simulator()
+    simulation, got = simulator()
     timed = in_thread(lambda: got.mecanum_move_speed_times(0, 10, 10, 0))
-    time.sleep(0.2)
+    wait_for_move(simulation)
     command(got)
 
     timed.join(MOVE_TIMEOUT_S)
@@ -202,7 +213,7 @@ def test_continuous_move_keeps_a_timed_move_waiting(simulator):
     """The move's request waits past its time: docs/robot-behaviour.md › Requests."""
     simulation, got = simulator()
     timed = in_thread(lambda: got.mecanum_move_speed_times(0, 10, 1, 0))
-    time.sleep(0.2)
+    wait_for_move(simulation)
     got.mecanum_move_xyz(0, -10, 0)
     time.sleep(1.2)
 
@@ -334,8 +345,12 @@ def test_motor_request_naming_another_device_is_skipped_with_a_warning(
 
 # The distance sensor through the SDK: docs/robot-behaviour.md › Requests.
 
-SENSOR_ID = mecanum.DISTANCE_SENSOR_ID
-SENSOR_AHEAD_CM = mecanum.DISTANCE_SENSOR.ahead_cm
+# The robot's, written out so that the simulator's are checked against
+# them: docs/robot-behaviour.md › Mecanum robot.
+SENSOR_ID = 21
+SENSOR_RANGE_CM = 250
+# From the robot's centre to the sensor's face.
+SENSOR_AHEAD_CM = 11
 
 
 @pytest.mark.parametrize(
@@ -362,7 +377,7 @@ def test_distance_sensor_reads_an_obstacle_ahead(simulator):
 
 def test_distance_sensor_reads_its_range_with_nothing_nearer(simulator):
     _, got = simulator(replace(OPEN_ARENA, depth_cm=1000))
-    assert got.read_distance_data(SENSOR_ID) == mecanum.DISTANCE_SENSOR.range_cm
+    assert got.read_distance_data(SENSOR_ID) == SENSOR_RANGE_CM
 
 
 def test_distance_sensor_with_another_id_reads_minus_1(simulator):
@@ -377,14 +392,14 @@ def test_distance_sensor_with_another_id_reads_minus_1(simulator):
 YAW, GYRO_Z = 2, 5
 
 
-@pytest.mark.parametrize("start_deg", [0, 30])
-def test_yaw_starts_at_0_and_follows_turns(simulator, start_deg):
-    _, got = simulator(replace(OPEN_ARENA, start=replace(START, heading_deg=start_deg)))
+def test_yaw_starts_at_0_and_follows_turns(simulator):
+    # Started facing 30° left, which yaw doesn't count.
+    _, got = simulator(replace(OPEN_ARENA, start=replace(START, heading_deg=30)))
     assert got.read_gyro_data()[YAW] == 0
 
-    got.mecanum_turn_speed_times(2, 90, 90, 2)  # Left 90°.
+    got.mecanum_turn_speed_times(2, 280, 90, 2)  # Left 90°.
     assert got.read_gyro_data()[YAW] == pytest.approx(90)
-    got.mecanum_turn_speed_times(3, 90, 120, 2)  # Right 120°.
+    got.mecanum_turn_speed_times(3, 280, 120, 2)  # Right 120°.
     assert got.read_gyro_data()[YAW] == pytest.approx(-30)
 
 

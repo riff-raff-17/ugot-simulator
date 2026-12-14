@@ -30,6 +30,12 @@ exclude = ["*.md"]
 [tool.ruff.lint]
 extend-select = ["I", "UP", "B"]
 
+[tool.pytest.ini_options]
+# After this many seconds in one test, pytest prints every thread's
+# stack and lets the test go on, so the log of a run that hangs shows
+# where.
+faulthandler_timeout = 30
+
 [dependency-groups]
 dev = [
     "ipykernel>=7.4.0",
