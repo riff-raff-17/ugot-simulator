@@ -1,3 +1,7 @@
+"""The arena's geometry: what blocks a robot's outline, and how far it
+is to a wall or obstacle straight ahead.
+"""
+
 import math
 
 import pytest
