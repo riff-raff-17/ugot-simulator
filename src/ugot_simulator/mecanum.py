@@ -1,7 +1,7 @@
 """The mecanum chassis: its size, the kinematics between its body's
 velocity and its wheels' speeds, its distance sensor, and the handlers
 for its requests, its wheel motors', distance sensor's and controller's
-gyro and attitude included.
+gyro and attitude included, and for the list of its devices.
 
 Sizes and directions are the robot's: docs/robot-behaviour.md ›
 Mecanum robot.
@@ -15,7 +15,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from google.protobuf.message import Message
-from ugot.grpc_pb import model_pb2, sensor_pb2, servo_pb2
+from ugot.grpc_pb import device_pb2, model_pb2, sensor_pb2, servo_pb2
 
 from ugot_simulator.simulation import (
     DistanceSensor,
@@ -44,6 +44,17 @@ WHEEL_IDS = Wheels(lf=11, rf=61, lb=31, rb=41)
 # controller block, which is 14 long.
 DISTANCE_SENSOR = DistanceSensor(ahead_cm=18 - 14 / 2, height_cm=7.5, range_cm=250)
 DISTANCE_SENSOR_ID = 21
+BATTERY_ID = 71
+# The devices the robot lists, in its order: each one's type, ID and
+# firmware version (docs/robot-behaviour.md › Mecanum robot).
+_DEVICES = (
+    ("power", BATTERY_ID, "1.0.17"),
+    ("motor", WHEEL_IDS.rb, "V2.1.7_S_20230529"),
+    ("motor", WHEEL_IDS.lb, "V2.1.7_S_20230529"),
+    ("motor", WHEEL_IDS.lf, "V2.1.7_S_20230529"),
+    ("motor", WHEEL_IDS.rf, "V2.1.7_S_20230529"),
+    ("Infrared", DISTANCE_SENSOR_ID, "V1.1.8"),
+)
 
 # Standard gravity, which the controller's accelerometer reads flat and
 # still, in m/s²: ideally (ADR-0012), where the robot's read about 9.9.
@@ -70,6 +81,7 @@ _CONNECTED_CHECK_S = 0.1
 _SERVICE = "/ModelPackage.ModelServiceGrpc"
 _SERVO_SERVICE = "/ServoPackage.ServoServiceGrpc"
 _SENSOR_SERVICE = "/SensorPackage.SensorServiceGrpc"
+_DEVICE_SERVICE = "/DevicePackage.DeviceServiceGrpc"
 
 
 def simulation(arena: Arena, clock: Callable[[], float] = time.monotonic) -> Simulation:
@@ -136,6 +148,7 @@ def handlers(simulation: Simulation) -> dict[str, Handler]:
         f"{_SENSOR_SERVICE}/getDistanceSensorValue": mecanum.read_distance,
         f"{_SENSOR_SERVICE}/getIMUSensorValue": mecanum.read_imu,
         f"{_SENSOR_SERVICE}/getAttitudeTilt": mecanum.read_attitude,
+        f"{_DEVICE_SERVICE}/getDeviceList": mecanum.list_devices,
     }
 
 
@@ -335,3 +348,15 @@ class _Handlers:
         # Flat and still; the robot's first reading after switch-on
         # reports nothing, which isn't copied (ADR-0012).
         return sensor_pb2.AttitudeTiltResponse(face_up=True)
+
+    def list_devices(self, request: Message, context) -> Message:
+        # No serial numbers: a robot's are its own. The SDK reads the
+        # devices under every key of `data`, and drops the keys and each
+        # device's `status`, so which the robot sends isn't known.
+        devices = [
+            device_pb2.DeviceInfo(deviceId=str(device_id), type=kind, firmware=firmware)
+            for kind, device_id, firmware in _DEVICES
+        ]
+        return device_pb2.DeviceListResponse(
+            data={"devices": device_pb2.DeviceListInfo(device_list=devices)}
+        )
