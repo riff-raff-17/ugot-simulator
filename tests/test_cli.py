@@ -1,3 +1,4 @@
+import json
 import re
 import shutil
 import signal
@@ -5,6 +6,8 @@ import socket
 import subprocess
 import sys
 import urllib.request
+from collections.abc import Iterator
+from contextlib import contextmanager
 from importlib.metadata import version
 from pathlib import Path
 
@@ -30,6 +33,59 @@ def test_start_command_reports_version(command):
     assert result.stdout.strip() == f"ugot-sim {version('ugot-simulator')}"
 
 
+@contextmanager
+def running(command: list[str]) -> Iterator[tuple[subprocess.Popen, str]]:
+    """Starts a simulator with `command`, and returns it and its first
+    line of output once that says it's running. Stops it after the
+    `with` block, unless the block has.
+    """
+    simulator = subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    )
+    try:
+        first_line = simulator.stdout.readline()
+        if "The simulator is running" not in first_line:
+            simulator.terminate()
+            _, stderr = simulator.communicate(timeout=10)
+            pytest.fail(f"the simulator didn't start: {first_line}{stderr}")
+        yield simulator, first_line
+    finally:
+        if simulator.poll() is None:
+            simulator.terminate()
+        simulator.wait(timeout=10)
+
+
+def stderr_lines(stderr: str) -> list[str]:
+    """Returns the lines a simulator wrote to stderr, less
+    `fake_robot.ugot_version_warning`'s, so that a test of them passes
+    with any `ugot`.
+    """
+    untested = fake_robot.ugot_version_warning()
+    if untested is None:
+        return stderr.splitlines()
+    return [line for line in stderr.splitlines() if line != f"WARNING: {untested}"]
+
+
+def first_events() -> list[tuple[str, dict]]:
+    """Returns what a page opening now is sent, up to its first state:
+    each event's name and data.
+    """
+    events = []
+    with urllib.request.urlopen(
+        f"http://127.0.0.1:{view_server.PORT}/state", timeout=10
+    ) as stream:
+        event = None
+        for line in stream:
+            field, _, value = line.decode().rstrip("\n").partition(": ")
+            if field == "event":
+                event = value
+            elif field == "data":
+                events.append((event, json.loads(value)))
+                if event == "state":
+                    return events
+    raise AssertionError("the stream ended before a state")
+
+
 STUDENT_PROGRAM = """
 from ugot import ugot
 got = ugot.UGOT()
@@ -43,15 +99,10 @@ got.turn_servo_speed(1, 30)
     reason="Windows has no SIGINT to send; Ctrl+C there is checked by hand",
 )
 def test_runs_a_program_then_stops_on_ctrl_c():
-    simulator = subprocess.Popen(
-        COMMANDS[0], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
-    )
-    try:
-        assert "The simulator is running" in simulator.stdout.readline()
+    with running(COMMANDS[0]) as (simulator, _):
         subprocess.run(
             [sys.executable, "-c", STUDENT_PROGRAM], capture_output=True, check=True
         )
-    finally:
         simulator.send_signal(signal.SIGINT)
         stdout, stderr = simulator.communicate(timeout=10)
 
@@ -59,81 +110,103 @@ def test_runs_a_program_then_stops_on_ctrl_c():
     assert "Stopping the simulator." in stdout
     # The SDK's cleanup at exit adds no warnings to the program's one,
     # which is explained after it.
-    [warning, explanation] = stderr.splitlines()
+    [warning, explanation] = stderr_lines(stderr)
     assert "skipped: turn_servo_speed or" in warning
     assert explanation.startswith("INFO: Skipped calls don't stop your program")
 
 
 def test_program_run_again_is_warned_again_and_the_view_starts_over():
-    simulator = subprocess.Popen(
-        COMMANDS[0], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
-    )
-    try:
-        assert "The simulator is running" in simulator.stdout.readline()
+    with running(COMMANDS[0]) as (simulator, _):
         for _ in range(2):
             subprocess.run(
                 [sys.executable, "-c", STUDENT_PROGRAM], capture_output=True, check=True
             )
-        # What a page opening now is sent, up to its first state.
-        events = []
-        with urllib.request.urlopen(
-            f"http://127.0.0.1:{view_server.PORT}/state", timeout=10
-        ) as stream:
-            for line in stream:
-                if line.startswith(b"event: "):
-                    events.append(line.decode().split()[1])
-                    if events[-1] == "state":
-                        break
-    finally:
+        events = first_events()
         simulator.terminate()
         _, stderr = simulator.communicate(timeout=10)
 
     # Each run's warning, and the explanation after it.
-    assert [line.split(":")[0] for line in stderr.splitlines()] == [
+    assert [line.split(":")[0] for line in stderr_lines(stderr)] == [
         "WARNING",
         "INFO",
         "WARNING",
         "INFO",
     ]
-    assert events.count("warning") == 1
+    # The last run's alone.
+    from_programs = [
+        data for event, data in events if event == "warning" and data["from_program"]
+    ]
+    assert len(from_programs) == 1
+
+
+DRIVING_PROGRAM = """
+from ugot import ugot
+got = ugot.UGOT()
+got.initialize('127.0.0.1')
+got.mecanum_move_speed_times(0, 80, 8, 1)  # Forward 8 cm.
+"""
+
+
+def test_keep_position_option_leaves_the_robot_where_a_program_left_it():
+    with running([*COMMANDS[0], "--keep-position"]):
+        for _ in range(2):
+            subprocess.run(
+                [sys.executable, "-c", DRIVING_PROGRAM], capture_output=True, check=True
+            )
+        [state] = [data for event, data in first_events() if event == "state"]
+
+    # Both programs' 8 cm, where the second would have started again.
+    assert state["pose"]["y_cm"] == pytest.approx(default_arena().start.y_cm + 16)
+
+
+# Starts a simulator that has been tested with no `ugot`.
+WITH_UNTESTED_UGOT = [
+    sys.executable,
+    "-c",
+    """
+from ugot_simulator import __main__, fake_robot
+fake_robot.TESTED_UGOT_VERSIONS = ()
+__main__.main()
+""",
+]
+
+
+def test_untested_ugot_is_warned_about_in_the_terminal_and_the_view():
+    with running(WITH_UNTESTED_UGOT) as (simulator, _):
+        events = first_events()
+        simulator.terminate()
+        _, stderr = simulator.communicate(timeout=10)
+
+    untested = f"ugot {version('ugot')} hasn't been tested"
+    [line] = stderr.splitlines()
+    assert line.startswith(f"WARNING: {untested}")
+    [warning] = [data for event, data in events if event == "warning"]
+    assert warning["message"].startswith(untested)
+    assert not warning["from_program"]
 
 
 def test_reports_a_port_in_use():
     # The port is held by another process, not a server in this one: on
     # macOS, gRPC in a process that forks logs to the child's stderr.
-    first = subprocess.Popen(
-        COMMANDS[0], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
-    )
-    try:
-        assert "The simulator is running" in first.stdout.readline()
+    with running(COMMANDS[0]):
         result = subprocess.run(
             COMMANDS[0], check=False, capture_output=True, text=True
         )
-    finally:
-        first.terminate()
-        first.wait(timeout=10)
 
     assert result.returncode == 1
-    assert result.stderr == (
+    [line] = stderr_lines(result.stderr)
+    assert line == (
         f"Can't start the simulator: port {fake_robot.PORT} on 127.0.0.1 is in "
-        "use or not available. Is another simulator already running?\n"
+        "use or not available. Is another simulator already running?"
     )
 
 
 def test_serves_the_view_at_the_address_it_prints():
-    simulator = subprocess.Popen(
-        COMMANDS[0], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
-    )
-    try:
-        first_line = simulator.stdout.readline()
-        assert "The simulator is running" in first_line
+    with running(COMMANDS[0]) as (_, first_line):
         # The address ends the line, for terminals that make it a link.
         [address] = re.findall(r"http://\S+$", first_line.rstrip("\n"))
         with urllib.request.urlopen(address, timeout=10) as page:
             assert "<title>UGOT Simulator</title>" in page.read().decode()
-    finally:
-        simulator.terminate()
-        simulator.wait(timeout=10)
 
 
 def test_reports_the_views_port_in_use():
@@ -150,9 +223,10 @@ def test_reports_the_views_port_in_use():
         )
 
     assert result.returncode == 1
-    assert result.stderr == (
+    [line] = stderr_lines(result.stderr)
+    assert line == (
         f"Can't start the simulator: port {view_server.PORT} on 127.0.0.1 is in "
-        "use or not available. Close the program using it, and try again.\n"
+        "use or not available. Close the program using it, and try again."
     )
 
 
@@ -171,9 +245,8 @@ def test_reports_a_port_a_program_listens_on_at_every_address(port):
         )
 
     assert result.returncode == 1
-    assert result.stderr.startswith(
-        f"Can't start the simulator: port {port} on 127.0.0.1"
-    )
+    [line] = stderr_lines(result.stderr)
+    assert line.startswith(f"Can't start the simulator: port {port} on 127.0.0.1")
 
 
 @pytest.mark.parametrize("listens_on", ["127.0.0.1", "0.0.0.0"])

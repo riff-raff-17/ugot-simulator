@@ -43,6 +43,10 @@ SEND_INTERVAL_S = 0.05
 # milliseconds.
 _RETRY_MS = 1000
 
+# How often the server's thread looks for `ViewServer.close`, which
+# waits for it, in seconds.
+_CLOSE_CHECK_S = 0.05
+
 # Only these files are served, by suffix. Set here rather than from the
 # `mimetypes` module, which on Windows reads them from the registry,
 # where `.js` may be `text/plain`: browsers then refuse to run the
@@ -149,7 +153,10 @@ class ViewServer(ThreadingHTTPServer):
 
     def start(self) -> None:
         self._thread = threading.Thread(
-            target=self.serve_forever, name="view server", daemon=True
+            target=self.serve_forever,
+            args=(_CLOSE_CHECK_S,),
+            name="view server",
+            daemon=True,
         )
         self._thread.start()
 
