@@ -2,10 +2,15 @@ import math
 
 import pytest
 
+from ugot_simulator import mecanum
 from ugot_simulator.arena import Arena, Obstacle, Pose
 
 # Above the floor, below the walls and the boxes.
 HEIGHT_CM = 7.5
+
+# Half the mecanum's length and width.
+HALF_LENGTH_CM = mecanum.OUTLINE_CM[0] / 2
+HALF_WIDTH_CM = mecanum.OUTLINE_CM[1] / 2
 
 
 def arena(*obstacles: Obstacle, wall_height_cm: float = 15) -> Arena:
@@ -61,3 +66,13 @@ def test_nothing_as_high_as_the_point_is_infinitely_far():
 def test_from_inside_an_obstacle_is_0():
     pose = Pose(100, 100, 30)
     assert arena(box(100, 100)).distance_ahead_cm(pose, HEIGHT_CM) == 0
+
+
+def test_turned_robot_is_blocked_by_its_corner():
+    # Turned 45°, the robot's front left corner reaches past the box's
+    # near side, which its front edge doesn't reach unturned.
+    corner_reach_cm = (HALF_LENGTH_CM + HALF_WIDTH_CM) * math.sqrt(0.5)
+    near_side_cm = 100 + (HALF_LENGTH_CM + corner_reach_cm) / 2
+    with_box = arena(Obstacle(100, near_side_cm + 5, 40, 10, 30))
+    assert not with_box.blocks(Pose(100, 100, 0), *mecanum.OUTLINE_CM)
+    assert with_box.blocks(Pose(100, 100, 45), *mecanum.OUTLINE_CM)
