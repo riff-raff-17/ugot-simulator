@@ -17,8 +17,6 @@ import pytest
 from jupyter_client import KernelManager
 from jupyter_client.kernelspec import KernelSpecManager
 
-from ugot_simulator import fake_robot, mecanum
-from ugot_simulator.arena import default_arena
 from ugot_simulator.simulation import WHEELS_STILL, Simulation
 
 EXAMPLES = Path(__file__).parent.parent / "examples"
@@ -44,33 +42,6 @@ TIMEOUT_S = 60
 
 # How often `watching_for_blocks` looks, in seconds.
 BLOCK_CHECK_S = 0.02
-
-
-@contextmanager
-def serving(keep_position: bool = False) -> Iterator[Simulation]:
-    """Serves a simulation in the default arena while the `with` block
-    runs. `keep_position` is `fake_robot.serve`'s.
-    """
-    simulation = mecanum.simulation(default_arena())
-    simulation.start()
-    server = fake_robot.serve("127.0.0.1", simulation, keep_position)
-    try:
-        yield simulation
-    finally:
-        server.stop(grace=None).wait()
-        simulation.close()
-
-
-@pytest.fixture
-def simulation():
-    with serving() as simulation:
-        yield simulation
-
-
-@pytest.fixture
-def simulation_keeping_position():
-    with serving(keep_position=True) as simulation:
-        yield simulation
 
 
 @contextmanager
@@ -106,7 +77,8 @@ def test_every_example_is_tested():
 
 
 @pytest.mark.parametrize("name", FINAL_POSES)
-def test_example_ends_where_expected_and_stopped(name, simulation, caplog):
+def test_example_ends_where_expected_and_stopped(name, start_simulation, caplog):
+    simulation = start_simulation()
     with watching_for_blocks(simulation) as blocked:
         result = subprocess.run(
             [sys.executable, EXAMPLES / name],
@@ -184,11 +156,11 @@ def run_cell(kernel, source: str) -> None:
 
 
 def test_notebook_move_outlasts_its_cell_until_got_is_replaced(
-    simulation_keeping_position, kernel, caplog
+    start_simulation, kernel, caplog
 ):
     # Keeping position, so that running the first cell again stops the
     # robot by the SDK's stop requests alone, as it does the robot.
-    simulation = simulation_keeping_position
+    simulation = start_simulation(keep_position=True)
     cells = {
         cell["id"]: "".join(cell["source"])
         for cell in json.loads(NOTEBOOK.read_text(encoding="utf-8"))["cells"]

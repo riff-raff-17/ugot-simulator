@@ -2,9 +2,12 @@ import logging
 from importlib.metadata import version
 
 import grpc
+import pytest
 from ugot.grpc_pb import device_pb2, device_pb2_grpc
 
 from ugot_simulator import fake_robot
+from ugot_simulator.arena import default_arena
+from ugot_simulator.simulation import WHEELS_STILL
 
 
 def warnings(caplog) -> list[str]:
@@ -86,3 +89,57 @@ def test_warns_about_an_untested_ugot(monkeypatch):
 def test_tested_ugot_gets_no_warning(monkeypatch):
     monkeypatch.setattr(fake_robot, "TESTED_UGOT_VERSIONS", (version("ugot"),))
     assert fake_robot.ugot_version_warning() is None
+
+
+# A program starting, which its `initialize` marks (ADR-0013).
+
+START = default_arena().start
+# Yaw's place in `read_gyro_data`'s list.
+YAW = 2
+
+
+def test_initialize_starts_the_simulation_again(start_simulation, connect_sdk):
+    """Fails too if the SDK's `initialize` stops sending `getLanguage`,
+    which nothing else would show.
+    """
+    simulation = start_simulation()
+    got = connect_sdk()
+    got.mecanum_move_speed_times(0, 80, 8, 1)
+    got.mecanum_turn_speed_times(2, 280, 28, 2)
+    got.mecanum_move_xyz(0, 10, 0)
+
+    got.initialize("127.0.0.1")
+    snapshot = simulation.snapshot()
+    assert snapshot.pose == START
+    assert snapshot.motion.wheel_rpm == WHEELS_STILL
+    assert snapshot.wheel_deg == WHEELS_STILL
+    assert got.read_gyro_data()[YAW] == 0
+
+
+def test_keep_position_leaves_the_robot_where_the_last_program_left_it(
+    start_simulation, connect_sdk
+):
+    simulation = start_simulation(keep_position=True)
+    got = connect_sdk()
+    got.mecanum_move_speed_times(0, 80, 8, 1)
+
+    got.initialize("127.0.0.1")
+    pose = simulation.snapshot().pose
+    assert (pose.x_cm, pose.y_cm, pose.heading_deg) == pytest.approx(
+        (START.x_cm, START.y_cm + 8, START.heading_deg), abs=1e-6
+    )
+
+
+def test_keep_position_still_gives_warnings_again(
+    start_simulation, connect_sdk, caplog
+):
+    start_simulation(keep_position=True)
+    got = connect_sdk()
+    got.balance_move_speed(0, 10)
+
+    got.initialize("127.0.0.1")
+    got.balance_move_speed(0, 10)
+    skipped = [
+        r for r in caplog.records if "skipped: balance_move_speed," in r.getMessage()
+    ]
+    assert len(skipped) == 2

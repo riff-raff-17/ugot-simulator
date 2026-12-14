@@ -9,7 +9,7 @@ from dataclasses import replace
 import pytest
 from ugot import ugot
 
-from ugot_simulator import fake_robot, mecanum
+from ugot_simulator import mecanum
 from ugot_simulator.arena import Arena, Obstacle, Pose
 from ugot_simulator.simulation import WHEELS_STILL, Simulation, Wheels
 
@@ -23,28 +23,15 @@ MOVE_TIMEOUT_S = 5
 
 
 @pytest.fixture
-def simulator():
-    """Starts a simulator in an arena, default `OPEN_ARENA`, and returns
-    its simulation and an SDK connected to it. `keep_position` is
-    `fake_robot.serve`'s.
+def simulator(start_simulation, connect_sdk):
+    """Returns a function that starts a simulation in an arena, default
+    `OPEN_ARENA`, and returns it and an SDK connected to it.
     """
-    running = []
 
-    def start(
-        arena: Arena = OPEN_ARENA, keep_position: bool = False
-    ) -> tuple[Simulation, ugot.UGOT]:
-        simulation = mecanum.simulation(arena)
-        simulation.start()
-        server = fake_robot.serve("127.0.0.1", simulation, keep_position)
-        running.append((server, simulation))
-        got = ugot.UGOT()
-        got.initialize("127.0.0.1")
-        return simulation, got
+    def start(arena: Arena = OPEN_ARENA) -> tuple[Simulation, ugot.UGOT]:
+        return start_simulation(arena), connect_sdk()
 
-    yield start
-    for server, simulation in running:
-        server.stop(grace=None).wait()
-        simulation.close()
+    return start
 
 
 def in_thread(call) -> threading.Thread:
@@ -435,43 +422,3 @@ def test_flat_and_still_it_reads_gravity_and_screen_up(simulator):
     _, got = simulator()
     assert got.read_gyro_data() == [0, 0, 0, 0, 0, 0, 0, 0, 9.81]
     assert got.get_attitude() == [False, False, False, False, True, False, False]
-
-
-# A program starting, which its `initialize` marks (ADR-0013).
-
-
-def test_initialize_starts_the_simulation_again(simulator):
-    """Fails too if the SDK's `initialize` stops sending `getLanguage`,
-    which nothing else would show.
-    """
-    simulation, got = simulator()
-    got.mecanum_move_speed_times(0, 80, 8, 1)
-    got.mecanum_turn_speed_times(2, 280, 28, 2)
-    got.mecanum_move_xyz(0, 10, 0)
-
-    got.initialize("127.0.0.1")
-    snapshot = simulation.snapshot()
-    assert snapshot.pose == START
-    assert snapshot.motion.wheel_rpm == WHEELS_STILL
-    assert snapshot.wheel_deg == WHEELS_STILL
-    assert got.read_gyro_data()[YAW] == 0
-
-
-def test_keep_position_leaves_the_robot_where_the_last_program_left_it(simulator):
-    simulation, got = simulator(keep_position=True)
-    got.mecanum_move_speed_times(0, 80, 8, 1)
-
-    got.initialize("127.0.0.1")
-    assert_pose(simulation.snapshot().pose, 200, 208, 0)
-
-
-def test_keep_position_still_gives_warnings_again(simulator, caplog):
-    _, got = simulator(keep_position=True)
-    got.balance_move_speed(0, 10)
-
-    got.initialize("127.0.0.1")
-    got.balance_move_speed(0, 10)
-    skipped = [
-        r for r in caplog.records if "skipped: balance_move_speed," in r.getMessage()
-    ]
-    assert len(skipped) == 2

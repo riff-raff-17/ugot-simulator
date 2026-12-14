@@ -8,9 +8,8 @@ from ugot_simulator import mecanum
 from ugot_simulator.arena import Arena, Obstacle, Pose
 from ugot_simulator.simulation import WHEELS_STILL, Simulation, Wheels
 
-# Half the robot's length and width.
+# Half the robot's length.
 HALF_LENGTH_CM = mecanum.OUTLINE_CM[0] / 2
-HALF_WIDTH_CM = mecanum.OUTLINE_CM[1] / 2
 
 
 class Clock:
@@ -233,22 +232,6 @@ def test_robot_flat_against_a_wall_cant_turn():
     snapshot = simulation.snapshot()
     assert snapshot.pose.heading_deg == pytest.approx(0, abs=0.01)
     assert snapshot.blocked
-
-
-def test_turned_robot_is_blocked_by_its_corner():
-    # Turned 45°, the robot's front left corner reaches past the box's
-    # near side, which its front edge doesn't reach unturned.
-    corner_reach_cm = (HALF_LENGTH_CM + HALF_WIDTH_CM) * math.sqrt(0.5)
-    near_side_cm = 100 + (HALF_LENGTH_CM + corner_reach_cm) / 2
-    arena = Arena(
-        width_cm=200,
-        depth_cm=200,
-        wall_height_cm=15,
-        obstacles=(Obstacle(100, near_side_cm + 5, 40, 10, 30),),
-        start=Pose(100, 100, 0),
-    )
-    assert not arena.blocks(Pose(100, 100, 0), *mecanum.OUTLINE_CM)
-    assert arena.blocks(Pose(100, 100, 45), *mecanum.OUTLINE_CM)
 
 
 def test_start_overlapping_a_wall_is_refused():

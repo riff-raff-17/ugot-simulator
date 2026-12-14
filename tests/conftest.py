@@ -1,6 +1,6 @@
-"""Fixtures several test files share: a fake robot in the default arena,
-and the SDK connected to it; and for every test, the simulator's ports
-free again before the next.
+"""Fixtures several test files share: a simulation with a fake robot
+serving it, and the SDK connected to it; and for every test, the
+simulator's ports free again before the next.
 """
 
 import socket
@@ -12,7 +12,8 @@ import pytest
 from ugot import ugot
 
 from ugot_simulator import fake_robot, mecanum, view_server
-from ugot_simulator.arena import default_arena
+from ugot_simulator.arena import Arena, default_arena
+from ugot_simulator.simulation import Simulation
 
 # The most `ports_free_again` waits after a test, in seconds.
 PORT_WAIT_S = 5
@@ -54,28 +55,62 @@ def ports_free_again():
             time.sleep(0.02)
 
 
+@pytest.fixture
+def start_simulation():
+    """Returns a function that starts a simulation in `arena`, default
+    `default_arena()`, with a fake robot serving it, and returns the
+    simulation. `keep_position` is `fake_robot.serve`'s. Each is stopped
+    after the test.
+    """
+    running = []
+
+    def start(arena: Arena | None = None, keep_position: bool = False) -> Simulation:
+        simulation = mecanum.simulation(arena or default_arena())
+        simulation.start()
+        server = fake_robot.serve("127.0.0.1", simulation, keep_position)
+        running.append((server, simulation))
+        return simulation
+
+    yield start
+    for server, simulation in running:
+        server.stop(grace=None).wait()
+        simulation.close()
+
+
+# Requires `start_simulation`, so that it stops the fake robot only
+# after the SDKs' channels are closed.
+@pytest.fixture
+def connect_sdk(start_simulation):
+    """Returns a function that returns an SDK connected to the fake
+    robot, by its `initialize`, as a program starting.
+    """
+    connected = []
+
+    def connect() -> ugot.UGOT:
+        got = ugot.UGOT()
+        connected.append(got)
+        got.initialize("127.0.0.1")
+        return got
+
+    yield connect
+    # The SDK's clients send cleanup requests when they're deleted, which
+    # pytest does only after the fake robot has stopped, and Windows
+    # takes seconds to refuse each one. Closed, their channels fail them
+    # at once.
+    for got in connected:
+        for client in vars(got).values():
+            channel = getattr(client, "_channel", None)
+            if isinstance(channel, grpc.Channel):
+                channel.close()
+
+
 # A fake robot for each test, so no warning is held back as one an
 # earlier test drew.
 @pytest.fixture
-def robot():
-    simulation = mecanum.simulation(default_arena())
-    simulation.start()
-    server = fake_robot.serve("127.0.0.1", simulation)
-    yield server
-    server.stop(grace=None).wait()
-    simulation.close()
+def robot(start_simulation):
+    start_simulation()
 
 
 @pytest.fixture
-def got(robot):
-    got = ugot.UGOT()
-    got.initialize("127.0.0.1")
-    yield got
-    # The SDK's clients send cleanup requests when they're deleted, which
-    # pytest does only after `robot` has stopped, and Windows takes
-    # seconds to refuse each one. Closed, their channels fail them at
-    # once.
-    for client in vars(got).values():
-        channel = getattr(client, "_channel", None)
-        if isinstance(channel, grpc.Channel):
-            channel.close()
+def got(robot, connect_sdk):
+    return connect_sdk()
