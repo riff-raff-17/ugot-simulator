@@ -39,6 +39,7 @@ faulthandler_timeout = 30
 [dependency-groups]
 dev = [
     "ipykernel>=7.4.0",
+    "playwright>=1.66.0",
     "pytest>=9.2.0",
     "ruff>=0.17.7",
 ]
