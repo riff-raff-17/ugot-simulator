@@ -15,25 +15,6 @@ from ugot_simulator.arena import default_arena
 TIMEOUT_S = 5
 
 
-class Clock:
-    def __init__(self) -> None:
-        self.now_s = 100.0
-
-    def __call__(self) -> float:
-        return self.now_s
-
-
-@pytest.fixture
-def served():
-    clock = Clock()
-    simulation = mecanum.simulation(default_arena(), clock)
-    warning_log = view_server.WarningLog()
-    server = view_server.ViewServer("127.0.0.1", 0, simulation, warning_log)
-    server.start()
-    yield server, simulation, clock, warning_log
-    server.close()
-
-
 def get(server: view_server.ViewServer, path: str) -> http.client.HTTPResponse:
     connection = http.client.HTTPConnection("127.0.0.1", server.port, TIMEOUT_S)
     connection.request("GET", path)

@@ -1,5 +1,6 @@
 """Fixtures several test files share: a simulation with a fake robot
-serving it, and the SDK connected to it; and for every test, the
+serving it, and the SDK connected to it; a view server serving a
+simulation on a clock the test sets; and for every test, the
 simulator's ports free again before the next.
 """
 
@@ -114,3 +115,26 @@ def robot(start_simulation):
 @pytest.fixture
 def got(robot, connect_sdk):
     return connect_sdk()
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now_s = 100.0
+
+    def __call__(self) -> float:
+        return self.now_s
+
+
+@pytest.fixture
+def served():
+    """Returns a view server on a free port, the simulation it serves,
+    the clock that simulation is on, which the test sets, and the
+    server's `WarningLog`. The server is closed after the test.
+    """
+    clock = Clock()
+    simulation = mecanum.simulation(default_arena(), clock)
+    warning_log = view_server.WarningLog()
+    server = view_server.ViewServer("127.0.0.1", 0, simulation, warning_log)
+    server.start()
+    yield server, simulation, clock, warning_log
+    server.close()
