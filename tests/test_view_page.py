@@ -53,8 +53,13 @@ def browser():
         except PlaywrightError as error:
             if os.environ.get(REQUIRED_VARIABLE):
                 raise
-            # The rest of the message is a box around how to install.
-            pytest.skip(f"no browser: {error.message.splitlines()[0]}")
+            # The rest of the message is a box around how to install,
+            # which this says first, in one line.
+            pytest.skip(
+                "no browser (for Playwright's own: "
+                "uv run playwright install chromium): "
+                f"{error.message.splitlines()[0]}"
+            )
         expect.set_options(timeout=TIMEOUT_S * 1000)
         yield browser
         browser.close()

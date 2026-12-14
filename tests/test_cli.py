@@ -1,3 +1,8 @@
+"""The `ugot-sim` command, started as a student starts it: what it
+prints, what it serves, how it stops, and what it says when a port it
+needs is in use.
+"""
+
 import json
 import re
 import shutil

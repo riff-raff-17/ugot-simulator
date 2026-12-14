@@ -1,3 +1,7 @@
+"""The fake robot through the SDK: its answers, the warnings for calls it
+skips, and what a program starting does.
+"""
+
 import logging
 from importlib.metadata import version
 

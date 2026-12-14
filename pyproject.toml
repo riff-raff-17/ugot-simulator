@@ -31,6 +31,9 @@ exclude = ["*.md"]
 extend-select = ["I", "UP", "B"]
 
 [tool.pytest.ini_options]
+# The summary lists skipped tests with why, besides the failures and
+# errors it lists unasked.
+addopts = "-rfEs"
 # After this many seconds in one test, pytest prints every thread's
 # stack and lets the test go on, so the log of a run that hangs shows
 # where.
