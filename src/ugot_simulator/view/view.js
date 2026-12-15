@@ -43,7 +43,7 @@ const CAMERA_RETRY_MS = 1000;
 const elements = Object.fromEntries(
   ['connection', 'doing', 'move-left', 'blocked', 'time', 'position', 'heading',
     'wheels', 'distance', 'skipped-note', 'warnings', 'trail', 'clear-trail', 'beam',
-    'robot-camera', 'camera-picture', 'no-webgl', 'scene']
+    'tag-ids', 'robot-camera', 'camera-picture', 'no-webgl', 'scene']
     .map((id) => [id, document.getElementById(id)]),
 );
 const cameraButtons = document.querySelectorAll('[data-camera]');
@@ -77,11 +77,14 @@ function start() {
       view.setCamera(button.dataset.camera);
     });
   }
-  for (const id of ['trail', 'clear-trail', 'beam']) elements[id].disabled = !view;
+  for (const id of ['trail', 'clear-trail', 'beam', 'tag-ids']) elements[id].disabled = !view;
   elements.trail.addEventListener('change', () => view.trail.setShown(elements.trail.checked));
   elements['clear-trail'].addEventListener('click', () => view.trail.clear());
   elements.beam.addEventListener('change', () => {
     view.beamShown = elements.beam.checked;
+  });
+  elements['tag-ids'].addEventListener('change', () => {
+    view.setTagIdsShown(elements['tag-ids'].checked);
   });
   // The simulator draws the picture, so it's shown without WebGL2 too.
   elements['robot-camera'].addEventListener('change', () => {
@@ -285,6 +288,8 @@ class View {
     this._container = container;
     // Whether the distance sensor's beam is drawn.
     this.beamShown = true;
+    // Whether the cards' ID labels are drawn.
+    this._tagIdsShown = true;
     this._renderer = new THREE.WebGLRenderer({ antialias: true });
     this._renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this._renderer.shadowMap.enabled = true;
@@ -344,6 +349,7 @@ class View {
     const arena = message.arena;
     this._arena = arena;
     this._arenaGroup = buildArena(arena, this._renderer.capabilities.getMaxAnisotropy());
+    this._arenaGroup.userData.tagLabels.visible = this._tagIdsShown;
     this._scene.add(this._arenaGroup);
     this._robot = new Robot(message.robot);
     this._robot.object.visible = false;
@@ -372,6 +378,12 @@ class View {
     shadow.far = 3 * size;
     shadow.updateProjectionMatrix();
     this._resize();
+  }
+
+  // Draws the cards' ID labels or hides them, in this arena and the next.
+  setTagIdsShown(shown) {
+    this._tagIdsShown = shown;
+    if (this._arenaGroup) this._arenaGroup.userData.tagLabels.visible = shown;
   }
 
   // `mode` is 'orbit', 'top' or 'follow'.

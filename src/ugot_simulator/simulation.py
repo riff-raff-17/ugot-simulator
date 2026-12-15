@@ -12,8 +12,8 @@ Stepping on the tick alone would end moves up to a tick late, with
 distances that depend on thread scheduling.
 
 Motion is ideal (ADR-0003): the robot moves at exactly the velocity
-commanded, and walls, obstacles and props cut short the part of a step
-that would go into them.
+commanded, and walls, obstacles, props and cards cut short the part of
+a step that would go into them.
 
 What wheel commands (`turn_wheels`, `turn_wheels_to`) and `stop` do
 to the wheels depends on what set them last, as on the robot
@@ -136,7 +136,7 @@ class Snapshot:
     # Seconds until the move in progress ends, or `None` when the motion
     # keeps going until another command.
     move_left_s: float | None
-    # A wall, obstacle or prop cut short the last step of motion.
+    # A wall, obstacle, prop or card cut short the last step of motion.
     blocked: bool
     # How far each wheel has turned over `time_s`, in degrees, positive
     # rolling the robot forward, as `Motion.wheel_rpm`.
@@ -144,8 +144,9 @@ class Snapshot:
     # What the distance sensor reads, or `None` for a robot without one.
     distance_cm: float | None
     # How fast the robot is turning, in degrees per second, positive
-    # left: `motion.left_turn_deg_s`, unless a wall, obstacle or prop cut
-    # the turn short over the last stretch of time simulated at `motion`.
+    # left: `motion.left_turn_deg_s`, unless a wall, obstacle, prop or
+    # card cut the turn short over the last stretch of time simulated at
+    # `motion`.
     turn_deg_s: float
 
 
@@ -157,7 +158,7 @@ class Simulation:
     moves-answer-when-done). Which commands end a move is the robot's
     behaviour: docs/robot-behaviour.md › Requests.
 
-    A move blocked by a wall, obstacle or prop still ends at its time,
+    A move blocked by a wall, obstacle, prop or card still ends at its time,
     with its wheels turning. The robot's wheels turn against a wall
     too, but when its blocked moves end follows no rule we know
     (docs/robot-behaviour.md › Requests), so ideal motion (ADR-0003)

@@ -1,5 +1,5 @@
 """The arena's geometry: what blocks a robot's outline, how far it is
-to a wall, obstacle or prop straight ahead, and where tracks meet.
+to a wall, obstacle, prop or card straight ahead, and where tracks meet.
 """
 
 import itertools
@@ -10,6 +10,7 @@ import pytest
 from ugot_simulator import mecanum
 from ugot_simulator.arena import (
     Arena,
+    Card,
     Junction,
     Obstacle,
     Pose,
@@ -124,6 +125,27 @@ def test_prop_of_a_colour_or_shape_not_recognised_is_refused(shape, colour):
         Prop(shape, colour, 100, 150, 4)
 
 
+@pytest.mark.parametrize(
+    ("facing_deg", "tag_id"), [(45, 0), (0, 10), (0, -1)], ids=["facing", "ID", "-1"]
+)
+def test_card_not_along_a_wall_or_with_a_tag_not_known_is_refused(facing_deg, tag_id):
+    with pytest.raises(ValueError):
+        Card(100, 150, facing_deg, tag_id, 5)
+
+
+@pytest.mark.parametrize("facing_deg", [0, 90, 180, 270])
+def test_card_blocks_the_robot_and_the_distance_sensor_sees_it(facing_deg):
+    # A 6.25 cm card, its face 50 cm ahead of a robot's centre.
+    card = Card(100, 150, facing_deg, 0, 5)
+    with_card = Arena(200, 200, 15, (), Pose(100, 100, 0), cards=(card,))
+    half_thick = card.footprint().depth_cm / 2
+    assert with_card.distance_ahead_cm(Pose(100, 100, 0), 3) == pytest.approx(
+        50 - half_thick
+    )
+    assert not with_card.blocks(Pose(100, 100, 0), *mecanum.OUTLINE_CM)
+    assert with_card.blocks(Pose(100, 150 - HALF_LENGTH_CM, 0), *mecanum.OUTLINE_CM)
+
+
 def test_junctions_are_where_three_or_more_pieces_of_track_meet():
     tracks = (
         # A loop, closed at its first point, with corners, and points on
@@ -138,7 +160,7 @@ def test_junctions_are_where_three_or_more_pieces_of_track_meet():
     assert with_tracks.junctions() == [Junction(40, 20, 4), Junction(40, 60, 3)]
 
 
-def test_default_arenas_boxes_and_props_are_clear_of_its_tracks():
+def test_default_arenas_boxes_props_and_cards_are_clear_of_its_tracks():
     # A robot centred on each track, facing along it, every centimetre.
     arena = default_arena()
     for track in arena.tracks:

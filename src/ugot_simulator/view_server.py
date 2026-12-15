@@ -33,6 +33,7 @@ from importlib.resources.abc import Traversable
 from urllib.parse import urlsplit
 
 from ugot_simulator import camera, mecanum
+from ugot_simulator.arena import CARD_THICKNESS_CM
 from ugot_simulator.simulation import Simulation, Snapshot
 
 # The port the view is served on, unless the caller gives another.
@@ -96,10 +97,20 @@ class WarningLog(logging.Handler):
 
 
 def arena_message(simulation: Simulation) -> dict:
-    """Returns the arena and the robot's shape, for the `arena` event."""
+    """Returns the arena and the robot's shape, for the `arena` event. Each
+    card also has its `size_cm` and `thickness_cm`, and its tag's cells,
+    as `Card.tag_cells` gives them.
+    """
     length_cm, width_cm = mecanum.OUTLINE_CM
+    arena = asdict(simulation.arena)
+    for card, sent in zip(simulation.arena.cards, arena["cards"], strict=True):
+        sent.update(
+            size_cm=card.size_cm(),
+            thickness_cm=CARD_THICKNESS_CM,
+            cells=card.tag_cells(),
+        )
     return {
-        "arena": asdict(simulation.arena),
+        "arena": arena,
         "robot": {
             "model": "mecanum",
             "length_cm": length_cm,

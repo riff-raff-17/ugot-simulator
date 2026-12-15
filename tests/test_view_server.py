@@ -136,6 +136,9 @@ def test_stream_sends_the_arena_then_the_state(served):
     arena = next_event(stream, "arena")
     assert arena["arena"]["wall_height_cm"] == default_arena().wall_height_cm
     assert arena["arena"]["obstacles"][0]["height_cm"] == 30
+    card = default_arena().cards[0]
+    assert arena["arena"]["cards"][0]["cells"] == list(card.tag_cells())
+    assert arena["arena"]["cards"][0]["size_cm"] == card.size_cm()
     assert arena["robot"]["height_cm"] == mecanum.HEIGHT_CM
     assert arena["robot"]["distance_sensor"]["ahead_cm"] == (
         mecanum.DISTANCE_SENSOR.ahead_cm
