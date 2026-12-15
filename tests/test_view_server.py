@@ -15,6 +15,8 @@ from PIL import Image
 
 from ugot_simulator import camera, mecanum, view_server
 from ugot_simulator.arena import default_arena
+from ugot_simulator.arena_file import arena_to_json, load_arena
+from ugot_simulator.simulation import START_BLOCKED
 
 # Longer than any response here takes, in seconds.
 TIMEOUT_S = 5
@@ -24,6 +26,36 @@ def get(server: view_server.ViewServer, path: str) -> http.client.HTTPResponse:
     connection = http.client.HTTPConnection("127.0.0.1", server.port, TIMEOUT_S)
     connection.request("GET", path)
     return connection.getresponse()
+
+
+def edit(
+    server: view_server.ViewServer,
+    method: str,
+    path: str,
+    body,
+    host: str | None = None,
+    origin: str | None = None,
+    address: str = "127.0.0.1",
+) -> tuple[int, dict]:
+    """Sends an editor's request, as the page does, and returns the
+    status and the answer. `host` is the `Host` header, by default the
+    address and port connected to, and `origin` the `Origin` header, by
+    default `host`'s.
+    """
+    connection = http.client.HTTPConnection(address, server.port, TIMEOUT_S)
+    host = host or f"{address}:{server.port}"
+    headers = {
+        "Host": host,
+        "Origin": origin or f"http://{host}",
+        "Content-Type": "application/json",
+    }
+    connection.request(method, path, json.dumps(body), headers)
+    response = connection.getresponse()
+    return response.status, json.loads(response.read())
+
+
+def default_value() -> dict:
+    return arena_to_json(default_arena())
 
 
 def next_event(stream: http.client.HTTPResponse, name: str) -> dict:
@@ -210,3 +242,357 @@ def test_closing_ends_the_streams(served):
 
     with pytest.raises(EOFError):
         next_event(stream, "never sent")
+
+
+def test_stream_sends_the_arena_file_and_what_the_editor_needs(served):
+    server, *_ = served
+    arena = next_event(get(server, "/state"), "arena")
+    assert arena["file"] == {"name": None, "value": default_value()}
+    assert arena["editing"]["allowed"] is True
+    assert arena["editing"]["defaults"]["ball_cm"] == 4
+
+
+def test_check_answers_with_the_arena_and_its_problems(served):
+    server, simulation, *_ = served
+    value = default_value()
+    value["obstacles"][1].update(x_cm=40, y_cm=200)
+    value["tracks"] = [{"points": [[150, 20], {"centre": [150, 40], "turn_deg": 90}]}]
+
+    status, answer = edit(server, "POST", "/arena/check", value)
+    assert status == 200
+    assert answer["problems"] == [
+        {
+            "message": "the 1st obstacle overlaps the 2nd obstacle",
+            "things": [["obstacles", 0], ["obstacles", 1]],
+            "at": None,
+        }
+    ]
+    assert answer["arena"]["obstacles"][1]["y_cm"] == 200
+    assert answer["arena"]["cards"][0]["cells"]
+    points = answer["arena"]["tracks"][0]["points"]
+    assert answer["track_ends"] == [[0, len(points) - 1]]
+    # Nothing changed.
+    assert simulation.arena == default_arena()
+
+
+def test_check_says_what_isnt_an_arena_and_whether_the_start_is_clear(served):
+    server, *_ = served
+    status, answer = edit(server, "POST", "/arena/check", {"width_cm": 100})
+    assert status == 200
+    assert answer["arena"] is None
+    assert answer["track_ends"] is None
+    assert answer["problems"] == [
+        {"message": 'the arena needs "depth_cm"', "things": [], "at": None}
+    ]
+
+    value = default_value()
+    value["start"] = {"x_cm": 35, "y_cm": 210}
+    _, answer = edit(server, "POST", "/arena/check", value)
+    assert answer["problems"] == [
+        {"message": START_BLOCKED, "things": [["start", 0]], "at": [35, 210]}
+    ]
+
+
+def test_save_writes_a_new_file_then_uses_its_arena(served, tmp_path, capsys):
+    server, simulation, *_ = served
+    stream = get(server, "/state")
+    next_event(stream, "arena")
+    value = default_value()
+    value["start"]["x_cm"] = 140
+
+    status, answer = edit(server, "PUT", "/arena", {"value": value, "name": "my maze"})
+    assert status == 200
+    assert answer == {"name": "my maze.json"}
+    path = tmp_path / "my maze.json"
+    assert load_arena(path)[1] == value
+    assert simulation.arena.start.x_cm == 140
+    assert simulation.snapshot().pose.x_cm == 140
+    assert f'ugot-sim --arena "{path}"' in capsys.readouterr().out
+
+    sent = next_event(stream, "arena")
+    assert sent["arena"]["start"]["x_cm"] == 140
+    assert sent["file"] == {"name": "my maze.json", "value": value}
+
+    # Saved again to the file in use, named as the page knows it, with
+    # what the page saved last.
+    base = json.loads(json.dumps(value))
+    value["start"]["x_cm"] = 130
+    body = {"value": value, "file": "my maze.json", "base": base}
+    status, answer = edit(server, "PUT", "/arena", body)
+    assert (status, answer) == (200, {"name": "my maze.json"})
+    assert load_arena(path)[1] == value
+    assert [file.name for file in tmp_path.iterdir()] == ["my maze.json"]
+
+    # Saved as a new file, which is used from then on.
+    value["start"]["x_cm"] = 120
+    status, answer = edit(server, "PUT", "/arena", {"value": value, "name": "other"})
+    assert (status, answer) == (200, {"name": "other.json"})
+    assert load_arena(tmp_path / "other.json")[1] == value
+    assert server.arena_path == tmp_path / "other.json"
+
+
+def test_save_to_a_file_no_longer_in_use_is_refused(served, tmp_path):
+    server, simulation, *_ = served
+    value = default_value()
+    # The default arena has no file.
+    status, answer = edit(server, "PUT", "/arena", {"value": value, "file": None})
+    assert status == 409
+    assert "save them as a new file" in answer["error"]
+
+    edit(server, "PUT", "/arena", {"value": value, "name": "first"})
+    edit(server, "PUT", "/arena", {"value": value, "name": "second"})
+    # A page that still edits the first.
+    value["start"]["x_cm"] = 140
+    status, answer = edit(
+        server, "PUT", "/arena", {"value": value, "file": "first.json"}
+    )
+    assert status == 409
+    assert "now uses second.json" in answer["error"]
+    assert simulation.arena.start.x_cm == default_arena().start.x_cm
+
+
+def test_save_over_a_file_changed_since_editing_started_is_refused(served, tmp_path):
+    server, simulation, *_ = served
+    base = default_value()
+    edit(server, "PUT", "/arena", {"value": base, "name": "maze"})
+    path = tmp_path / "maze.json"
+    # A box added by hand, or by another page.
+    by_hand = json.loads(path.read_text(encoding="utf-8"))
+    by_hand["obstacles"].append(
+        {"x_cm": 150, "y_cm": 200, "width_cm": 10, "depth_cm": 10, "height_cm": 10}
+    )
+    write_arena(tmp_path, "maze.json", by_hand)
+
+    value = default_value()
+    value["start"]["x_cm"] = 140
+    body = {"value": value, "file": "maze.json", "base": base}
+    status, answer = edit(server, "PUT", "/arena", body)
+    assert status == 409
+    assert "maze.json has changed since you started editing it" in answer["error"]
+    assert json.loads(path.read_text(encoding="utf-8")) == by_hand
+    assert simulation.arena.start.x_cm == default_arena().start.x_cm
+
+    # Gone: saving writes it again.
+    path.unlink()
+    status, _ = edit(server, "PUT", "/arena", body)
+    assert status == 200
+    assert load_arena(path)[1] == value
+
+
+def test_arena_with_problems_isnt_saved(served, tmp_path):
+    server, simulation, *_ = served
+    value = default_value()
+    value["obstacles"][1].update(x_cm=40, y_cm=200)
+    status, answer = edit(server, "PUT", "/arena", {"value": value, "name": "maze"})
+    assert status == 409
+    assert answer["problems"][0]["message"] == (
+        "the 1st obstacle overlaps the 2nd obstacle"
+    )
+    assert list(tmp_path.iterdir()) == []
+    assert simulation.arena == default_arena()
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["", " maze", "maze ", "../maze", "a/b", "maze.json", "NUL", "x" * 101],
+)
+def test_new_file_with_a_name_it_cant_have_isnt_saved(served, tmp_path, name):
+    server, *_ = served
+    status, answer = edit(
+        server, "PUT", "/arena", {"value": default_value(), "name": name}
+    )
+    assert status == 400
+    assert answer["error"]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_new_file_isnt_saved_over_one_already_there(served, tmp_path):
+    server, *_ = served
+    (tmp_path / "maze.json").write_text("mine", encoding="utf-8")
+    status, answer = edit(
+        server, "PUT", "/arena", {"value": default_value(), "name": "maze"}
+    )
+    assert status == 400
+    assert "already a file called maze.json" in answer["error"]
+    assert (tmp_path / "maze.json").read_text(encoding="utf-8") == "mine"
+
+
+# invariant: edits-from-this-computer
+@pytest.mark.parametrize(
+    ("host", "origin"),
+    [
+        # Another web page sending to the simulator.
+        (None, "http://example.com"),
+        # A web page at a name it has pointed at this computer.
+        ("example.com:8050", None),
+    ],
+)
+@pytest.mark.parametrize(
+    ("method", "path"), [("POST", "/arena/check"), ("PUT", "/arena")]
+)
+def test_edit_from_another_web_page_is_refused(
+    served, tmp_path, host, origin, method, path
+):
+    server, simulation, *_ = served
+    body = {"value": default_value(), "name": "maze"}
+    status, _ = edit(server, method, path, body, host, origin)
+    assert status == 403
+    assert list(tmp_path.iterdir()) == []
+    assert simulation.arena == default_arena()
+
+
+def this_computers_other_address() -> str | None:
+    """Returns an address of this computer's other than its loopback, the
+    one it would reach the internet from, or `None` when it has none.
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            # Sends nothing: a UDP socket only picks its own address.
+            probe.connect(("192.0.2.1", 9))
+        except OSError:
+            return None
+        address = probe.getsockname()[0]
+    return None if address.startswith("127.") else address
+
+
+# invariant: edits-from-this-computer
+def test_edit_from_another_computer_is_refused(tmp_path):
+    address = this_computers_other_address()
+    if address is None:
+        pytest.skip("this computer has no address but its loopback")
+    simulation = mecanum.simulation(default_arena())
+    server = view_server.ViewServer(
+        "0.0.0.0",
+        0,
+        simulation,
+        view_server.WarningLog(),
+        default_value(),
+        None,
+        tmp_path,
+    )
+    server.start()
+    try:
+        # Connected to its other address, as another computer would.
+        connection = http.client.HTTPConnection(address, server.port, TIMEOUT_S)
+        connection.request("GET", "/state")
+        assert (
+            next_event(connection.getresponse(), "arena")["editing"]["allowed"] is False
+        )
+
+        body = {"value": default_value(), "name": "maze"}
+        status, _ = edit(server, "PUT", "/arena", body, address=address)
+        assert status == 403
+        assert list(tmp_path.iterdir()) == []
+    finally:
+        server.close()
+
+
+def write_arena(folder, name: str, value) -> None:
+    (folder / name).write_text(json.dumps(value), encoding="utf-8")
+
+
+SMALL = {"width_cm": 100, "depth_cm": 80, "start": {"x_cm": 50, "y_cm": 40}}
+
+
+def test_arena_files_are_listed_and_used_by_name(served, tmp_path, capsys):
+    server, simulation, *_ = served
+    stream = get(server, "/state")
+    next_event(stream, "arena")
+    write_arena(tmp_path, "small.json", SMALL)
+    write_arena(tmp_path, "Line follow.json", default_value())
+    # Not arenas: neither is listed, nor can be used or deleted.
+    write_arena(tmp_path, "settings.json", {"theme": "dark"})
+    write_arena(tmp_path, "notes.txt", default_value())
+
+    listing = json.loads(get(server, "/arenas").read())
+    assert listing == {
+        "folder": str(tmp_path),
+        "files": ["Line follow.json", "small.json"],
+        "current": None,
+    }
+
+    status, answer = edit(server, "POST", "/arena/use", {"file": "small.json"})
+    assert (status, answer) == (200, {"name": "small.json"})
+    assert simulation.arena.width_cm == 100
+    assert simulation.snapshot().pose.x_cm == 50
+    assert next_event(stream, "arena")["file"] == {"name": "small.json", "value": SMALL}
+    assert "Using the arena in" in capsys.readouterr().out
+
+    status, answer = edit(server, "POST", "/arena/use", {"file": None})
+    assert (status, answer) == (200, {"name": None})
+    assert simulation.arena == default_arena()
+
+    for file in ("settings.json", "notes.txt", "../small.json"):
+        status, _ = edit(server, "POST", "/arena/use", {"file": file})
+        assert status == 404
+
+
+def test_arena_file_that_cant_be_used_says_why_and_changes_nothing(served, tmp_path):
+    server, simulation, *_ = served
+    value = default_value()
+    value["obstacles"][1].update(x_cm=40, y_cm=200)
+    write_arena(tmp_path, "overlap.json", value)
+    blocked = default_value()
+    blocked["start"] = {"x_cm": 35, "y_cm": 210}
+    write_arena(tmp_path, "blocked.json", blocked)
+
+    status, answer = edit(server, "POST", "/arena/use", {"file": "overlap.json"})
+    assert status == 409
+    assert "the 1st obstacle overlaps the 2nd obstacle" in answer["error"]
+    status, answer = edit(server, "POST", "/arena/use", {"file": "blocked.json"})
+    assert status == 409
+    assert START_BLOCKED in answer["error"]
+    assert simulation.arena == default_arena()
+    assert server.arena_path is None
+
+
+def test_arena_file_with_a_json_mistake_is_listed_and_says_where(served, tmp_path):
+    server, simulation, *_ = served
+    # A comma after the last thing, as typed by hand.
+    text = json.dumps(SMALL)[:-1] + ', "props": [],}'
+    (tmp_path / "typo.json").write_text(text, encoding="utf-8")
+    (tmp_path / "other.json").write_text('{"theme": "dark",}', encoding="utf-8")
+
+    assert json.loads(get(server, "/arenas").read())["files"] == ["typo.json"]
+    status, answer = edit(server, "POST", "/arena/use", {"file": "typo.json"})
+    assert status == 409
+    assert "line 1, column" in answer["error"]
+    assert simulation.arena == default_arena()
+
+
+def test_deleting_the_arena_file_in_use_goes_back_to_the_simulators_own(
+    served, tmp_path
+):
+    server, simulation, *_ = served
+    write_arena(tmp_path, "small.json", SMALL)
+    write_arena(tmp_path, "other.json", SMALL)
+    write_arena(tmp_path, "settings.json", {"theme": "dark"})
+    edit(server, "POST", "/arena/use", {"file": "small.json"})
+
+    status, answer = edit(server, "POST", "/arena/delete", {"file": "other.json"})
+    assert (status, answer) == (200, {"name": "small.json"})
+    assert simulation.arena.width_cm == 100
+
+    status, answer = edit(server, "POST", "/arena/delete", {"file": "small.json"})
+    assert (status, answer) == (200, {"name": None})
+    assert simulation.arena == default_arena()
+    assert server.arena_path is None
+
+    status, _ = edit(server, "POST", "/arena/delete", {"file": "settings.json"})
+    assert status == 404
+    assert [file.name for file in tmp_path.iterdir()] == ["settings.json"]
+
+
+# invariant: edits-from-this-computer
+def test_arena_files_from_another_web_page_are_refused(served, tmp_path):
+    server, *_ = served
+    write_arena(tmp_path, "small.json", SMALL)
+    for path in ("/arena/use", "/arena/delete"):
+        status, _ = edit(
+            server, "POST", path, {"file": "small.json"}, origin="http://example.com"
+        )
+        assert status == 403
+    connection = http.client.HTTPConnection("127.0.0.1", server.port, TIMEOUT_S)
+    connection.request("GET", "/arenas", headers={"Host": f"example.com:{server.port}"})
+    assert connection.getresponse().status == 403
+    assert (tmp_path / "small.json").exists()

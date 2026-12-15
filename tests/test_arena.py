@@ -276,7 +276,60 @@ def with_things(**things) -> Arena:
     ],
 )
 def test_problem_is_found(arena, problem):
-    assert arena.problems() == [problem]
+    assert [found.message for found in arena.problems()] == [problem]
+
+
+@pytest.mark.parametrize(
+    ("arena", "things", "at"),
+    [
+        (Arena(0, 200, 15, (), Pose(100, 100, 0)), (), None),
+        (
+            with_things(obstacles=(box(50, 50),), cards=(Card(55, 55, 0, 0, 5),)),
+            (("obstacles", 0), ("cards", 0)),
+            None,
+        ),
+        (
+            with_things(props=(Prop("ball", "red", 50, 199, 4),)),
+            (("props", 0),),
+            None,
+        ),
+        (
+            with_things(tracks=(Track(((10, 10), (10, 201))),)),
+            (("tracks", 0),),
+            (10, 201),
+        ),
+        (
+            with_things(
+                tracks=(
+                    Track(((0, 0), (1, 1))),
+                    Track(((10, 50), (90, 50))),
+                    Track(((50, 10), (50, 90))),
+                )
+            ),
+            (("tracks", 1), ("tracks", 2)),
+            (50, 50),
+        ),
+        (
+            with_things(tracks=(Track(((10, 50), (90, 50), (60, 50))),)),
+            (("tracks", 0),),
+            (60, 50),
+        ),
+        (
+            with_things(
+                tracks=tuple(
+                    Track(((50, 50), end))
+                    for end in ((90, 50), (50, 90), (10, 50), (50, 10), (90, 90))
+                )
+            ),
+            tuple(("tracks", i) for i in range(5)),
+            (50, 50),
+        ),
+    ],
+)
+def test_problem_names_what_its_about_and_where(arena, things, at):
+    [problem] = arena.problems()
+    assert problem.things == things
+    assert problem.at == at
 
 
 def test_things_touching_each_other_or_the_walls_arent_problems():

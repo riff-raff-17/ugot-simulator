@@ -18,6 +18,7 @@ from ugot import ugot
 
 from ugot_simulator import fake_robot, mecanum, view_server
 from ugot_simulator.arena import Arena, default_arena
+from ugot_simulator.arena_file import arena_to_json
 from ugot_simulator.simulation import Simulation
 
 # The most `ports_free_again` waits after a test, in seconds.
@@ -165,15 +166,24 @@ class Clock:
 
 
 @pytest.fixture
-def served():
+def served(tmp_path):
     """Returns a view server on a free port, the simulation it serves,
     the clock that simulation is on, which the test sets, and the
-    server's `WarningLog`. The server is closed after the test.
+    server's `WarningLog`. The server is closed after the test. It has
+    no arena file, and saves a new one in `tmp_path`.
     """
     clock = Clock()
     simulation = mecanum.simulation(default_arena(), clock)
     warning_log = view_server.WarningLog()
-    server = view_server.ViewServer("127.0.0.1", 0, simulation, warning_log)
+    server = view_server.ViewServer(
+        "127.0.0.1",
+        0,
+        simulation,
+        warning_log,
+        arena_to_json(default_arena()),
+        None,
+        tmp_path,
+    )
     server.start()
     yield server, simulation, clock, warning_log
     server.close()

@@ -85,6 +85,44 @@
     overflow-wrap: anywhere;
   }
   #warnings li.none { background: none; color: var(--muted); padding: 0; }
+  .note { color: var(--muted); }
+  /* The editor's handles and outlines, over the 3D view; the canvas
+     under it takes the pointer. */
+  #editor-overlay {
+    position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
+  }
+  #editor-overlay[hidden] { display: none; }
+  #editor[hidden], #watching[hidden] { display: none; }
+  #editor label.field[hidden] { display: none; }
+  #editor .segmented { flex-wrap: wrap; }
+  #editor label.field {
+    display: grid; grid-template-columns: 7em 1fr; align-items: center;
+    gap: 6px; margin: 3px 0;
+  }
+  #editor input[type="number"], #editor input[type="text"], #editor select {
+    font: inherit; min-width: 0; padding: 3px 5px;
+    border: 1px solid #c4ccd6; border-radius: 4px;
+  }
+  .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+  .note.failed { color: #a12622; }
+  #arena-file { font: inherit; width: 100%; padding: 3px 5px; }
+  #editor-problems { padding: 0; margin: 0; list-style: none; }
+  #editor-problems li {
+    background: #fdecea; color: #a12622; padding: 6px 8px;
+    border-radius: 6px; margin-bottom: 6px; overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+  #editor-problems li.none { background: none; color: #1e7b45; padding: 0; cursor: default; }
+  #editor-save-status { color: var(--muted); overflow-wrap: anywhere; }
+  #editor-save-status.failed { color: #a12622; }
+  /* A question before something that can't be undone. */
+  .confirm {
+    background: var(--warn-bg); color: var(--warn-text);
+    padding: 8px; border-radius: 6px; margin: 8px 0;
+  }
+  .confirm[hidden] { display: none; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: 0.5; cursor: default; }
 </style>
 <script type="importmap">
 {
@@ -98,6 +136,7 @@
 </head>
 <body>
 <main id="scene">
+  <canvas id="editor-overlay" hidden></canvas>
   <p id="no-webgl" hidden>
     This browser can't draw the 3D view: it needs WebGL2. Try an
     up-to-date Chrome, Edge, Firefox or Safari. The panel still shows
@@ -107,6 +146,27 @@
 <aside id="panel">
   <h1>UGOT Simulator</h1>
   <p id="connection">Connecting to the simulator…</p>
+
+  <div id="watching">
+  <h2>Arena</h2>
+  <div id="arena-files" hidden>
+    <select id="arena-file" aria-label="Arena"></select>
+    <p id="arena-folder" class="note"></p>
+    <div class="buttons">
+      <button type="button" id="use-arena">Use</button>
+      <button type="button" id="delete-arena">Delete…</button>
+    </div>
+    <div id="delete-arena-check" class="confirm" hidden>
+      <p id="delete-arena-question"></p>
+      <div class="buttons">
+        <button type="button" id="delete-arena-yes">Delete</button>
+        <button type="button" id="delete-arena-no">Keep it</button>
+      </div>
+    </div>
+    <p id="arena-status" class="note"></p>
+  </div>
+  <button type="button" id="edit-arena" disabled>Edit arena</button>
+  <p id="edit-arena-note" class="note" hidden></p>
 
   <h2>Camera</h2>
   <div class="segmented" role="group" aria-label="Camera">
@@ -146,6 +206,70 @@
     any reading it asked for is 0 or empty. Each call is listed once for each
     run of your program.</p>
   <ul id="warnings"><li class="none">None so far.</li></ul>
+  </div>
+
+  <!-- editor.js fills in what's chosen, and the problems. -->
+  <section id="editor" hidden>
+    <h2>Editing the arena</h2>
+    <p id="editor-file" class="note"></p>
+    <div class="segmented" role="group" aria-label="Tool">
+      <button type="button" data-tool="select" aria-pressed="true">Select</button>
+      <button type="button" data-tool="box" aria-pressed="false">Box</button>
+      <button type="button" data-tool="wall" aria-pressed="false">Wall</button>
+      <button type="button" data-tool="prop" aria-pressed="false">Prop</button>
+      <button type="button" data-tool="card" aria-pressed="false">Card</button>
+      <button type="button" data-tool="track" aria-pressed="false">Track</button>
+    </div>
+    <div id="editor-prop-options" hidden>
+      <label class="field">Shape <select id="editor-prop-shape"></select></label>
+      <label class="field">Colour <select id="editor-prop-colour"></select></label>
+    </div>
+    <div id="editor-track-options" hidden>
+      <label><input type="checkbox" id="editor-curve" autocomplete="off"> Curve (C)</label>
+    </div>
+    <p id="editor-hint" class="note"></p>
+    <p class="note">Things snap to the mat's grid and to each other; hold
+      Alt (Option on a Mac) while you drag or click for them not to.
+      Scroll to zoom; right-drag to move the view.</p>
+
+    <h2 id="editor-selected-title">Chosen</h2>
+    <div id="editor-selected"></div>
+
+    <h2>Arena</h2>
+    <label class="field">Width, cm <input type="number" id="editor-width" min="1" step="any"></label>
+    <label class="field">Depth, cm <input type="number" id="editor-depth" min="1" step="any"></label>
+    <label class="field">Walls, cm <input type="number" id="editor-wall-height" min="1" step="any"></label>
+    <div class="buttons">
+      <button type="button" id="editor-undo">Undo</button>
+      <button type="button" id="editor-redo">Redo</button>
+      <button type="button" id="editor-empty">Empty the arena</button>
+    </div>
+
+    <h2>Problems</h2>
+    <ul id="editor-problems"></ul>
+
+    <h2>Save</h2>
+    <div class="buttons">
+      <button type="button" id="editor-save" class="primary">Save</button>
+      <button type="button" id="editor-save-as">Save as…</button>
+      <button type="button" id="editor-done">Done</button>
+    </div>
+    <div id="editor-save-as-row" hidden>
+      <label class="field">New file
+        <input type="text" id="editor-name" autocomplete="off" placeholder="my-arena"></label>
+      <div class="buttons">
+        <button type="button" id="editor-save-new" class="primary">Save as a new file</button>
+      </div>
+    </div>
+    <p id="editor-save-status"></p>
+    <div id="editor-leave-check" class="confirm" hidden>
+      <p>Leave without saving? Your changes will be lost.</p>
+      <div class="buttons">
+        <button type="button" id="editor-leave">Leave</button>
+        <button type="button" id="editor-stay">Keep editing</button>
+      </div>
+    </div>
+  </section>
 </aside>
 </body>
 </html>

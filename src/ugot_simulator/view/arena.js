@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 
 // How thick the walls are, outside the arena's floor.
-const WALL_THICKNESS_CM = 2;
+export const WALL_THICKNESS_CM = 2;
 // Pixels per centimetre in the mat's texture.
 const MAT_PX_PER_CM = 4;
 // How wide a track's tape is: arena.py's `TRACK_CM`.
@@ -56,8 +56,8 @@ export function sceneZ(arena, yCm) {
   return arena.depth_cm / 2 - yCm;
 }
 
-// Returns a group holding the arena, built from the `arena` event's
-// `arena`, with the cards' ID labels in a group of their own, its
+// Returns a group holding `arena`, as the `arena` event sends one, with
+// the cards' ID labels in a group of their own, its
 // `userData.tagLabels`. `maxAnisotropy` is the renderer's, for a mat
 // that stays sharp seen at a low angle.
 export function buildArena(arena, maxAnisotropy) {

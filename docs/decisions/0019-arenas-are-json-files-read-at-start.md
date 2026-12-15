@@ -1,6 +1,6 @@
 # 0019: Arenas are JSON files, read when the simulator starts
 
-Status: Accepted
+Status: Superseded by 0020
 
 ## Context
 

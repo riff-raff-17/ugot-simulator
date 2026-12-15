@@ -1,5 +1,5 @@
 """Arena files: an arena written as JSON, which `ugot-sim --arena` reads
-(ADR-0019). docs/arenas.md is the format, for students and teachers;
+(ADR-0020). docs/arenas.md is the format, for students and teachers;
 `load_arena` is what it's checked against.
 
 The keys are the names `arena.py` gives the same things, which the
@@ -8,6 +8,9 @@ The keys are the names `arena.py` gives the same things, which the
 
 import json
 import math
+import os
+import stat
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -63,11 +66,12 @@ _JSON_MISTAKES = {
 }
 
 
-def load_arena(path: Path) -> Arena:
-    """Returns the arena the file at `path` describes. Raises
-    `ArenaFileError` when it can't be read, isn't JSON, isn't an arena
-    as docs/arenas.md describes, or has any of `Arena.problems`; not
-    when the robot's start isn't clear, which `Simulation` raises.
+def load_arena(path: Path) -> tuple[Arena, Any]:
+    """Returns the arena the file at `path` describes, and the file's
+    JSON, as `json.loads` returns it. Raises `ArenaFileError` when it
+    can't be read, isn't JSON, isn't an arena as docs/arenas.md
+    describes, or has any of `Arena.problems`; not when the robot's
+    start isn't clear, which `Simulation` raises.
     """
     try:
         # Windows' Notepad may start a file with a byte order mark.
@@ -98,10 +102,10 @@ def load_arena(path: Path) -> Arena:
         raise ArenaFileError(f"{path}: {error}") from None
     if problems := arena.problems():
         if len(problems) == 1:
-            raise ArenaFileError(f"{path}: {problems[0]}")
-        listed = "".join(f"\n  - {problem}" for problem in problems)
+            raise ArenaFileError(f"{path}: {problems[0].message}")
+        listed = "".join(f"\n  - {problem.message}" for problem in problems)
         raise ArenaFileError(f"{path} has {len(problems)} problems:{listed}")
-    return arena
+    return arena, value
 
 
 def arena_from_json(value: Any) -> Arena:
@@ -261,8 +265,28 @@ def _prop(value: Any, name: str) -> Prop:
 
 
 def _track(value: Any, name: str) -> Track:
+    return Track(tuple(_track_points(value, name)[0]))
+
+
+def track_ends(value: Any) -> list[list[int]]:
+    """Returns, for each track in `value`, an arena file's JSON that
+    `arena_from_json` reads, the index in its `Track.points` at which
+    each of the file's points ends: a curve's last point.
+    """
+    return [
+        _track_points(track, nth("track", i))[1]
+        for i, track in enumerate(value.get("tracks", []))
+    ]
+
+
+def _track_points(value: Any, name: str) -> tuple[list[tuple[float, float]], list[int]]:
+    """Returns the points of the track `value` describes, its curves made
+    into points, and the index among them at which each of `value`'s
+    points ends.
+    """
     fields = _fields(value, name, required={"points": _list}, optional={})
     points: list[tuple[float, float]] = []
+    ends = []
     for index, point in enumerate(fields["points"]):
         point_name = f"{name}'s {nth('point', index).removeprefix('the ')}"
         if isinstance(point, dict):
@@ -279,7 +303,8 @@ def _track(value: Any, name: str) -> Track:
             points.extend(arc_points(points[-1], curve["centre"], curve["turn_deg"]))
         else:
             points.append(_point(point, point_name))
-    return Track(tuple(points))
+        ends.append(len(points) - 1)
+    return points, ends
 
 
 def _point(value: Any, name: str) -> tuple[float, float]:
@@ -311,3 +336,147 @@ def _card(value: Any, name: str) -> Card:
         fields["tag_id"],
         fields.get("tag_cm", DEFAULT_TAG_CM),
     )
+
+
+def arena_to_json(arena: Arena) -> dict:
+    """Returns `arena` as an arena file's JSON, which `arena_from_json`
+    reads, leaving out values that take their default. Each number is
+    rounded to 0.01, as a curve's points are (`arc_points`), so a track's
+    points are, and it may differ from `arena`'s by that much.
+    """
+    value: dict[str, Any] = {
+        "width_cm": _tidy(arena.width_cm),
+        "depth_cm": _tidy(arena.depth_cm),
+    }
+    if arena.wall_height_cm != DEFAULT_WALL_HEIGHT_CM:
+        value["wall_height_cm"] = _tidy(arena.wall_height_cm)
+    start = arena.start
+    value["start"] = {"x_cm": _tidy(start.x_cm), "y_cm": _tidy(start.y_cm)}
+    if start.heading_deg != 0:
+        value["start"]["heading_deg"] = _tidy(start.heading_deg)
+    value["obstacles"] = [
+        {
+            key: _tidy(getattr(box, key))
+            for key in ("x_cm", "y_cm", "width_cm", "depth_cm", "height_cm")
+        }
+        for box in arena.obstacles
+    ]
+    value["props"] = []
+    for prop in arena.props:
+        written = {
+            "shape": prop.shape,
+            "colour": prop.colour,
+            "x_cm": _tidy(prop.x_cm),
+            "y_cm": _tidy(prop.y_cm),
+        }
+        if prop.size_cm != (CUBE_CM if prop.shape == "cube" else BALL_CM):
+            written["size_cm"] = _tidy(prop.size_cm)
+        value["props"].append(written)
+    value["tracks"] = [
+        {"points": [[_tidy(x), _tidy(y)] for x, y in track.points]}
+        for track in arena.tracks
+    ]
+    value["cards"] = []
+    for card in arena.cards:
+        written = {
+            "tag_id": card.tag_id,
+            "x_cm": _tidy(card.x_cm),
+            "y_cm": _tidy(card.y_cm),
+            "facing_deg": _tidy(card.facing_deg),
+        }
+        if card.tag_cm != DEFAULT_TAG_CM:
+            written["tag_cm"] = _tidy(card.tag_cm)
+        value["cards"].append(written)
+    return value
+
+
+def _tidy(number: float) -> float:
+    """Returns `number` rounded to 0.01, as an `int` when it's whole."""
+    rounded = round(number, 2)
+    return int(rounded) if rounded == int(rounded) else rounded
+
+
+# The longest line `arena_text` writes a track on, before it puts each
+# of the track's points on a line of its own.
+_LINE_LENGTH = 80
+
+
+def arena_text(value: Any) -> str:
+    """Returns an arena file's JSON as a file's text, laid out as
+    examples/arenas/obstacle-course.json is: each list's things on a line
+    each, and a track's points too if the track won't fit on one.
+    """
+    lines = ["{"]
+    for index, (key, field) in enumerate(value.items()):
+        comma = "," if index < len(value) - 1 else ""
+        if not isinstance(field, list) or not field:
+            lines.append(f"  {json.dumps(key)}: {_compact(field)}{comma}")
+            continue
+        lines.append(f"  {json.dumps(key)}: [")
+        for item_index, item in enumerate(field):
+            item_comma = "," if item_index < len(field) - 1 else ""
+            line = f"    {_compact(item)}{item_comma}"
+            if key == "tracks" and len(line) > _LINE_LENGTH:
+                points = item["points"]
+                lines += ["    {", '      "points": [']
+                lines += [
+                    f"        {_compact(point)}{',' if i < len(points) - 1 else ''}"
+                    for i, point in enumerate(points)
+                ]
+                lines += ["      ]", f"    }}{item_comma}"]
+            else:
+                lines.append(line)
+        lines.append(f"  ]{comma}")
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+def _compact(value: Any) -> str:
+    """Returns `value` as JSON on one line: `{ "x_cm": 30 }`, `[30, 10]`,
+    each whole number without a decimal point.
+    """
+    if isinstance(value, dict):
+        if not value:
+            return "{}"
+        fields = ", ".join(f"{json.dumps(k)}: {_compact(v)}" for k, v in value.items())
+        return f"{{ {fields} }}"
+    if isinstance(value, list):
+        return f"[{', '.join(_compact(item) for item in value)}]"
+    if isinstance(value, float) and value.is_integer():
+        return json.dumps(int(value))
+    return json.dumps(value)
+
+
+def save_arena(path: Path, value: Any, new: bool) -> None:
+    """Writes `value`, an arena file's JSON, to `path`, laid out by
+    `arena_text`. A `new` file mustn't be there yet: `FileExistsError`
+    if it is. Otherwise the file is replaced whole, so one that can't be
+    written stays as it was. Raises `OSError` when it can't be written.
+    """
+    text = arena_text(value)
+    if new:
+        with path.open("x", encoding="utf-8", newline="\n") as file:
+            file.write(text)
+        return
+    # Written beside it, so the rename stays on one drive.
+    with tempfile.NamedTemporaryFile(
+        "w",
+        encoding="utf-8",
+        newline="\n",
+        dir=path.parent,
+        prefix=f".{path.name}.",
+        suffix=".saving",
+        delete=False,
+    ) as file:
+        file.write(text)
+    try:
+        # As the file it replaces, rather than the temporary file's own,
+        # which only its owner can read.
+        try:
+            os.chmod(file.name, stat.S_IMODE(path.stat().st_mode))
+        except FileNotFoundError:
+            pass
+        os.replace(file.name, path)
+    except OSError:
+        os.unlink(file.name)
+        raise

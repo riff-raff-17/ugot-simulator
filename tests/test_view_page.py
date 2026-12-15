@@ -1,6 +1,7 @@
 """The view's page, opened in a browser from a view server: it connects
-and draws without an error, and its panel shows the simulation's state,
-the robot's camera picture and the warnings.
+and draws without an error, its panel shows the simulation's state,
+the robot's camera picture and the warnings, and its editor changes
+the arena.
 
 Checks the page's elements, not what's drawn, which differs from one
 renderer to the next. Drives Playwright itself, rather than through
@@ -12,6 +13,7 @@ Needs a Chromium that Playwright can start: its own, once
 `REQUIRED_VARIABLE` is set.
 """
 
+import json
 import logging
 import os
 
@@ -20,6 +22,8 @@ from playwright.sync_api import Browser, Page, expect, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
 
 from ugot_simulator import mecanum
+from ugot_simulator.arena import Arena, Junction, default_arena
+from ugot_simulator.arena_file import arena_to_json, load_arena
 from ugot_simulator.simulation import Snapshot
 
 # Environment variables. Set to anything, a browser that can't start
@@ -132,7 +136,7 @@ def readings(snapshot: Snapshot) -> dict[str, str]:
 def test_page_connects_and_draws_in_3d(page: Page):
     expect(page.locator("#connection")).to_contain_class("connected")
     expect(page.locator("#no-webgl")).to_be_hidden()
-    expect(page.locator("#scene canvas")).to_be_visible()
+    expect(page.locator("#scene canvas:not(#editor-overlay)")).to_be_visible()
 
 
 def test_panel_shows_the_robots_camera_until_unticked(page: Page):
@@ -196,3 +200,310 @@ def test_warnings_are_listed_until_a_program_starts(page: Page, served):
         expect(skipped_note).to_be_hidden()
     finally:
         logger.removeHandler(warning_log)
+
+
+def on_page(page: Page, arena: Arena, x_cm: float, y_cm: float) -> tuple[float, float]:
+    """Returns where the arena's point (`x_cm`, `y_cm`) is on the page,
+    seen by the top-down camera before it's zoomed or moved: framed as
+    `View._resize` in view/view.js frames it, the arena and a margin as
+    large as fits, centred.
+    """
+    box = page.locator("#scene canvas:not(#editor-overlay)").bounding_box()
+    half_width = 0.55 * arena.width_cm + 2
+    half_depth = 0.55 * arena.depth_cm + 2
+    half_height = max(half_depth, half_width / (box["width"] / box["height"]))
+    px_per_cm = box["height"] / (2 * half_height)
+    return (
+        box["x"] + box["width"] / 2 + (x_cm - arena.width_cm / 2) * px_per_cm,
+        box["y"] + box["height"] / 2 - (y_cm - arena.depth_cm / 2) * px_per_cm,
+    )
+
+
+def start_editing(page: Page) -> None:
+    page.locator("#edit-arena").click()
+    expect(page.locator("#editor")).to_be_visible()
+    expect(page.locator("#watching")).to_be_hidden()
+    # The first check's answer.
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+
+
+def test_editor_shows_the_simulators_problems_and_saves_only_without_them(
+    page: Page, served, tmp_path
+):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    page.locator("#editor-name").fill("maze")
+    page.locator("[data-tool=box]").click()
+    # Onto the default arena's 2nd box, at (265, 30).
+    page.mouse.move(*on_page(page, arena, 240, 20))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 260, 30), steps=5)
+    page.mouse.up()
+
+    problems = page.locator("#editor-problems li")
+    expect(problems).to_have_text(["The 2nd obstacle overlaps the 3rd obstacle"])
+    expect(page.locator("#editor-save-new")).to_be_disabled()
+
+    page.keyboard.press("Control+z")
+    expect(problems).to_have_text(["None: the simulator can use this arena."])
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved to maze.json")
+    saved, _ = load_arena(tmp_path / "maze.json")
+    assert simulation.arena == saved
+    # Saved to that file from then on: no name to give, unless saving as
+    # another.
+    expect(page.locator("#editor-name")).to_be_hidden()
+    expect(page.locator("#editor-save")).to_have_text("Saved")
+
+    page.locator("#editor-done").click()
+    expect(page.locator("#watching")).to_be_visible()
+
+
+def test_track_drawn_from_another_tracks_straight_piece_joins_it_there(
+    page: Page, served, tmp_path
+):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    page.locator("[data-tool=track]").click()
+    # Partway along the default arena's straight track, from (150, 20) to
+    # (150, 50), then away from it.
+    for point in ((150, 30), (200, 30)):
+        page.mouse.click(*on_page(page, arena, *point))
+    page.keyboard.press("Escape")
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+    page.locator("#editor-name").fill("joined")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+
+    assert Junction(150, 30, 3) in simulation.arena.junctions()
+
+
+def test_delete_while_drawing_a_track_takes_back_its_last_point(
+    page: Page, served, tmp_path
+):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    page.locator("[data-tool=track]").click()
+    for point in ((20, 80), (20, 140)):
+        page.mouse.click(*on_page(page, arena, *point))
+    # Takes back the track's second point, and so the track, and draws on
+    # from its first.
+    page.keyboard.press("Delete")
+    page.mouse.click(*on_page(page, arena, 60, 80))
+    page.keyboard.press("Escape")
+    page.locator("#editor-name").fill("tracks")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+
+    assert simulation.arena.tracks[-1].points == ((20, 80), (60, 80))
+    assert len(simulation.arena.tracks) == len(default_arena().tracks) + 1
+
+
+def test_things_chosen_together_move_and_delete_together(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    title = page.locator("#editor-selected-title")
+    # Across the default arena's 2nd box, at (265, 30), and its 4th prop,
+    # a cube at (190, 25), from empty floor.
+    page.mouse.move(*on_page(page, arena, 180, 10))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 290, 50), steps=5)
+    page.mouse.up()
+    expect(title).to_have_text("2 things chosen")
+    page.keyboard.down("Shift")
+    page.mouse.click(*on_page(page, arena, 125, 203))  # The 1st prop, a ball.
+    page.keyboard.up("Shift")
+    expect(title).to_have_text("3 things chosen")
+
+    # By the box, 30 cm up the arena.
+    page.mouse.move(*on_page(page, arena, 265, 30))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 265, 60), steps=5)
+    page.mouse.up()
+    page.locator("#editor-name").fill("moved")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    moved = simulation.arena
+    assert moved.obstacles[1].y_cm == 60
+    assert moved.props[3].y_cm == 55
+    assert moved.props[0].y_cm == 233
+    assert moved.obstacles[0] == arena.obstacles[0]
+
+    page.keyboard.press("Delete")
+    expect(title).to_have_text("Chosen")
+    page.locator("#editor-save").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    assert simulation.arena.obstacles == arena.obstacles[:1]
+    assert simulation.arena.props == (arena.props[1], arena.props[2])
+
+
+def test_chosen_things_fields_keep_the_focus_and_what_is_typed(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    title = page.locator("#editor-selected-title")
+    fields = page.locator("#editor-selected input")
+    page.mouse.click(*on_page(page, arena, 35, 210))  # The 1st box.
+    expect(title).to_have_text("Box 1")
+
+    fields.nth(0).fill("40")
+    # On to y, which is still there to type into: Backspace is the
+    # field's, not Delete's.
+    page.keyboard.press("Tab")
+    expect(fields.nth(1)).to_be_focused()
+    page.keyboard.press("Backspace")
+    expect(title).to_have_text("Box 1")
+    fields.nth(1).fill("200")
+    page.keyboard.press("Enter")
+    expect(fields.nth(1)).to_be_focused()
+    # Typed, then the box clicked rather than Enter pressed.
+    fields.nth(4).fill("50")
+    page.mouse.click(*on_page(page, arena, 40, 200))
+
+    page.locator("#editor-name").fill("typed")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    box = simulation.arena.obstacles[0]
+    assert (box.x_cm, box.y_cm, box.height_cm) == (40, 200, 50)
+
+
+def test_chosen_wall_moves_when_dragged(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    page.locator("[data-tool=wall]").click()
+    page.mouse.move(*on_page(page, arena, 100, 60))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 200, 60), steps=5)
+    page.mouse.up()
+    # Still chosen: dragged by its middle, it moves rather than sizing.
+    page.locator("[data-tool=select]").click()
+    page.mouse.move(*on_page(page, arena, 150, 60))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 150, 80), steps=5)
+    page.mouse.up()
+
+    page.locator("#editor-name").fill("wall")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    wall = simulation.arena.obstacles[-1]
+    assert (wall.width_cm, wall.depth_cm) == (100, 2)
+    assert 79 <= wall.y_cm <= 81
+
+
+def test_arena_file_that_leaves_out_its_lists_is_edited(page: Page, served, tmp_path):
+    _, simulation, *_ = served
+    least = {"width_cm": 200, "depth_cm": 150, "start": {"x_cm": 30, "y_cm": 25}}
+    (tmp_path / "least.json").write_text(json.dumps(least), encoding="utf-8")
+    choice = page.locator("#arena-file")
+    choice.focus()
+    choice.select_option("least.json")
+    page.locator("#use-arena").click()
+    expect(page.locator("#arena-status")).to_contain_text("Using least.json")
+    least_arena = simulation.arena
+
+    start_editing(page)
+    expect(page.locator("#editor-save")).to_have_text("Saved")
+    page.locator("[data-tool=prop]").click()
+    page.mouse.click(*on_page(page, least_arena, 150, 100))
+    page.locator("#editor-save").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved to least.json")
+    assert len(simulation.arena.props) == 1
+
+
+def test_track_left_starting_with_a_curve_is_still_drawn_and_chosen(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    page.locator("[data-tool=track]").click()
+    for point in ((20, 80), (20, 120)):
+        page.mouse.click(*on_page(page, arena, *point))
+    page.keyboard.press("c")
+    page.mouse.click(*on_page(page, arena, 50, 140))
+    page.keyboard.press("c")
+    page.mouse.click(*on_page(page, arena, 70, 140))
+    expect(page.locator("#editor-selected")).to_contain_text("4 points")
+    page.keyboard.press("Escape")
+    page.locator("[data-tool=select]").click()
+    # The 2nd point, then the 1st: the curve is left first.
+    for point in ((20, 120), (20, 80)):
+        page.mouse.click(*on_page(page, arena, *point))
+        page.keyboard.press("Delete")
+    expect(page.locator("#editor-problems")).to_contain_text("is a curve")
+    # Pointed at and clicked, as the page fixture checks, without throwing.
+    page.mouse.click(*on_page(page, arena, 35, 210))
+    expect(page.locator("#editor-selected-title")).to_have_text("Box 1")
+
+
+def test_track_end_dragged_onto_another_tracks_straight_piece_joins_it(
+    page: Page, served
+):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    page.locator("[data-tool=track]").click()
+    for point in ((260, 100), (240, 100)):
+        page.mouse.click(*on_page(page, arena, *point))
+    page.keyboard.press("Escape")
+    page.locator("[data-tool=select]").click()
+    # Onto the default arena's loop, partway up its straight right side,
+    # from (220, 80) to (220, 150).
+    page.mouse.move(*on_page(page, arena, 240, 100))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 220, 110), steps=5)
+    page.mouse.up()
+
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+    page.locator("#editor-name").fill("joined")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    assert Junction(220, 110, 3) in simulation.arena.junctions()
+
+
+def test_arena_files_are_used_saved_as_and_deleted_from_the_page(
+    page: Page, served, tmp_path
+):
+    _, simulation, *_ = served
+    small = arena_to_json(default_arena()) | {"width_cm": 310}
+    for name in ("small.json", "other.json"):
+        (tmp_path / name).write_text(json.dumps(small), encoding="utf-8")
+    choice = page.locator("#arena-file")
+    status = page.locator("#arena-status")
+    # Lists the files again, as they've changed since the page opened.
+    choice.focus()
+    expect(choice.locator("option")).to_have_text(
+        ["Default", "other.json", "small.json"]
+    )
+    expect(page.locator("#arena-folder")).to_have_text(f"Saved in {tmp_path}")
+
+    choice.select_option("small.json")
+    page.locator("#use-arena").click()
+    expect(status).to_contain_text("Using small.json")
+    assert simulation.arena.width_cm == 310
+
+    start_editing(page)
+    page.locator("#editor-save-as").click()
+    page.locator("#editor-name").fill("copy")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved to copy.json")
+    assert load_arena(tmp_path / "copy.json")[1] == small
+    page.locator("#editor-done").click()
+
+    choice.select_option("other.json")
+    page.locator("#delete-arena").click()
+    expect(page.locator("#delete-arena-question")).to_contain_text("Delete other.json")
+    page.locator("#delete-arena-yes").click()
+    expect(status).to_have_text("Deleted other.json.")
+    assert not (tmp_path / "other.json").exists()
+    expect(choice).to_have_value("copy.json")
+    expect(page.locator("#delete-arena")).to_be_enabled()
+    page.locator("#delete-arena").click()
+    page.locator("#delete-arena-yes").click()
+    # Back to the default arena, which can't be deleted.
+    expect(choice).to_have_value("")
+    expect(page.locator("#delete-arena")).to_be_disabled()
+    assert simulation.arena == default_arena()

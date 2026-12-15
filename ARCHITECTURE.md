@@ -27,7 +27,7 @@ student program
 │  simulation: clock, robot, arena            │
 │     │ state                                 │
 │     ▼                                       │
-│  view server ──── HTTP ────▶ browser (view) │
+│  view server ◀─── HTTP ────▶ browser (view) │
 └─────────────────────────────────────────────┘
 ```
 
@@ -48,15 +48,17 @@ One process, started by one command, holds three parts:
   (invariant: moves-answer-when-done); why is in `simulation.py`.
 - **View server**: serves the view on port 8050, at the fake robot's
   address, and streams it the simulation's state as server-sent events
-  ([0008](docs/decisions/0008-view-state-by-server-sent-events.md)),
+  ([0020](docs/decisions/0020-arenas-designed-in-the-view-saved-by-the-simulator.md)),
   and the robot's camera picture, which the simulator draws
   ([0015](docs/decisions/0015-camera-pictures-drawn-in-python.md)).
   The view draws it in 3D with three.js
   ([0005](docs/decisions/0005-low-poly-3d-view-with-three-js.md)),
   copied into the package
   ([0006](docs/decisions/0006-three-js-in-the-package-no-js-build.md)).
-  It only reads state, so it can change without changing the
-  simulation.
+  It changes nothing but the arena, which its editor and arena list
+  change through the view server
+  ([0020](docs/decisions/0020-arenas-designed-in-the-view-saved-by-the-simulator.md)), so it can change
+  without changing the rest of the simulation.
 
 Why a fake robot rather than a replacement SDK:
 [0001](docs/decisions/0001-fake-robot-behind-real-sdk.md). Why Python
@@ -93,6 +95,10 @@ and a browser view:
 - **moves-answer-when-done**: A timed or distance move's request is
   answered only when the move has ended, as on the real robot (see
   [Robot behaviour](docs/robot-behaviour.md)).
+- **edits-from-this-computer**: The view server lists, checks, saves,
+  uses or deletes arena files only for a request from a page it served,
+  on the computer it runs on. From another computer or another web
+  page, the view only watches.
 
 ## Glossary
 
@@ -112,7 +118,13 @@ and a browser view:
 - **Arena**: the simulated floor with its walls, obstacles, props,
   tracks and cards.
 - **Arena file**: an arena written as JSON, which `ugot-sim --arena`
-  reads ([0019](docs/decisions/0019-arenas-are-json-files-read-at-start.md)).
+  reads and the view's editor saves
+  ([0020](docs/decisions/0020-arenas-designed-in-the-view-saved-by-the-simulator.md)).
+- **Arena folder**: where the view lists, uses, saves and deletes arena
+  files: the `--arena` file's folder, or the folder the simulator was
+  started in.
+- **Default arena**: the arena the simulator comes with,
+  `default_arena`, used unless an arena file is.
 - **Prop**: a ball or cube in the arena, in one of the colours colour
   recognition names, which vision sees
   ([0016](docs/decisions/0016-colour-recognition-measures-props-from-a-picture.md)),
@@ -140,7 +152,7 @@ and a browser view:
 - [0005: Low-poly 3D view with three.js](docs/decisions/0005-low-poly-3d-view-with-three-js.md)
 - [0006: three.js in the package, no JavaScript build](docs/decisions/0006-three-js-in-the-package-no-js-build.md)
 - [0007: Require Python 3.11 or later](docs/decisions/0007-require-python-3-11.md)
-- [0008: The view gets the state by server-sent events](docs/decisions/0008-view-state-by-server-sent-events.md)
+- [0008: The view gets the state by server-sent events](docs/decisions/0008-view-state-by-server-sent-events.md) (superseded by 0020)
 - [0009: Wheel readings report the simulated speed](docs/decisions/0009-wheel-readings-report-the-simulated-speed.md)
 - [0010: Skipped-call warnings name SDK methods from a table](docs/decisions/0010-skipped-call-warnings-name-sdk-methods.md) (superseded by 0014)
 - [0011: The distance sensor reads one exact ray](docs/decisions/0011-distance-sensor-reads-one-exact-ray.md)
@@ -151,4 +163,5 @@ and a browser view:
 - [0016: Colour recognition measures props from a picture of their own](docs/decisions/0016-colour-recognition-measures-props-from-a-picture.md)
 - [0017: Line following measures tracks from a picture of their own](docs/decisions/0017-line-following-measures-tracks-from-a-picture.md)
 - [0018: AprilTag recognition reports tags that show whole](docs/decisions/0018-apriltag-recognition-reports-tags-that-show-whole.md)
-- [0019: Arenas are JSON files, read when the simulator starts](docs/decisions/0019-arenas-are-json-files-read-at-start.md)
+- [0019: Arenas are JSON files, read when the simulator starts](docs/decisions/0019-arenas-are-json-files-read-at-start.md) (superseded by 0020)
+- [0020: Arenas are designed in the view, and the simulator checks, saves and uses them](docs/decisions/0020-arenas-designed-in-the-view-saved-by-the-simulator.md)

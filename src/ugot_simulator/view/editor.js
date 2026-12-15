@@ -1,0 +1,1719 @@
+// The arena's editor: the view's editing mode, from above (ADR-0020).
+//
+// It edits a draft of the arena in its file's form (docs/arenas.md), so
+// a curve stays a curve. Each change is sent to the view server's
+// `/arena/check`, one at a time, the newest change next; its answer
+// lists the problems, and has the arena as the `arena` event sends it,
+// curves made into points, which the 3D view draws. The rules are the
+// simulator's alone: nothing here decides what's a problem. Saving sends
+// the draft to `/arena` (view_server.py's module docstring has both).
+//
+// The 3D view shows the arena; a canvas over it shows the editor's
+// handles, outlines and problems, in arena centimetres turned into
+// pixels by `View.screenPoint`.
+
+import { WALL_THICKNESS_CM } from './arena.js';
+
+// The mat's grid that positions snap to, in cm: half its finest lines
+// (`matTexture` in arena.js).
+const GRID_CM = 5;
+// How near, in pixels, the pointer or an edge must come to snap to
+// something, or to take hold of it.
+const SNAP_PX = 8;
+const HIT_PX = 8;
+// The size, in pixels, of a handle and of a track's point.
+const HANDLE_PX = 5;
+// A box clicked rather than dragged: its sides and height, in cm.
+const NEW_BOX_CM = 20;
+// How far from a wall, in cm, a new card stands against it.
+const CARD_TO_WALL_CM = 15;
+// How far apart, in pixels, the pointer must move for a press to be a
+// drag rather than a click.
+const DRAG_PX = 3;
+// A curve's turn, dragged, in steps of degrees.
+const TURN_STEP_DEG = 5;
+// A curve drawn here while the simulator hasn't yet answered with its
+// points: degrees per straight piece. Only for drawing it until then.
+const ROUGH_CURVE_STEP_DEG = 5;
+
+// What can be chosen together, by its field in an arena file.
+const GROUPED = ['obstacles', 'props', 'cards', 'start'];
+
+const COLOURS = {
+  selected: '#2f80ed',
+  problem: '#d93025',
+  point: '#ffffff',
+  pointEdge: '#1f2933',
+  start: '#14b8a6',
+  preview: 'rgba(47, 128, 237, 0.8)',
+  label: 'rgba(31, 41, 51, 0.85)',
+};
+
+// Which way a card faces, `facing_deg`, in a student's words.
+const FACINGS = [[0, 'Up (0°)'], [90, 'Left (90°)'], [180, 'Down (180°)'], [270, 'Right (270°)']];
+
+const HINTS = {
+  select: 'Click a thing to choose it; drag to move it. Drag a chosen box\'s '
+    + 'edge to size it. Drag across empty floor to choose the boxes, props and '
+    + 'cards there, or Shift-click to add or take away one. Delete removes '
+    + 'what\'s chosen; R turns a card or the start.',
+  box: 'Drag to draw a box, or click for one 20 cm across.',
+  wall: 'Drag to draw a wall, along x or y, as thin and as high as the '
+    + 'arena\'s walls. It\'s a box: choose it with Select to change it.',
+  prop: 'Click to place a ball or a cube.',
+  card: 'Click to place a card. Near a wall it stands against it, facing in; '
+    + 'R turns it.',
+  track: 'Click to add points; Esc or Enter ends the track, and Delete takes '
+    + 'back its last point. Click another track\'s point or straight piece to '
+    + 'join it there; clicking the first point closes a loop. With Curve, the '
+    + 'next piece curves on from the last to near where you click.',
+};
+
+const ids = ['editor', 'editor-overlay', 'editor-file', 'editor-prop-options',
+  'editor-prop-shape', 'editor-prop-colour', 'editor-track-options', 'editor-curve',
+  'editor-hint', 'editor-selected-title', 'editor-selected', 'editor-width',
+  'editor-depth', 'editor-wall-height', 'editor-undo', 'editor-redo', 'editor-empty',
+  'editor-problems', 'editor-save-as-row', 'editor-name', 'editor-save', 'editor-save-as',
+  'editor-save-new', 'editor-done',
+  'editor-save-status', 'editor-leave-check', 'editor-leave', 'editor-stay'];
+
+// Returns `value` rounded to `places` decimal places.
+function rounded(value, places = 2) {
+  const scale = 10 ** places;
+  return Math.round(value * scale) / scale;
+}
+
+function copy(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+// Returns the unit vector a heading in degrees points along, as arena.py's
+// `Pose.forward`.
+function forward(headingDeg) {
+  const heading = (headingDeg * Math.PI) / 180;
+  return [-Math.sin(heading), Math.cos(heading)];
+}
+
+function samePoint(a, b) {
+  return a[0] === b[0] && a[1] === b[1];
+}
+
+// Returns the point on the segment from `a` to `b` nearest `p`, and how
+// far it is from `p`.
+function nearestOnSegment(p, a, b) {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const lengthSquared = dx * dx + dy * dy;
+  const t = lengthSquared === 0
+    ? 0
+    : Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / lengthSquared));
+  const point = [a[0] + t * dx, a[1] + t * dy];
+  return { point, distance: Math.hypot(p[0] - point[0], p[1] - point[1]) };
+}
+
+// The editing mode. `onStop` is called once it has stopped, for the page
+// to show the simulation again.
+export class Editor {
+  constructor(view, onStop) {
+    this._view = view;
+    this._onStop = onStop;
+    this._elements = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)]));
+    this._overlay = this._elements['editor-overlay'];
+    this.editing = false;
+    this._tool = 'select';
+    this._listen();
+  }
+
+  // Starts editing the arena in `message`, an `arena` event's.
+  start(message) {
+    this.editing = true;
+    this._rules = message.editing;
+    this._robot = message.robot;
+    // The file's JSON as editing started from it, or as last saved: Save
+    // sends it, and the server refuses to write over a file that no
+    // longer holds it (`ViewServer.save`).
+    this._base = message.file.value;
+    this._draft = copy(message.file.value);
+    // A file can leave out any of these lists (docs/arenas.md); the
+    // editor adds to them, and isn't changed by filling them in.
+    for (const key of ['obstacles', 'props', 'tracks', 'cards']) this._draft[key] ??= [];
+    this._savedJson = JSON.stringify(this._draft);
+    // The file the draft saves to, kept while editing, though another
+    // page may have the simulator use another: the server then refuses
+    // to save over that one, and the student saves as a new file.
+    this._fileName = message.file.name;
+    this._history = [];
+    this._future = [];
+    this._selected = null;
+    // Things chosen together, each as `_selected` names one, when more
+    // than one is; `_selected` is then `null`.
+    this._group = [];
+    // What `_showSelected` last built, and how to update it in place.
+    this._selectedLayout = null;
+    this._selectedUpdates = [];
+    this._drawing = null;
+    this._gesture = null;
+    this._pointer = null;
+    // The newest answer from `/arena/check`, with the draft it's about.
+    this._answer = null;
+    this._checking = false;
+    this._checkWanted = false;
+    this._saving = false;
+    // Whether the panel shows where to name a new file, beside Save.
+    this._savingAs = false;
+    this._elements['editor-name'].value = '';
+    this._fillChoices();
+    this._setTool('select');
+    this._elements.editor.hidden = false;
+    this._elements['editor-leave-check'].hidden = true;
+    this._showStatus('');
+    this._overlay.hidden = false;
+    this._view.setEditing(true);
+    // From above, a card's label would cover it: `_drawCards` labels it.
+    this._view.setTagIdsShown(false);
+    this._view.onFrame = () => this._drawOverlay();
+    this._changed();
+  }
+
+  // Checks the draft again if the last check couldn't reach the
+  // simulator. Requires the simulator to be reachable again, as when its
+  // stream has sent an `arena` event.
+  checkAgainIfFailed() {
+    if (this.editing && this._answer?.failed) this._check();
+  }
+
+  _stop() {
+    this.editing = false;
+    this._elements.editor.hidden = true;
+    this._overlay.hidden = true;
+    this._view.setEditing(false);
+    this._view.canvas.style.cursor = '';
+    this._onStop();
+  }
+
+  _dirty() {
+    return JSON.stringify(this._draft) !== this._savedJson;
+  }
+
+  // --- The panel ---
+
+  _listen() {
+    const e = this._elements;
+    for (const button of document.querySelectorAll('[data-tool]')) {
+      button.addEventListener('click', () => this._setTool(button.dataset.tool));
+    }
+    e['editor-curve'].addEventListener('change', () => {
+      if (this._drawing) this._drawing.curve = e['editor-curve'].checked;
+    });
+    const arenaField = (element, key, optional) => {
+      element.addEventListener('change', () => {
+        const value = Number(element.value);
+        this._change(() => {
+          if (optional && element.value === '') delete this._draft[key];
+          else if (element.value !== '' && Number.isFinite(value)) this._draft[key] = value;
+        });
+      });
+    };
+    arenaField(e['editor-width'], 'width_cm', false);
+    arenaField(e['editor-depth'], 'depth_cm', false);
+    arenaField(e['editor-wall-height'], 'wall_height_cm', true);
+    e['editor-undo'].addEventListener('click', () => this._undo());
+    e['editor-redo'].addEventListener('click', () => this._redo());
+    e['editor-empty'].addEventListener('click', () => this._empty());
+    e['editor-save'].addEventListener('click', () => this._save(false));
+    e['editor-save-new'].addEventListener('click', () => this._save(true));
+    e['editor-save-as'].addEventListener('click', () => {
+      this._savingAs = !this._savingAs;
+      this._showFile();
+      if (this._savingAs) e['editor-name'].focus();
+    });
+    e['editor-name'].addEventListener('input', () => this._showSaveState());
+    e['editor-done'].addEventListener('click', () => {
+      if (this._dirty()) e['editor-leave-check'].hidden = false;
+      else this._stop();
+    });
+    e['editor-leave'].addEventListener('click', () => this._stop());
+    e['editor-stay'].addEventListener('click', () => {
+      e['editor-leave-check'].hidden = true;
+    });
+
+    const canvas = this._view.canvas;
+    canvas.addEventListener('pointerdown', (event) => this._onPointerDown(event));
+    canvas.addEventListener('pointermove', (event) => this._onPointerMove(event));
+    canvas.addEventListener('pointerup', (event) => this._onPointerUp(event));
+    canvas.addEventListener('pointerleave', () => {
+      if (this.editing && !this._gesture) this._pointer = null;
+    });
+    canvas.addEventListener('dblclick', () => {
+      if (this.editing && this._drawing) this._endDrawing();
+    });
+    window.addEventListener('keydown', (event) => this._onKey(event));
+    window.addEventListener('beforeunload', (event) => {
+      if (this.editing && this._dirty()) event.preventDefault();
+    });
+  }
+
+  _fillChoices() {
+    const fill = (select, values) => {
+      select.replaceChildren(...values.map((value) => new Option(value, value)));
+    };
+    fill(this._elements['editor-prop-shape'], this._rules.prop_shapes);
+    fill(this._elements['editor-prop-colour'], this._rules.prop_colours);
+  }
+
+  _setTool(tool) {
+    if (this._drawing) this._endDrawing();
+    this._tool = tool;
+    for (const button of document.querySelectorAll('[data-tool]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.tool === tool));
+    }
+    this._elements['editor-prop-options'].hidden = tool !== 'prop';
+    this._elements['editor-track-options'].hidden = tool !== 'track';
+    this._elements['editor-hint'].textContent = HINTS[tool];
+    this._view.canvas.style.cursor = tool === 'select' ? '' : 'crosshair';
+  }
+
+  _showFile() {
+    const e = this._elements;
+    e['editor-file'].textContent = this._fileName
+      ? `Saves to ${this._fileName}.`
+      : 'The default arena: save it as a new file to keep your changes.';
+    e['editor-save'].hidden = !this._fileName;
+    e['editor-save-as'].hidden = !this._fileName;
+    e['editor-save-as-row'].hidden = Boolean(this._fileName) && !this._savingAs;
+  }
+
+  _showArenaFields() {
+    const e = this._elements;
+    const draft = this._draft;
+    for (const [element, value] of [
+      [e['editor-width'], draft.width_cm],
+      [e['editor-depth'], draft.depth_cm],
+      [e['editor-wall-height'], draft.wall_height_cm],
+    ]) {
+      if (document.activeElement !== element) element.value = value ?? '';
+    }
+    e['editor-wall-height'].placeholder = this._rules.defaults.wall_height_cm;
+    e['editor-width'].max = e['editor-depth'].max = this._rules.max_side_cm;
+    e['editor-undo'].disabled = this._history.length === 0;
+    e['editor-redo'].disabled = this._future.length === 0;
+  }
+
+  // Shows the fields of what's chosen. While the same thing stays chosen,
+  // with the same fields, it updates them in place rather than building
+  // them again: a field that's removed loses the focus, and what's typed
+  // in it, and the page's keys go to `_onKey`, where Backspace deletes.
+  _showSelected() {
+    const selected = this._selected;
+    const item = selected ? this._item(selected) : null;
+    const layout = JSON.stringify([
+      this._group,
+      selected,
+      selected?.point === undefined ? null : Array.isArray(item.points[selected.point]),
+      selected?.kind === 'props' ? item.shape : null,
+    ]);
+    if (layout === this._selectedLayout) {
+      for (const update of this._selectedUpdates) update();
+      return;
+    }
+    this._selectedLayout = layout;
+    this._selectedUpdates = [];
+    this._buildSelected();
+  }
+
+  // Builds the fields of what's chosen, for `_showSelected`. Each field
+  // finds what it's about as it's read or changed, as undoing and redoing
+  // replace the draft whole.
+  _buildSelected() {
+    const container = this._elements['editor-selected'];
+    const title = this._elements['editor-selected-title'];
+    const selected = this._selected;
+    container.replaceChildren();
+    if (this._group.length) {
+      title.textContent = `${this._group.length} things chosen`;
+      const note = document.createElement('p');
+      note.className = 'note';
+      note.textContent = 'Drag one to move them all.';
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = 'Delete';
+      remove.addEventListener('click', () => this._deleteSelected());
+      const buttons = document.createElement('div');
+      buttons.className = 'buttons';
+      buttons.append(remove);
+      container.append(note, buttons);
+      return;
+    }
+    if (!selected) {
+      title.textContent = 'Chosen';
+      const none = document.createElement('p');
+      none.className = 'note';
+      none.textContent = 'Nothing. Click a thing with Select to choose it.';
+      container.append(none);
+      return;
+    }
+    const item = () => this._item(selected);
+    // Shows `element`'s value from `read`, now and at each
+    // `_showSelected`, unless it's being typed into.
+    const shown = (element, read) => {
+      const update = () => {
+        if (document.activeElement !== element) element.value = read();
+      };
+      update();
+      this._selectedUpdates.push(update);
+    };
+    const number = (label, key, { optional = false, placeholder = '', target = item } = {}) => {
+      const input = document.createElement('input');
+      input.type = 'number';
+      input.step = 'any';
+      input.placeholder = placeholder;
+      shown(input, () => target()[key] ?? '');
+      input.addEventListener('change', () => this._change(() => {
+        if (input.value === '' && optional) delete target()[key];
+        else if (input.value !== '' && Number.isFinite(Number(input.value))) {
+          target()[key] = Number(input.value);
+        }
+      }));
+      container.append(field(label, input));
+    };
+    const choice = (label, key, options, parse = (value) => value) => {
+      const select = document.createElement('select');
+      for (const [value, text] of options) select.append(new Option(text, value));
+      shown(select, () => item()[key]);
+      select.addEventListener('change', () => this._change(() => {
+        item()[key] = parse(select.value);
+      }));
+      container.append(field(label, select));
+    };
+    const field = (label, input) => {
+      const wrapper = document.createElement('label');
+      wrapper.className = 'field';
+      wrapper.append(label, input);
+      return wrapper;
+    };
+    const defaults = this._rules.defaults;
+    if (selected.kind === 'start') {
+      title.textContent = 'The robot\'s start';
+      number('x, cm', 'x_cm');
+      number('y, cm', 'y_cm');
+      number('Heading, °', 'heading_deg', { optional: true, placeholder: 0 });
+    } else if (selected.kind === 'obstacles') {
+      title.textContent = `Box ${selected.index + 1}`;
+      for (const [label, key] of [['x, cm', 'x_cm'], ['y, cm', 'y_cm'], ['Width, cm', 'width_cm'],
+        ['Depth, cm', 'depth_cm'], ['Height, cm', 'height_cm']]) {
+        number(label, key);
+      }
+    } else if (selected.kind === 'props') {
+      title.textContent = `Prop ${selected.index + 1}`;
+      choice('Shape', 'shape', this._rules.prop_shapes.map((shape) => [shape, shape]));
+      choice('Colour', 'colour', this._rules.prop_colours.map((colour) => [colour, colour]));
+      number('x, cm', 'x_cm');
+      number('y, cm', 'y_cm');
+      number('Size, cm', 'size_cm', {
+        optional: true,
+        placeholder: item().shape === 'cube' ? defaults.cube_cm : defaults.ball_cm,
+      });
+    } else if (selected.kind === 'cards') {
+      title.textContent = `Card ${selected.index + 1}`;
+      const tags = Array.from({ length: this._rules.tag_ids }, (_, id) => [id, String(id)]);
+      choice('Tag ID', 'tag_id', tags, Number);
+      number('x, cm', 'x_cm');
+      number('y, cm', 'y_cm');
+      choice('Facing', 'facing_deg', FACINGS, Number);
+      number('Tag size, cm', 'tag_cm', { optional: true, placeholder: defaults.tag_cm });
+    } else if (selected.kind === 'tracks') {
+      title.textContent = `Track ${selected.index + 1}`;
+      const count = document.createElement('p');
+      count.className = 'note';
+      const showCount = () => {
+        count.textContent = `${item().points.length} points. Click one to choose it.`;
+      };
+      showCount();
+      this._selectedUpdates.push(showCount);
+      container.append(count);
+      if (selected.point !== undefined) {
+        const point = () => item().points[selected.point];
+        if (Array.isArray(point())) {
+          number(`Point ${selected.point + 1} x`, 0, { target: point });
+          number(`Point ${selected.point + 1} y`, 1, { target: point });
+        } else {
+          number('Centre x', 0, { target: () => point().centre });
+          number('Centre y', 1, { target: () => point().centre });
+          number('Turn, °', 'turn_deg', { target: point });
+        }
+      }
+    }
+    if (selected.kind !== 'start') {
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = selected.point === undefined ? 'Delete' : 'Delete the point';
+      remove.addEventListener('click', () => this._deleteSelected());
+      const buttons = document.createElement('div');
+      buttons.className = 'buttons';
+      buttons.append(remove);
+      container.append(buttons);
+    }
+  }
+
+  _showProblems() {
+    const list = this._elements['editor-problems'];
+    const answer = this._answer;
+    if (!answer) {
+      list.replaceChildren();
+      return;
+    }
+    if (answer.failed) {
+      const item = document.createElement('li');
+      item.textContent = 'Can\'t reach the simulator to check the arena. Is it running?';
+      list.replaceChildren(item);
+      return;
+    }
+    if (answer.problems.length === 0) {
+      const item = document.createElement('li');
+      item.className = 'none';
+      item.textContent = 'None: the simulator can use this arena.';
+      list.replaceChildren(item);
+      return;
+    }
+    list.replaceChildren(...answer.problems.map((problem) => {
+      const item = document.createElement('li');
+      // Each problem is a sentence of its own in the list.
+      item.textContent = problem.message[0].toUpperCase() + problem.message.slice(1);
+      item.title = 'Click to choose what it\'s about';
+      item.addEventListener('click', () => {
+        const [kind, index] = problem.things[0] ?? [];
+        if (kind) this._select({ kind, index });
+      });
+      return item;
+    }));
+  }
+
+  _showSaveState() {
+    const e = this._elements;
+    const usable = !this._saving && this._answerIsCurrent() && this._answer.problems.length === 0;
+    const dirty = this._dirty();
+    e['editor-save'].disabled = !usable || !dirty;
+    e['editor-save'].textContent = dirty ? 'Save' : 'Saved';
+    e['editor-save-new'].disabled = !usable || e['editor-name'].value.trim() === '';
+  }
+
+  _showStatus(text, failed = false) {
+    const status = this._elements['editor-save-status'];
+    status.textContent = text;
+    status.classList.toggle('failed', failed);
+  }
+
+  // --- Changes ---
+
+  // Makes a change to the draft with `change`, which can be undone.
+  _change(change) {
+    const before = JSON.stringify(this._draft);
+    change();
+    this._committed(before);
+  }
+
+  // Keeps `before`, the draft's JSON before a change, for undoing it.
+  _committed(before) {
+    if (JSON.stringify(this._draft) !== before) {
+      this._history.push(before);
+      this._future = [];
+    }
+    this._changed();
+  }
+
+  // Shows the draft as it now is, and checks it.
+  _changed() {
+    if (this._drawing && this._drawing.index !== null
+      && !this._draft.tracks[this._drawing.index]) {
+      this._drawing = null;
+    }
+    if (this._selected && !this._item(this._selected)) this._selected = null;
+    if (this._group.some((thing) => !this._item(thing))) this._group = [];
+    if (this._selected?.point !== undefined
+      && this._selected.point >= this._item(this._selected).points.length) {
+      this._selected = { kind: 'tracks', index: this._selected.index };
+    }
+    this._showFile();
+    this._showArenaFields();
+    this._showSelected();
+    this._showSaveState();
+    // What it said of the last save, or a failed one, is about another draft.
+    this._showStatus('');
+    this._check();
+  }
+
+  _undo() {
+    if (this._drawing) this._endDrawing();
+    this._group = [];
+    if (!this._history.length) return;
+    this._future.push(JSON.stringify(this._draft));
+    this._draft = JSON.parse(this._history.pop());
+    this._changed();
+  }
+
+  _redo() {
+    if (this._drawing) this._endDrawing();
+    this._group = [];
+    if (!this._future.length) return;
+    this._history.push(JSON.stringify(this._draft));
+    this._draft = JSON.parse(this._future.pop());
+    this._changed();
+  }
+
+  _empty() {
+    if (this._drawing) this._endDrawing();
+    this._group = [];
+    this._change(() => {
+      const draft = this._draft;
+      draft.start = { x_cm: rounded(draft.width_cm / 2), y_cm: rounded(draft.depth_cm / 2) };
+      for (const key of ['obstacles', 'props', 'tracks', 'cards']) draft[key] = [];
+    });
+    this._selected = null;
+    this._showSelected();
+  }
+
+  _select(selected) {
+    this._selected = selected;
+    this._group = [];
+    this._showSelected();
+  }
+
+  // Chooses `things`: one as `_select` does, or several together.
+  _choose(things) {
+    if (things.length === 1) {
+      this._select(things[0]);
+      return;
+    }
+    this._selected = null;
+    this._group = things;
+    this._showSelected();
+  }
+
+  _inGroup(kind, index) {
+    return this._group.some((thing) => thing.kind === kind && thing.index === index);
+  }
+
+  // Adds `thing` to what's chosen, or takes it away if it's there.
+  _toggleChosen(thing) {
+    const chosen = this._group.length ? [...this._group]
+      : this._selected && this._selected.point === undefined
+        && GROUPED.includes(this._selected.kind) ? [this._selected] : [];
+    const at = chosen.findIndex((other) => other.kind === thing.kind && other.index === thing.index);
+    if (at >= 0) chosen.splice(at, 1);
+    else chosen.push({ kind: thing.kind, index: thing.index });
+    if (chosen.length) this._choose(chosen);
+    else this._select(null);
+  }
+
+  // Chooses every box, prop and card that the rectangle from `a` to `b`
+  // reaches, and the start if its centre is in it.
+  _chooseIn(a, b) {
+    const [x0, x1] = [Math.min(a[0], b[0]), Math.max(a[0], b[0])];
+    const [y0, y1] = [Math.min(a[1], b[1]), Math.max(a[1], b[1])];
+    const things = [];
+    for (const kind of ['obstacles', 'props', 'cards']) {
+      this._draft[kind].forEach((item, index) => {
+        const box = this._footprint(kind, item);
+        if (box.x + box.w / 2 >= x0 && box.x - box.w / 2 <= x1
+          && box.y + box.d / 2 >= y0 && box.y - box.d / 2 <= y1) {
+          things.push({ kind, index });
+        }
+      });
+    }
+    const start = this._draft.start;
+    if (start.x_cm >= x0 && start.x_cm <= x1 && start.y_cm >= y0 && start.y_cm <= y1) {
+      things.push({ kind: 'start', index: 0 });
+    }
+    if (things.length) this._choose(things);
+    else this._select(null);
+  }
+
+  _deleteSelected() {
+    if (this._drawing) this._endDrawing();
+    if (this._group.length) {
+      const group = this._group;
+      this._change(() => {
+        // From the last, so each index still names its thing.
+        const removed = group.filter((thing) => thing.kind !== 'start')
+          .sort((a, b) => b.index - a.index);
+        for (const { kind, index } of removed) this._draft[kind].splice(index, 1);
+      });
+      this._select(null);
+      return;
+    }
+    const selected = this._selected;
+    if (!selected || selected.kind === 'start') return;
+    this._change(() => {
+      const list = this._draft[selected.kind];
+      if (selected.point === undefined) {
+        list.splice(selected.index, 1);
+        return;
+      }
+      const track = list[selected.index];
+      track.points.splice(selected.point, 1);
+      if (track.points.length < 2) list.splice(selected.index, 1);
+    });
+    this._selected = null;
+    this._showSelected();
+  }
+
+  // Turns the chosen card, or the start, a quarter turn left, or right
+  // when `right`.
+  _turnSelected(right) {
+    const selected = this._selected;
+    if (selected?.kind === 'cards') {
+      this._change(() => {
+        const card = this._item(selected);
+        card.facing_deg = (((card.facing_deg + (right ? -90 : 90)) % 360) + 360) % 360;
+      });
+    } else if (selected?.kind === 'start') {
+      this._change(() => {
+        const start = this._draft.start;
+        const heading = (((start.heading_deg ?? 0) + (right ? -90 : 90)) % 360 + 360) % 360;
+        if (heading === 0) delete start.heading_deg;
+        else start.heading_deg = heading;
+      });
+    }
+  }
+
+  // --- Checking and saving ---
+
+  _check() {
+    this._checkWanted = true;
+    if (!this._checking) this._sendCheck();
+  }
+
+  async _sendCheck() {
+    this._checking = true;
+    this._checkWanted = false;
+    const sent = JSON.stringify(this._draft);
+    try {
+      const response = await fetch('arena/check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: sent,
+      });
+      const answer = await response.json();
+      if (!response.ok) throw new Error(answer.error);
+      this._answer = { sent, ...answer };
+      if (this.editing && answer.arena) this._view.showArena(answer.arena);
+    } catch {
+      this._answer = { sent, failed: true, problems: [] };
+    }
+    this._checking = false;
+    if (!this.editing) return;
+    this._showProblems();
+    this._showSaveState();
+    if (this._checkWanted) this._sendCheck();
+  }
+
+  // Returns whether the newest answer is about the draft as it is.
+  _answerIsCurrent() {
+    return Boolean(this._answer) && !this._answer.failed
+      && this._answer.sent === JSON.stringify(this._draft);
+  }
+
+  // Saves the draft to the file it was read from, or `asNew`, to a new
+  // file named in the panel.
+  async _save(asNew) {
+    const body = { value: this._draft };
+    // The server adds `.json`, which a student may type too.
+    if (asNew) body.name = this._elements['editor-name'].value.trim().replace(/\.json$/i, '').trim();
+    else Object.assign(body, { file: this._fileName, base: this._base });
+    const sent = JSON.stringify(this._draft);
+    this._saving = true;
+    this._showSaveState();
+    this._showStatus('Saving…');
+    try {
+      const response = await fetch('arena', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const answer = await response.json();
+      if (response.ok) {
+        this._savedJson = sent;
+        this._base = JSON.parse(sent);
+        this._fileName = answer.name;
+        this._savingAs = false;
+        this._elements['editor-name'].value = '';
+        this._showStatus(`Saved to ${answer.name}. The simulator now uses this arena, `
+          + 'with the robot at its start.');
+      } else if (answer.problems) {
+        this._answer = { sent, problems: answer.problems };
+        this._showProblems();
+        this._showStatus('Not saved: the arena has problems.', true);
+      } else {
+        this._showStatus(`Not saved. ${answer.error}`, true);
+      }
+    } catch {
+      this._showStatus('Not saved: can\'t reach the simulator. Is it running?', true);
+    }
+    this._saving = false;
+    this._showFile();
+    this._showSaveState();
+  }
+
+  // --- What's where ---
+
+  // Returns the draft's item `selected` names, or `undefined`.
+  _item(selected) {
+    if (selected.kind === 'start') return this._draft.start;
+    return this._draft[selected.kind]?.[selected.index];
+  }
+
+  // Returns the box an obstacle, prop or card fills on the floor: its
+  // centre and its sizes along x and y, in cm.
+  _footprint(kind, item) {
+    const defaults = this._rules.defaults;
+    if (kind === 'obstacles') {
+      return { x: item.x_cm, y: item.y_cm, w: item.width_cm, d: item.depth_cm };
+    }
+    if (kind === 'props') {
+      const size = item.size_cm ?? (item.shape === 'cube' ? defaults.cube_cm : defaults.ball_cm);
+      return { x: item.x_cm, y: item.y_cm, w: size, d: size };
+    }
+    const size = (item.tag_cm ?? defaults.tag_cm) * this._rules.card_cm_per_tag_cm;
+    const thickness = this._rules.card_thickness_cm;
+    const alongX = Math.round(item.facing_deg / 90) % 2 === 0;
+    return {
+      x: item.x_cm,
+      y: item.y_cm,
+      w: alongX ? size : thickness,
+      d: alongX ? thickness : size,
+    };
+  }
+
+  // Returns the corners of the robot at the start, in cm.
+  _startCorners() {
+    const start = this._draft.start;
+    const [fx, fy] = forward(start.heading_deg ?? 0);
+    const [rx, ry] = [fy, -fx];
+    const halfLength = this._robot.length_cm / 2;
+    const halfWidth = this._robot.width_cm / 2;
+    return [[1, 1], [1, -1], [-1, -1], [-1, 1]].map(([along, across]) => [
+      start.x_cm + along * halfLength * fx + across * halfWidth * rx,
+      start.y_cm + along * halfLength * fy + across * halfWidth * ry,
+    ]);
+  }
+
+  // Returns each track's points, its curves made into points, and the
+  // index among them at which each of the draft's points ends: the
+  // simulator's, from the newest answer, if it's about the draft as it
+  // is; otherwise a rough drawing of the curves, until it answers.
+  _trackPoints(index) {
+    if (this._answerIsCurrent() && this._answer.arena) {
+      return {
+        points: this._answer.arena.tracks[index].points,
+        ends: this._answer.track_ends[index],
+      };
+    }
+    const points = [];
+    const ends = [];
+    for (const point of this._draft.tracks[index].points) {
+      if (Array.isArray(point)) {
+        points.push(point);
+      } else if (!points.length) {
+        // A curve first, from no point, which the simulator refuses: its
+        // centre stands in for it, so the draft can be drawn and chosen
+        // while the problem is put right.
+        points.push(point.centre);
+      } else {
+        const [cx, cy] = point.centre;
+        const [sx, sy] = points[points.length - 1];
+        const radius = Math.hypot(sx - cx, sy - cy);
+        const from = Math.atan2(sy - cy, sx - cx);
+        const steps = Math.max(1, Math.ceil(Math.abs(point.turn_deg) / ROUGH_CURVE_STEP_DEG));
+        for (let i = 1; i <= steps; i++) {
+          const angle = from + ((point.turn_deg * Math.PI) / 180) * (i / steps);
+          points.push([cx + radius * Math.cos(angle), cy + radius * Math.sin(angle)]);
+        }
+      }
+      ends.push(points.length - 1);
+    }
+    return { points, ends };
+  }
+
+  // Returns the arena point under the pointer `event`.
+  _at(event) {
+    return this._view.arenaPoint(event.clientX, event.clientY);
+  }
+
+  // Returns how many cm `px` pixels are, seen from above.
+  _cm(px) {
+    return px / this._view.pxPerCm();
+  }
+
+  // Returns what's at the arena point `p`: the topmost thing, as
+  // `selected` names it, with `edge` for a chosen box's edge.
+  _hit(p) {
+    const tolerance = this._cm(HIT_PX);
+    const selected = this._selected;
+    if (selected?.kind === 'obstacles' && selected.point === undefined) {
+      const box = this._footprint('obstacles', this._item(selected));
+      const edge = this._edgeAt(box, p, tolerance);
+      if (edge) return { ...selected, edge };
+    }
+    // Track points first: they're small, and sit on other things.
+    for (let index = this._draft.tracks.length - 1; index >= 0; index--) {
+      const { points, ends } = this._trackPoints(index);
+      for (let point = ends.length - 1; point >= 0; point--) {
+        const [x, y] = points[ends[point]];
+        if (Math.hypot(p[0] - x, p[1] - y) <= tolerance) return { kind: 'tracks', index, point };
+      }
+    }
+    if (this._insideStart(p)) return { kind: 'start', index: 0 };
+    for (const kind of ['cards', 'props', 'obstacles']) {
+      const items = this._draft[kind];
+      for (let index = items.length - 1; index >= 0; index--) {
+        const box = this._footprint(kind, items[index]);
+        // Cards are thin: easier to take hold of with the tolerance.
+        const margin = kind === 'cards' ? tolerance : 0;
+        if (Math.abs(p[0] - box.x) <= box.w / 2 + margin
+          && Math.abs(p[1] - box.y) <= box.d / 2 + margin) {
+          return { kind, index };
+        }
+      }
+    }
+    for (let index = this._draft.tracks.length - 1; index >= 0; index--) {
+      const { points } = this._trackPoints(index);
+      for (let i = 1; i < points.length; i++) {
+        if (nearestOnSegment(p, points[i - 1], points[i]).distance <= tolerance) {
+          return { kind: 'tracks', index };
+        }
+      }
+    }
+    return null;
+  }
+
+  _insideStart(p) {
+    const start = this._draft.start;
+    const [fx, fy] = forward(start.heading_deg ?? 0);
+    const dx = p[0] - start.x_cm;
+    const dy = p[1] - start.y_cm;
+    const along = dx * fx + dy * fy;
+    const across = dx * fy - dy * fx;
+    return Math.abs(along) <= this._robot.length_cm / 2
+      && Math.abs(across) <= this._robot.width_cm / 2;
+  }
+
+  // Returns which of `box`'s edges `p` is on: 'left', 'right', 'bottom'
+  // or 'top', or `null`. Only the edges `_sizable` allows.
+  _edgeAt(box, p, tolerance) {
+    const sizable = this._sizable(box, tolerance);
+    const withinX = Math.abs(p[0] - box.x) <= box.w / 2 + tolerance;
+    const withinY = Math.abs(p[1] - box.y) <= box.d / 2 + tolerance;
+    if (sizable.x && withinY && Math.abs(p[0] - (box.x - box.w / 2)) <= tolerance) return 'left';
+    if (sizable.x && withinY && Math.abs(p[0] - (box.x + box.w / 2)) <= tolerance) return 'right';
+    if (sizable.y && withinX && Math.abs(p[1] - (box.y - box.d / 2)) <= tolerance) return 'bottom';
+    if (sizable.y && withinX && Math.abs(p[1] - (box.y + box.d / 2)) <= tolerance) return 'top';
+    return null;
+  }
+
+  // Returns whether `box`'s edges across x (left and right) and across y
+  // (bottom and top) can be taken hold of to size it: only where the box
+  // is wide enough that, between them, there's as much again to take
+  // hold of to move it: not across a wall, unless zoomed in far.
+  _sizable(box, tolerance) {
+    return { x: box.w >= 3 * tolerance, y: box.d >= 3 * tolerance };
+  }
+
+  // --- Snapping ---
+
+  // Returns the edges along `axis` (0 for x, 1 for y) that a thing snaps
+  // to: the walls', and those of the obstacles, props and cards beside
+  // it, but those in `except`, a list of things as `_selected` names
+  // one. `across` is the thing's centre and size along the other axis;
+  // a thing is beside it when it reaches within `SNAP_PX` of that.
+  _edges(axis, except, [acrossCentre, acrossSize]) {
+    const edges = [0, axis === 0 ? this._draft.width_cm : this._draft.depth_cm];
+    const reach = this._cm(SNAP_PX) + acrossSize / 2;
+    for (const kind of ['obstacles', 'props', 'cards']) {
+      this._draft[kind].forEach((item, index) => {
+        if (except?.some((thing) => thing.kind === kind && thing.index === index)) return;
+        const box = this._footprint(kind, item);
+        const [centre, size, otherCentre, otherSize] = axis === 0
+          ? [box.x, box.w, box.y, box.d]
+          : [box.y, box.d, box.x, box.w];
+        if (Math.abs(otherCentre - acrossCentre) > reach + otherSize / 2) return;
+        edges.push(centre - size / 2, centre + size / 2);
+      });
+    }
+    return edges;
+  }
+
+  // Returns `centre` moved along `axis` so that one side of a thing
+  // `size` across meets an edge within reach (`_edges`, with `across`),
+  // or else so that its low side, or its centre when `byCentre`, is on
+  // the grid. Unsnapped when `free`, to 0.1 cm.
+  _snapAxis(centre, size, axis, across, except, free, byCentre) {
+    if (free) return rounded(centre, 1);
+    const reach = this._cm(SNAP_PX);
+    let best = null;
+    for (const edge of this._edges(axis, except, across)) {
+      for (const side of [-1, 1]) {
+        const moved = edge - (side * size) / 2;
+        const distance = Math.abs(moved - centre);
+        if (distance <= reach && (best === null || distance < best.distance)) {
+          best = { moved, distance };
+        }
+      }
+    }
+    if (best) return rounded(best.moved);
+    if (byCentre) return rounded(Math.round(centre / GRID_CM) * GRID_CM);
+    const low = Math.round((centre - size / 2) / GRID_CM) * GRID_CM;
+    return rounded(low + size / 2);
+  }
+
+  _snapGrid(value, free) {
+    return free ? rounded(value, 1) : rounded(Math.round(value / GRID_CM) * GRID_CM);
+  }
+
+  // Returns where a track's point placed at `p` goes: onto a point of a
+  // track within reach, exactly, so the tracks share it; or onto a
+  // straight piece within reach, with `insert` saying where in which
+  // track to add it; or onto the grid. Neither onto the point `except`
+  // names, `[track, point]`. `free` snaps to nothing.
+  _snapTrackPoint(p, free, except) {
+    if (free) return { point: [rounded(p[0], 1), rounded(p[1], 1)] };
+    const reach = this._cm(SNAP_PX);
+    let best = null;
+    this._draft.tracks.forEach((_, index) => {
+      const { points, ends } = this._trackPoints(index);
+      const exceptPoint = except && except[0] === index ? points[ends[except[1]]] : null;
+      for (const point of points) {
+        if (exceptPoint && samePoint(point, exceptPoint)) continue;
+        const distance = Math.hypot(p[0] - point[0], p[1] - point[1]);
+        if (distance <= reach && (!best || distance < best.distance)) best = { point, distance };
+      }
+    });
+    if (best) return { point: [...best.point] };
+    const grid = [this._snapGrid(p[0]), this._snapGrid(p[1])];
+    for (let index = 0; index < this._draft.tracks.length; index++) {
+      const track = this._draft.tracks[index];
+      const { points, ends } = this._trackPoints(index);
+      for (let element = 1; element < track.points.length; element++) {
+        // Only a straight piece: a curve's points are the simulator's.
+        if (!Array.isArray(track.points[element])) continue;
+        const a = points[ends[element - 1]];
+        const b = points[ends[element]];
+        const near = nearestOnSegment(p, a, b);
+        if (near.distance > reach) continue;
+        // The grid's point, if it's on the piece; or the nearest.
+        const onGrid = nearestOnSegment(grid, a, b).distance < 0.01;
+        const point = onGrid ? grid : [rounded(near.point[0], 1), rounded(near.point[1], 1)];
+        if (samePoint(point, a) || samePoint(point, b)) return { point: [...point] };
+        return { point, insert: { track: index, before: element } };
+      }
+    }
+    return { point: grid };
+  }
+
+  // Adds each point to a track's straight piece, as `_snapTrackPoint`'s
+  // `insert` beside it says, without making a change of its own. Each
+  // `insert` is as the draft was before any of them.
+  _insert(...inserts) {
+    const later = inserts
+      .filter(([, insert]) => insert)
+      .sort(([, a], [, b]) => b.track - a.track || b.before - a.before);
+    for (const [point, insert] of later) {
+      this._draft.tracks[insert.track].points.splice(insert.before, 0, [...point]);
+    }
+  }
+
+  // --- The pointer ---
+
+  _onPointerDown(event) {
+    if (!this.editing || event.button !== 0) return;
+    // A field being typed into keeps what's typed: blurring it fires its
+    // `change` now, before this press chooses or changes anything. The
+    // browser blurs it only after this handler, by when choosing another
+    // thing has removed it, and Safari then drops what was typed.
+    document.activeElement?.blur?.();
+    const p = this._at(event);
+    this._pointer = p;
+    this._gesture = {
+      start: p,
+      startClient: [event.clientX, event.clientY],
+      dragged: false,
+      before: JSON.stringify(this._draft),
+    };
+    if (this._tool === 'select') {
+      const hit = this._hit(p);
+      const groupable = hit && hit.point === undefined && !hit.edge && GROUPED.includes(hit.kind);
+      if (event.shiftKey) {
+        if (groupable) this._toggleChosen(hit);
+      } else if (groupable && this._inGroup(hit.kind, hit.index)) {
+        // Takes hold of them all, by this one.
+        this._gesture.hit = hit;
+        this._gesture.original = copy(this._item(hit));
+        this._gesture.group = this._group.map((thing) => ({
+          ...thing,
+          original: copy(this._item(thing)),
+        }));
+      } else if (hit) {
+        this._select({ kind: hit.kind, index: hit.index, point: hit.point });
+        this._gesture.hit = hit;
+        this._gesture.original = copy(this._item(hit));
+      } else {
+        this._select(null);
+        this._gesture.marquee = true;
+      }
+    }
+    this._view.canvas.setPointerCapture(event.pointerId);
+  }
+
+  _onPointerMove(event) {
+    if (!this.editing) return;
+    const p = this._at(event);
+    this._pointer = p;
+    const gesture = this._gesture;
+    if (!gesture) {
+      if (this._tool === 'select') {
+        const hit = this._hit(p);
+        const cursors = { left: 'ew-resize', right: 'ew-resize', bottom: 'ns-resize', top: 'ns-resize' };
+        this._view.canvas.style.cursor = hit ? (cursors[hit.edge] ?? 'move') : '';
+      }
+      return;
+    }
+    const moved = Math.hypot(
+      event.clientX - gesture.startClient[0],
+      event.clientY - gesture.startClient[1],
+    );
+    if (moved >= DRAG_PX) gesture.dragged = true;
+    if (!gesture.dragged) return;
+    if (this._tool === 'select' && gesture.group) {
+      this._dragGroup(gesture, p, event.altKey);
+      this._check();
+    } else if (this._tool === 'select' && gesture.hit) {
+      this._drag(gesture, p, event.altKey);
+      this._showSelected();
+      this._check();
+    }
+  }
+
+  _onPointerUp(event) {
+    if (!this.editing || event.button !== 0 || !this._gesture) return;
+    const gesture = this._gesture;
+    this._gesture = null;
+    const p = this._at(event);
+    const free = event.altKey;
+    if (this._tool === 'select') {
+      if (gesture.marquee && gesture.dragged) {
+        this._chooseIn(gesture.start, p);
+      } else if (gesture.dragged) {
+        if (gesture.insert) this._insert(gesture.insert);
+        this._committed(gesture.before);
+      }
+    } else if (this._tool === 'box') {
+      this._addBox(gesture, p, free);
+    } else if (this._tool === 'wall') {
+      if (gesture.dragged) this._addWall(gesture.start, p, free);
+    } else if (this._tool === 'prop') {
+      this._addProp(p, free);
+    } else if (this._tool === 'card') {
+      this._addCard(p, free);
+    } else if (this._tool === 'track') {
+      this._addTrackPoint(p, free);
+    }
+  }
+
+  // Moves what `gesture` took hold of to follow the pointer at `p`.
+  _drag(gesture, p, free) {
+    const hit = gesture.hit;
+    const original = gesture.original;
+    const dx = p[0] - gesture.start[0];
+    const dy = p[1] - gesture.start[1];
+    const item = this._item(hit);
+    if (hit.kind === 'start') {
+      item.x_cm = this._snapGrid(original.x_cm + dx, free);
+      item.y_cm = this._snapGrid(original.y_cm + dy, free);
+    } else if (hit.kind === 'tracks') {
+      if (hit.point !== undefined) this._dragTrackPoint(hit, original, p, free);
+    } else if (hit.edge) {
+      this._dragEdge(hit, original, p, free);
+    } else {
+      const box = this._footprint(hit.kind, original);
+      const byCentre = hit.kind !== 'obstacles';
+      const y = original.y_cm + dy;
+      item.x_cm = this._snapAxis(original.x_cm + dx, box.w, 0, [y, box.d], [hit], free, byCentre);
+      item.y_cm = this._snapAxis(y, box.d, 1, [item.x_cm, box.w], [hit], free, byCentre);
+    }
+  }
+
+  // Moves every thing in `gesture.group` by as far as the one it took
+  // hold of moves, which snaps as it would alone, but not to the others.
+  _dragGroup(gesture, p, free) {
+    const hit = gesture.hit;
+    const original = gesture.original;
+    const dx = p[0] - gesture.start[0];
+    const dy = p[1] - gesture.start[1];
+    let to;
+    if (hit.kind === 'start') {
+      to = [this._snapGrid(original.x_cm + dx, free), this._snapGrid(original.y_cm + dy, free)];
+    } else {
+      const box = this._footprint(hit.kind, original);
+      const byCentre = hit.kind !== 'obstacles';
+      const y = original.y_cm + dy;
+      const x = this._snapAxis(original.x_cm + dx, box.w, 0, [y, box.d], gesture.group, free, byCentre);
+      to = [x, this._snapAxis(y, box.d, 1, [x, box.w], gesture.group, free, byCentre)];
+    }
+    const [moveX, moveY] = [to[0] - original.x_cm, to[1] - original.y_cm];
+    for (const thing of gesture.group) {
+      const item = this._item(thing);
+      item.x_cm = rounded(thing.original.x_cm + moveX);
+      item.y_cm = rounded(thing.original.y_cm + moveY);
+    }
+  }
+
+  // Moves a box's edge, keeping the opposite one where it was.
+  _dragEdge(hit, original, p, free) {
+    const item = this._item(hit);
+    const horizontal = hit.edge === 'left' || hit.edge === 'right';
+    const axis = horizontal ? 0 : 1;
+    const [centreKey, sizeKey] = horizontal ? ['x_cm', 'width_cm'] : ['y_cm', 'depth_cm'];
+    const low = original[centreKey] - original[sizeKey] / 2;
+    const high = original[centreKey] + original[sizeKey] / 2;
+    let edge = p[axis];
+    if (free) {
+      edge = rounded(edge, 1);
+    } else {
+      const reach = this._cm(SNAP_PX);
+      const across = horizontal
+        ? [original.y_cm, original.depth_cm]
+        : [original.x_cm, original.width_cm];
+      const near = this._edges(axis, [hit], across)
+        .find((other) => Math.abs(other - edge) <= reach);
+      edge = near ?? this._snapGrid(edge);
+    }
+    const movingLow = hit.edge === 'left' || hit.edge === 'bottom';
+    // At least 1 cm across: a box of no size can't be taken hold of.
+    const [from, to] = movingLow ? [Math.min(edge, high - 1), high] : [low, Math.max(edge, low + 1)];
+    item[centreKey] = rounded((from + to) / 2);
+    item[sizeKey] = rounded(to - from);
+  }
+
+  // Moves a track's point, and every point of every track that's the
+  // same point, so tracks that share it still do. A curve's point is
+  // its end: moving it changes how far the curve turns.
+  _dragTrackPoint(hit, original, p, free) {
+    const track = this._draft.tracks[hit.index];
+    const element = track.points[hit.point];
+    const originalElement = original.points[hit.point];
+    if (!Array.isArray(element)) {
+      // A curve first in a track isn't one the simulator reads.
+      if (hit.point === 0) return;
+      const { points, ends } = this._trackPoints(hit.index);
+      const from = points[ends[hit.point - 1]];
+      const [cx, cy] = element.centre;
+      const start = Math.atan2(from[1] - cy, from[0] - cx);
+      const at = Math.atan2(p[1] - cy, p[0] - cx);
+      let turn = ((at - start) * 180) / Math.PI;
+      // The same way round as it was, by a step.
+      turn = originalElement.turn_deg > 0 ? ((turn % 360) + 360) % 360 : -((((-turn) % 360) + 360) % 360);
+      const step = free ? 1 : TURN_STEP_DEG;
+      turn = Math.round(turn / step) * step;
+      if (turn === 0) turn = originalElement.turn_deg > 0 ? step : -step;
+      element.turn_deg = turn;
+      return;
+    }
+    const { point: target, insert } = this._snapTrackPoint(p, free, [hit.index, hit.point]);
+    // Onto another track's straight piece: that track gets the point when
+    // the drag ends, as when a track is drawn from there (`_onPointerUp`).
+    if (this._gesture) {
+      this._gesture.insert = insert && insert.track !== hit.index ? [target, insert] : null;
+    }
+    const was = originalElement;
+    // Every point that was the same point, from the draft before the drag.
+    const before = JSON.parse(this._gesture?.before ?? JSON.stringify(this._draft));
+    before.tracks.forEach((other, index) => {
+      other.points.forEach((point, at) => {
+        if (Array.isArray(point) && samePoint(point, was)) {
+          this._draft.tracks[index].points[at] = [...target];
+        }
+      });
+    });
+  }
+
+  _addBox(gesture, p, free) {
+    const start = gesture.start;
+    let box;
+    if (gesture.dragged) {
+      const x0 = this._snapGrid(Math.min(start[0], p[0]), free);
+      const x1 = this._snapGrid(Math.max(start[0], p[0]), free);
+      const y0 = this._snapGrid(Math.min(start[1], p[1]), free);
+      const y1 = this._snapGrid(Math.max(start[1], p[1]), free);
+      if (x1 - x0 < 1 || y1 - y0 < 1) return;
+      box = {
+        x_cm: rounded((x0 + x1) / 2),
+        y_cm: rounded((y0 + y1) / 2),
+        width_cm: rounded(x1 - x0),
+        depth_cm: rounded(y1 - y0),
+        height_cm: NEW_BOX_CM,
+      };
+    } else {
+      box = {
+        x_cm: this._snapAxis(p[0], NEW_BOX_CM, 0, [p[1], NEW_BOX_CM], null, free, false),
+        y_cm: this._snapAxis(p[1], NEW_BOX_CM, 1, [p[0], NEW_BOX_CM], null, free, false),
+        width_cm: NEW_BOX_CM,
+        depth_cm: NEW_BOX_CM,
+        height_cm: NEW_BOX_CM,
+      };
+    }
+    this._change(() => this._draft.obstacles.push(box));
+    this._select({ kind: 'obstacles', index: this._draft.obstacles.length - 1 });
+  }
+
+  // Returns the box a wall drawn from `start` to `end` fills: along x
+  // or y, whichever it goes further along, centred on `start`'s line
+  // across it; `null` when it's under 1 cm long.
+  //
+  // A wall is a box, so files, the camera and vision need nothing new;
+  // a `walls` list of its own could be drawn as the arena's walls are,
+  // at the cost of a new kind in the file format, `Arena`, `camera.py` and
+  // the view.
+  _wall(start, end, free) {
+    const alongX = Math.abs(end[0] - start[0]) >= Math.abs(end[1] - start[1]);
+    const [along, across] = alongX ? [0, 1] : [1, 0];
+    const from = this._snapGrid(Math.min(start[along], end[along]), free);
+    const to = this._snapGrid(Math.max(start[along], end[along]), free);
+    if (to - from < 1) return null;
+    const middle = this._snapGrid(start[across], free);
+    const length = rounded(to - from);
+    return {
+      x_cm: alongX ? rounded((from + to) / 2) : middle,
+      y_cm: alongX ? middle : rounded((from + to) / 2),
+      width_cm: alongX ? length : WALL_THICKNESS_CM,
+      depth_cm: alongX ? WALL_THICKNESS_CM : length,
+      height_cm: this._draft.wall_height_cm ?? this._rules.defaults.wall_height_cm,
+    };
+  }
+
+  _addWall(start, end, free) {
+    const wall = this._wall(start, end, free);
+    if (!wall) return;
+    this._change(() => this._draft.obstacles.push(wall));
+    this._select({ kind: 'obstacles', index: this._draft.obstacles.length - 1 });
+  }
+
+  _addProp(p, free) {
+    const prop = {
+      shape: this._elements['editor-prop-shape'].value,
+      colour: this._elements['editor-prop-colour'].value,
+    };
+    const size = this._footprint('props', prop).w;
+    prop.x_cm = this._snapAxis(p[0], size, 0, [p[1], size], null, free, true);
+    prop.y_cm = this._snapAxis(p[1], size, 1, [prop.x_cm, size], null, free, true);
+    this._change(() => this._draft.props.push(prop));
+    this._select({ kind: 'props', index: this._draft.props.length - 1 });
+  }
+
+  _addCard(p, free) {
+    const { width_cm: width, depth_cm: depth } = this._draft;
+    // The nearest wall, and the way a card against it faces: away.
+    const walls = [[p[0], 270], [width - p[0], 90], [p[1], 0], [depth - p[1], 180]];
+    const [distance, facing] = walls.reduce((a, b) => (b[0] < a[0] ? b : a));
+    const card = { tag_id: this._nextTagId(), facing_deg: facing };
+    const box = this._footprint('cards', card);
+    if (distance <= CARD_TO_WALL_CM && !free) {
+      const half = facing === 270 || facing === 90 ? box.w / 2 : box.d / 2;
+      card.x_cm = facing === 270 ? half : facing === 90 ? width - half
+        : this._snapAxis(p[0], box.w, 0, [p[1], box.d], null, free, true);
+      card.y_cm = facing === 0 ? half : facing === 180 ? depth - half
+        : this._snapAxis(p[1], box.d, 1, [p[0], box.w], null, free, true);
+      card.x_cm = rounded(card.x_cm);
+      card.y_cm = rounded(card.y_cm);
+    } else {
+      card.x_cm = this._snapAxis(p[0], box.w, 0, [p[1], box.d], null, free, true);
+      card.y_cm = this._snapAxis(p[1], box.d, 1, [card.x_cm, box.w], null, free, true);
+    }
+    this._change(() => this._draft.cards.push(card));
+    this._select({ kind: 'cards', index: this._draft.cards.length - 1 });
+  }
+
+  // Returns the lowest tag ID no card has, or 0 if every one has.
+  _nextTagId() {
+    const used = new Set(this._draft.cards.map((card) => card.tag_id));
+    for (let id = 0; id < this._rules.tag_ids; id++) if (!used.has(id)) return id;
+    return 0;
+  }
+
+  _addTrackPoint(p, free) {
+    const drawing = this._drawing;
+    if (!drawing) {
+      const { point, insert } = this._snapTrackPoint(p, free);
+      this._drawing = {
+        index: null,
+        first: point,
+        insert,
+        curve: this._elements['editor-curve'].checked,
+      };
+      return;
+    }
+    if (drawing.index === null) {
+      const { point, insert } = this._snapTrackPoint(p, free);
+      if (samePoint(point, drawing.first)) return;
+      this._change(() => {
+        // Tracks that a new one joins partway get the point too.
+        this._insert([point, insert], [drawing.first, drawing.insert]);
+        this._draft.tracks.push({ points: [[...drawing.first], point] });
+      });
+      drawing.index = this._draft.tracks.length - 1;
+      this._select({ kind: 'tracks', index: drawing.index });
+      return;
+    }
+    const track = this._draft.tracks[drawing.index];
+    const { points } = this._trackPoints(drawing.index);
+    const last = points[points.length - 1];
+    if (drawing.curve) {
+      const curve = this._curveTo(drawing.index, p, free);
+      if (curve) {
+        this._change(() => track.points.push(curve));
+        return;
+      }
+    }
+    const { point, insert } = this._snapTrackPoint(p, free, [drawing.index, track.points.length - 1]);
+    if (samePoint(point, last)) return;
+    const closes = samePoint(point, track.points[0]);
+    this._change(() => {
+      if (insert?.track !== drawing.index) this._insert([point, insert]);
+      track.points.push(point);
+    });
+    if (closes) this._endDrawing();
+  }
+
+  // Returns a curve from the end of track `index`, going on in the
+  // direction it ends in, to near `p`: as near as its centre and turn,
+  // rounded as a file has them, allow. `null` when the track has no
+  // direction yet, or `p` is straight ahead or behind.
+  _curveTo(index, p, free) {
+    const { points } = this._trackPoints(index);
+    if (points.length < 2) return null;
+    const end = points[points.length - 1];
+    const before = points[points.length - 2];
+    const length = Math.hypot(end[0] - before[0], end[1] - before[1]);
+    const direction = [(end[0] - before[0]) / length, (end[1] - before[1]) / length];
+    const target = free ? p : [this._snapGrid(p[0]), this._snapGrid(p[1])];
+    // Left of the direction, where a left turn's centre is.
+    const left = [-direction[1], direction[0]];
+    const to = [target[0] - end[0], target[1] - end[1]];
+    const sideways = to[0] * left[0] + to[1] * left[1];
+    if (Math.abs(sideways) < 0.5) return null;
+    // The circle that leaves `end` along `direction` and meets `target`.
+    const radius = (to[0] * to[0] + to[1] * to[1]) / (2 * sideways);
+    const centre = [end[0] + left[0] * radius, end[1] + left[1] * radius];
+    const from = Math.atan2(end[1] - centre[1], end[0] - centre[0]);
+    const at = Math.atan2(target[1] - centre[1], target[0] - centre[0]);
+    let turn = ((at - from) * 180) / Math.PI;
+    turn = radius > 0 ? ((turn % 360) + 360) % 360 : -((((-turn) % 360) + 360) % 360);
+    turn = rounded(turn, free ? 1 : 0);
+    if (turn === 0) return null;
+    return { centre: [rounded(centre[0], 1), rounded(centre[1], 1)], turn_deg: turn };
+  }
+
+  // Takes back the last point of the track being drawn, and the track
+  // itself when it would have one point left, drawing on from there.
+  _removeLastDrawn() {
+    const drawing = this._drawing;
+    if (drawing.index === null) {
+      this._endDrawing();
+      return;
+    }
+    const tracks = this._draft.tracks;
+    const first = tracks[drawing.index].points[0];
+    const removed = tracks[drawing.index].points.length <= 2;
+    this._change(() => {
+      if (removed) tracks.splice(drawing.index, 1);
+      else tracks[drawing.index].points.pop();
+    });
+    if (removed) {
+      this._drawing = { index: null, first: [...first], insert: null, curve: drawing.curve };
+    }
+  }
+
+  _endDrawing() {
+    this._drawing = null;
+  }
+
+  _onKey(event) {
+    if (!this.editing) return;
+    const typing = ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName);
+    const command = event.ctrlKey || event.metaKey;
+    if (command && event.key.toLowerCase() === 'z' && !typing) {
+      event.preventDefault();
+      if (event.shiftKey) this._redo();
+      else this._undo();
+    } else if (command && event.key.toLowerCase() === 'y' && !typing) {
+      event.preventDefault();
+      this._redo();
+    } else if (typing || command) {
+      // Keys typed into a field are the field's.
+    } else if (event.key === 'Escape' || event.key === 'Enter') {
+      if (this._drawing) this._endDrawing();
+      else if (event.key === 'Escape') this._select(null);
+    } else if (event.key === 'Delete' || event.key === 'Backspace') {
+      event.preventDefault();
+      if (this._drawing) this._removeLastDrawn();
+      else this._deleteSelected();
+    } else if (event.key.toLowerCase() === 'r') {
+      this._turnSelected(event.shiftKey);
+    } else if (event.key.toLowerCase() === 'c') {
+      const curve = this._elements['editor-curve'];
+      curve.checked = !curve.checked;
+      if (this._drawing) this._drawing.curve = curve.checked;
+    }
+  }
+
+  // --- The overlay ---
+
+  _drawOverlay() {
+    const canvas = this._overlay;
+    const scale = window.devicePixelRatio || 1;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (canvas.width !== Math.round(width * scale) || canvas.height !== Math.round(height * scale)) {
+      canvas.width = Math.round(width * scale);
+      canvas.height = Math.round(height * scale);
+    }
+    const context = canvas.getContext('2d');
+    context.setTransform(scale, 0, 0, scale, 0, 0);
+    context.clearRect(0, 0, width, height);
+    const at = (x, y) => this._view.screenPoint(x, y);
+
+    const problemThings = new Set();
+    const problemPoints = [];
+    if (this._answerIsCurrent()) {
+      for (const problem of this._answer.problems) {
+        for (const [kind, index] of problem.things) problemThings.add(`${kind} ${index}`);
+        if (problem.at) problemPoints.push(problem.at);
+      }
+    }
+
+    // The robot's start.
+    const corners = this._startCorners().map(([x, y]) => at(x, y));
+    context.lineWidth = 2;
+    context.strokeStyle = problemThings.has('start 0') ? COLOURS.problem
+      : this._selected?.kind === 'start' || this._inGroup('start', 0) ? COLOURS.selected
+        : COLOURS.start;
+    context.setLineDash([6, 4]);
+    polygon(context, corners);
+    context.stroke();
+    context.setLineDash([]);
+    const start = this._draft.start;
+    const [fx, fy] = forward(start.heading_deg ?? 0);
+    const half = this._robot.length_cm / 2;
+    arrow(context, at(start.x_cm, start.y_cm), at(start.x_cm + fx * half, start.y_cm + fy * half));
+
+    // Things with problems, and what's chosen.
+    for (const kind of ['obstacles', 'props', 'cards']) {
+      this._draft[kind].forEach((item, index) => {
+        const chosen = this._selected?.kind === kind && this._selected.index === index;
+        const problem = problemThings.has(`${kind} ${index}`);
+        const grouped = this._inGroup(kind, index);
+        if (!chosen && !problem && !grouped) return;
+        const box = this._footprint(kind, item);
+        const [x0, y0] = at(box.x - box.w / 2, box.y + box.d / 2);
+        const [x1, y1] = at(box.x + box.w / 2, box.y - box.d / 2);
+        context.lineWidth = 2;
+        context.strokeStyle = problem ? COLOURS.problem : COLOURS.selected;
+        context.strokeRect(x0 - 2, y0 - 2, x1 - x0 + 4, y1 - y0 + 4);
+        if (chosen && kind === 'obstacles') {
+          context.fillStyle = COLOURS.selected;
+          const sizable = this._sizable(box, this._cm(HIT_PX));
+          const handles = [
+            ...(sizable.x ? [[x0, (y0 + y1) / 2], [x1, (y0 + y1) / 2]] : []),
+            ...(sizable.y ? [[(x0 + x1) / 2, y0], [(x0 + x1) / 2, y1]] : []),
+          ];
+          for (const [hx, hy] of handles) {
+            context.fillRect(hx - HANDLE_PX, hy - HANDLE_PX, 2 * HANDLE_PX, 2 * HANDLE_PX);
+          }
+        }
+      });
+    }
+
+    // Tracks: the chosen one's line, and every track's points.
+    this._draft.tracks.forEach((track, index) => {
+      const { points, ends } = this._trackPoints(index);
+      const chosen = this._selected?.kind === 'tracks' && this._selected.index === index;
+      const problem = problemThings.has(`tracks ${index}`);
+      if (chosen || problem) {
+        context.lineWidth = 3;
+        context.strokeStyle = problem && !chosen ? COLOURS.problem : COLOURS.selected;
+        context.beginPath();
+        points.forEach(([x, y], i) => {
+          const [sx, sy] = at(x, y);
+          if (i === 0) context.moveTo(sx, sy);
+          else context.lineTo(sx, sy);
+        });
+        context.stroke();
+      }
+      ends.forEach((end, element) => {
+        const [sx, sy] = at(...points[end]);
+        const pointChosen = chosen && this._selected.point === element;
+        context.fillStyle = pointChosen ? COLOURS.selected : COLOURS.point;
+        context.strokeStyle = COLOURS.pointEdge;
+        context.lineWidth = 1.5;
+        context.beginPath();
+        if (Array.isArray(track.points[element])) {
+          context.arc(sx, sy, HANDLE_PX, 0, 2 * Math.PI);
+        } else {
+          // A curve's end: a diamond.
+          polygon(context, [[sx, sy - HANDLE_PX - 1], [sx + HANDLE_PX + 1, sy],
+            [sx, sy + HANDLE_PX + 1], [sx - HANDLE_PX - 1, sy]]);
+        }
+        context.fill();
+        context.stroke();
+        if (pointChosen && !Array.isArray(track.points[element])) {
+          const [cx, cy] = at(...track.points[element].centre);
+          context.strokeStyle = COLOURS.selected;
+          context.beginPath();
+          context.moveTo(cx - HANDLE_PX, cy);
+          context.lineTo(cx + HANDLE_PX, cy);
+          context.moveTo(cx, cy - HANDLE_PX);
+          context.lineTo(cx, cy + HANDLE_PX);
+          context.stroke();
+        }
+      });
+    });
+
+    this._drawBoxes(context, at);
+    this._drawCards(context, at);
+
+    for (const [x, y] of problemPoints) {
+      const [sx, sy] = at(x, y);
+      context.strokeStyle = COLOURS.problem;
+      context.lineWidth = 2.5;
+      context.beginPath();
+      context.arc(sx, sy, 2 * HANDLE_PX, 0, 2 * Math.PI);
+      context.stroke();
+    }
+
+    this._drawPreview(context, at);
+    this._drawPointerLabel(context, at);
+  }
+
+  // Outlines each obstacle, so that a thin wall stands out from the mat's
+  // lines, which are near its colour.
+  _drawBoxes(context, at) {
+    context.lineWidth = 1.5;
+    context.strokeStyle = COLOURS.pointEdge;
+    for (const box of this._draft.obstacles) {
+      const [x0, y0] = at(box.x_cm - box.width_cm / 2, box.y_cm + box.depth_cm / 2);
+      const [x1, y1] = at(box.x_cm + box.width_cm / 2, box.y_cm - box.depth_cm / 2);
+      context.strokeRect(x0, y0, x1 - x0, y1 - y0);
+    }
+  }
+
+  // Outlines each card, which is thin from above, with an arrow the way
+  // its face looks and its tag's ID in front of it.
+  _drawCards(context, at) {
+    context.font = '600 11px system-ui, sans-serif';
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    for (const card of this._draft.cards) {
+      const box = this._footprint('cards', card);
+      const [x0, y0] = at(box.x - box.w / 2, box.y + box.d / 2);
+      const [x1, y1] = at(box.x + box.w / 2, box.y - box.d / 2);
+      context.lineWidth = 1.5;
+      context.strokeStyle = COLOURS.pointEdge;
+      context.strokeRect(x0 - 1, y0 - 1, x1 - x0 + 2, y1 - y0 + 2);
+      const [fx, fy] = forward(card.facing_deg);
+      const [cx, cy] = at(card.x_cm, card.y_cm);
+      // Screen y grows down, where the arena's y grows up.
+      const [dx, dy] = [fx, -fy];
+      arrow(context, [cx, cy], [cx + dx * 14, cy + dy * 14]);
+      const text = `ID ${card.tag_id}`;
+      const width = context.measureText(text).width + 6;
+      const [lx, ly] = [cx + dx * 26, cy + dy * 26];
+      context.fillStyle = 'rgba(255, 255, 255, 0.9)';
+      context.fillRect(lx - width / 2, ly - 8, width, 16);
+      context.fillStyle = COLOURS.pointEdge;
+      context.fillText(text, lx, ly);
+    }
+    context.textAlign = 'left';
+  }
+
+  // Draws what the tool would add where the pointer is.
+  _drawPreview(context, at) {
+    const p = this._pointer;
+    if (!p) return;
+    context.strokeStyle = COLOURS.preview;
+    context.lineWidth = 2;
+    context.setLineDash([5, 4]);
+    const gesture = this._gesture;
+    if (gesture?.marquee && gesture.dragged) {
+      const [x0, y0] = at(Math.min(gesture.start[0], p[0]), Math.max(gesture.start[1], p[1]));
+      const [x1, y1] = at(Math.max(gesture.start[0], p[0]), Math.min(gesture.start[1], p[1]));
+      context.fillStyle = 'rgba(47, 128, 237, 0.08)';
+      context.fillRect(x0, y0, x1 - x0, y1 - y0);
+      context.strokeRect(x0, y0, x1 - x0, y1 - y0);
+    } else if (this._tool === 'box' && gesture?.dragged) {
+      const [x0, y0] = at(Math.min(gesture.start[0], p[0]), Math.max(gesture.start[1], p[1]));
+      const [x1, y1] = at(Math.max(gesture.start[0], p[0]), Math.min(gesture.start[1], p[1]));
+      context.strokeRect(x0, y0, x1 - x0, y1 - y0);
+    } else if (this._tool === 'wall' && gesture?.dragged) {
+      const wall = this._wall(gesture.start, p, false);
+      if (wall) {
+        const [x0, y0] = at(wall.x_cm - wall.width_cm / 2, wall.y_cm + wall.depth_cm / 2);
+        const [x1, y1] = at(wall.x_cm + wall.width_cm / 2, wall.y_cm - wall.depth_cm / 2);
+        context.strokeRect(x0, y0, x1 - x0, y1 - y0);
+      }
+    } else if (this._tool === 'track' && this._drawing) {
+      const drawing = this._drawing;
+      const from = drawing.index === null
+        ? drawing.first
+        : this._trackPoints(drawing.index).points.at(-1);
+      const curve = drawing.curve && drawing.index !== null
+        ? this._curveTo(drawing.index, p, false) : null;
+      context.beginPath();
+      context.moveTo(...at(...from));
+      if (curve) {
+        const [cx, cy] = curve.centre;
+        const radius = Math.hypot(from[0] - cx, from[1] - cy);
+        const start = Math.atan2(from[1] - cy, from[0] - cx);
+        const steps = Math.max(1, Math.ceil(Math.abs(curve.turn_deg) / ROUGH_CURVE_STEP_DEG));
+        for (let i = 1; i <= steps; i++) {
+          const angle = start + ((curve.turn_deg * Math.PI) / 180) * (i / steps);
+          context.lineTo(...at(cx + radius * Math.cos(angle), cy + radius * Math.sin(angle)));
+        }
+      } else {
+        context.lineTo(...at(...this._snapTrackPoint(p, false).point));
+      }
+      context.stroke();
+    }
+    context.setLineDash([]);
+  }
+
+  // Shows where the pointer is on the floor, in cm.
+  _drawPointerLabel(context, at) {
+    const p = this._pointer;
+    if (!p) return;
+    const [sx, sy] = at(...p);
+    const text = `x ${p[0].toFixed(1)}, y ${p[1].toFixed(1)}`;
+    context.font = '12px system-ui, sans-serif';
+    const width = context.measureText(text).width + 8;
+    context.fillStyle = COLOURS.label;
+    context.fillRect(sx + 12, sy + 12, width, 18);
+    context.fillStyle = '#ffffff';
+    context.textBaseline = 'middle';
+    context.fillText(text, sx + 16, sy + 21);
+  }
+}
+
+function polygon(context, points) {
+  context.beginPath();
+  points.forEach(([x, y], i) => (i === 0 ? context.moveTo(x, y) : context.lineTo(x, y)));
+  context.closePath();
+}
+
+function arrow(context, [x0, y0], [x1, y1]) {
+  const angle = Math.atan2(y1 - y0, x1 - x0);
+  const head = 8;
+  context.beginPath();
+  context.moveTo(x0, y0);
+  context.lineTo(x1, y1);
+  context.lineTo(x1 - head * Math.cos(angle - 0.5), y1 - head * Math.sin(angle - 0.5));
+  context.moveTo(x1, y1);
+  context.lineTo(x1 - head * Math.cos(angle + 0.5), y1 - head * Math.sin(angle + 0.5));
+  context.stroke();
+}
