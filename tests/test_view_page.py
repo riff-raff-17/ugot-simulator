@@ -41,6 +41,33 @@ _TWO_FRAMES = """() => new Promise((resolve) => {
   requestAnimationFrame(() => requestAnimationFrame(resolve));
 })"""
 
+# Run in the page before its own scripts: has `JSON.parse` give the
+# `arena` event's message, an object with `arena` and `robot`, wrapped so
+# that reading a field it doesn't have logs an error, which fails the
+# test. Catches a field renamed in `view_server.arena_message`, or in
+# `arena.py`, but not in the view, which would otherwise draw something
+# wrong without an error. Symbols, and the `toJSON` that
+# `JSON.stringify` looks for, are let through.
+_MISSING_FIELDS_LOGGED = """(() => {
+  const parse = JSON.parse;
+  const checked = (value, path) => {
+    if (value === null || typeof value !== 'object') return value;
+    return new Proxy(value, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && key !== 'toJSON' && !Reflect.has(target, key)) {
+          console.error(`the view read ${path}.${key}, which the arena event hasn't`);
+        }
+        return checked(Reflect.get(target, key, receiver), `${path}.${String(key)}`);
+      },
+    });
+  };
+  JSON.parse = (...args) => {
+    const value = parse(...args);
+    const isArena = value && typeof value === 'object' && 'arena' in value && 'robot' in value;
+    return isArena ? checked(value, 'message') : value;
+  };
+})();"""
+
 
 @pytest.fixture(scope="module")
 def browser():
@@ -69,10 +96,12 @@ def browser():
 def page(browser: Browser, served):
     """Returns the view's page, opened on `served`'s server. After the
     test, fails it if the page logged an error to the console or threw
-    an exception nothing caught, up to its next two frames.
+    an exception nothing caught, up to its next two frames, or read a
+    field the `arena` event hasn't (`_MISSING_FIELDS_LOGGED`).
     """
     server, *_ = served
     page = browser.new_page()
+    page.add_init_script(_MISSING_FIELDS_LOGGED)
     errors: list[str] = []
     page.on(
         "console",

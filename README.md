@@ -42,7 +42,9 @@ This installs UBTECH's `ugot` SDK too, if you don't have it yet.
    ```
 
    If your terminal can't find `ugot-sim`, run
-   `python -m ugot_simulator` instead.
+   `python -m ugot_simulator` instead. To use an arena of your own,
+   start it with `ugot-sim --arena my-arena.json`: how to write one is
+   in [Arena files](https://github.com/riff-raff-17/ugot-simulator/blob/main/docs/arenas.md).
 
 2. Watch the robot: open the address the simulator prints,
    http://127.0.0.1:8050, in your browser.
@@ -73,11 +75,12 @@ wheel motors, its distance sensor, its camera's pictures, colour
 recognition, single-track line following, AprilTag recognition, its
 list of devices, and its controller's gyro and attitude, in an arena
 with walls, boxes, coloured balls and cubes, a track to follow, and
-cards with AprilTags, shown in 3D in your browser.
+cards with AprilTags, shown in 3D in your browser. The arena can be
+one you write as a file.
 
 Planned: the other models (balance, transform,
 wheel-legged, spider, dog, engineer), the rest of vision,
-audio, the screen and lights, and arenas you design.
+audio, the screen and lights, and designing arenas in your browser.
 
 Calls the simulator doesn't simulate yet still work: your program
 keeps running, and the simulator tells you which call it skipped.

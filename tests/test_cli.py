@@ -164,6 +164,43 @@ def test_keep_position_option_leaves_the_robot_where_a_program_left_it():
     assert state["pose"]["y_cm"] == pytest.approx(default_arena().start.y_cm + 16)
 
 
+EXAMPLE_ARENA = Path(__file__).parent.parent / "examples/arenas/obstacle-course.json"
+
+
+def test_arena_option_starts_the_simulation_in_the_files_arena():
+    with running([*COMMANDS[0], "--arena", str(EXAMPLE_ARENA)]):
+        events = dict(first_events())
+
+    assert events["arena"]["arena"]["width_cm"] == 200
+    start = events["arena"]["arena"]["start"]
+    assert events["state"]["pose"] == start
+
+
+@pytest.mark.parametrize(
+    ("arena", "said"),
+    [
+        ('{"width_cm": 200 }', 'the arena needs "depth_cm"'),
+        (
+            '{"width_cm": 200, "depth_cm": 150, "start": {"x_cm": 5, "y_cm": 25}}',
+            "the robot's start overlaps a wall or something in the arena",
+        ),
+    ],
+)
+def test_reports_an_arena_file_it_cant_use(tmp_path, arena, said):
+    path = tmp_path / "arena.json"
+    path.write_text(arena, encoding="utf-8")
+    result = subprocess.run(
+        [*COMMANDS[0], "--arena", str(path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 1
+    [line] = stderr_lines(result.stderr)
+    assert line == f"Can't start the simulator: {path}: {said}"
+
+
 # Starts a simulator that has been tested with no `ugot`.
 WITH_UNTESTED_UGOT = [
     sys.executable,

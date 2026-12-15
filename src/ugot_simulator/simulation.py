@@ -178,13 +178,15 @@ class Simulation:
         `clock` returns seconds and never goes back. `distance_sensor` is
         the robot's, if it has one.
 
-        Raises `ValueError` when the arena's start overlaps a wall or
-        an obstacle.
+        Raises `ValueError` when the arena's start overlaps a wall, an
+        obstacle, or a prop's or card's footprint.
         """
         self.arena = arena
         self._length_cm, self._width_cm = outline_cm
         if arena.blocks(arena.start, self._length_cm, self._width_cm):
-            raise ValueError("the robot's start overlaps a wall or an obstacle")
+            raise ValueError(
+                "the robot's start overlaps a wall or something in the arena"
+            )
         self._kinematics = kinematics
         self._clock = clock
         self._distance_sensor = distance_sensor

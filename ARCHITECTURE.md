@@ -111,6 +111,8 @@ and a browser view:
   `balance`, ...), which the `getDeviceModel` request reports.
 - **Arena**: the simulated floor with its walls, obstacles, props,
   tracks and cards.
+- **Arena file**: an arena written as JSON, which `ugot-sim --arena`
+  reads ([0019](docs/decisions/0019-arenas-are-json-files-read-at-start.md)).
 - **Prop**: a ball or cube in the arena, in one of the colours colour
   recognition names, which vision sees
   ([0016](docs/decisions/0016-colour-recognition-measures-props-from-a-picture.md)),
@@ -149,3 +151,4 @@ and a browser view:
 - [0016: Colour recognition measures props from a picture of their own](docs/decisions/0016-colour-recognition-measures-props-from-a-picture.md)
 - [0017: Line following measures tracks from a picture of their own](docs/decisions/0017-line-following-measures-tracks-from-a-picture.md)
 - [0018: AprilTag recognition reports tags that show whole](docs/decisions/0018-apriltag-recognition-reports-tags-that-show-whole.md)
+- [0019: Arenas are JSON files, read when the simulator starts](docs/decisions/0019-arenas-are-json-files-read-at-start.md)
