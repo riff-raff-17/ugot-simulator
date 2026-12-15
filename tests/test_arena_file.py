@@ -3,6 +3,8 @@ student is told about a file that isn't right.
 """
 
 import json
+import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -154,24 +156,10 @@ def test_file_saved_with_a_byte_order_mark_loads(tmp_path):
     ("text", "said"),
     [
         (
-            '{"width_cm": 200,\n "depth_cm": 150,\n}',
-            (
-                ', line 3, column 1: expected a name in double quotes, such as "x_cm"; '
-                "a comma after the last thing in { }, or single quotes, give this"
-            ),
-        ),
-        (
             '{"width_cm": 200 "depth_cm": 150}',
             (
                 ", line 1, column 18: a comma is missing between two things, "
                 "or a closing bracket"
-            ),
-        ),
-        (
-            '{"obstacles": [1, 2, ]}',
-            (
-                ", line 1, column 22: expected a value; a comma after the last thing "
-                "in [ ] gives this"
             ),
         ),
         ('{"width_cm": NaN}', ": NaN isn't a number an arena can have"),
@@ -183,6 +171,39 @@ def test_file_saved_with_a_byte_order_mark_loads(tmp_path):
 )
 def test_json_mistake_is_said_in_a_students_terms(tmp_path, text, said):
     assert problem(tmp_path, text) == said
+
+
+# Python 3.13 and later name a comma after the last thing, where it is;
+# earlier ones say what they expected after it, where that is.
+NAMES_TRAILING_COMMAS = sys.version_info >= (3, 13)
+
+
+@pytest.mark.parametrize(
+    ("text", "said", "said_before_3_13"),
+    [
+        (
+            '{"width_cm": 200,\n "depth_cm": 150,\n}',
+            ", line 2, column 17: there's a comma after the last thing in { }",
+            (
+                ', line 3, column 1: expected a name in double quotes, such as "x_cm"; '
+                "a comma after the last thing in { }, or single quotes, give this"
+            ),
+        ),
+        (
+            '{"obstacles": [1, 2, ]}',
+            ", line 1, column 20: there's a comma after the last thing in [ ]",
+            (
+                ", line 1, column 22: expected a value; a comma after the last thing "
+                "in [ ] gives this"
+            ),
+        ),
+    ],
+)
+def test_comma_after_the_last_thing_is_said_in_a_students_terms(
+    tmp_path, text, said, said_before_3_13
+):
+    expected = said if NAMES_TRAILING_COMMAS else said_before_3_13
+    assert problem(tmp_path, text) == expected
 
 
 @pytest.mark.parametrize(
@@ -269,5 +290,6 @@ def test_every_problem_in_the_arena_is_listed(tmp_path):
 
 def test_file_that_cant_be_read_is_named(tmp_path):
     path = tmp_path / "missing.json"
-    with pytest.raises(ArenaFileError, match=f"^can't read {path}: "):
+    # Escaped, as a Windows path's backslashes would start escapes.
+    with pytest.raises(ArenaFileError, match=f"^can't read {re.escape(str(path))}: "):
         load_arena(path)
