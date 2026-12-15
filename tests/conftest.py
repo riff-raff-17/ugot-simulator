@@ -1,12 +1,16 @@
 """Fixtures several test files share: a simulation with a fake robot
 serving it, and the SDK connected to it; a view server serving a
 simulation on a clock the test sets; and for every test, the
-simulator's ports free again before the next.
+simulator's ports free again before the next. Also one test run at a
+time on a computer, as every run listens on the same ports.
 """
 
 import socket
 import sys
+import tempfile
 import time
+from pathlib import Path
+from typing import IO
 
 import grpc
 import pytest
@@ -18,6 +22,34 @@ from ugot_simulator.simulation import Simulation
 
 # The most `ports_free_again` waits after a test, in seconds.
 PORT_WAIT_S = 5
+
+# The file a test run holds a lock on while it runs, shared by every
+# checkout and worktree on this computer.
+RUN_LOCK = Path(tempfile.gettempdir()) / "ugot-simulator-tests.lock"
+_RUN_LOCK_FILE = pytest.StashKey[IO[str]]()
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_configure(config: pytest.Config) -> None:
+    """Waits until no other test run on this computer holds `RUN_LOCK`,
+    then holds it until this run ends: two runs at once would fail each
+    other's tests, both listening on the simulator's ports. Not on
+    Windows, which has no `fcntl`.
+    """
+    try:
+        import fcntl
+    except ImportError:
+        return
+    lock = RUN_LOCK.open("a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        reporter = config.pluginmanager.get_plugin("terminalreporter")
+        if reporter is not None:
+            reporter.write_line("Another test run is going: waiting for it to end.")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    # Kept open until the process ends, which lets go of the lock.
+    config.stash[_RUN_LOCK_FILE] = lock
 
 
 def can_listen(port: int) -> bool:
