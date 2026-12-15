@@ -9,7 +9,7 @@ robot's `z_speed` (docs/robot-behaviour.md › Requests).
 
 import math
 from dataclasses import dataclass
-from itertools import pairwise
+from itertools import combinations, pairwise
 
 
 @dataclass(frozen=True)
@@ -74,10 +74,12 @@ class Prop:
 
     def __post_init__(self) -> None:
         if self.shape not in PROP_SHAPES:
-            raise ValueError(f"a prop's shape is one of {PROP_SHAPES}: {self.shape!r}")
+            raise ValueError(
+                f'a prop\'s shape is {_one_of(PROP_SHAPES)}, not "{self.shape}"'
+            )
         if self.colour not in PROP_COLOURS:
             raise ValueError(
-                f"a prop's colour is one of {PROP_COLOURS}: {self.colour!r}"
+                f'a prop\'s colour is {_one_of(PROP_COLOURS)}, not "{self.colour}"'
             )
 
     def footprint(self) -> Obstacle:
@@ -131,6 +133,19 @@ CARD_THICKNESS_CM = 0.3
 # robot gives a distance for (docs/robot-behaviour.md › Camera), so
 # they're seen across the arena.
 DEFAULT_TAG_CM = 10.0
+# The longest an arena's side may be, in cm. Longer, the camera's
+# pictures take a CPU core at the rate the view shows them, drawing the
+# mat's lines (`camera.picture`), and the view's mat, a canvas
+# `MAT_PX_PER_CM` times as long in view/arena.js, nears the largest
+# texture some graphics cards take.
+MAX_SIDE_CM = 1000.0
+# The most props an arena may have, and the most cards: as many as
+# `camera.seen_props` and `camera.seen_tags` can number in an 8-bit
+# picture.
+MAX_PROPS_OR_CARDS = 255
+# The default arena's walls' height, and an arena file's unless it
+# gives one.
+DEFAULT_WALL_HEIGHT_CM = 15.0
 
 # The 6 by 6 cells inside each tag's black border, by ID: rows from the
 # top, each from the left, as the card is seen from in front, "#" black
@@ -363,6 +378,91 @@ class Arena:
                 nearest = min(nearest, _to_ball_cm(pose, dx, dy, height_cm, ball))
         return nearest
 
+    def problems(self) -> list[str]:
+        """Returns what in it the simulator can't simulate as it should,
+        in a student's terms, each naming the thing as `nth` does: an
+        empty list when nothing is. A size that isn't above 0, or a side
+        longer than `MAX_SIDE_CM`; more props or cards than
+        `MAX_PROPS_OR_CARDS`; an obstacle, or a prop's or card's
+        footprint, not inside the walls or overlapping another, which the camera can't draw in the right
+        order (ADR-0015); a track's point outside the walls, or two
+        points in a row the same; and tracks that meet other than at a
+        point they share (`Track`), or where more pieces meet than a
+        junction has (`Junction`). Not whether the robot's start is
+        clear, which takes the robot's outline: `Simulation` checks it.
+        """
+        found = []
+        for name, size in (
+            ("width_cm", self.width_cm),
+            ("depth_cm", self.depth_cm),
+            ("wall_height_cm", self.wall_height_cm),
+        ):
+            if not size > 0:
+                found.append(f"the arena's {name} is {size:g}; it must be above 0")
+            elif name != "wall_height_cm" and size > MAX_SIDE_CM:
+                found.append(
+                    f"the arena's {name} is {size:g}; it can be at most {MAX_SIDE_CM:g}"
+                )
+        for kind, items in (("props", self.props), ("cards", self.cards)):
+            if len(items) > MAX_PROPS_OR_CARDS:
+                found.append(
+                    f"the arena has {len(items)} {kind}; it can have at most "
+                    f"{MAX_PROPS_OR_CARDS}"
+                )
+        if found:
+            return found
+
+        things = (
+            [(nth("obstacle", i), box) for i, box in enumerate(self.obstacles)]
+            + [(nth("prop", i), prop.footprint()) for i, prop in enumerate(self.props)]
+            + [(nth("card", i), card.footprint()) for i, card in enumerate(self.cards)]
+        )
+        for name, box in things:
+            sizes = (box.width_cm, box.depth_cm, box.height_cm)
+            if not all(size > 0 for size in sizes):
+                found.append(f"{name}'s sizes must be above 0")
+            elif not _inside(self, box.x_cm, box.width_cm, box.y_cm, box.depth_cm):
+                found.append(f"{name} isn't inside the walls")
+        for (name, box), (other_name, other) in combinations(things, 2):
+            if _overlap(box, other):
+                found.append(f"{name} overlaps {other_name}")
+
+        pieces = []
+        for i, track in enumerate(self.tracks):
+            name = nth("track", i)
+            for x, y in track.points:
+                if not _inside(self, x, 0, y, 0):
+                    found.append(
+                        f"{name}'s point ({x:g}, {y:g}) isn't inside the walls"
+                    )
+            for start, end in pairwise(track.points):
+                if start == end:
+                    found.append(
+                        f"{name} has the point ({start[0]:g}, {start[1]:g}) twice in a row"
+                    )
+                else:
+                    pieces.append((name, start, end))
+        for (name, *piece), (other_name, *other) in combinations(pieces, 2):
+            if where := _where_partway(piece, other):
+                if name == other_name:
+                    which, rule = (
+                        "itself",
+                        "a track meets itself only at a point it lists twice",
+                    )
+                else:
+                    which, rule = other_name, "tracks meet only at a point both list"
+                found.append(
+                    f"{name} meets {which} at ({where[0]:g}, {where[1]:g}), partway "
+                    f"along a straight piece; {rule}, where line following sees a junction"
+                )
+        for junction in self.junctions():
+            if junction.branches > 4:
+                found.append(
+                    f"{junction.branches} pieces of track meet at "
+                    f"({junction.x_cm:g}, {junction.y_cm:g}); a junction has 3 or 4"
+                )
+        return found
+
     def _boxes(self, balls: bool) -> list[Obstacle]:
         """Returns the obstacles, and the props' and cards' footprints:
         every prop's, or only the cubes' unless `balls`.
@@ -372,6 +472,107 @@ class Arena:
             + [prop.footprint() for prop in self.props if balls or prop.shape != "ball"]
             + [card.footprint() for card in self.cards]
         )
+
+
+def _one_of(values: tuple[str, ...]) -> str:
+    """Returns `values` as a student reads a choice of them in an arena
+    file: `"ball" or "cube"`.
+    """
+    quoted = [f'"{value}"' for value in values]
+    return f"{', '.join(quoted[:-1])} or {quoted[-1]}"
+
+
+# How far apart, in cm, two values `Arena.problems` compares are still
+# the same: more than the error in a point worked out with floats, as a
+# card's against a wall is, and far less than anything there measures.
+_SAME_CM = 1e-6
+
+
+def nth(kind: str, index: int) -> str:
+    """Returns how a student names the thing at `index`, from 0, in a
+    list of things of `kind`: "the 1st card" for 0.
+    """
+    number = index + 1
+    if number % 100 in (11, 12, 13):
+        suffix = "th"
+    else:
+        suffix = {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
+    return f"the {number}{suffix} {kind}"
+
+
+def _inside(
+    arena: Arena, x_cm: float, width_cm: float, y_cm: float, depth_cm: float
+) -> bool:
+    """Returns whether the box centred on (`x_cm`, `y_cm`), `width_cm` by
+    `depth_cm`, is inside `arena`'s walls, touching them or not.
+    """
+    return (
+        width_cm / 2 - _SAME_CM <= x_cm <= arena.width_cm - width_cm / 2 + _SAME_CM
+        and depth_cm / 2 - _SAME_CM <= y_cm <= arena.depth_cm - depth_cm / 2 + _SAME_CM
+    )
+
+
+def _overlap(box: Obstacle, other: Obstacle) -> bool:
+    """Returns whether two boxes on the floor overlap; touching doesn't
+    count.
+    """
+    return (
+        abs(box.x_cm - other.x_cm) < (box.width_cm + other.width_cm) / 2 - _SAME_CM
+        and abs(box.y_cm - other.y_cm) < (box.depth_cm + other.depth_cm) / 2 - _SAME_CM
+    )
+
+
+def _where_partway(
+    piece: list[tuple[float, float]], other: list[tuple[float, float]]
+) -> tuple[float, float] | None:
+    """Returns a point where two straight pieces of track, each a start
+    and an end, meet other than at an end the two share: crossing, one
+    ending on the other, or running along each other. `None` when they
+    don't.
+    """
+    (ax, ay), (bx, by) = piece
+    (cx, cy), (dx, dy) = other
+    shared = set(piece) & set(other)
+
+    def side(px, py, qx, qy, rx, ry) -> float:
+        # Twice the signed area of p, q, r: which side of p to q r is.
+        return (qx - px) * (ry - py) - (qy - py) * (rx - px)
+
+    def on_piece(px, py, qx, qy, rx, ry) -> bool:
+        # Whether r, in line with p to q, is between them.
+        return min(px, qx) <= rx <= max(px, qx) and min(py, qy) <= ry <= max(py, qy)
+
+    c_side = side(ax, ay, bx, by, cx, cy)
+    d_side = side(ax, ay, bx, by, dx, dy)
+    a_side = side(cx, cy, dx, dy, ax, ay)
+    b_side = side(cx, cy, dx, dy, bx, by)
+    if c_side == d_side == 0:
+        # In line: they meet partway if they're the same piece, or one's
+        # end lies on the other other than at an end they share.
+        ends_on = [
+            point
+            for point, (p, q) in (
+                ((cx, cy), ((ax, ay), (bx, by))),
+                ((dx, dy), ((ax, ay), (bx, by))),
+                ((ax, ay), ((cx, cy), (dx, dy))),
+                ((bx, by), ((cx, cy), (dx, dy))),
+            )
+            if on_piece(*p, *q, *point)
+        ]
+        if len(shared) == 2:
+            return (ax + bx) / 2, (ay + by) / 2
+        return next((point for point in ends_on if point not in shared), None)
+    crossing = (c_side * d_side <= 0) and (a_side * b_side <= 0)
+    # Not in line, so they meet at one point at most: partway unless it's
+    # an end both share.
+    if not crossing or shared:
+        return None
+    if a_side == b_side:
+        # In line after all, by rounding: a and b both on c to d's line.
+        return ax, ay
+    # How far along a to b they cross, from a's and b's sides of c to d.
+    along = a_side / (a_side - b_side)
+    return ax + along * (bx - ax), ay + along * (by - ay)
 
 
 def _to_ball_cm(
@@ -399,10 +600,10 @@ def _to_ball_cm(
 
 
 def default_arena() -> Arena:
-    """Returns the arena the simulator starts with: a track, two boxes,
-    four props and four cards. The track goes round a loop, with a
-    straight track up its middle that crosses it at a crossroad and
-    splits at a Y, whose branches join the loop. The robot starts on the
+    """Returns the arena the simulator starts with unless it's given an
+    arena file: a track, two boxes, four props and four cards. The track
+    goes round a loop, with a straight track up its middle that crosses
+    it at a crossroad and splits at a Y, whose branches join the loop. The robot starts on the
     straight track, facing the Y; two props are in the camera's view,
     beyond the loop, and two behind the robot. A card stands against the
     middle of each wall, facing in, tags 0 to 3 clockwise from the one
@@ -415,7 +616,7 @@ def default_arena() -> Arena:
     return Arena(
         width_cm=width,
         depth_cm=depth,
-        wall_height_cm=15,
+        wall_height_cm=DEFAULT_WALL_HEIGHT_CM,
         obstacles=(Obstacle(35, 210, 30, 30, 30), Obstacle(265, 30, 30, 30, 30)),
         start=Pose(150, 100, 0),
         props=(
@@ -467,3 +668,47 @@ def _arc(
         )
         for i in range(_QUARTER_PIECES + 1)
     )
+
+
+def arc_points(
+    start: tuple[float, float], centre: tuple[float, float], turn_deg: float
+) -> tuple[tuple[float, float], ...]:
+    """Returns the points of a curve of track from `start`, round
+    `centre`, turning `turn_deg`: anticlockwise when positive, as
+    `Pose.heading_deg` turns. `start` isn't among them; the last is
+    where the curve ends. They're as many as a quarter circle's
+    `_QUARTER_PIECES` straight pieces take, or more, rounded to 0.01 cm,
+    so another track can share the end by listing it to two decimal
+    places. A whole turn ends at `start` exactly.
+
+    Raises `ValueError` when `centre` is `start`, or `turn_deg` is 0 or
+    more than a whole turn either way.
+    """
+    if centre == start:
+        raise ValueError("a curve's centre can't be the point it starts from")
+    if not 0 < abs(turn_deg) <= 360:
+        raise ValueError(
+            f"a curve turns more than 0° and at most 360° either way: {turn_deg:g}"
+        )
+    x, y = centre
+    radius_cm = math.hypot(start[0] - x, start[1] - y)
+    from_rad = math.atan2(start[1] - y, start[0] - x)
+    pieces = math.ceil(abs(turn_deg) / 90 * _QUARTER_PIECES)
+    points = [
+        (
+            round(
+                x
+                + radius_cm * math.cos(from_rad + math.radians(turn_deg) * i / pieces),
+                2,
+            ),
+            round(
+                y
+                + radius_cm * math.sin(from_rad + math.radians(turn_deg) * i / pieces),
+                2,
+            ),
+        )
+        for i in range(1, pieces + 1)
+    ]
+    if abs(turn_deg) == 360:
+        points[-1] = start
+    return tuple(points)

@@ -6,7 +6,8 @@ import os
 import socket
 import struct
 import sys
-from importlib.metadata import version
+from importlib.metadata import metadata, version
+from pathlib import Path
 
 # gRPC's own log, read when gRPC loads, repeats errors this command
 # reports in students' terms.
@@ -14,6 +15,7 @@ os.environ.setdefault("GRPC_VERBOSITY", "NONE")
 
 from ugot_simulator import fake_robot, mecanum, view_server
 from ugot_simulator.arena import default_arena
+from ugot_simulator.arena_file import ArenaFileError, load_arena
 
 log = logging.getLogger("ugot_simulator")
 
@@ -59,10 +61,21 @@ def _require_no_listener(host: str, port: int) -> None:
         raise OSError(f"a program already listens on {address}:{port}")
 
 
+def _source() -> str:
+    """Returns the address of the project's source, pyproject.toml's
+    `Source`.
+    """
+    urls = metadata("ugot-simulator").get_all("Project-URL")
+    return dict(url.split(", ", 1) for url in urls)["Source"]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="ugot-sim",
         description="A simulated UGOT robot for programs that use the ugot SDK.",
+        epilog=f"How to write an arena file: {_source()}/blob/main/docs/arenas.md",
+        # Keeps the address whole, where wrapping would break it at a hyphen.
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
         "--version", action="version", version=f"%(prog)s {version('ugot-simulator')}"
@@ -80,6 +93,13 @@ def main() -> None:
         help="leave the robot where it is when a program starts, rather than "
         "putting it back at the start",
     )
+    parser.add_argument(
+        "--arena",
+        type=Path,
+        metavar="FILE",
+        help="an arena file to use, instead of the arena the simulator comes "
+        "with (how to write one: below)",
+    )
     args = parser.parse_args()
 
     logging.basicConfig(format="%(levelname)s: %(message)s", level=logging.INFO)
@@ -89,7 +109,14 @@ def main() -> None:
     if warning := fake_robot.ugot_version_warning():
         log.warning(warning)
 
-    simulation = mecanum.simulation(default_arena())
+    try:
+        arena = load_arena(args.arena) if args.arena else default_arena()
+        simulation = mecanum.simulation(arena)
+    except ArenaFileError as error:
+        sys.exit(f"Can't start the simulator: {error}")
+    except ValueError as error:
+        # Only an arena file's start can be blocked: `Simulation` says so.
+        sys.exit(f"Can't start the simulator: {args.arena}: {error}")
     try:
         _require_no_listener(args.host, fake_robot.PORT)
         server = fake_robot.serve(
