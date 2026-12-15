@@ -6,14 +6,17 @@ Colour recognition is simulated: it reports each prop the camera sees
 enough of, measured from where the prop shows in the picture
 (ADR-0016). So is single-track line following: it reports where the
 arena's tracks show on two rows of the picture, and the junctions near
-enough ahead (ADR-0017). Other models, and double-track line following,
-are tracked as loaded or not, and a loaded one still gets the fake
-robot's default answer and warning.
+enough ahead (ADR-0017). So is AprilTag recognition: it reports each
+card's tag that shows whole, measured from where the tag is (ADR-0018).
+Other models, and double-track line following, are tracked as loaded or
+not, and a loaded one still gets the fake robot's default answer and
+warning.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import threading
 from typing import TYPE_CHECKING
 
@@ -31,6 +34,7 @@ if TYPE_CHECKING:
 
 COLOUR_MODEL = "color_recognition"
 LINE_MODEL = "line_recognition"
+APRILTAG_MODEL = "apriltag_qrcode"
 
 # What the robot answers an inference by a model that isn't loaded, and
 # by the line model until its line type is set.
@@ -64,6 +68,28 @@ _JUNCTION_LABELS = {3: 1, 4: 0}
 LEAST_SIZE_PX = 17
 # The shape colour recognition names for each of `arena.PROP_SHAPES`.
 _SHAPE_NAMES = {"ball": "ball", "cube": "square"}
+
+# The black square's sides, in cm, that AprilTag recognition gives a
+# tag's distance for, each as if the tag were that size
+# (docs/robot-behaviour.md › Camera).
+_TAG_SIZES_CM = (5, 7, 10)
+# How wide and high, in pixels, a tag's black square must show for
+# AprilTag recognition to report it: the robot reported a tag 16 pixels
+# across, 1.25 m away, every time, and one about 13, at 1.5 m, never
+# (docs/robot-behaviour.md › Camera). 15, as `camera` draws them, sees
+# it at the first and not the second.
+LEAST_TAG_PX = 15
+# How far from facing the lens a tag may turn, in degrees: the robot
+# reported one turned about 75°, 68° by its own reading; past that
+# isn't known.
+MOST_TAG_TURN_DEG = 70
+# How near, in pixels, a tag's box may come to the picture's left and
+# right sides: the robot didn't report a tag whose box came within 26
+# pixels of its right side, all of it showing, and did report one 42
+# pixels from it, and one 75 from its left side. At its bottom, it
+# reported one 22 pixels from it, so there a tag needs only to show
+# whole (docs/robot-behaviour.md › Camera).
+TAG_SIDE_PX = 34
 
 _SERVICE = "/AIVisionPackage.AIVisionServiceGrpc"
 
@@ -132,6 +158,91 @@ def line_answer(simulation: Simulation, camera_: Camera) -> str:
     if signs:
         answer["traffic_sign"] = signs
     return json.dumps(answer)
+
+
+def apriltag_answer(simulation: Simulation, camera_: Camera) -> str:
+    """Returns what AprilTag recognition answers for `camera_` on the
+    robot `simulation` moves now: the `data` of its inference, as JSON
+    (ADR-0018).
+    """
+    pose = simulation.snapshot().pose
+    eye, right, up, ahead = camera.lens(pose, camera_)
+    tags = []
+    for card in camera.seen_tags(simulation.arena, pose, camera_):
+        middle = card.face_point(0, card.size_cm() / 2)
+        to_eye = [e - m for e, m in zip(eye, middle, strict=True)]
+        distance_cm = math.sqrt(sum(v * v for v in to_eye))
+        facing_x, facing_y = card.facing()
+        turned_deg = math.degrees(
+            math.acos((to_eye[0] * facing_x + to_eye[1] * facing_y) / distance_cm)
+        )
+        corners = [
+            camera.where_shown(pose, camera_, c) for c in camera.tag_square(card)
+        ]
+        left = math.floor(min(x for x, _ in corners))
+        top = math.floor(min(y for _, y in corners))
+        width = math.ceil(max(x for x, _ in corners)) - left
+        height = math.ceil(max(y for _, y in corners)) - top
+        if (
+            min(width, height) < LEAST_TAG_PX
+            or turned_deg > MOST_TAG_TURN_DEG
+            or left < TAG_SIDE_PX
+            or left + width > camera.WIDTH_PX - TAG_SIDE_PX
+        ):
+            continue
+        x, y = camera.where_shown(pose, camera_, middle)
+        tags.append(
+            {
+                "bearingAngle": [
+                    math.atan((x - camera.WIDTH_PX / 2) / camera.FOCAL_PX),
+                    math.atan((y - camera.HEIGHT_PX / 2) / camera.FOCAL_PX),
+                ],
+                "center": [x, y],
+                "id": card.tag_id,
+                "instance": [
+                    distance_cm / 100 * size / card.tag_cm for size in _TAG_SIZES_CM
+                ],
+                "pose_ypr": _tag_angles(card, right, up, ahead),
+                "position": [left, top, width, height],
+            }
+        )
+    if not tags:
+        return "null"
+    tags.sort(key=lambda tag: -tag["position"][2] * tag["position"][3])
+    return json.dumps({"apriltag": tags})
+
+
+def _tag_angles(card, right, up, ahead) -> list[float]:
+    """Returns AprilTag recognition's `pose_ypr` for `card`, seen by a
+    camera whose picture's right and up, and where it looks, point along
+    the unit vectors `right`, `up` and `ahead`, in radians, as the
+    robot's readings show them (docs/robot-behaviour.md › Camera): how
+    far the tag is turned about the line ahead, π when upright; how far
+    its face is turned about the picture's up, positive towards the
+    picture's left; and how far it leans about the picture's right,
+    positive with its top towards the lens.
+
+    They're the angles of the rotation whose rows are the tag's axes
+    (left as seen from in front, up, and into its face) in the camera's
+    (the picture's right and down, and ahead), taken as turns about y,
+    then x, then z.
+    """
+    facing_x, facing_y = card.facing()
+    tag_axes = (
+        (facing_y, -facing_x, 0.0),
+        (0.0, 0.0, 1.0),
+        (-facing_x, -facing_y, 0.0),
+    )
+    camera_axes = (right, tuple(-v for v in up), ahead)
+    m = [
+        [sum(a * b for a, b in zip(tag, cam, strict=True)) for cam in camera_axes]
+        for tag in tag_axes
+    ]
+    return [
+        math.atan2(m[1][0], m[1][1]),
+        math.atan2(m[0][2], m[2][2]),
+        math.asin(max(-1.0, min(1.0, -m[1][2]))),
+    ]
 
 
 def _track_x(shown: Image.Image, row_px: int) -> int | None:
@@ -237,6 +348,8 @@ class _Handlers:
             return response
         elif models == [LINE_MODEL] and line_type == SINGLE_TRACK:
             data = line_answer(self._simulation, self._camera)
+        elif models == [APRILTAG_MODEL]:
+            data = apriltag_answer(self._simulation, self._camera)
         else:
             return None
         response = vision_pb2.InferenceResponse(code=0, msg="success")

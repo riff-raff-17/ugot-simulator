@@ -188,9 +188,23 @@ nothing is seen:
   | Blue cube, 5 cm side| 1.5 m  | 19 to 21 | 20       | about 238    | 2 reads in 4 |
   | Blue cube, 5 cm side| 2 m    |          |          |              | never        |
 
-- AprilTag (`apriltag_qrcode`) reports each tag's ID, centre, box,
-  bearing across and up and down in radians, its distance for 5, 7 and
-  10 cm tags, and its pose.
+- AprilTag (`apriltag_qrcode`) reads tag36h11 tags. For each, it
+  reports `id`; `center`; `position`, the black square's box;
+  `bearingAngle`, atan((centre − 320) / 456) across and
+  atan((centre − 240) / 456) down, in radians; `instance`, its distance
+  in metres if its black square were 5, 7 or 10 cm across (one reading
+  in the ratio 5 : 7 : 10); and `pose_ypr`, in radians: about π
+  upright, then its turn about the picture's up, positive with its face
+  towards the picture's left, then its lean, positive with its top
+  towards the camera. With none, `null`; two came largest first. A
+  printed 5 cm card, its black square 4.1 cm, 30 cm ahead read 0.38
+  for 5 cm: the true distance × 5/4.1.
+- That tag was reported 16 pixels across, 1.25 m away, every read, and
+  never at 1.5 m; still reported turned about 75° (68° by its own
+  reading). With any part hidden (a cube on a corner, a pencil across
+  the middle or the black edge) it wasn't. All of it showing, it wasn't
+  within 26 pixels of the picture's right side, and was at 42; it was
+  at 75 pixels from the left side, and at 22 from the bottom.
 - Single-track line following, on black tape 2 cm wide, reports the
   line's points on rows about 445 and 351, about 15 and 26 cm ahead of
   the camera, and an `offset` of 320 less their mean x; every x was

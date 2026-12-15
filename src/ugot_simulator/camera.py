@@ -1,5 +1,6 @@
 """The robot's camera: where it sits, the pictures it takes of the arena,
-where props and tracks show in them, and the handlers for its requests.
+where props, tracks and tags show in them, and the handlers for its
+requests.
 
 Pictures are drawn in Python, by the simulator, rather than by the
 view (ADR-0015): flat-shaded polygons, far ones first, in the robot's
@@ -22,7 +23,16 @@ from google.protobuf.message import Message
 from PIL import Image, ImageDraw
 from ugot.grpc_pb import vision_pb2
 
-from ugot_simulator.arena import TRACK_CM, Arena, Obstacle, Pose, Prop
+from ugot_simulator.arena import (
+    CARD_CELLS,
+    TAG_CELLS,
+    TRACK_CM,
+    Arena,
+    Card,
+    Obstacle,
+    Pose,
+    Prop,
+)
 
 if TYPE_CHECKING:
     from ugot_simulator.fake_robot import Handler
@@ -61,6 +71,8 @@ _MAJOR_LINE = (0x9C, 0x95, 0x83)
 _WALL = (0x8F, 0xA3, 0xB8)
 _BOX = (0xA8, 0xA1, 0x96)
 _TRACK = (0x22, 0x22, 0x22)
+_CARD = (0xFA, 0xFA, 0xFA)
+_TAG = (0x11, 0x11, 0x11)
 # Each of `arena.PROP_COLOURS`, as `PROP_COLOURS` in view/arena.js.
 _PROP = {
     "red": (0xE5, 0x39, 0x35),
@@ -111,7 +123,7 @@ def picture(arena: Arena, pose: Pose, camera: Camera) -> bytes:
 def draw(arena: Arena, pose: Pose, camera: Camera) -> Image.Image:
     """Returns what `camera` sees on a robot at `pose` in `arena`, as an
     RGB image `WIDTH_PX` by `HEIGHT_PX`. Requires the lens to be inside
-    the arena, and in no obstacle or prop.
+    the arena, and in no obstacle, prop or card.
     """
     view = _View(pose, camera, _SUPERSAMPLE)
     image = Image.new(
@@ -142,11 +154,17 @@ def draw(arena: Arena, pose: Pose, camera: Camera) -> Image.Image:
     ):
         fill(corners, _lit(_WALL, normal))
 
-    def colour(thing: Obstacle | Prop, normal: tuple[float, float, float]):
-        base = _PROP[thing.colour] if isinstance(thing, Prop) else _BOX
-        return _lit(base, normal)
+    def colour(thing: Obstacle | Prop | Card, normal: tuple[float, float, float]):
+        if isinstance(thing, Prop):
+            return _lit(_PROP[thing.colour], normal)
+        return _lit(_CARD if isinstance(thing, Card) else _BOX, normal)
 
-    _draw_things(fill, view, arena, colour)
+    def face(card: Card):
+        black = _lit(_TAG, (*card.facing(), 0))
+        for corners in _tag_shapes(card):
+            yield corners, black
+
+    _draw_things(fill, view, arena, colour, face)
     return image.reduce(_SUPERSAMPLE)
 
 
@@ -163,9 +181,9 @@ class Seen:
 
 def seen_props(arena: Arena, pose: Pose, camera: Camera) -> list[Seen]:
     """Returns each prop of `arena` that shows in the picture `camera`
-    takes on a robot at `pose`, past the boxes and props that hide parts
-    of it, in the order of `arena.props` (ADR-0016). Requires what `draw`
-    requires, and at most 255 props.
+    takes on a robot at `pose`, past the boxes, props and cards that hide
+    parts of it, in the order of `arena.props` (ADR-0016). Requires what
+    `draw` requires, and at most 255 props.
     """
     view = _View(pose, camera, 1)
     # Each pixel is the number of the prop it shows, from 1, or 0.
@@ -190,8 +208,8 @@ def seen_props(arena: Arena, pose: Pose, camera: Camera) -> list[Seen]:
 
 
 def seen_tracks(arena: Arena, pose: Pose, camera: Camera, scale: float) -> Image.Image:
-    """Returns where `arena`'s tracks show, past the boxes and props
-    that hide parts of them, in the picture `camera` takes on a robot at
+    """Returns where `arena`'s tracks show, past the boxes, props and
+    cards that hide parts of them, in the picture `camera` takes on a robot at
     `pose`, `scale` times the robot's size: an image, each pixel 255
     where a track shows and 0 elsewhere. Requires what `draw` requires.
     """
@@ -208,6 +226,59 @@ def seen_tracks(arena: Arena, pose: Pose, camera: Camera, scale: float) -> Image
         fill(corners, 255)
     _draw_things(fill, view, arena, lambda thing, normal: 0)
     return image
+
+
+def seen_tags(arena: Arena, pose: Pose, camera: Camera) -> list[Card]:
+    """Returns each card of `arena` whose tag's black square shows whole
+    in the picture `camera` takes on a robot at `pose`: its face towards
+    the lens, all of it in the picture, and nothing in front of any of
+    it. In the order of `arena.cards`. Requires what `draw` requires,
+    and at most 255 cards.
+    """
+    view = _View(pose, camera, 1)
+    numbers = {id(card): number for number, card in enumerate(arena.cards, 1)}
+    # Each card whose black square is all in the picture, with how many
+    # pixels it fills drawn alone.
+    whole: dict[int, tuple[Card, int]] = {}
+    for card in arena.cards:
+        if not _faces(card, view.eye):
+            continue
+        points = [view.point(corner) for corner in tag_square(card)]
+        if not all(
+            point is not None
+            and 0 <= point[0] <= WIDTH_PX
+            and 0 <= point[1] <= HEIGHT_PX
+            for point in points
+        ):
+            continue
+        alone = Image.new("1", (WIDTH_PX, HEIGHT_PX), 0)
+        ImageDraw.Draw(alone).polygon(points, fill=1)
+        whole[numbers[id(card)]] = (card, alone.histogram()[1])
+    if not whole:
+        return []
+    ids = Image.new("L", (WIDTH_PX, HEIGHT_PX), 0)
+    canvas = ImageDraw.Draw(ids)
+
+    def fill(corners: list[tuple[float, float, float]], number: int) -> None:
+        points = view.polygon(corners)
+        if len(points) >= 3:
+            canvas.polygon(points, fill=number)
+
+    def face(card: Card):
+        yield tag_square(card), numbers[id(card)]
+
+    _draw_things(fill, view, arena, lambda thing, normal: 0, face)
+    shown = ids.histogram()
+    return [card for number, (card, pixels) in whole.items() if shown[number] == pixels]
+
+
+def lens(pose: Pose, camera: Camera) -> tuple[tuple[float, float, float], ...]:
+    """Returns where `camera`'s lens is on a robot at `pose`, in the
+    arena's x and y and the height above the floor, in cm, then the unit
+    vectors its picture's right and up, and where it looks, point along.
+    """
+    view = _View(pose, camera, 1)
+    return view.eye, view.right, view.up, view.ahead
 
 
 def where_shown(
@@ -254,16 +325,67 @@ def _track_shapes(arena: Arena):
             ]
 
 
-def _draw_things(fill, view: _View, arena: Arena, colour) -> None:
-    """Draws `arena`'s boxes and props, far ones first, with
+def tag_square(card: Card) -> list[tuple[float, float, float]]:
+    """Returns the corners of `card`'s tag's black square, in the arena's
+    x and y and the height above the floor, in cm: top left, top right,
+    bottom right and bottom left, as seen from in front.
+    """
+    half = card.tag_cm / 2
+    middle = card.size_cm() / 2
+    return [
+        card.face_point(-half, middle + half),
+        card.face_point(half, middle + half),
+        card.face_point(half, middle - half),
+        card.face_point(-half, middle - half),
+    ]
+
+
+def _tag_shapes(card: Card):
+    """Yields the corners of each rectangle `card`'s tag's black cells
+    are drawn with, a run of them along a row.
+    """
+    cell = card.tag_cm / TAG_CELLS
+    size = card.size_cm()
+    # The black square's left edge, from the face's middle, and its top.
+    left = -card.tag_cm / 2
+    top = size - (CARD_CELLS - TAG_CELLS) / 2 * cell
+    for row, cells in enumerate(card.tag_cells()):
+        upper, lower = top - row * cell, top - (row + 1) * cell
+        column = 0
+        for colour, run in itertools.groupby(cells):
+            length = len(list(run))
+            if colour == "#":
+                x0, x1 = left + column * cell, left + (column + length) * cell
+                yield [
+                    card.face_point(x0, upper),
+                    card.face_point(x1, upper),
+                    card.face_point(x1, lower),
+                    card.face_point(x0, lower),
+                ]
+            column += length
+
+
+def _faces(card: Card, eye: tuple[float, float, float]) -> bool:
+    """Returns whether `card`'s face is towards a lens at `eye`."""
+    facing_x, facing_y = card.facing()
+    face_x, face_y, _ = card.face_point(0, 0)
+    return (eye[0] - face_x) * facing_x + (eye[1] - face_y) * facing_y > 0
+
+
+def _draw_things(fill, view: _View, arena: Arena, colour, face=None) -> None:
+    """Draws `arena`'s boxes, props and cards, far ones first, with
     `fill(corners, value)`, which `_View.polygon` projects. Each side's
-    value is `colour(thing, normal)`, for the box or prop and the unit
-    vector its side faces along.
+    value is `colour(thing, normal)`, for the thing and the unit vector
+    its side faces along. When a card's face is towards the lens, `face`,
+    if given, yields what's drawn over it: corners on the face and their
+    value.
     """
     eye_x, eye_y, eye_z = view.eye
-    things = [(box, box) for box in arena.obstacles] + [
-        (prop, prop.footprint()) for prop in arena.props
-    ]
+    things = (
+        [(box, box) for box in arena.obstacles]
+        + [(prop, prop.footprint()) for prop in arena.props]
+        + [(card, card.footprint()) for card in arena.cards]
+    )
     for thing, box in _far_to_near(things, eye_x, eye_y):
         if isinstance(thing, Prop) and thing.shape == "ball":
             fill(_ball_outline(thing, view.eye), colour(thing, (0, 0, 1)))
@@ -284,6 +406,9 @@ def _draw_things(fill, view: _View, arena: Arena, colour) -> None:
                 [(x0, y0, h), (x1, y0, h), (x1, y1, h), (x0, y1, h)],
                 colour(thing, (0, 0, 1)),
             )
+        if isinstance(thing, Card) and face is not None and _faces(thing, view.eye):
+            for corners, value in face(thing):
+                fill(corners, value)
 
 
 def _ball_outline(
@@ -351,9 +476,9 @@ class _View:
         )
         # Unit vectors along which the camera looks, and its picture's
         # right and up.
-        self._ahead = (forward_x * cos, forward_y * cos, -sin)
-        self._right = (right_x, right_y, 0.0)
-        self._up = (forward_x * sin, forward_y * sin, cos)
+        self.ahead = (forward_x * cos, forward_y * cos, -sin)
+        self.right = (right_x, right_y, 0.0)
+        self.up = (forward_x * sin, forward_y * sin, cos)
         self._focal_px = FOCAL_PX * scale
         self._centre_px = (WIDTH_PX * scale / 2, HEIGHT_PX * scale / 2)
 
@@ -397,7 +522,7 @@ class _View:
         offset = [p - e for p, e in zip(point, self.eye, strict=True)]
         return tuple(
             sum(o * a for o, a in zip(offset, axis, strict=True))
-            for axis in (self._right, self._up, self._ahead)
+            for axis in (self.right, self.up, self.ahead)
         )
 
 

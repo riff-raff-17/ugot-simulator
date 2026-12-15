@@ -1,4 +1,5 @@
-"""The arena: a walled floor with obstacles and props on it.
+"""The arena: a walled floor with obstacles, props, tracks and cards on
+it.
 
 Positions are in centimetres from the arena's bottom-left corner as seen
 from above, x to the right and y up. Headings are in degrees: 0 faces
@@ -118,6 +119,138 @@ class Junction:
     branches: int
 
 
+# What a card's tag is printed in: the tag36h11 AprilTag family, which the
+# robot reads (docs/robot-behaviour.md › Camera). A tag's black square is
+# 8 cells across: a black border round 6 by 6 cells, and a card is the
+# tag printed with a white border a cell wide, so 10 cells across.
+TAG_CELLS = 8
+CARD_CELLS = 10
+# How thick a card is.
+CARD_THICKNESS_CM = 0.3
+# The side of the default arena's tags' black squares: the largest the
+# robot gives a distance for (docs/robot-behaviour.md › Camera), so
+# they're seen across the arena.
+DEFAULT_TAG_CM = 10.0
+
+# The 6 by 6 cells inside each tag's black border, by ID: rows from the
+# top, each from the left, as the card is seen from in front, "#" black
+# and "." white. Decoded from `codedata`, `bit_x` and `bit_y` in
+# tag36h11.c of AprilRobotics' AprilTag library
+# (https://github.com/AprilRobotics/apriltag), whose licence asks for
+# this notice:
+#
+# Copyright (C) 2013-2016, The Regents of The University of Michigan.
+# All rights reserved.
+# This software was developed in the APRIL Robotics Lab under the
+# direction of Edwin Olson, ebolson@umich.edu. This software may be
+# available under alternative licensing terms; contact the address above.
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions are met:
+# 1. Redistributions of source code must retain the above copyright notice, this
+#    list of conditions and the following disclaimer.
+# 2. Redistributions in binary form must reproduce the above copyright notice,
+#    this list of conditions and the following disclaimer in the documentation
+#    and/or other materials provided with the distribution.
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+# ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+# WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+# DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+# ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+# (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+# LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+# ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+# (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+# SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+# The views and conclusions contained in the software and documentation are those
+# of the authors and should not be interpreted as representing official policies,
+# either expressed or implied, of the Regents of The University of Michigan.
+TAG_INSIDES = (
+    ("..#.#.", "#...#.", "#..###", ".#.###", "#.#..#", "###.##"),
+    ("..#..#", "#.#...", "....##", "#..###", ".#..#.", "##.##."),
+    ("..#...", "#.##.#", ".#####", "##.##.", "###.##", "##...#"),
+    ("...##.", "###...", ".##...", ".#.##.", "..##.#", "#..###"),
+    ("...#.#", "....##", ".#....", "##.#.#", ".#####", ".###.#"),
+    ("....##", "..###.", "..#..#", ".#.#..", "##...#", ".#..##"),
+    ("#####.", "#.#..#", ".#.##.", "#...#.", "####.#", "###.#."),
+    ("###.##", "###..#", "#.#.##", ".#...#", "###...", "#.#.##"),
+    ("##.###", ".#.#..", "###...", "#.....", "...#.#", ".#..#."),
+    ("##.##.", ".##.#.", ".#.#..", "#.####", "#.###.", "..##.#"),
+)
+
+
+@dataclass(frozen=True)
+class Card:
+    """A white card standing upright on the floor, its face towards one
+    of the walls, with an AprilTag printed on it, which AprilTag
+    recognition sees (ADR-0018). The card is the tag and its white
+    border, `CARD_CELLS` cells square, and `CARD_THICKNESS_CM` thick. It
+    blocks the robot as an obstacle does, by its `footprint`.
+    """
+
+    # The middle of its footprint.
+    x_cm: float
+    y_cm: float
+    # Which way its face looks, as `Pose.heading_deg`: 0, 90, 180 or 270.
+    facing_deg: float
+    # The tag's ID, an index into `TAG_INSIDES`, and the side of its black
+    # square, `TAG_CELLS` cells.
+    tag_id: int
+    tag_cm: float
+
+    def __post_init__(self) -> None:
+        if self.facing_deg % 90 != 0:
+            raise ValueError(
+                f"a card faces along a wall, at a multiple of 90°: {self.facing_deg!r}"
+            )
+        if not 0 <= self.tag_id < len(TAG_INSIDES):
+            raise ValueError(
+                f"a card's tag ID is from 0 to {len(TAG_INSIDES) - 1}: {self.tag_id!r}"
+            )
+
+    def size_cm(self) -> float:
+        """Returns its width, and its height."""
+        return self.tag_cm * CARD_CELLS / TAG_CELLS
+
+    def facing(self) -> tuple[float, float]:
+        """Returns the unit vector its face looks along."""
+        facing = math.radians(self.facing_deg)
+        return -math.sin(facing), math.cos(facing)
+
+    def footprint(self) -> Obstacle:
+        """Returns the box it fills, its sides along the walls."""
+        size = self.size_cm()
+        along_x = round(self.facing_deg / 90) % 2 == 0
+        return Obstacle(
+            self.x_cm,
+            self.y_cm,
+            size if along_x else CARD_THICKNESS_CM,
+            CARD_THICKNESS_CM if along_x else size,
+            size,
+        )
+
+    def face_point(self, right_cm: float, up_cm: float) -> tuple[float, float, float]:
+        """Returns the point on its face `right_cm` right of its middle, as
+        seen from in front, and `up_cm` above the floor, in the arena's x
+        and y and the height above the floor.
+        """
+        facing_x, facing_y = self.facing()
+        # Right, seen from in front, is the card's own left.
+        right_x, right_y = -facing_y, facing_x
+        front = CARD_THICKNESS_CM / 2
+        return (
+            self.x_cm + front * facing_x + right_cm * right_x,
+            self.y_cm + front * facing_y + right_cm * right_y,
+            up_cm,
+        )
+
+    def tag_cells(self) -> tuple[str, ...]:
+        """Returns its tag's `TAG_CELLS` rows of cells, black border
+        included, as `TAG_INSIDES` gives the cells inside it.
+        """
+        border = "#" * TAG_CELLS
+        return (border, *(f"#{row}#" for row in TAG_INSIDES[self.tag_id]), border)
+
+
 @dataclass(frozen=True)
 class Arena:
     """A floor `width_cm` by `depth_cm`, walled on all four sides."""
@@ -130,6 +263,7 @@ class Arena:
     start: Pose
     props: tuple[Prop, ...] = ()
     tracks: tuple[Track, ...] = ()
+    cards: tuple[Card, ...] = ()
 
     def junctions(self) -> list[Junction]:
         """Returns each point of `tracks` that 3 or more of their straight
@@ -149,7 +283,7 @@ class Arena:
     def blocks(self, pose: Pose, length_cm: float, width_cm: float) -> bool:
         """Returns whether a robot outlined by a `length_cm` by `width_cm`
         rectangle centred on `pose` would cross a wall, or overlap an
-        obstacle or a prop's `Prop.footprint`. Touching one doesn't
+        obstacle, or a prop's or card's footprint. Touching one doesn't
         count, so a robot touching a wall can still move away from it.
         """
         forward_x, forward_y = pose.forward()
@@ -187,7 +321,7 @@ class Arena:
     def distance_ahead_cm(self, pose: Pose, height_cm: float) -> float:
         """Returns how far it is from `pose`'s point, `height_cm` above the
         floor, straight ahead along `pose.forward()`, to the nearest wall,
-        obstacle or prop at least that high: `math.inf` when none is,
+        obstacle, prop or card at least that high: `math.inf` when none is,
         and 0 from inside one. A ball is met where the ray meets the
         sphere, not its `Prop.footprint`. Requires the point to be
         inside the arena.
@@ -230,12 +364,14 @@ class Arena:
         return nearest
 
     def _boxes(self, balls: bool) -> list[Obstacle]:
-        """Returns the obstacles, and the props' footprints: every
-        prop's, or only the cubes' unless `balls`.
+        """Returns the obstacles, and the props' and cards' footprints:
+        every prop's, or only the cubes' unless `balls`.
         """
-        return list(self.obstacles) + [
-            prop.footprint() for prop in self.props if balls or prop.shape != "ball"
-        ]
+        return (
+            list(self.obstacles)
+            + [prop.footprint() for prop in self.props if balls or prop.shape != "ball"]
+            + [card.footprint() for card in self.cards]
+        )
 
 
 def _to_ball_cm(
@@ -263,17 +399,22 @@ def _to_ball_cm(
 
 
 def default_arena() -> Arena:
-    """Returns the arena the simulator starts with: a track, two boxes and
-    four props. The track goes round a loop, with a straight track up its
-    middle that crosses it at a crossroad and splits at a Y, whose
-    branches join the loop. The robot starts on the straight track,
-    facing the Y; two props are in the camera's view, beyond the loop,
-    and two behind the robot. Boxes and props are clear of a robot
-    following any track.
+    """Returns the arena the simulator starts with: a track, two boxes,
+    four props and four cards. The track goes round a loop, with a
+    straight track up its middle that crosses it at a crossroad and
+    splits at a Y, whose branches join the loop. The robot starts on the
+    straight track, facing the Y; two props are in the camera's view,
+    beyond the loop, and two behind the robot. A card stands against the
+    middle of each wall, facing in, tags 0 to 3 clockwise from the one
+    straight ahead. Boxes, props and cards are clear of a robot following
+    any track.
     """
+    width, depth = 300, 240
+    # How far a card's middle is from the wall it stands against.
+    off_wall = CARD_THICKNESS_CM / 2
     return Arena(
-        width_cm=300,
-        depth_cm=240,
+        width_cm=width,
+        depth_cm=depth,
         wall_height_cm=15,
         obstacles=(Obstacle(35, 210, 30, 30, 30), Obstacle(265, 30, 30, 30, 30)),
         start=Pose(150, 100, 0),
@@ -298,6 +439,12 @@ def default_arena() -> Arena:
             Track(((150, 20), (150, 50), (150, 140))),
             Track(((150, 140), (125, 180))),
             Track(((150, 140), (175, 180))),
+        ),
+        cards=(
+            Card(width / 2, depth - off_wall, 180, 0, DEFAULT_TAG_CM),
+            Card(width - off_wall, depth / 2, 90, 1, DEFAULT_TAG_CM),
+            Card(width / 2, off_wall, 0, 2, DEFAULT_TAG_CM),
+            Card(off_wall, depth / 2, 270, 3, DEFAULT_TAG_CM),
         ),
     )
 

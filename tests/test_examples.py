@@ -17,20 +17,43 @@ import pytest
 from jupyter_client import KernelManager
 from jupyter_client.kernelspec import KernelSpecManager
 
+from ugot_simulator.arena import default_arena
 from ugot_simulator.simulation import WHEELS_STILL, Simulation
 
 EXAMPLES = Path(__file__).parent.parent / "examples"
 NOTEBOOK = EXAMPLES / "drive_in_a_notebook.ipynb"
 
+
+def from_start(
+    ahead_cm: float, right_cm: float, turned_deg: float
+) -> tuple[float, float, float]:
+    """Returns the pose `ahead_cm` ahead of the default arena's start and
+    `right_cm` to its right, turned `turned_deg` left from it, as
+    `FINAL_POSES` gives one.
+    """
+    start = default_arena().start
+    forward_x, forward_y = start.forward()
+    right_x, right_y = start.right()
+    return (
+        start.x_cm + ahead_cm * forward_x + right_cm * right_x,
+        start.y_cm + ahead_cm * forward_y + right_cm * right_y,
+        start.heading_deg + turned_deg,
+    )
+
+
 # Where each `.py` example leaves the robot, started in the default
 # arena: x and y in centimetres, and the heading in degrees, which
-# counts whole turns, as `Pose.heading_deg` does.
+# counts whole turns, as `Pose.heading_deg` does. Examples that make
+# fixed moves are given `from_start`, so they hold wherever the arena
+# starts the robot; those that steer by what the camera sees depend on
+# the arena's layout.
 FINAL_POSES = {
-    "drive_square.py": (150, 100, -360),
+    "drive_square.py": from_start(0, 0, -360),
     "find_colour.py": (131.6, 173.3, 12.9),
+    "find_tag.py": (264.0, 116.0, -83.3),
     "follow_line.py": (117.5, 57.9, 249.8),
-    "strafe_and_arc.py": (151.4, 128.6, 90),
-    "wheel_motors.py": (150, 125.1, 73.8),
+    "strafe_and_arc.py": from_start(28.6, 1.4, 90),
+    "wheel_motors.py": from_start(25.1, 0, 73.8),
 }
 # The examples time continuous moves with `time.sleep()`, so where
 # they end varies with how promptly their requests arrive, most on slow
@@ -48,8 +71,8 @@ BLOCK_CHECK_S = 0.02
 
 @contextmanager
 def watching_for_blocks(simulation: Simulation) -> Iterator[threading.Event]:
-    """Returns an event that's set once a wall, obstacle or prop is seen
-    to block the robot while the `with` block runs. `Snapshot.blocked`
+    """Returns an event that's set once a wall, obstacle, prop or card is
+    seen to block the robot while the `with` block runs. `Snapshot.blocked`
     alone says so only while the robot still moves against it.
     """
     blocked = threading.Event()

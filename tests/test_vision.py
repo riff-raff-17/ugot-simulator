@@ -1,16 +1,30 @@
 """The vision models through the SDK: loading and releasing them, and
-the answers of colour recognition and single-track line following.
+the answers of colour recognition, single-track line following and
+AprilTag recognition.
 """
 
 import json
+import math
 from dataclasses import replace
 
 import pytest
 from ugot.grpc_pb import vision_pb2
 
 from ugot_simulator import camera, mecanum, vision
-from ugot_simulator.arena import Obstacle, Pose, Prop, default_arena
-from ugot_simulator.vision import COLOUR_MODEL, LINE_MODEL, SINGLE_TRACK
+from ugot_simulator.arena import (
+    CARD_THICKNESS_CM,
+    Card,
+    Obstacle,
+    Pose,
+    Prop,
+    default_arena,
+)
+from ugot_simulator.vision import (
+    APRILTAG_MODEL,
+    COLOUR_MODEL,
+    LINE_MODEL,
+    SINGLE_TRACK,
+)
 
 
 def infer(got, model: str):
@@ -212,3 +226,142 @@ def test_double_track_is_skipped(got, caplog):
     got.get_double_track_total_info()
     [record] = caplog.records
     assert "get_double_track_total_info" in record.getMessage()
+
+
+# The card the robot was tested with: tag 3, its black square 4.1 cm
+# across (docs/robot-behaviour.md › Camera).
+ROBOTS_TAG_CM = 4.1
+
+
+def card_ahead(ahead_cm: float, right_cm: float = 0, tag_id: int = 3) -> Card:
+    """Returns the robot's card `ahead_cm` ahead of `POSE`'s lens, face to
+    face, and `right_cm` to its right, facing it.
+    """
+    return Card(
+        POSE.x_cm + right_cm,
+        LENS_Y_CM + ahead_cm + CARD_THICKNESS_CM / 2,
+        180,
+        tag_id,
+        ROBOTS_TAG_CM,
+    )
+
+
+def apriltag_answer(*things, pose: Pose = POSE) -> list[dict]:
+    """Returns AprilTag recognition's tags from `pose`, with `things`
+    alone in the default arena, or [] for its `null`.
+    """
+    arena = replace(
+        default_arena(),
+        start=pose,
+        obstacles=tuple(t for t in things if isinstance(t, Obstacle)),
+        props=tuple(t for t in things if isinstance(t, Prop)),
+        cards=tuple(t for t in things if isinstance(t, Card)),
+        tracks=(),
+    )
+    answer = json.loads(
+        vision.apriltag_answer(mecanum.simulation(arena), mecanum.CAMERA)
+    )
+    return [] if answer is None else answer["apriltag"]
+
+
+@pytest.mark.parametrize(
+    ("ahead_cm", "robots"),
+    [
+        (
+            30,
+            {
+                "center_y": 300.6,
+                "position": [304, 269, 64, 62],
+                "instance": [0.377, 0.527, 0.753],
+                "bearing_v": 0.132,
+            },
+        ),
+        (
+            50,
+            {
+                "center_y": 273.1,
+                "position": [318, 253, 39, 39],
+                "instance": [0.616, 0.862, 1.232],
+                "bearing_v": 0.073,
+            },
+        ),
+    ],
+    ids=["30 cm", "50 cm"],
+)
+def test_apriltag_reports_a_tag_ahead_as_the_robot_did(ahead_cm, robots):
+    """The robot's readings: docs/robot-behaviour.md › Camera. Across, it
+    showed things straight ahead about 16 pixels right of the middle,
+    which the simulator doesn't copy.
+    """
+    [tag] = apriltag_answer(card_ahead(ahead_cm))
+    assert tag["id"] == 3
+    assert tag["center"] == pytest.approx([320, robots["center_y"]], abs=5)
+    assert tag["position"][2:] == pytest.approx(robots["position"][2:], abs=2)
+    assert tag["instance"] == pytest.approx(robots["instance"], rel=0.03)
+    assert tag["bearingAngle"] == pytest.approx([0, robots["bearing_v"]], abs=0.01)
+    # As the robot's, square on: about π, then 0, and the camera's tilt
+    # down, as if the tag leaned towards it.
+    assert tag["pose_ypr"] == pytest.approx(
+        [math.pi, 0, math.radians(mecanum.CAMERA.tilt_down_deg)], abs=0.01
+    )
+
+
+def test_apriltag_bearings_and_turn_are_signed_as_the_robots():
+    """Right of the middle and below it, the bearings are positive; a
+    tag whose face turns to the picture's left has a positive turn
+    (docs/robot-behaviour.md › Camera).
+    """
+    [tag] = apriltag_answer(card_ahead(30, right_cm=10))
+    assert tag["bearingAngle"][0] > 0
+    assert tag["bearingAngle"][1] > 0
+    assert tag["bearingAngle"][0] == pytest.approx(
+        math.atan((tag["center"][0] - 320) / camera.FOCAL_PX)
+    )
+    # The robot turned 20° right: the card's face now turns to the
+    # picture's right, and shows left of the middle.
+    [tag] = apriltag_answer(card_ahead(30), pose=replace(POSE, heading_deg=-20))
+    assert tag["bearingAngle"][0] < 0
+    assert tag["pose_ypr"][1] == pytest.approx(math.radians(-20), abs=0.01)
+
+
+@pytest.mark.parametrize(
+    ("things", "reported"),
+    [
+        ((card_ahead(125),), True),
+        ((card_ahead(150),), False),
+        # Its bottom left corner behind a 3 cm box.
+        ((card_ahead(30), Obstacle(POSE.x_cm - 2, LENS_Y_CM + 25, 3, 3, 3)), False),
+        # All of it in the picture, near its right side.
+        ((card_ahead(30, right_cm=17),), False),
+        # Its right edge past the picture's.
+        ((card_ahead(30, right_cm=21),), False),
+    ],
+    ids=["1.25 m ahead", "1.5 m ahead", "a corner hidden", "near the side", "cut off"],
+)
+def test_apriltag_is_reported_only_if_whole_large_and_inside_enough(things, reported):
+    """As the robot's: docs/robot-behaviour.md › Camera."""
+    assert (apriltag_answer(*things) != []) == reported
+
+
+def test_apriltag_isnt_reported_from_behind():
+    card = replace(card_ahead(30), facing_deg=0)
+    assert apriltag_answer(card) == []
+
+
+def test_apriltag_reports_tags_largest_first(got, caplog):
+    nearer, farther = card_ahead(30, right_cm=-8, tag_id=1), card_ahead(50, 10, 2)
+    tags = apriltag_answer(farther, nearer)
+    assert [tag["id"] for tag in tags] == [1, 2]
+    # Through the SDK, from the default arena's start: its tag 0, on the
+    # far wall, straight ahead.
+    assert got.load_models([APRILTAG_MODEL])
+    [[tag_id, *_, distance10, _, _, _, _, _]] = got.get_apriltag_total_info()
+    lens_y = default_arena().start.y_cm + mecanum.CAMERA.ahead_cm
+    assert tag_id == 0
+    assert distance10 == pytest.approx(
+        (default_arena().depth_cm - lens_y) / 100, abs=0.02
+    )
+    # There are no QR codes.
+    assert got.get_qrcode_total_info() == []
+    assert got.get_qrcode_apriltag_total_info()[:2] == ["", 0]
+    assert not caplog.records

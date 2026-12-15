@@ -1,5 +1,5 @@
-// The arena in 3D: the mat and its tracks, its walls, and the boxes and
-// props on it.
+// The arena in 3D: the mat and its tracks, its walls, and the boxes,
+// props and cards on it.
 //
 // The scene is in centimetres, y up, with the arena's centre at the
 // origin. The arena's coordinates (arena.py's module docstring) map to
@@ -23,6 +23,8 @@ const COLOURS = {
   track: '#222222',
   wall: 0x8fa3b8,
   box: 0xa8a196,
+  card: '#fafafa',
+  tag: '#111111',
   ground: 0xc9d1da,
 };
 
@@ -37,6 +39,14 @@ const PROP_COLOURS = {
 };
 // How many sides a ball is drawn with around, and from top to bottom.
 const BALL_SEGMENTS = [24, 16];
+// Pixels per cell of a card's tag in its texture.
+const TAG_PX_PER_CELL = 8;
+// A card's ID label: how far its middle is above the card's top, in
+// centimetres; its height, as a share of the view's; and its texture's
+// size.
+const LABEL_ABOVE_CM = 6;
+const LABEL_SCREEN_SHARE = 0.05;
+const LABEL_PX = [128, 56];
 
 export function sceneX(arena, xCm) {
   return xCm - arena.width_cm / 2;
@@ -47,8 +57,9 @@ export function sceneZ(arena, yCm) {
 }
 
 // Returns a group holding the arena, built from the `arena` event's
-// `arena`. `maxAnisotropy` is the renderer's, for a mat that stays sharp
-// seen at a low angle.
+// `arena`, with the cards' ID labels in a group of their own, its
+// `userData.tagLabels`. `maxAnisotropy` is the renderer's, for a mat
+// that stays sharp seen at a low angle.
 export function buildArena(arena, maxAnisotropy) {
   const group = new THREE.Group();
 
@@ -121,16 +132,130 @@ export function buildArena(arena, maxAnisotropy) {
     mesh.receiveShadow = true;
     group.add(mesh);
   }
+
+  const labels = new THREE.Group();
+  for (const card of arena.cards) {
+    group.add(buildCard(arena, card));
+    labels.add(buildCardLabel(arena, card));
+  }
+  group.add(labels);
+  group.userData.tagLabels = labels;
   return group;
+}
+
+// Returns a mesh for one of the `arena` event's cards, as camera.py's
+// `_draw_things` draws it: white, with its tag on its face.
+function buildCard(arena, card) {
+  const plain = new THREE.MeshLambertMaterial({ color: COLOURS.card });
+  const face = new THREE.MeshLambertMaterial({ map: tagTexture(card) });
+  // BoxGeometry's sides, in order: +x, -x, +y, -y, +z and -z; +z, the
+  // face, is turned to where the card faces.
+  const mesh = new THREE.Mesh(
+    new THREE.BoxGeometry(card.size_cm, card.size_cm, card.thickness_cm),
+    [plain, plain, plain, plain, face, plain],
+  );
+  mesh.position.set(
+    sceneX(arena, card.x_cm),
+    card.size_cm / 2,
+    sceneZ(arena, card.y_cm),
+  );
+  mesh.rotation.y = (card.facing_deg * Math.PI) / 180 + Math.PI;
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+// Returns a label above a card naming its tag's ID, the same size on
+// screen however far away, and never hidden. The view's alone: the
+// robot's camera doesn't see it.
+function buildCardLabel(arena, card) {
+  const [width, height] = LABEL_PX;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d');
+  context.fillStyle = 'rgba(255, 255, 255, 0.9)';
+  context.strokeStyle = COLOURS.tag;
+  context.lineWidth = 3;
+  context.beginPath();
+  context.roundRect(2, 2, width - 4, height - 4, 12);
+  context.fill();
+  context.stroke();
+  context.fillStyle = COLOURS.tag;
+  context.font = `600 ${Math.round(height * 0.6)}px system-ui, sans-serif`;
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.fillText(`ID ${card.tag_id}`, width / 2, height / 2);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const label = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: texture, sizeAttenuation: false, depthTest: false }),
+  );
+  // With `sizeAttenuation` off, a sprite's scale is a share of the view
+  // through a perspective camera, from its field of view, and in
+  // centimetres through an orthographic one.
+  label.onBeforeRender = (renderer, scene, camera) => {
+    const scale = camera.isOrthographicCamera
+      ? (LABEL_SCREEN_SHARE * (camera.top - camera.bottom)) / camera.zoom
+      : 2 * LABEL_SCREEN_SHARE * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    label.scale.set((scale * width) / height, scale, 1);
+    label.updateMatrixWorld();
+  };
+  label.position.set(
+    sceneX(arena, card.x_cm),
+    card.size_cm + LABEL_ABOVE_CM,
+    sceneZ(arena, card.y_cm),
+  );
+  // Drawn after the scene, so nothing drawn later covers it.
+  label.renderOrder = 1;
+  return label;
+}
+
+// Returns a card's face: its tag's `cells` in the middle of a white
+// square `size_cm` across.
+function tagTexture(card) {
+  const cells = card.cells.length;
+  const cellCm = card.tag_cm / cells;
+  const border = Math.round((card.size_cm - card.tag_cm) / 2 / cellCm);
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = (cells + 2 * border) * TAG_PX_PER_CELL;
+  const context = canvas.getContext('2d');
+  context.fillStyle = COLOURS.card;
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = COLOURS.tag;
+  card.cells.forEach((row, y) => {
+    [...row].forEach((cell, x) => {
+      if (cell !== '#') return;
+      context.fillRect(
+        (border + x) * TAG_PX_PER_CELL,
+        (border + y) * TAG_PX_PER_CELL,
+        TAG_PX_PER_CELL,
+        TAG_PX_PER_CELL,
+      );
+    });
+  });
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.magFilter = THREE.NearestFilter;
+  return texture;
 }
 
 // Frees the GPU memory of a group `buildArena` returned.
 export function disposeArena(group) {
   group.traverse((object) => {
+    if (object.isSprite) {
+      // Sprites share one geometry, which stays.
+      object.material.map.dispose();
+      object.material.dispose();
+      return;
+    }
     if (!object.isMesh) return;
     object.geometry.dispose();
-    if (object.material.map) object.material.map.dispose();
-    object.material.dispose();
+    // A card's mesh has a material for each side.
+    for (const material of [object.material].flat()) {
+      if (material.map) material.map.dispose();
+      material.dispose();
+    }
   });
 }
 
