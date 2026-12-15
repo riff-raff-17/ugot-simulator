@@ -6,6 +6,9 @@ import json
 import logging
 import posixpath
 import re
+import socket
+import struct
+import sys
 
 import pytest
 from PIL import Image
@@ -96,6 +99,23 @@ def test_camera_picture_is_served(served):
     assert response.getheader("Content-Type") == "image/jpeg"
     image = Image.open(io.BytesIO(response.read()))
     assert image.size == (camera.WIDTH_PX, camera.HEIGHT_PX)
+
+
+def test_a_page_closing_mid_response_prints_nothing(served, capsys):
+    server, *_ = served
+    page = socket.create_connection(("127.0.0.1", server.port), TIMEOUT_S)
+    # Closing with no linger resets the connection at once, so the
+    # server answers a page that's gone, as when a browser closes or
+    # reloads a tab. Windows' `linger` is two shorts, others' two ints.
+    linger = struct.pack("HH" if sys.platform == "win32" else "ii", 1, 0)
+    page.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
+    page.sendall(b"GET /camera.jpg HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+    page.close()
+    # The server takes connections in order, so it has taken the closed
+    # page's by the time this one is answered.
+    get(server, "/camera.jpg").read()
+    server.close()  # Waits for each connection's thread to end.
+    assert capsys.readouterr().err == ""
 
 
 @pytest.mark.parametrize(
