@@ -341,6 +341,129 @@ def test_things_chosen_together_move_and_delete_together(page: Page, served):
     assert simulation.arena.props == (arena.props[1], arena.props[2])
 
 
+def test_chosen_things_fields_keep_the_focus_and_what_is_typed(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    title = page.locator("#editor-selected-title")
+    fields = page.locator("#editor-selected input")
+    page.mouse.click(*on_page(page, arena, 35, 210))  # The 1st box.
+    expect(title).to_have_text("Box 1")
+
+    fields.nth(0).fill("40")
+    # On to y, which is still there to type into: Backspace is the
+    # field's, not Delete's.
+    page.keyboard.press("Tab")
+    expect(fields.nth(1)).to_be_focused()
+    page.keyboard.press("Backspace")
+    expect(title).to_have_text("Box 1")
+    fields.nth(1).fill("200")
+    page.keyboard.press("Enter")
+    expect(fields.nth(1)).to_be_focused()
+    # Typed, then the box clicked rather than Enter pressed.
+    fields.nth(4).fill("50")
+    page.mouse.click(*on_page(page, arena, 40, 200))
+
+    page.locator("#editor-name").fill("typed")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    box = simulation.arena.obstacles[0]
+    assert (box.x_cm, box.y_cm, box.height_cm) == (40, 200, 50)
+
+
+def test_chosen_wall_moves_when_dragged(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    page.locator("[data-tool=wall]").click()
+    page.mouse.move(*on_page(page, arena, 100, 60))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 200, 60), steps=5)
+    page.mouse.up()
+    # Still chosen: dragged by its middle, it moves rather than sizing.
+    page.locator("[data-tool=select]").click()
+    page.mouse.move(*on_page(page, arena, 150, 60))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 150, 80), steps=5)
+    page.mouse.up()
+
+    page.locator("#editor-name").fill("wall")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    wall = simulation.arena.obstacles[-1]
+    assert (wall.width_cm, wall.depth_cm) == (100, 2)
+    assert 79 <= wall.y_cm <= 81
+
+
+def test_arena_file_that_leaves_out_its_lists_is_edited(page: Page, served, tmp_path):
+    _, simulation, *_ = served
+    least = {"width_cm": 200, "depth_cm": 150, "start": {"x_cm": 30, "y_cm": 25}}
+    (tmp_path / "least.json").write_text(json.dumps(least), encoding="utf-8")
+    choice = page.locator("#arena-file")
+    choice.focus()
+    choice.select_option("least.json")
+    page.locator("#use-arena").click()
+    expect(page.locator("#arena-status")).to_contain_text("Using least.json")
+    least_arena = simulation.arena
+
+    start_editing(page)
+    expect(page.locator("#editor-save")).to_have_text("Saved")
+    page.locator("[data-tool=prop]").click()
+    page.mouse.click(*on_page(page, least_arena, 150, 100))
+    page.locator("#editor-save").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved to least.json")
+    assert len(simulation.arena.props) == 1
+
+
+def test_track_left_starting_with_a_curve_is_still_drawn_and_chosen(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    page.locator("[data-tool=track]").click()
+    for point in ((20, 80), (20, 120)):
+        page.mouse.click(*on_page(page, arena, *point))
+    page.keyboard.press("c")
+    page.mouse.click(*on_page(page, arena, 50, 140))
+    page.keyboard.press("c")
+    page.mouse.click(*on_page(page, arena, 70, 140))
+    expect(page.locator("#editor-selected")).to_contain_text("4 points")
+    page.keyboard.press("Escape")
+    page.locator("[data-tool=select]").click()
+    # The 2nd point, then the 1st: the curve is left first.
+    for point in ((20, 120), (20, 80)):
+        page.mouse.click(*on_page(page, arena, *point))
+        page.keyboard.press("Delete")
+    expect(page.locator("#editor-problems")).to_contain_text("is a curve")
+    # Pointed at and clicked, as the page fixture checks, without throwing.
+    page.mouse.click(*on_page(page, arena, 35, 210))
+    expect(page.locator("#editor-selected-title")).to_have_text("Box 1")
+
+
+def test_track_end_dragged_onto_another_tracks_straight_piece_joins_it(
+    page: Page, served
+):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    page.locator("[data-tool=track]").click()
+    for point in ((260, 100), (240, 100)):
+        page.mouse.click(*on_page(page, arena, *point))
+    page.keyboard.press("Escape")
+    page.locator("[data-tool=select]").click()
+    # Onto the default arena's loop, partway up its straight right side,
+    # from (220, 80) to (220, 150).
+    page.mouse.move(*on_page(page, arena, 240, 100))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 220, 110), steps=5)
+    page.mouse.up()
+
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+    page.locator("#editor-name").fill("joined")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    assert Junction(220, 110, 3) in simulation.arena.junctions()
+
+
 def test_arena_files_are_used_saved_as_and_deleted_from_the_page(
     page: Page, served, tmp_path
 ):

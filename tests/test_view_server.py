@@ -313,9 +313,11 @@ def test_save_writes_a_new_file_then_uses_its_arena(served, tmp_path, capsys):
     assert sent["arena"]["start"]["x_cm"] == 140
     assert sent["file"] == {"name": "my maze.json", "value": value}
 
-    # Saved again to the file in use, named as the page knows it.
+    # Saved again to the file in use, named as the page knows it, with
+    # what the page saved last.
+    base = json.loads(json.dumps(value))
     value["start"]["x_cm"] = 130
-    body = {"value": value, "file": "my maze.json"}
+    body = {"value": value, "file": "my maze.json", "base": base}
     status, answer = edit(server, "PUT", "/arena", body)
     assert (status, answer) == (200, {"name": "my maze.json"})
     assert load_arena(path)[1] == value
@@ -347,6 +349,34 @@ def test_save_to_a_file_no_longer_in_use_is_refused(served, tmp_path):
     assert status == 409
     assert "now uses second.json" in answer["error"]
     assert simulation.arena.start.x_cm == default_arena().start.x_cm
+
+
+def test_save_over_a_file_changed_since_editing_started_is_refused(served, tmp_path):
+    server, simulation, *_ = served
+    base = default_value()
+    edit(server, "PUT", "/arena", {"value": base, "name": "maze"})
+    path = tmp_path / "maze.json"
+    # A box added by hand, or by another page.
+    by_hand = json.loads(path.read_text(encoding="utf-8"))
+    by_hand["obstacles"].append(
+        {"x_cm": 150, "y_cm": 200, "width_cm": 10, "depth_cm": 10, "height_cm": 10}
+    )
+    write_arena(tmp_path, "maze.json", by_hand)
+
+    value = default_value()
+    value["start"]["x_cm"] = 140
+    body = {"value": value, "file": "maze.json", "base": base}
+    status, answer = edit(server, "PUT", "/arena", body)
+    assert status == 409
+    assert "maze.json has changed since you started editing it" in answer["error"]
+    assert json.loads(path.read_text(encoding="utf-8")) == by_hand
+    assert simulation.arena.start.x_cm == default_arena().start.x_cm
+
+    # Gone: saving writes it again.
+    path.unlink()
+    status, _ = edit(server, "PUT", "/arena", body)
+    assert status == 200
+    assert load_arena(path)[1] == value
 
 
 def test_arena_with_problems_isnt_saved(served, tmp_path):
@@ -514,6 +544,20 @@ def test_arena_file_that_cant_be_used_says_why_and_changes_nothing(served, tmp_p
     assert START_BLOCKED in answer["error"]
     assert simulation.arena == default_arena()
     assert server.arena_path is None
+
+
+def test_arena_file_with_a_json_mistake_is_listed_and_says_where(served, tmp_path):
+    server, simulation, *_ = served
+    # A comma after the last thing, as typed by hand.
+    text = json.dumps(SMALL)[:-1] + ', "props": [],}'
+    (tmp_path / "typo.json").write_text(text, encoding="utf-8")
+    (tmp_path / "other.json").write_text('{"theme": "dark",}', encoding="utf-8")
+
+    assert json.loads(get(server, "/arenas").read())["files"] == ["typo.json"]
+    status, answer = edit(server, "POST", "/arena/use", {"file": "typo.json"})
+    assert status == 409
+    assert "line 1, column" in answer["error"]
+    assert simulation.arena == default_arena()
 
 
 def test_deleting_the_arena_file_in_use_goes_back_to_the_simulators_own(

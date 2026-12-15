@@ -169,10 +169,13 @@ async function refreshArenaFiles() {
   showArenaFileButtons();
 }
 
-// Use stays on for the file in use, which it reads again, as after
-// changing it by hand.
+// For the file in use, Use reads it again, as after changing it by
+// hand, and says so; for the default arena in use, it has nothing to do.
 function showArenaFileButtons() {
   const chosen = elements['arena-file'].value;
+  const inUse = Boolean(arenaFiles) && chosen === (arenaFiles.current ?? '');
+  elements['use-arena'].textContent = inUse && chosen !== '' ? 'Read again' : 'Use';
+  elements['use-arena'].disabled = inUse && chosen === '';
   elements['delete-arena'].disabled = chosen === '';
   elements['delete-arena-check'].hidden = true;
 }
@@ -255,6 +258,9 @@ function onArena(message) {
   showEditable(message);
   // While editing, drawn when the editor stops.
   if (!editor?.editing) view?.setArena(message);
+  // The stream sends one each time it connects, as when the simulator
+  // is back.
+  editor?.checkAgainIfFailed();
   refreshArenaFiles();
   // The server sends every warning again after this.
   clearWarnings();

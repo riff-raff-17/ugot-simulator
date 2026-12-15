@@ -61,6 +61,25 @@ def _require_no_listener(host: str, port: int) -> None:
         raise OSError(f"a program already listens on {address}:{port}")
 
 
+def _as_on_disk(path: Path) -> Path:
+    """Returns `path` with its file's name as its folder lists it. On a
+    file system that ignores case, as macOS's and Windows' do,
+    `--arena Maze.json` opens `maze.json`, which the view lists, and
+    `ViewServer` knows the file in use by that name.
+    """
+    try:
+        for entry in path.parent.iterdir():
+            if (
+                entry.name != path.name
+                and entry.name.casefold() == path.name.casefold()
+                and entry.samefile(path)
+            ):
+                return entry
+    except OSError:
+        pass
+    return path
+
+
 def _source() -> str:
     """Returns the address of the project's source, pyproject.toml's
     `Source`.
@@ -110,7 +129,7 @@ def main() -> None:
         log.warning(warning)
 
     try:
-        arena_path = None if args.arena is None else args.arena.absolute()
+        arena_path = None if args.arena is None else _as_on_disk(args.arena.absolute())
         if args.arena:
             arena, arena_value = load_arena(args.arena)
         else:

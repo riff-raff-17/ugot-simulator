@@ -9,8 +9,8 @@ ugot-sim --arena my-arena.json
 ```
 
 The simulator reads the file when it starts. After changing the file
-by hand, choose it in the view and click Use, or start the simulator
-again. If something in the file isn't right, the simulator says what
+by hand, choose it in the view and click Use (Read again, for the file
+in use), or start the simulator again. If something in the file isn't right, the simulator says what
 and where, and doesn't start.
 
 An example to start from:
@@ -22,7 +22,9 @@ In the view, click **Edit arena** to draw boxes, walls, props, cards
 and tracks from above, and to move the robot's start; the panel lists
 anything the simulator can't use. **Save** writes the arena file in
 use, and **Save as…** a new one. Either way, the simulator uses the
-arena at once, with the robot back at its start.
+arena at once, with the robot back at its start. Save doesn't write
+over a file that has changed since you started editing it, by hand or
+from another page: save as a new file instead.
 
 The view lists the arena files in the arena folder: the folder of the
 file you started the simulator with, or else the folder you started it

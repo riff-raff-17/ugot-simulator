@@ -33,8 +33,8 @@ edits-from-this-computer):
   problems, as `ViewServer.check` finds them, and the arena as the
   `arena` event sends it, with each track's `track_ends`. Changes
   nothing.
-- `PUT /arena`, with `{"value": JSON, "file": "...", "name": "..."}`:
-  `ViewServer.save`.
+- `PUT /arena`, with `{"value": JSON, "file": "...", "base": JSON,
+  "name": "..."}`: `ViewServer.save`.
 - `POST /arena/use`, with `{"file": "..."}`: `ViewServer.use`.
 - `POST /arena/delete`, with `{"file": "..."}`: `ViewServer.delete`.
 """
@@ -309,9 +309,8 @@ class ViewServer(ThreadingHTTPServer):
 
     def arena_files(self) -> list[str]:
         """Returns the names of the arena files in the arena folder, in
-        alphabetical order: the files that end in `.json` and hold an
-        object with an arena's `width_cm`, `depth_cm` and `start`, so
-        nothing else there is used or deleted.
+        alphabetical order: the files that end in `.json` and
+        `_looks_like_an_arena`, so nothing else there is used or deleted.
         """
         try:
             paths = list(self.arena_folder.glob("*.json"))
@@ -322,14 +321,18 @@ class ViewServer(ThreadingHTTPServer):
             key=str.casefold,
         )
 
-    def save(self, value: Any, file: Any, name: Any) -> tuple[int, dict]:
+    def save(
+        self, value: Any, file: Any, name: Any, base: Any = None
+    ) -> tuple[int, dict]:
         """Writes `value`, an arena file's JSON, if it has no problems
         (`check`), then starts the simulation again in it. With a `name`,
         writes a new file of that name and `.json` in the arena folder,
         and saves to it from then on; otherwise writes the arena file in
-        use, which must be the one called `file`. Returns the HTTP status
-        and the answer: the file's `name`, or the `problems`, or an
-        `error` saying what went wrong.
+        use, which must be the one called `file`, and must still hold
+        `base`, the JSON the page started editing from, unless it's gone:
+        not changed by hand, or by another page, since. Returns the HTTP
+        status and the answer: the file's `name`, or the `problems`, or
+        an `error` saying what went wrong.
         """
         with self._changing:
             arena, problems = self.check(value)
@@ -352,6 +355,13 @@ class ViewServer(ThreadingHTTPServer):
                 }
             else:
                 path = self.arena_path
+                if _changed_since(path, base):
+                    return 409, {
+                        "error": f"{path.name} has changed since you started "
+                        "editing it. To keep your changes, save them as a new "
+                        "file; to see its changes, leave without saving, then "
+                        "click Read again."
+                    }
             try:
                 save_arena(path, value, new)
             except FileExistsError:
@@ -447,15 +457,34 @@ class ViewServer(ThreadingHTTPServer):
 
 def _looks_like_an_arena(path: Path) -> bool:
     """Returns whether the file at `path` holds JSON for an object with
-    an arena's `width_cm`, `depth_cm` and `start`.
+    an arena's `width_cm`, `depth_cm` and `start`; or, when it isn't
+    JSON, whether its text names all three, as an arena file with a
+    mistake typed into it does, so that using it shows the mistake.
     """
+    names = ("width_cm", "depth_cm", "start")
     try:
         if not path.is_file() or path.stat().st_size > _MAX_REQUEST_BYTES:
             return False
-        value = json.loads(path.read_text(encoding="utf-8-sig"))
+        text = path.read_text(encoding="utf-8-sig")
     except (OSError, ValueError):
         return False
-    return isinstance(value, dict) and {"width_cm", "depth_cm", "start"} <= value.keys()
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return all(f'"{name}"' in text for name in names)
+    return isinstance(value, dict) and set(names) <= value.keys()
+
+
+def _changed_since(path: Path, base: Any) -> bool:
+    """Returns whether the file at `path` no longer holds the JSON `base`:
+    it reads as other JSON, or not as JSON. Not when it's gone.
+    """
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig")) != base
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
 
 
 def _not_an_arena_file(file: Any, folder: Path) -> str:
@@ -481,11 +510,13 @@ def _file_name_error(name: Any) -> str | None:
         return "Give the arena's file a name."
     if len(name) > _LONGEST_FILE_NAME:
         return f"A file's name can be at most {_LONGEST_FILE_NAME} letters long."
-    if not _FILE_NAME.fullmatch(name) or _WINDOWS_DEVICES.fullmatch(name):
+    if not _FILE_NAME.fullmatch(name):
         return (
             "A file's name can have letters, digits, spaces, - and _, and "
             "can't start or end with a space."
         )
+    if _WINDOWS_DEVICES.fullmatch(name):
+        return f"Windows keeps the name {name} for itself. Give the arena another name."
     return None
 
 
@@ -583,7 +614,10 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._send_json(
             *self.server.save(
-                request["value"], request.get("file"), request.get("name")
+                request["value"],
+                request.get("file"),
+                request.get("name"),
+                request.get("base"),
             )
         )
 

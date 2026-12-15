@@ -129,8 +129,15 @@ export class Editor {
     this.editing = true;
     this._rules = message.editing;
     this._robot = message.robot;
+    // The file's JSON as editing started from it, or as last saved: Save
+    // sends it, and the server refuses to write over a file that no
+    // longer holds it (`ViewServer.save`).
+    this._base = message.file.value;
     this._draft = copy(message.file.value);
-    this._savedJson = JSON.stringify(message.file.value);
+    // A file can leave out any of these lists (docs/arenas.md); the
+    // editor adds to them, and isn't changed by filling them in.
+    for (const key of ['obstacles', 'props', 'tracks', 'cards']) this._draft[key] ??= [];
+    this._savedJson = JSON.stringify(this._draft);
     // The file the draft saves to, kept while editing, though another
     // page may have the simulator use another: the server then refuses
     // to save over that one, and the student saves as a new file.
@@ -141,6 +148,9 @@ export class Editor {
     // Things chosen together, each as `_selected` names one, when more
     // than one is; `_selected` is then `null`.
     this._group = [];
+    // What `_showSelected` last built, and how to update it in place.
+    this._selectedLayout = null;
+    this._selectedUpdates = [];
     this._drawing = null;
     this._gesture = null;
     this._pointer = null;
@@ -163,6 +173,13 @@ export class Editor {
     this._view.setTagIdsShown(false);
     this._view.onFrame = () => this._drawOverlay();
     this._changed();
+  }
+
+  // Checks the draft again if the last check couldn't reach the
+  // simulator. Requires the simulator to be reachable again, as when its
+  // stream has sent an `arena` event.
+  checkAgainIfFailed() {
+    if (this.editing && this._answer?.failed) this._check();
   }
 
   _stop() {
@@ -282,8 +299,32 @@ export class Editor {
     e['editor-redo'].disabled = this._future.length === 0;
   }
 
-  // Shows the fields of what's chosen.
+  // Shows the fields of what's chosen. While the same thing stays chosen,
+  // with the same fields, it updates them in place rather than building
+  // them again: a field that's removed loses the focus, and what's typed
+  // in it, and the page's keys go to `_onKey`, where Backspace deletes.
   _showSelected() {
+    const selected = this._selected;
+    const item = selected ? this._item(selected) : null;
+    const layout = JSON.stringify([
+      this._group,
+      selected,
+      selected?.point === undefined ? null : Array.isArray(item.points[selected.point]),
+      selected?.kind === 'props' ? item.shape : null,
+    ]);
+    if (layout === this._selectedLayout) {
+      for (const update of this._selectedUpdates) update();
+      return;
+    }
+    this._selectedLayout = layout;
+    this._selectedUpdates = [];
+    this._buildSelected();
+  }
+
+  // Builds the fields of what's chosen, for `_showSelected`. Each field
+  // finds what it's about as it's read or changed, as undoing and redoing
+  // replace the draft whole.
+  _buildSelected() {
     const container = this._elements['editor-selected'];
     const title = this._elements['editor-selected-title'];
     const selected = this._selected;
@@ -311,17 +352,26 @@ export class Editor {
       container.append(none);
       return;
     }
-    const item = this._item(selected);
+    const item = () => this._item(selected);
+    // Shows `element`'s value from `read`, now and at each
+    // `_showSelected`, unless it's being typed into.
+    const shown = (element, read) => {
+      const update = () => {
+        if (document.activeElement !== element) element.value = read();
+      };
+      update();
+      this._selectedUpdates.push(update);
+    };
     const number = (label, key, { optional = false, placeholder = '', target = item } = {}) => {
       const input = document.createElement('input');
       input.type = 'number';
       input.step = 'any';
-      input.value = target[key] ?? '';
       input.placeholder = placeholder;
+      shown(input, () => target()[key] ?? '');
       input.addEventListener('change', () => this._change(() => {
-        if (input.value === '' && optional) delete target[key];
+        if (input.value === '' && optional) delete target()[key];
         else if (input.value !== '' && Number.isFinite(Number(input.value))) {
-          target[key] = Number(input.value);
+          target()[key] = Number(input.value);
         }
       }));
       container.append(field(label, input));
@@ -329,9 +379,9 @@ export class Editor {
     const choice = (label, key, options, parse = (value) => value) => {
       const select = document.createElement('select');
       for (const [value, text] of options) select.append(new Option(text, value));
-      select.value = item[key];
+      shown(select, () => item()[key]);
       select.addEventListener('change', () => this._change(() => {
-        item[key] = parse(select.value);
+        item()[key] = parse(select.value);
       }));
       container.append(field(label, select));
     };
@@ -361,7 +411,7 @@ export class Editor {
       number('y, cm', 'y_cm');
       number('Size, cm', 'size_cm', {
         optional: true,
-        placeholder: item.shape === 'cube' ? defaults.cube_cm : defaults.ball_cm,
+        placeholder: item().shape === 'cube' ? defaults.cube_cm : defaults.ball_cm,
       });
     } else if (selected.kind === 'cards') {
       title.textContent = `Card ${selected.index + 1}`;
@@ -375,16 +425,20 @@ export class Editor {
       title.textContent = `Track ${selected.index + 1}`;
       const count = document.createElement('p');
       count.className = 'note';
-      count.textContent = `${item.points.length} points. Click one to choose it.`;
+      const showCount = () => {
+        count.textContent = `${item().points.length} points. Click one to choose it.`;
+      };
+      showCount();
+      this._selectedUpdates.push(showCount);
       container.append(count);
       if (selected.point !== undefined) {
-        const point = item.points[selected.point];
-        if (Array.isArray(point)) {
+        const point = () => item().points[selected.point];
+        if (Array.isArray(point())) {
           number(`Point ${selected.point + 1} x`, 0, { target: point });
           number(`Point ${selected.point + 1} y`, 1, { target: point });
         } else {
-          number('Centre x', 0, { target: point.centre });
-          number('Centre y', 1, { target: point.centre });
+          number('Centre x', 0, { target: () => point().centre });
+          number('Centre y', 1, { target: () => point().centre });
           number('Turn, °', 'turn_deg', { target: point });
         }
       }
@@ -663,8 +717,9 @@ export class Editor {
   // file named in the panel.
   async _save(asNew) {
     const body = { value: this._draft };
-    if (asNew) body.name = this._elements['editor-name'].value.trim();
-    else body.file = this._fileName;
+    // The server adds `.json`, which a student may type too.
+    if (asNew) body.name = this._elements['editor-name'].value.trim().replace(/\.json$/i, '').trim();
+    else Object.assign(body, { file: this._fileName, base: this._base });
     const sent = JSON.stringify(this._draft);
     this._saving = true;
     this._showSaveState();
@@ -678,6 +733,7 @@ export class Editor {
       const answer = await response.json();
       if (response.ok) {
         this._savedJson = sent;
+        this._base = JSON.parse(sent);
         this._fileName = answer.name;
         this._savingAs = false;
         this._elements['editor-name'].value = '';
@@ -757,7 +813,12 @@ export class Editor {
     for (const point of this._draft.tracks[index].points) {
       if (Array.isArray(point)) {
         points.push(point);
-      } else if (points.length) {
+      } else if (!points.length) {
+        // A curve first, from no point, which the simulator refuses: its
+        // centre stands in for it, so the draft can be drawn and chosen
+        // while the problem is put right.
+        points.push(point.centre);
+      } else {
         const [cx, cy] = point.centre;
         const [sx, sy] = points[points.length - 1];
         const radius = Math.hypot(sx - cx, sy - cy);
@@ -837,15 +898,24 @@ export class Editor {
   }
 
   // Returns which of `box`'s edges `p` is on: 'left', 'right', 'bottom'
-  // or 'top', or `null`.
+  // or 'top', or `null`. Only the edges `_sizable` allows.
   _edgeAt(box, p, tolerance) {
+    const sizable = this._sizable(box, tolerance);
     const withinX = Math.abs(p[0] - box.x) <= box.w / 2 + tolerance;
     const withinY = Math.abs(p[1] - box.y) <= box.d / 2 + tolerance;
-    if (withinY && Math.abs(p[0] - (box.x - box.w / 2)) <= tolerance) return 'left';
-    if (withinY && Math.abs(p[0] - (box.x + box.w / 2)) <= tolerance) return 'right';
-    if (withinX && Math.abs(p[1] - (box.y - box.d / 2)) <= tolerance) return 'bottom';
-    if (withinX && Math.abs(p[1] - (box.y + box.d / 2)) <= tolerance) return 'top';
+    if (sizable.x && withinY && Math.abs(p[0] - (box.x - box.w / 2)) <= tolerance) return 'left';
+    if (sizable.x && withinY && Math.abs(p[0] - (box.x + box.w / 2)) <= tolerance) return 'right';
+    if (sizable.y && withinX && Math.abs(p[1] - (box.y - box.d / 2)) <= tolerance) return 'bottom';
+    if (sizable.y && withinX && Math.abs(p[1] - (box.y + box.d / 2)) <= tolerance) return 'top';
     return null;
+  }
+
+  // Returns whether `box`'s edges across x (left and right) and across y
+  // (bottom and top) can be taken hold of to size it: only where the box
+  // is wide enough that, between them, there's as much again to take
+  // hold of to move it: not across a wall, unless zoomed in far.
+  _sizable(box, tolerance) {
+    return { x: box.w >= 3 * tolerance, y: box.d >= 3 * tolerance };
   }
 
   // --- Snapping ---
@@ -955,6 +1025,11 @@ export class Editor {
 
   _onPointerDown(event) {
     if (!this.editing || event.button !== 0) return;
+    // A field being typed into keeps what's typed: blurring it fires its
+    // `change` now, before this press chooses or changes anything. The
+    // browser blurs it only after this handler, by when choosing another
+    // thing has removed it, and Safari then drops what was typed.
+    document.activeElement?.blur?.();
     const p = this._at(event);
     this._pointer = p;
     this._gesture = {
@@ -1024,8 +1099,12 @@ export class Editor {
     const p = this._at(event);
     const free = event.altKey;
     if (this._tool === 'select') {
-      if (gesture.marquee && gesture.dragged) this._chooseIn(gesture.start, p);
-      else if (gesture.dragged) this._committed(gesture.before);
+      if (gesture.marquee && gesture.dragged) {
+        this._chooseIn(gesture.start, p);
+      } else if (gesture.dragged) {
+        if (gesture.insert) this._insert(gesture.insert);
+        this._committed(gesture.before);
+      }
     } else if (this._tool === 'box') {
       this._addBox(gesture, p, free);
     } else if (this._tool === 'wall') {
@@ -1138,7 +1217,12 @@ export class Editor {
       element.turn_deg = turn;
       return;
     }
-    const target = this._snapTrackPoint(p, free, [hit.index, hit.point]).point;
+    const { point: target, insert } = this._snapTrackPoint(p, free, [hit.index, hit.point]);
+    // Onto another track's straight piece: that track gets the point when
+    // the drag ends, as when a track is drawn from there (`_onPointerUp`).
+    if (this._gesture) {
+      this._gesture.insert = insert && insert.track !== hit.index ? [target, insert] : null;
+    }
     const was = originalElement;
     // Every point that was the same point, from the draft before the drag.
     const before = JSON.parse(this._gesture?.before ?? JSON.stringify(this._draft));
@@ -1183,6 +1267,11 @@ export class Editor {
   // Returns the box a wall drawn from `start` to `end` fills: along x
   // or y, whichever it goes further along, centred on `start`'s line
   // across it; `null` when it's under 1 cm long.
+  //
+  // A wall is a box, so files, the camera and vision need nothing new;
+  // a `walls` list of its own could be drawn as the arena's walls are,
+  // at the cost of a new kind in the file format, `Arena`, `camera.py` and
+  // the view.
   _wall(start, end, free) {
     const alongX = Math.abs(end[0] - start[0]) >= Math.abs(end[1] - start[1]);
     const [along, across] = alongX ? [0, 1] : [1, 0];
@@ -1430,8 +1519,12 @@ export class Editor {
         context.strokeRect(x0 - 2, y0 - 2, x1 - x0 + 4, y1 - y0 + 4);
         if (chosen && kind === 'obstacles') {
           context.fillStyle = COLOURS.selected;
-          for (const [hx, hy] of [[x0, (y0 + y1) / 2], [x1, (y0 + y1) / 2],
-            [(x0 + x1) / 2, y0], [(x0 + x1) / 2, y1]]) {
+          const sizable = this._sizable(box, this._cm(HIT_PX));
+          const handles = [
+            ...(sizable.x ? [[x0, (y0 + y1) / 2], [x1, (y0 + y1) / 2]] : []),
+            ...(sizable.y ? [[(x0 + x1) / 2, y0], [(x0 + x1) / 2, y1]] : []),
+          ];
+          for (const [hx, hy] of handles) {
             context.fillRect(hx - HANDLE_PX, hy - HANDLE_PX, 2 * HANDLE_PX, 2 * HANDLE_PX);
           }
         }

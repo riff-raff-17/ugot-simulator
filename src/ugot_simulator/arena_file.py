@@ -9,6 +9,7 @@ The keys are the names `arena.py` gives the same things, which the
 import json
 import math
 import os
+import stat
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -469,6 +470,12 @@ def save_arena(path: Path, value: Any, new: bool) -> None:
     ) as file:
         file.write(text)
     try:
+        # As the file it replaces, rather than the temporary file's own,
+        # which only its owner can read.
+        try:
+            os.chmod(file.name, stat.S_IMODE(path.stat().st_mode))
+        except FileNotFoundError:
+            pass
         os.replace(file.name, path)
     except OSError:
         os.unlink(file.name)

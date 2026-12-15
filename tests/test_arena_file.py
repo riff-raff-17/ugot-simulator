@@ -4,6 +4,7 @@ student is told about a file that isn't right.
 
 import json
 import re
+import stat
 import sys
 from pathlib import Path
 
@@ -361,6 +362,15 @@ def test_saved_file_loads_as_the_json_it_was_given(tmp_path):
     save_arena(path, value, new=False)
     assert load_arena(path)[1] == value
     assert [file.name for file in tmp_path.iterdir()] == ["arena.json"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no read permissions")
+def test_saved_again_file_keeps_who_can_read_it(tmp_path):
+    path = tmp_path / "arena.json"
+    save_arena(path, LEAST, new=True)
+    path.chmod(0o644)
+    save_arena(path, LEAST, new=False)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o644
 
 
 def test_new_file_isnt_written_over_one_already_there(tmp_path):
