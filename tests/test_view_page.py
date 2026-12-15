@@ -1,6 +1,6 @@
 """The view's page, opened in a browser from a view server: it connects
-and draws without an error, and its panel shows the simulation's state
-and the warnings.
+and draws without an error, and its panel shows the simulation's state,
+the robot's camera picture and the warnings.
 
 Checks the page's elements, not what's drawn, which differs from one
 renderer to the next. Drives Playwright itself, rather than through
@@ -104,6 +104,17 @@ def test_page_connects_and_draws_in_3d(page: Page):
     expect(page.locator("#connection")).to_contain_class("connected")
     expect(page.locator("#no-webgl")).to_be_hidden()
     expect(page.locator("#scene canvas")).to_be_visible()
+
+
+def test_panel_shows_the_robots_camera_until_unticked(page: Page):
+    picture = page.locator("#camera-picture")
+    expect(picture).to_be_visible()
+    page.wait_for_function(
+        "document.getElementById('camera-picture').naturalWidth > 0",
+        timeout=TIMEOUT_S * 1000,
+    )
+    page.locator("#robot-camera").uncheck()
+    expect(picture).to_be_hidden()
 
 
 def test_panel_shows_the_state_as_the_robot_moves(page: Page, served):

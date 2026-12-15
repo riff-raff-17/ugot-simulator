@@ -1,14 +1,16 @@
 """The view server, serving a simulation on a clock the tests set."""
 
 import http.client
+import io
 import json
 import logging
 import posixpath
 import re
 
 import pytest
+from PIL import Image
 
-from ugot_simulator import mecanum, view_server
+from ugot_simulator import camera, mecanum, view_server
 from ugot_simulator.arena import default_arena
 
 # Longer than any response here takes, in seconds.
@@ -87,6 +89,15 @@ def test_every_module_the_page_loads_is_served(served):
     } <= loaded
 
 
+def test_camera_picture_is_served(served):
+    server, *_ = served
+    response = get(server, "/camera.jpg?1")
+    assert response.status == 200
+    assert response.getheader("Content-Type") == "image/jpeg"
+    image = Image.open(io.BytesIO(response.read()))
+    assert image.size == (camera.WIDTH_PX, camera.HEIGHT_PX)
+
+
 @pytest.mark.parametrize(
     "path", ["/missing.js", "/../view_server.py", "/three/LICENSE", "/three/README.md"]
 )
@@ -109,6 +120,7 @@ def test_stream_sends_the_arena_then_the_state(served):
     assert arena["robot"]["distance_sensor"]["ahead_cm"] == (
         mecanum.DISTANCE_SENSOR.ahead_cm
     )
+    assert arena["robot"]["camera"]["height_cm"] == mecanum.CAMERA.height_cm
 
     state = next_event(stream, "state")
     assert state["time_s"] == pytest.approx(2)

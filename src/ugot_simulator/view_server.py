@@ -16,6 +16,9 @@ sends, in this order:
 
 A browser reconnects a stream that ends, such as when the simulator
 restarts, and gets the arena, warnings and state again.
+
+`/camera.jpg` is the picture the robot's camera takes now, as
+`readCameraData` would answer with it (ADR-0015).
 """
 
 import json
@@ -29,7 +32,7 @@ from importlib import resources
 from importlib.resources.abc import Traversable
 from urllib.parse import urlsplit
 
-from ugot_simulator import mecanum
+from ugot_simulator import camera, mecanum
 from ugot_simulator.simulation import Simulation, Snapshot
 
 # The port the view is served on, unless the caller gives another.
@@ -107,6 +110,7 @@ def arena_message(simulation: Simulation) -> dict:
             "track_cm": mecanum.TRACK_CM,
             "wheelbase_cm": mecanum.WHEELBASE_CM,
             "distance_sensor": asdict(mecanum.DISTANCE_SENSOR),
+            "camera": asdict(mecanum.CAMERA),
         },
     }
 
@@ -191,16 +195,28 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/state":
             self._stream()
             return
+        if path == "/camera.jpg":
+            simulation = self.server.simulation
+            self._send_body(
+                camera.picture(
+                    simulation.arena, simulation.snapshot().pose, mecanum.CAMERA
+                ),
+                "image/jpeg",
+            )
+            return
         file = self.server.files.get("/index.html" if path == "/" else path)
         if file is None:
             self.send_error(404)
             return
-        body = file.read_bytes()
         suffix = file.name[file.name.rindex(".") :]
+        self._send_body(file.read_bytes(), _CONTENT_TYPES[suffix])
+
+    def _send_body(self, body: bytes, content_type: str) -> None:
         self.send_response(200)
-        self.send_header("Content-Type", _CONTENT_TYPES[suffix])
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        # An upgraded simulator's files replace the old ones at once.
+        # An upgraded simulator's files replace the old ones at once, and
+        # each picture is new.
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         self.wfile.write(body)

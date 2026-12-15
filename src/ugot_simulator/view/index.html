@@ -63,6 +63,11 @@
   button[aria-pressed="true"] {
     background: var(--accent); border-color: var(--accent); color: #fff;
   }
+  #camera-picture {
+    display: block; width: 100%; height: auto; margin-top: 8px;
+    border-radius: 6px; background: #eef1f4;
+  }
+  #camera-picture[hidden] { display: none; }
   #doing { font-weight: 600; }
   #blocked {
     background: var(--warn-bg); color: var(--warn-text);
@@ -119,7 +124,9 @@
       <button type="button" id="clear-trail" class="link">Clear</button>
     </div>
     <label><input type="checkbox" id="beam" checked autocomplete="off"> Distance beam</label>
+    <label><input type="checkbox" id="robot-camera" checked autocomplete="off"> Robot's camera</label>
   </div>
+  <img id="camera-picture" alt="What the robot's camera sees" width="640" height="480">
 
   <h2>Robot</h2>
   <p id="doing">Waiting for the simulator</p>
