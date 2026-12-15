@@ -124,7 +124,10 @@ def test_stream_sends_the_arena_then_the_state(served):
 
     state = next_event(stream, "state")
     assert state["time_s"] == pytest.approx(2)
-    assert state["pose"] == pytest.approx({"x_cm": 120, "y_cm": 110, "heading_deg": 0})
+    start = default_arena().start
+    assert state["pose"] == pytest.approx(
+        {"x_cm": start.x_cm, "y_cm": start.y_cm + 20, "heading_deg": 0}
+    )
     assert state["motion"]["forward_cm_s"] == 10
     assert state["motion"]["wheel_rpm"] == pytest.approx(
         list(mecanum.motion(0, 10, 0).wheel_rpm)

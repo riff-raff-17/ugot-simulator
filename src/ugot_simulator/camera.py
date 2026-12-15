@@ -1,5 +1,5 @@
 """The robot's camera: where it sits, the pictures it takes of the arena,
-where props show in them, and the handlers for its requests.
+where props and tracks show in them, and the handlers for its requests.
 
 Pictures are drawn in Python, by the simulator, rather than by the
 view (ADR-0015): flat-shaded polygons, far ones first, in the robot's
@@ -22,7 +22,7 @@ from google.protobuf.message import Message
 from PIL import Image, ImageDraw
 from ugot.grpc_pb import vision_pb2
 
-from ugot_simulator.arena import Arena, Obstacle, Pose, Prop
+from ugot_simulator.arena import TRACK_CM, Arena, Obstacle, Pose, Prop
 
 if TYPE_CHECKING:
     from ugot_simulator.fake_robot import Handler
@@ -47,8 +47,10 @@ _JPEG_SUBSAMPLING = 1
 _SUPERSAMPLE = 2
 # How near the lens anything is drawn, in cm: polygons are cut off there.
 _NEAR_CM = 1.0
-# How many corners a ball's outline is drawn with.
+# How many corners a ball's outline is drawn with, and the round of
+# track where its straight pieces meet.
 _BALL_CORNERS = 48
+_TRACK_JOIN_CORNERS = 16
 
 # The view's colours, so a picture looks like the view: `COLOURS` in
 # view/arena.js, and the scene's background in view/view.js.
@@ -58,6 +60,7 @@ _MINOR_LINE = (0xD8, 0xD3, 0xC4)
 _MAJOR_LINE = (0x9C, 0x95, 0x83)
 _WALL = (0x8F, 0xA3, 0xB8)
 _BOX = (0xA8, 0xA1, 0x96)
+_TRACK = (0x22, 0x22, 0x22)
 # Each of `arena.PROP_COLOURS`, as `PROP_COLOURS` in view/arena.js.
 _PROP = {
     "red": (0xE5, 0x39, 0x35),
@@ -123,11 +126,13 @@ def draw(arena: Arena, pose: Pose, camera: Camera) -> Image.Image:
 
     # Nothing on the mat hides a wall from a lens inside the arena, and
     # the walls' inner sides don't hide each other, so the mat, its
-    # lines and the walls can be drawn first, in any order.
+    # lines, its tracks and the walls can be drawn first, in that order.
     width, depth = arena.width_cm, arena.depth_cm
     fill(_rectangle_on_floor(0, 0, width, depth), _MAT)
     for corners, colour in _mat_lines(arena):
         fill(corners, colour)
+    for corners in _track_shapes(arena):
+        fill(corners, _TRACK)
     height = arena.wall_height_cm
     for corners, normal in (
         (_side(0, 0, width, 0, height), (0, 1, 0)),
@@ -182,6 +187,71 @@ def seen_props(arena: Arena, pose: Pose, camera: Camera) -> list[Seen]:
             left, top, right, bottom = bounds
             seen.append(Seen(prop, (left, top, right - left, bottom - top)))
     return seen
+
+
+def seen_tracks(arena: Arena, pose: Pose, camera: Camera, scale: float) -> Image.Image:
+    """Returns where `arena`'s tracks show, past the boxes and props
+    that hide parts of them, in the picture `camera` takes on a robot at
+    `pose`, `scale` times the robot's size: an image, each pixel 255
+    where a track shows and 0 elsewhere. Requires what `draw` requires.
+    """
+    view = _View(pose, camera, scale)
+    image = Image.new("L", (round(WIDTH_PX * scale), round(HEIGHT_PX * scale)), 0)
+    canvas = ImageDraw.Draw(image)
+
+    def fill(corners: list[tuple[float, float, float]], value: int) -> None:
+        points = view.polygon(corners)
+        if len(points) >= 3:
+            canvas.polygon(points, fill=value)
+
+    for corners in _track_shapes(arena):
+        fill(corners, 255)
+    _draw_things(fill, view, arena, lambda thing, normal: 0)
+    return image
+
+
+def where_shown(
+    pose: Pose, camera: Camera, point: tuple[float, float, float]
+) -> tuple[float, float] | None:
+    """Returns where `point`, in the arena's x and y and the height
+    above the floor, in cm, falls in the picture `camera` takes on a
+    robot at `pose`, in pixels from its top left corner, whether or not
+    that's in the picture or hidden; `None` if it's less than
+    `_NEAR_CM` ahead of the lens.
+    """
+    return _View(pose, camera, 1).point(point)
+
+
+def _track_shapes(arena: Arena):
+    """Yields the corners of each polygon on the floor that `arena`'s
+    tracks are drawn with: a rectangle for each straight piece, square at
+    its ends, and a round where two or more pieces meet.
+    """
+    half = TRACK_CM / 2
+    ends: dict[tuple[float, float], int] = {}
+    for track in arena.tracks:
+        for (x0, y0), (x1, y1) in itertools.pairwise(track.points):
+            length = math.hypot(x1 - x0, y1 - y0)
+            # Half the tape's width, square to the piece.
+            across_x, across_y = (y0 - y1) / length * half, (x1 - x0) / length * half
+            yield [
+                (x0 + across_x, y0 + across_y, 0.0),
+                (x1 + across_x, y1 + across_y, 0.0),
+                (x1 - across_x, y1 - across_y, 0.0),
+                (x0 - across_x, y0 - across_y, 0.0),
+            ]
+            for point in ((x0, y0), (x1, y1)):
+                ends[point] = ends.get(point, 0) + 1
+    for (x, y), count in ends.items():
+        if count >= 2:
+            yield [
+                (
+                    x + half * math.cos(2 * math.pi * corner / _TRACK_JOIN_CORNERS),
+                    y + half * math.sin(2 * math.pi * corner / _TRACK_JOIN_CORNERS),
+                    0.0,
+                )
+                for corner in range(_TRACK_JOIN_CORNERS)
+            ]
 
 
 def _draw_things(fill, view: _View, arena: Arena, colour) -> None:
@@ -268,7 +338,7 @@ class _View:
     robot's, from a camera on a robot at a pose.
     """
 
-    def __init__(self, pose: Pose, camera: Camera, scale: int) -> None:
+    def __init__(self, pose: Pose, camera: Camera, scale: float) -> None:
         forward_x, forward_y = pose.forward()
         right_x, right_y = pose.right()
         tilt = math.radians(camera.tilt_down_deg)
@@ -305,11 +375,20 @@ class _View:
                 kept.append(
                     tuple(a + f * (b - a) for a, b in zip(start, end, strict=True))
                 )
+        return [self._projected(seen) for seen in kept]
+
+    def point(self, point: tuple[float, float, float]) -> tuple[float, float] | None:
+        """Returns where `point` falls in the picture, as `polygon` does,
+        or `None` if it's less than `_NEAR_CM` ahead of the lens.
+        """
+        seen = self._seen(point)
+        return self._projected(seen) if seen[2] >= _NEAR_CM else None
+
+    def _projected(self, seen: tuple[float, float, float]) -> tuple[float, float]:
+        """Returns where a point `_seen` returned falls in the picture."""
+        x, y, z = seen
         centre_x, centre_y = self._centre_px
-        return [
-            (centre_x + self._focal_px * x / z, centre_y - self._focal_px * y / z)
-            for x, y, z in kept
-        ]
+        return centre_x + self._focal_px * x / z, centre_y - self._focal_px * y / z
 
     def _seen(self, point: tuple[float, float, float]) -> tuple[float, float, float]:
         """Returns `point` in the camera's frame: how far right and up of

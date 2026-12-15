@@ -109,11 +109,18 @@ and a browser view:
   or an angle. One that keeps going is a continuous move.
 - **Model**: the robot's build as the SDK names it (`mecanum`,
   `balance`, ...), which the `getDeviceModel` request reports.
-- **Arena**: the simulated floor with its walls, obstacles and props.
+- **Arena**: the simulated floor with its walls, obstacles, props and
+  tracks.
 - **Prop**: a ball or cube in the arena, in one of the colours colour
   recognition names, which vision sees
   ([0016](docs/decisions/0016-colour-recognition-measures-props-from-a-picture.md)),
   and which blocks the robot as an obstacle does.
+- **Track**: black tape on the arena's floor, as straight pieces
+  between points, which line following follows
+  ([0017](docs/decisions/0017-line-following-measures-tracks-from-a-picture.md)).
+  Not the mat's lines, which only mark distances.
+- **Junction**: a point where tracks meet, and 3 straight pieces of
+  them (a Y or a T) or 4 (a crossroad) leave.
 - **Simulation**: the arena, the simulated robot in it and the clock
   that moves it.
 - **View**: the web page that shows the simulation.
@@ -136,3 +143,4 @@ and a browser view:
 - [0014: Skipped-call warnings name SDK methods, once for each program](docs/decisions/0014-skipped-call-warnings-once-for-each-program.md)
 - [0015: Camera pictures are drawn in Python](docs/decisions/0015-camera-pictures-drawn-in-python.md)
 - [0016: Colour recognition measures props from a picture of their own](docs/decisions/0016-colour-recognition-measures-props-from-a-picture.md)
+- [0017: Line following measures tracks from a picture of their own](docs/decisions/0017-line-following-measures-tracks-from-a-picture.md)

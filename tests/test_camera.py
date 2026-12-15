@@ -1,5 +1,5 @@
 """The robot's camera: the pictures it takes of the arena, where props
-show in them, and its requests through the SDK.
+and tracks show in them, and its requests through the SDK.
 """
 
 import io
@@ -9,7 +9,7 @@ import pytest
 from PIL import Image, JpegImagePlugin
 
 from ugot_simulator import camera, mecanum
-from ugot_simulator.arena import Obstacle, Pose, Prop, default_arena
+from ugot_simulator.arena import Obstacle, Pose, Prop, Track, default_arena
 
 
 def test_picture_is_the_robots_jpeg():
@@ -24,7 +24,7 @@ def test_picture_is_the_robots_jpeg():
 
 
 def test_picture_shows_the_mat_below_and_the_wall_ahead():
-    arena = default_arena()
+    arena = replace(default_arena(), tracks=())
     # Facing the far wall, with nothing between.
     image = camera.draw(arena, arena.start, mecanum.CAMERA)
     above_wall, wall, mat = (image.getpixel((300, y)) for y in (20, 220, 470))
@@ -138,6 +138,27 @@ def test_prop_shows_where_the_robots_did(prop, centre_y, widths, heights):
     assert top + height / 2 == pytest.approx(centre_y, abs=CENTRE_PX)
     for size, robots in ((width, widths), (height, heights)):
         assert size <= min(robots) and max(robots) <= size + ROBOT_MARGIN_PX
+
+
+def test_track_is_drawn_dark_on_the_mat():
+    # The default arena's start is on a track, facing along it.
+    arena = default_arena()
+    image = camera.draw(arena, arena.start, mecanum.CAMERA)
+    track, mat = image.getpixel((320, 470)), image.getpixel((100, 470))
+    assert max(track) < 60 and min(mat) > 200
+
+
+def test_track_shows_only_where_nothing_hides_it():
+    pose = Pose(120, 40, 0)
+    track = Track(((120, 50), (120, 150)))
+    # Low, so the track shows beyond it.
+    box = Obstacle(120, 75, 10, 4, 2)
+    arena = replace(default_arena(), obstacles=(box,), props=(), tracks=(track,))
+    shown = camera.seen_tracks(arena, pose, mecanum.CAMERA, 1)
+    # Down the middle of the picture: the track, the box, then the track.
+    column = [shown.getpixel((320, y)) for y in range(camera.HEIGHT_PX)]
+    runs = [value for i, value in enumerate(column) if i == 0 or value != column[i - 1]]
+    assert runs == [0, 255, 0, 255]
 
 
 def test_camera_is_read_once_it_is_opened(got, caplog):

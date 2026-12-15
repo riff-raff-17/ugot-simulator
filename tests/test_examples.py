@@ -26,10 +26,11 @@ NOTEBOOK = EXAMPLES / "drive_in_a_notebook.ipynb"
 # arena: x and y in centimetres, and the heading in degrees, which
 # counts whole turns, as `Pose.heading_deg` does.
 FINAL_POSES = {
-    "drive_square.py": (120, 90, -360),
-    "find_colour.py": (105.6, 135.7, 19.6),
-    "strafe_and_arc.py": (121.4, 118.6, 90),
-    "wheel_motors.py": (120, 115.1, 73.8),
+    "drive_square.py": (150, 100, -360),
+    "find_colour.py": (131.6, 173.3, 12.9),
+    "follow_line.py": (117.5, 57.9, 249.8),
+    "strafe_and_arc.py": (151.4, 128.6, 90),
+    "wheel_motors.py": (150, 125.1, 73.8),
 }
 # The examples time continuous moves with `time.sleep()`, so where
 # they end varies with how promptly their requests arrive, most on slow

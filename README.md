@@ -70,9 +70,10 @@ This installs UBTECH's `ugot` SDK too, if you don't have it yet.
 
 For now, the mecanum chassis: driving, turning and strafing, its
 wheel motors, its distance sensor, its camera's pictures, colour
-recognition, its list of devices, and its controller's gyro and
-attitude, in an arena with walls, boxes, and coloured balls and cubes,
-shown in 3D in your browser.
+recognition, single-track line following, its list of devices, and
+its controller's gyro and attitude, in an arena with walls, boxes,
+coloured balls and cubes, and a track to follow, shown in 3D in your
+browser.
 
 Planned: the other models (balance, transform,
 wheel-legged, spider, dog, engineer), the rest of vision,
