@@ -109,7 +109,11 @@ and a browser view:
   or an angle. One that keeps going is a continuous move.
 - **Model**: the robot's build as the SDK names it (`mecanum`,
   `balance`, ...), which the `getDeviceModel` request reports.
-- **Arena**: the simulated floor with its walls and obstacles.
+- **Arena**: the simulated floor with its walls, obstacles and props.
+- **Prop**: a ball or cube in the arena, in one of the colours colour
+  recognition names, which vision sees
+  ([0016](docs/decisions/0016-colour-recognition-measures-props-from-a-picture.md)),
+  and which blocks the robot as an obstacle does.
 - **Simulation**: the arena, the simulated robot in it and the clock
   that moves it.
 - **View**: the web page that shows the simulation.
@@ -131,3 +135,4 @@ and a browser view:
 - [0013: A program starting starts the simulation again](docs/decisions/0013-a-program-starting-starts-the-simulation-again.md)
 - [0014: Skipped-call warnings name SDK methods, once for each program](docs/decisions/0014-skipped-call-warnings-once-for-each-program.md)
 - [0015: Camera pictures are drawn in Python](docs/decisions/0015-camera-pictures-drawn-in-python.md)
+- [0016: Colour recognition measures props from a picture of their own](docs/decisions/0016-colour-recognition-measures-props-from-a-picture.md)
