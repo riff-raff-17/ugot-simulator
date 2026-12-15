@@ -151,6 +151,16 @@ class ViewServer(ThreadingHTTPServer):
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
 
+    def handle_error(self, request, client_address) -> None:
+        # A page that closes or reloads while it's being answered ends
+        # its connection, and the read or write that meets that raises a
+        # `ConnectionError`: not a fault to show in the terminal. Caught
+        # here rather than around each of `_Handler`'s writes, as a
+        # request can also be cut off while it's read, or while
+        # `send_error` writes. Any other error is printed.
+        if not isinstance(sys.exception(), ConnectionError):
+            super().handle_error(request, client_address)
+
     @property
     def port(self) -> int:
         return self.server_address[1]
