@@ -20,8 +20,17 @@ from ugot_simulator.arena import (
     Pose,
     Prop,
     arc_points,
+    default_arena,
 )
-from ugot_simulator.arena_file import ArenaFileError, load_arena
+from ugot_simulator.arena_file import (
+    ArenaFileError,
+    arena_from_json,
+    arena_text,
+    arena_to_json,
+    load_arena,
+    save_arena,
+    track_ends,
+)
 
 EXAMPLES = sorted((Path(__file__).parent.parent / "examples" / "arenas").glob("*.json"))
 
@@ -58,11 +67,11 @@ def test_there_are_examples():
 @pytest.mark.parametrize("path", EXAMPLES, ids=[path.name for path in EXAMPLES])
 def test_example_loads_and_its_start_is_clear(path):
     # Raises if the start overlaps anything.
-    mecanum.simulation(load_arena(path))
+    mecanum.simulation(load_arena(path)[0])
 
 
 def test_file_describes_each_kind_of_thing(tmp_path):
-    arena = load_arena(
+    arena, _ = load_arena(
         written(
             tmp_path,
             {
@@ -132,7 +141,7 @@ def test_file_describes_each_kind_of_thing(tmp_path):
 
 
 def test_what_a_file_leaves_out_takes_a_default(tmp_path):
-    arena = load_arena(
+    arena, _ = load_arena(
         written(
             tmp_path,
             LEAST
@@ -149,7 +158,7 @@ def test_file_saved_with_a_byte_order_mark_loads(tmp_path):
     # As Windows' Notepad may save one.
     path = tmp_path / "arena.json"
     path.write_text(json.dumps(LEAST), encoding="utf-8-sig")
-    assert load_arena(path).width_cm == 200
+    assert load_arena(path)[0].width_cm == 200
 
 
 @pytest.mark.parametrize(
@@ -293,3 +302,69 @@ def test_file_that_cant_be_read_is_named(tmp_path):
     # Escaped, as a Windows path's backslashes would start escapes.
     with pytest.raises(ArenaFileError, match=f"^can't read {re.escape(str(path))}: "):
         load_arena(path)
+
+
+@pytest.mark.parametrize("path", EXAMPLES, ids=[path.name for path in EXAMPLES])
+def test_file_is_written_as_the_examples_are_laid_out(path):
+    text = path.read_text(encoding="utf-8")
+    assert arena_text(json.loads(text)) == text
+
+
+def test_default_arena_as_a_file_is_the_same_arena_to_0_01_cm():
+    arena = default_arena()
+    value = arena_to_json(arena)
+    read = arena_from_json(value)
+    assert read.problems() == []
+    assert read.junctions() == arena.junctions()
+    assert read.start == arena.start
+    assert read.obstacles == arena.obstacles
+    assert read.props == arena.props
+    assert read.cards == arena.cards
+    for read_track, track in zip(read.tracks, arena.tracks, strict=True):
+        assert len(read_track.points) == len(track.points)
+        for read_point, point in zip(read_track.points, track.points, strict=True):
+            assert read_point == pytest.approx(point, abs=0.005)
+    # What takes its default is left out.
+    assert "wall_height_cm" not in value
+    assert "size_cm" not in value["props"][0]
+    assert "tag_cm" not in value["cards"][0]
+
+
+def test_track_ends_say_where_each_of_a_files_points_ends():
+    value = LEAST | {
+        "width_cm": 200,
+        "tracks": [
+            {
+                "points": [
+                    [30, 10],
+                    [30, 60],
+                    {"centre": [60, 60], "turn_deg": -90},
+                    [100, 90],
+                ]
+            }
+        ],
+    }
+    [points] = [track.points for track in arena_from_json(value).tracks]
+    curve = arc_points((30, 60), (60, 60), -90)
+    assert track_ends(value) == [[0, 1, 1 + len(curve), 2 + len(curve)]]
+    assert points[1 + len(curve)] == curve[-1]
+
+
+def test_saved_file_loads_as_the_json_it_was_given(tmp_path):
+    path = tmp_path / "arena.json"
+    value = arena_to_json(default_arena())
+    save_arena(path, value, new=True)
+    assert load_arena(path)[1] == value
+
+    # Saved again, it's replaced, with nothing left beside it.
+    value["start"]["x_cm"] = 140
+    save_arena(path, value, new=False)
+    assert load_arena(path)[1] == value
+    assert [file.name for file in tmp_path.iterdir()] == ["arena.json"]
+
+
+def test_new_file_isnt_written_over_one_already_there(tmp_path):
+    path = written(tmp_path, "not an arena")
+    with pytest.raises(FileExistsError):
+        save_arena(path, LEAST, new=True)
+    assert path.read_text(encoding="utf-8") == "not an arena"

@@ -121,6 +121,22 @@ class Junction:
     branches: int
 
 
+@dataclass(frozen=True)
+class Problem:
+    """Something in an arena that the simulator can't simulate as it
+    should, as `Arena.problems` finds it.
+    """
+
+    # What it is, in a student's terms.
+    message: str
+    # What it's about, each as the name of the `Arena` field that lists
+    # it and its index there, such as `("obstacles", 0)`; `("start", 0)`
+    # for the robot's start. Empty for the arena as a whole.
+    things: tuple[tuple[str, int], ...] = ()
+    # The point on the floor it's at, when it's at one.
+    at: tuple[float, float] | None = None
+
+
 # What a card's tag is printed in: the tag36h11 AprilTag family, which the
 # robot reads (docs/robot-behaviour.md › Camera). A tag's black square is
 # 8 cells across: a black border round 6 by 6 cells, and a card is the
@@ -378,18 +394,18 @@ class Arena:
                 nearest = min(nearest, _to_ball_cm(pose, dx, dy, height_cm, ball))
         return nearest
 
-    def problems(self) -> list[str]:
+    def problems(self) -> list[Problem]:
         """Returns what in it the simulator can't simulate as it should,
-        in a student's terms, each naming the thing as `nth` does: an
-        empty list when nothing is. A size that isn't above 0, or a side
-        longer than `MAX_SIDE_CM`; more props or cards than
-        `MAX_PROPS_OR_CARDS`; an obstacle, or a prop's or card's
-        footprint, not inside the walls or overlapping another, which the camera can't draw in the right
+        each naming the things it's about as `nth` does: an empty list
+        when nothing is. A size that isn't above 0, or a side longer than
+        `MAX_SIDE_CM`; more props or cards than `MAX_PROPS_OR_CARDS`; an
+        obstacle, or a prop's or card's footprint, not inside the walls
+        or overlapping another, which the camera can't draw in the right
         order (ADR-0015); a track's point outside the walls, or two
         points in a row the same; and tracks that meet other than at a
         point they share (`Track`), or where more pieces meet than a
         junction has (`Junction`). Not whether the robot's start is
-        clear, which takes the robot's outline: `Simulation` checks it.
+        clear, which takes the robot's outline: `Simulation.blocks_start`.
         """
         found = []
         for name, size in (
@@ -398,68 +414,117 @@ class Arena:
             ("wall_height_cm", self.wall_height_cm),
         ):
             if not size > 0:
-                found.append(f"the arena's {name} is {size:g}; it must be above 0")
+                found.append(
+                    Problem(f"the arena's {name} is {size:g}; it must be above 0")
+                )
             elif name != "wall_height_cm" and size > MAX_SIDE_CM:
                 found.append(
-                    f"the arena's {name} is {size:g}; it can be at most {MAX_SIDE_CM:g}"
+                    Problem(
+                        f"the arena's {name} is {size:g}; it can be at most "
+                        f"{MAX_SIDE_CM:g}"
+                    )
                 )
         for kind, items in (("props", self.props), ("cards", self.cards)):
             if len(items) > MAX_PROPS_OR_CARDS:
                 found.append(
-                    f"the arena has {len(items)} {kind}; it can have at most "
-                    f"{MAX_PROPS_OR_CARDS}"
+                    Problem(
+                        f"the arena has {len(items)} {kind}; it can have at most "
+                        f"{MAX_PROPS_OR_CARDS}"
+                    )
                 )
         if found:
             return found
 
+        # Each thing's name, its place in the arena's fields, and its box.
         things = (
-            [(nth("obstacle", i), box) for i, box in enumerate(self.obstacles)]
-            + [(nth("prop", i), prop.footprint()) for i, prop in enumerate(self.props)]
-            + [(nth("card", i), card.footprint()) for i, card in enumerate(self.cards)]
+            [
+                (nth("obstacle", i), ("obstacles", i), box)
+                for i, box in enumerate(self.obstacles)
+            ]
+            + [
+                (nth("prop", i), ("props", i), prop.footprint())
+                for i, prop in enumerate(self.props)
+            ]
+            + [
+                (nth("card", i), ("cards", i), card.footprint())
+                for i, card in enumerate(self.cards)
+            ]
         )
-        for name, box in things:
+        for name, thing, box in things:
             sizes = (box.width_cm, box.depth_cm, box.height_cm)
             if not all(size > 0 for size in sizes):
-                found.append(f"{name}'s sizes must be above 0")
+                found.append(Problem(f"{name}'s sizes must be above 0", (thing,)))
             elif not _inside(self, box.x_cm, box.width_cm, box.y_cm, box.depth_cm):
-                found.append(f"{name} isn't inside the walls")
-        for (name, box), (other_name, other) in combinations(things, 2):
+                found.append(Problem(f"{name} isn't inside the walls", (thing,)))
+        for (name, thing, box), (other_name, other_thing, other) in combinations(
+            things, 2
+        ):
             if _overlap(box, other):
-                found.append(f"{name} overlaps {other_name}")
+                found.append(
+                    Problem(f"{name} overlaps {other_name}", (thing, other_thing))
+                )
 
+        # Each straight piece's track's name and index, start and end.
         pieces = []
         for i, track in enumerate(self.tracks):
             name = nth("track", i)
+            thing = ("tracks", i)
             for x, y in track.points:
                 if not _inside(self, x, 0, y, 0):
                     found.append(
-                        f"{name}'s point ({x:g}, {y:g}) isn't inside the walls"
+                        Problem(
+                            f"{name}'s point ({x:g}, {y:g}) isn't inside the walls",
+                            (thing,),
+                            (x, y),
+                        )
                     )
             for start, end in pairwise(track.points):
                 if start == end:
                     found.append(
-                        f"{name} has the point ({start[0]:g}, {start[1]:g}) twice in a row"
+                        Problem(
+                            f"{name} has the point ({start[0]:g}, {start[1]:g}) "
+                            "twice in a row",
+                            (thing,),
+                            start,
+                        )
                     )
                 else:
-                    pieces.append((name, start, end))
-        for (name, *piece), (other_name, *other) in combinations(pieces, 2):
+                    pieces.append((name, i, start, end))
+        for (name, i, *piece), (other_name, other_i, *other) in combinations(pieces, 2):
             if where := _where_partway(piece, other):
-                if name == other_name:
+                if i == other_i:
                     which, rule = (
                         "itself",
                         "a track meets itself only at a point it lists twice",
                     )
+                    meeting = (("tracks", i),)
                 else:
                     which, rule = other_name, "tracks meet only at a point both list"
+                    meeting = (("tracks", i), ("tracks", other_i))
                 found.append(
-                    f"{name} meets {which} at ({where[0]:g}, {where[1]:g}), partway "
-                    f"along a straight piece; {rule}, where line following sees a junction"
+                    Problem(
+                        f"{name} meets {which} at ({where[0]:g}, {where[1]:g}), "
+                        f"partway along a straight piece; {rule}, where line "
+                        "following sees a junction",
+                        meeting,
+                        where,
+                    )
                 )
         for junction in self.junctions():
             if junction.branches > 4:
+                at = (junction.x_cm, junction.y_cm)
                 found.append(
-                    f"{junction.branches} pieces of track meet at "
-                    f"({junction.x_cm:g}, {junction.y_cm:g}); a junction has 3 or 4"
+                    Problem(
+                        f"{junction.branches} pieces of track meet at "
+                        f"({junction.x_cm:g}, {junction.y_cm:g}); a junction has "
+                        "3 or 4",
+                        tuple(
+                            ("tracks", i)
+                            for i, track in enumerate(self.tracks)
+                            if at in track.points
+                        ),
+                        at,
+                    )
                 )
         return found
 

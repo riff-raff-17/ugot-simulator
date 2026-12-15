@@ -239,6 +239,32 @@ def test_start_overlapping_a_wall_is_refused():
         simulation_in(empty_arena(Pose(5, 100, 0)))
 
 
+def test_new_arena_starts_the_simulation_again_at_its_start():
+    simulation, clock = simulation_in(empty_arena())
+    move = simulation.start_move(mecanum.motion(0, 10, 0), 4)
+    clock.now_s += 1
+    other_start = Pose(50, 60, 90)
+
+    simulation.use_arena(empty_arena(other_start))
+    assert simulation.wait(move, 0)
+    assert simulation.arena.start == other_start
+    clock.now_s += 2
+    snapshot = simulation.snapshot()
+    assert snapshot.time_s == 2
+    assert snapshot.pose == other_start
+
+
+def test_new_arena_whose_start_is_blocked_is_refused_and_changes_nothing():
+    arena = empty_arena()
+    simulation, _ = simulation_in(arena)
+    blocked = empty_arena(Pose(5, 100, 0))
+    assert simulation.blocks_start(blocked)
+
+    with pytest.raises(ValueError):
+        simulation.use_arena(blocked)
+    assert simulation.arena is arena
+
+
 # Wheels turned one by one. The rules are the robot's:
 # docs/robot-behaviour.md › Mecanum robot.
 

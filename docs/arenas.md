@@ -8,12 +8,31 @@ simulator with it:
 ugot-sim --arena my-arena.json
 ```
 
-The simulator reads the file when it starts. After changing the file,
-stop the simulator with Ctrl+C and start it again. If something in the
-file isn't right, the simulator says what and where, and doesn't start.
+The simulator reads the file when it starts. After changing the file
+by hand, choose it in the view and click Use, or start the simulator
+again. If something in the file isn't right, the simulator says what
+and where, and doesn't start.
 
 An example to start from:
 [obstacle-course.json](../examples/arenas/obstacle-course.json).
+
+## Designing arenas in your browser
+
+In the view, click **Edit arena** to draw boxes, walls, props, cards
+and tracks from above, and to move the robot's start; the panel lists
+anything the simulator can't use. **Save** writes the arena file in
+use, and **Save as…** a new one. Either way, the simulator uses the
+arena at once, with the robot back at its start.
+
+The view lists the arena files in the arena folder: the folder of the
+file you started the simulator with, or else the folder you started it
+in. Choose one and click **Use** to switch to it, or **Delete…** to
+delete it: a deleted file is gone, not in the bin. **Default** is the
+arena the simulator comes with.
+
+Only the computer the simulator runs on can edit, use or delete
+arenas. A file the view saves is laid out as the example is, so a file
+you wrote by hand loses its spacing, but not what it says.
 
 ## Where things are
 

@@ -1,6 +1,6 @@
 # 0008: The view gets the state by server-sent events
 
-Status: Accepted
+Status: Superseded by 0020
 
 ## Context
 

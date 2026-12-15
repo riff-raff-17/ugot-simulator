@@ -15,7 +15,7 @@ os.environ.setdefault("GRPC_VERBOSITY", "NONE")
 
 from ugot_simulator import fake_robot, mecanum, view_server
 from ugot_simulator.arena import default_arena
-from ugot_simulator.arena_file import ArenaFileError, load_arena
+from ugot_simulator.arena_file import ArenaFileError, arena_to_json, load_arena
 
 log = logging.getLogger("ugot_simulator")
 
@@ -110,7 +110,12 @@ def main() -> None:
         log.warning(warning)
 
     try:
-        arena = load_arena(args.arena) if args.arena else default_arena()
+        arena_path = None if args.arena is None else args.arena.absolute()
+        if args.arena:
+            arena, arena_value = load_arena(args.arena)
+        else:
+            arena = default_arena()
+            arena_value = arena_to_json(arena)
         simulation = mecanum.simulation(arena)
     except ArenaFileError as error:
         sys.exit(f"Can't start the simulator: {error}")
@@ -130,7 +135,15 @@ def main() -> None:
     try:
         _require_no_listener(args.host, view_server.PORT)
         view = view_server.ViewServer(
-            args.host, view_server.PORT, simulation, warning_log
+            args.host,
+            view_server.PORT,
+            simulation,
+            warning_log,
+            arena_value,
+            arena_path,
+            # Where a student keeps the arena they start with, or starts
+            # the simulator, and finds the files they save.
+            Path.cwd() if arena_path is None else arena_path.parent,
         )
     except OSError:
         server.stop(grace=None)

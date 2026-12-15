@@ -150,6 +150,10 @@ class Snapshot:
     turn_deg_s: float
 
 
+# What `Simulation` says of an arena when `Simulation.blocks_start`.
+START_BLOCKED = "the robot's start overlaps a wall or something in the arena"
+
+
 class Simulation:
     """The robot in the arena, moved by commands from any thread.
 
@@ -181,12 +185,11 @@ class Simulation:
         Raises `ValueError` when the arena's start overlaps a wall, an
         obstacle, or a prop's or card's footprint.
         """
-        self.arena = arena
         self._length_cm, self._width_cm = outline_cm
-        if arena.blocks(arena.start, self._length_cm, self._width_cm):
-            raise ValueError(
-                "the robot's start overlaps a wall or something in the arena"
-            )
+        if self.blocks_start(arena):
+            raise ValueError(START_BLOCKED)
+        # Read without the lock: `use_arena` replaces it whole.
+        self.arena = arena
         self._kinematics = kinematics
         self._clock = clock
         self._distance_sensor = distance_sensor
@@ -242,6 +245,23 @@ class Simulation:
         """
         with self._changed:
             self._end_moves()
+            self._start_again()
+
+    def blocks_start(self, arena: Arena) -> bool:
+        """Returns whether the robot, at `arena`'s start, would overlap a
+        wall, an obstacle, or a prop's or card's footprint.
+        """
+        return arena.blocks(arena.start, self._length_cm, self._width_cm)
+
+    def use_arena(self, arena: Arena) -> None:
+        """Starts the simulation again, as `reset` does, in `arena`.
+        Raises `ValueError` when `blocks_start`, leaving it as it was.
+        """
+        if self.blocks_start(arena):
+            raise ValueError(START_BLOCKED)
+        with self._changed:
+            self._end_moves()
+            self.arena = arena
             self._start_again()
 
     def drive(self, motion: Motion) -> None:

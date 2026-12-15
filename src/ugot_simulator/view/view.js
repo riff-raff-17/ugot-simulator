@@ -1,10 +1,12 @@
 // The view's page: connects to the view server's `/state` stream
 // (view_server.py's module docstring has its events), draws the robot
 // in the arena smoothly between states, and keeps the panel up to date.
+// Its editing mode is editor.js's.
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { buildArena, disposeArena, sceneX, sceneZ } from './arena.js';
+import { Editor } from './editor.js';
 import { Robot } from './robot.js';
 
 // How far behind the newest state the robot is drawn, in seconds. The
@@ -43,7 +45,10 @@ const CAMERA_RETRY_MS = 1000;
 const elements = Object.fromEntries(
   ['connection', 'doing', 'move-left', 'blocked', 'time', 'position', 'heading',
     'wheels', 'distance', 'skipped-note', 'warnings', 'trail', 'clear-trail', 'beam',
-    'tag-ids', 'robot-camera', 'camera-picture', 'no-webgl', 'scene']
+    'tag-ids', 'robot-camera', 'camera-picture', 'no-webgl', 'scene', 'watching',
+    'edit-arena', 'edit-arena-note', 'arena-files', 'arena-file', 'use-arena',
+    'delete-arena', 'delete-arena-check', 'delete-arena-question', 'delete-arena-yes',
+    'delete-arena-no', 'arena-status', 'arena-folder']
     .map((id) => [id, document.getElementById(id)]),
 );
 const cameraButtons = document.querySelectorAll('[data-camera]');
@@ -58,12 +63,17 @@ let states = [];
 let arrivalOffsetS = null;
 // The 3D scene, or `null` in a browser without WebGL2.
 let view = null;
+// The last `arena` event's message.
+let arenaMessage = null;
+// The arena's editor, or `null` in a browser without WebGL2.
+let editor = null;
 
 // Requires `View` and `Trail` to be defined, which classes aren't
 // until their declarations run.
 function start() {
   if (hasWebGL2()) {
     view = new View(elements.scene);
+    editor = new Editor(view, leaveEditing);
     requestAnimationFrame(frame);
   } else {
     elements['no-webgl'].hidden = false;
@@ -90,8 +100,119 @@ function start() {
   elements['robot-camera'].addEventListener('change', () => {
     elements['camera-picture'].hidden = !elements['robot-camera'].checked;
   });
+  elements['edit-arena'].addEventListener('click', startEditing);
+  listenToArenaFiles();
   showCameraPictures();
   connect();
+}
+
+function startEditing() {
+  elements.watching.hidden = true;
+  view.trail.setShown(false);
+  editor.start(arenaMessage);
+}
+
+// Shows the simulation again, once the editor has stopped.
+function leaveEditing() {
+  elements.watching.hidden = false;
+  view.trail.setShown(elements.trail.checked);
+  view.setTagIdsShown(elements['tag-ids'].checked);
+  view.setArena(arenaMessage);
+}
+
+// The arena folder's listing, from the view server's `/arenas`, or
+// `null` before it arrives or where it's refused.
+let arenaFiles = null;
+
+function listenToArenaFiles() {
+  const select = elements['arena-file'];
+  // The files may have changed on disk since the list was filled.
+  select.addEventListener('focus', refreshArenaFiles);
+  window.addEventListener('focus', refreshArenaFiles);
+  select.addEventListener('change', showArenaFileButtons);
+  elements['use-arena'].addEventListener('click', () => changeArenaFile('use'));
+  elements['delete-arena'].addEventListener('click', () => {
+    elements['delete-arena-question'].textContent =
+      `Delete ${select.value} from ${arenaFiles.folder}? This can't be undone.`;
+    elements['delete-arena-check'].hidden = false;
+  });
+  elements['delete-arena-yes'].addEventListener('click', () => changeArenaFile('delete'));
+  elements['delete-arena-no'].addEventListener('click', () => {
+    elements['delete-arena-check'].hidden = true;
+  });
+}
+
+// Lists the arena files, choosing the one in use; hides the list where
+// the server refuses it, on another computer.
+async function refreshArenaFiles() {
+  try {
+    const response = await fetch('arenas');
+    if (!response.ok) throw new Error(response.statusText);
+    arenaFiles = await response.json();
+  } catch {
+    arenaFiles = null;
+  }
+  elements['arena-files'].hidden = !arenaFiles;
+  if (!arenaFiles) return;
+  elements['arena-folder'].textContent = `Saved in ${arenaFiles.folder}`;
+  const select = elements['arena-file'];
+  const chosen = select.value;
+  select.replaceChildren(
+    new Option('Default', ''),
+    ...arenaFiles.files.map((file) => new Option(file, file)),
+  );
+  // What the student is choosing stays chosen, if it's still there;
+  // otherwise, the one in use.
+  const choosing = document.activeElement === select
+    && (chosen === '' || arenaFiles.files.includes(chosen));
+  select.value = choosing ? chosen : (arenaFiles.current ?? '');
+  showArenaFileButtons();
+}
+
+// Use stays on for the file in use, which it reads again, as after
+// changing it by hand.
+function showArenaFileButtons() {
+  const chosen = elements['arena-file'].value;
+  elements['delete-arena'].disabled = chosen === '';
+  elements['delete-arena-check'].hidden = true;
+}
+
+// Has the simulator use, or delete, the chosen arena file: `action` is
+// 'use' or 'delete'.
+async function changeArenaFile(action) {
+  const file = elements['arena-file'].value || null;
+  const status = elements['arena-status'];
+  elements['delete-arena-check'].hidden = true;
+  try {
+    const response = await fetch(`arena/${action}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ file }),
+    });
+    const answer = await response.json();
+    status.textContent = !response.ok ? answer.error
+      : action === 'use' ? `Using ${file ?? 'the default arena'}.`
+        : `Deleted ${file}.`;
+    status.classList.toggle('failed', !response.ok);
+  } catch {
+    status.textContent = 'Can\'t reach the simulator. Is it running?';
+    status.classList.add('failed');
+  }
+  await refreshArenaFiles();
+}
+
+// Allows editing, or says why it can't be, by the `arena` event's
+// `message`.
+function showEditable(message) {
+  const note = elements['edit-arena-note'];
+  if (!view) {
+    note.textContent = 'Editing the arena needs a browser that draws in 3D.';
+  } else if (!message.editing.allowed) {
+    note.textContent = 'Only the computer the simulator runs on can edit the arena.';
+  }
+  const editable = Boolean(view) && message.editing.allowed;
+  elements['edit-arena'].disabled = !editable;
+  note.hidden = editable;
 }
 
 // Fetches the robot's camera picture, again and again while it's shown
@@ -130,7 +251,11 @@ function connect() {
 
 function onArena(message) {
   arena = message.arena;
-  view?.setArena(message);
+  arenaMessage = message;
+  showEditable(message);
+  // While editing, drawn when the editor stops.
+  if (!editor?.editing) view?.setArena(message);
+  refreshArenaFiles();
   // The server sends every warning again after this.
   clearWarnings();
 }
@@ -327,6 +452,10 @@ class View {
     this._followJumps = true;
 
     this._mode = 'orbit';
+    // The camera's mode before `setEditing`, while editing.
+    this._modeBeforeEditing = null;
+    // Called after each frame is drawn, while editing.
+    this.onFrame = null;
     this.trail = new Trail(this._scene);
     this._arenaGroup = null;
     this._arenaJson = null;
@@ -338,19 +467,12 @@ class View {
 
   // Builds the arena and the robot from an `arena` event's message.
   setArena(message) {
-    if (this._arenaGroup) {
-      this._scene.remove(this._arenaGroup);
-      disposeArena(this._arenaGroup);
-    }
     if (this._robot) {
       this._scene.remove(this._robot.object);
       this._robot.dispose();
     }
     const arena = message.arena;
-    this._arena = arena;
-    this._arenaGroup = buildArena(arena, this._renderer.capabilities.getMaxAnisotropy());
-    this._arenaGroup.userData.tagLabels.visible = this._tagIdsShown;
-    this._scene.add(this._arenaGroup);
+    this.showArena(arena);
     this._robot = new Robot(message.robot);
     this._robot.object.visible = false;
     this._scene.add(this._robot.object);
@@ -371,6 +493,24 @@ class View {
     this._topControls.target.set(0, 0, 0);
     this._topControls.update();
 
+    this._resize();
+  }
+
+  // Draws `arena`, as the `arena` event's message has it, in place of
+  // the one drawn, keeping the cameras where they are.
+  showArena(arena) {
+    if (this._arenaGroup) {
+      this._scene.remove(this._arenaGroup);
+      disposeArena(this._arenaGroup);
+    }
+    const resized = arena.width_cm !== this._arena?.width_cm
+      || arena.depth_cm !== this._arena?.depth_cm;
+    this._arena = arena;
+    this._arenaGroup = buildArena(arena, this._renderer.capabilities.getMaxAnisotropy());
+    this._arenaGroup.userData.tagLabels.visible = this._tagIdsShown;
+    this._scene.add(this._arenaGroup);
+    if (!resized) return;
+    const size = Math.max(arena.width_cm, arena.depth_cm);
     this._sun.position.set(-0.4 * size, 1.2 * size, 0.6 * size);
     const shadow = this._sun.shadow.camera;
     shadow.left = shadow.bottom = -0.75 * size;
@@ -378,6 +518,53 @@ class View {
     shadow.far = 3 * size;
     shadow.updateProjectionMatrix();
     this._resize();
+  }
+
+  // Shows the arena from above, without the robot or shadows, while
+  // `editing`; otherwise as before. Shadows from above lie beside each
+  // box, as grey as its top, and blur thin walls into them.
+  setEditing(editing) {
+    if (editing) {
+      this._modeBeforeEditing = this._mode;
+      this.setCamera('top');
+    } else {
+      this.setCamera(this._modeBeforeEditing);
+      this.onFrame = null;
+    }
+    this._editing = editing;
+    this._sun.castShadow = !editing;
+    if (this._robot) this._robot.object.visible = false;
+  }
+
+  get canvas() {
+    return this._renderer.domElement;
+  }
+
+  // Returns the arena's x and y, in cm, at the page's point (`clientX`,
+  // `clientY`), seen from above. Requires `setEditing(true)`.
+  arenaPoint(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    const point = new THREE.Vector3(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+      0,
+    ).unproject(this._topCamera);
+    return [point.x + this._arena.width_cm / 2, this._arena.depth_cm / 2 - point.z];
+  }
+
+  // Returns where the arena's point (`xCm`, `yCm`) is seen from above, in
+  // CSS pixels from the canvas's top left. Requires `setEditing(true)`.
+  screenPoint(xCm, yCm) {
+    const rect = this.canvas.getBoundingClientRect();
+    const point = new THREE.Vector3(sceneX(this._arena, xCm), 0, sceneZ(this._arena, yCm))
+      .project(this._topCamera);
+    return [((point.x + 1) / 2) * rect.width, ((1 - point.y) / 2) * rect.height];
+  }
+
+  // Returns how many CSS pixels a centimetre is seen from above.
+  pxPerCm() {
+    const camera = this._topCamera;
+    return this.canvas.clientHeight / ((camera.top - camera.bottom) / camera.zoom);
   }
 
   // Draws the cards' ID labels or hides them, in this arena and the next.
@@ -399,7 +586,7 @@ class View {
   render(drawn, nowS) {
     const frameS = this._lastFrameS === null ? 0 : nowS - this._lastFrameS;
     this._lastFrameS = nowS;
-    if (this._robot && drawn) {
+    if (this._robot && drawn && !this._editing) {
       const x = sceneX(this._arena, drawn.x_cm);
       const z = sceneZ(this._arena, drawn.y_cm);
       this._robot.object.visible = true;
@@ -420,6 +607,7 @@ class View {
       camera = this._followCamera;
     }
     this._renderer.render(this._scene, camera);
+    this.onFrame?.();
   }
 
   _follow(frameS) {
