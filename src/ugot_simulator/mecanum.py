@@ -1,8 +1,8 @@
 """The mecanum chassis: its size, the kinematics between its body's
 velocity and its wheels' speeds, its distance sensor and camera, and
 the handlers for its requests, its wheel motors', distance sensor's,
-camera's and controller's gyro and attitude included, and for the list
-of its devices.
+camera's, vision models' and controller's gyro and attitude included,
+and for the list of its devices.
 
 Sizes and directions are the robot's: docs/robot-behaviour.md ›
 Mecanum robot.
@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 from google.protobuf.message import Message
 from ugot.grpc_pb import device_pb2, model_pb2, sensor_pb2, servo_pb2
 
-from ugot_simulator import camera
+from ugot_simulator import camera, vision
 from ugot_simulator.camera import Camera
 from ugot_simulator.simulation import (
     DistanceSensor,
@@ -45,7 +45,9 @@ WHEELBASE_CM = 21.0
 WHEEL_IDS = Wheels(lf=11, rf=61, lb=31, rb=41)
 # The distance sensor, and the camera stacked above it: their faces are
 # 18 cm ahead of the back of the controller block, which is 14 long.
-# The camera's tilt: docs/robot-behaviour.md › Camera.
+# The camera's tilt: docs/robot-behaviour.md › Camera. It faces straight
+# ahead, though the robot's pictures showed it turned about 2.5° left:
+# seen on one robot, that may be how its camera was mounted.
 DISTANCE_SENSOR = DistanceSensor(ahead_cm=18 - 14 / 2, height_cm=3, range_cm=250)
 CAMERA = Camera(ahead_cm=DISTANCE_SENSOR.ahead_cm, height_cm=7.5, tilt_down_deg=2)
 DISTANCE_SENSOR_ID = 21
@@ -136,8 +138,9 @@ def motion_from_wheels(wheel_rpm: Wheels) -> Motion:
 
 def handlers(simulation: Simulation) -> dict[str, Handler]:
     """Returns the handlers for the mecanum's requests, by gRPC path.
-    Each returns `None` for a request to another model, or to a device
-    `simulation` has none of.
+    Each returns `None` for a request to another model, to a device
+    `simulation` has none of, or to a vision model `vision` doesn't
+    simulate.
     """
     mecanum = _Handlers(simulation)
     return {
@@ -155,6 +158,7 @@ def handlers(simulation: Simulation) -> dict[str, Handler]:
         f"{_SENSOR_SERVICE}/getAttitudeTilt": mecanum.read_attitude,
         f"{_DEVICE_SERVICE}/getDeviceList": mecanum.list_devices,
         **camera.handlers(simulation, CAMERA),
+        **vision.handlers(simulation, CAMERA),
     }
 
 

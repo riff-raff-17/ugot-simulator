@@ -1,4 +1,4 @@
-// The arena in 3D: the mat, its walls and the boxes on it.
+// The arena in 3D: the mat, its walls, and the boxes and props on it.
 //
 // The scene is in centimetres, y up, with the arena's centre at the
 // origin. The arena's coordinates (arena.py's module docstring) map to
@@ -18,9 +18,21 @@ const COLOURS = {
   majorLine: '#9c9583',
   label: '#6f6857',
   wall: 0x8fa3b8,
-  box: 0xf2994a,
+  box: 0xa8a196,
   ground: 0xc9d1da,
 };
+
+// Each of arena.py's `PROP_COLOURS`.
+const PROP_COLOURS = {
+  red: 0xe53935,
+  orange: 0xfb8c00,
+  yellow: 0xfdd835,
+  green: 0x43a047,
+  blue: 0x1e88e5,
+  purple: 0x8e24aa,
+};
+// How many sides a ball is drawn with around, and from top to bottom.
+const BALL_SEGMENTS = [24, 16];
 
 export function sceneX(arena, xCm) {
   return xCm - arena.width_cm / 2;
@@ -88,6 +100,22 @@ export function buildArena(arena, maxAnisotropy) {
     box.castShadow = true;
     box.receiveShadow = true;
     group.add(box);
+  }
+
+  for (const prop of arena.props) {
+    const size = prop.size_cm;
+    const geometry =
+      prop.shape === 'ball'
+        ? new THREE.SphereGeometry(size / 2, ...BALL_SEGMENTS)
+        : new THREE.BoxGeometry(size, size, size);
+    const mesh = new THREE.Mesh(
+      geometry,
+      new THREE.MeshLambertMaterial({ color: PROP_COLOURS[prop.colour] }),
+    );
+    mesh.position.set(sceneX(arena, prop.x_cm), size / 2, sceneZ(arena, prop.y_cm));
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
   }
   return group;
 }

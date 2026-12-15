@@ -27,6 +27,7 @@ NOTEBOOK = EXAMPLES / "drive_in_a_notebook.ipynb"
 # counts whole turns, as `Pose.heading_deg` does.
 FINAL_POSES = {
     "drive_square.py": (120, 90, -360),
+    "find_colour.py": (105.6, 135.7, 19.6),
     "strafe_and_arc.py": (121.4, 118.6, 90),
     "wheel_motors.py": (120, 115.1, 73.8),
 }
@@ -46,8 +47,8 @@ BLOCK_CHECK_S = 0.02
 
 @contextmanager
 def watching_for_blocks(simulation: Simulation) -> Iterator[threading.Event]:
-    """Returns an event that's set once a wall or obstacle is seen to
-    block the robot while the `with` block runs. `Snapshot.blocked`
+    """Returns an event that's set once a wall, obstacle or prop is seen
+    to block the robot while the `with` block runs. `Snapshot.blocked`
     alone says so only while the robot still moves against it.
     """
     blocked = threading.Event()

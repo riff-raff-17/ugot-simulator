@@ -1,5 +1,5 @@
 """The robot's camera: where it sits, the pictures it takes of the arena,
-and the handlers for its requests.
+where props show in them, and the handlers for its requests.
 
 Pictures are drawn in Python, by the simulator, rather than by the
 view (ADR-0015): flat-shaded polygons, far ones first, in the robot's
@@ -22,7 +22,7 @@ from google.protobuf.message import Message
 from PIL import Image, ImageDraw
 from ugot.grpc_pb import vision_pb2
 
-from ugot_simulator.arena import Arena, Obstacle, Pose
+from ugot_simulator.arena import Arena, Obstacle, Pose, Prop
 
 if TYPE_CHECKING:
     from ugot_simulator.fake_robot import Handler
@@ -47,6 +47,8 @@ _JPEG_SUBSAMPLING = 1
 _SUPERSAMPLE = 2
 # How near the lens anything is drawn, in cm: polygons are cut off there.
 _NEAR_CM = 1.0
+# How many corners a ball's outline is drawn with.
+_BALL_CORNERS = 48
 
 # The view's colours, so a picture looks like the view: `COLOURS` in
 # view/arena.js, and the scene's background in view/view.js.
@@ -55,7 +57,16 @@ _MAT = (0xF4, 0xF1, 0xE8)
 _MINOR_LINE = (0xD8, 0xD3, 0xC4)
 _MAJOR_LINE = (0x9C, 0x95, 0x83)
 _WALL = (0x8F, 0xA3, 0xB8)
-_BOX = (0xF2, 0x99, 0x4A)
+_BOX = (0xA8, 0xA1, 0x96)
+# Each of `arena.PROP_COLOURS`, as `PROP_COLOURS` in view/arena.js.
+_PROP = {
+    "red": (0xE5, 0x39, 0x35),
+    "orange": (0xFB, 0x8C, 0x00),
+    "yellow": (0xFD, 0xD8, 0x35),
+    "green": (0x43, 0xA0, 0x47),
+    "blue": (0x1E, 0x88, 0xE5),
+    "purple": (0x8E, 0x24, 0xAA),
+}
 # The mat's lines, as view/arena.js's `matTexture` draws them: one every
 # `_LINE_STEP_CM`, every `_MAJOR_EVERY`th heavier, and their widths in cm.
 _LINE_STEP_CM = 10
@@ -97,7 +108,7 @@ def picture(arena: Arena, pose: Pose, camera: Camera) -> bytes:
 def draw(arena: Arena, pose: Pose, camera: Camera) -> Image.Image:
     """Returns what `camera` sees on a robot at `pose` in `arena`, as an
     RGB image `WIDTH_PX` by `HEIGHT_PX`. Requires the lens to be inside
-    the arena, and in no obstacle.
+    the arena, and in no obstacle or prop.
     """
     view = _View(pose, camera, _SUPERSAMPLE)
     image = Image.new(
@@ -126,23 +137,130 @@ def draw(arena: Arena, pose: Pose, camera: Camera) -> Image.Image:
     ):
         fill(corners, _lit(_WALL, normal))
 
+    def colour(thing: Obstacle | Prop, normal: tuple[float, float, float]):
+        base = _PROP[thing.colour] if isinstance(thing, Prop) else _BOX
+        return _lit(base, normal)
+
+    _draw_things(fill, view, arena, colour)
+    return image.reduce(_SUPERSAMPLE)
+
+
+@dataclass(frozen=True)
+class Seen:
+    """A prop that shows in a picture, and where."""
+
+    prop: Prop
+    # The least rectangle that holds every pixel of it that shows: its
+    # left and top, in pixels from the picture's top left corner, and
+    # its width and height, in pixels.
+    box: tuple[int, int, int, int]
+
+
+def seen_props(arena: Arena, pose: Pose, camera: Camera) -> list[Seen]:
+    """Returns each prop of `arena` that shows in the picture `camera`
+    takes on a robot at `pose`, past the boxes and props that hide parts
+    of it, in the order of `arena.props` (ADR-0016). Requires what `draw`
+    requires, and at most 255 props.
+    """
+    view = _View(pose, camera, 1)
+    # Each pixel is the number of the prop it shows, from 1, or 0.
+    ids = Image.new("L", (WIDTH_PX, HEIGHT_PX), 0)
+    canvas = ImageDraw.Draw(ids)
+    numbers = {id(prop): number for number, prop in enumerate(arena.props, 1)}
+
+    def fill(corners: list[tuple[float, float, float]], number: int) -> None:
+        points = view.polygon(corners)
+        if len(points) >= 3:
+            canvas.polygon(points, fill=number)
+
+    _draw_things(fill, view, arena, lambda thing, _: numbers.get(id(thing), 0))
+    seen = []
+    for prop in arena.props:
+        number = numbers[id(prop)]
+        bounds = ids.point(lambda value, n=number: 255 if value == n else 0).getbbox()
+        if bounds is not None:
+            left, top, right, bottom = bounds
+            seen.append(Seen(prop, (left, top, right - left, bottom - top)))
+    return seen
+
+
+def _draw_things(fill, view: _View, arena: Arena, colour) -> None:
+    """Draws `arena`'s boxes and props, far ones first, with
+    `fill(corners, value)`, which `_View.polygon` projects. Each side's
+    value is `colour(thing, normal)`, for the box or prop and the unit
+    vector its side faces along.
+    """
     eye_x, eye_y, eye_z = view.eye
-    for box in _far_to_near(arena.obstacles, eye_x, eye_y):
+    things = [(box, box) for box in arena.obstacles] + [
+        (prop, prop.footprint()) for prop in arena.props
+    ]
+    for thing, box in _far_to_near(things, eye_x, eye_y):
+        if isinstance(thing, Prop) and thing.shape == "ball":
+            fill(_ball_outline(thing, view.eye), colour(thing, (0, 0, 1)))
+            continue
         x0, x1, y0, y1 = _bounds(box)
         h = box.height_cm
         # The sides facing the lens; a box's sides don't hide each other.
         if eye_x < x0:
-            fill(_side(x0, y1, x0, y0, h), _lit(_BOX, (-1, 0, 0)))
+            fill(_side(x0, y1, x0, y0, h), colour(thing, (-1, 0, 0)))
         if eye_x > x1:
-            fill(_side(x1, y0, x1, y1, h), _lit(_BOX, (1, 0, 0)))
+            fill(_side(x1, y0, x1, y1, h), colour(thing, (1, 0, 0)))
         if eye_y < y0:
-            fill(_side(x0, y0, x1, y0, h), _lit(_BOX, (0, -1, 0)))
+            fill(_side(x0, y0, x1, y0, h), colour(thing, (0, -1, 0)))
         if eye_y > y1:
-            fill(_side(x1, y1, x0, y1, h), _lit(_BOX, (0, 1, 0)))
+            fill(_side(x1, y1, x0, y1, h), colour(thing, (0, 1, 0)))
         if eye_z > h:
-            fill([(x0, y0, h), (x1, y0, h), (x1, y1, h), (x0, y1, h)], _BOX)
+            fill(
+                [(x0, y0, h), (x1, y0, h), (x1, y1, h), (x0, y1, h)],
+                colour(thing, (0, 0, 1)),
+            )
 
-    return image.reduce(_SUPERSAMPLE)
+
+def _ball_outline(
+    ball: Prop, eye: tuple[float, float, float]
+) -> list[tuple[float, float, float]]:
+    """Returns corners around a ball's outline seen from `eye`: the
+    circle where lines of sight from `eye` touch it. Requires `eye` to be
+    outside it.
+    """
+    radius = ball.size_cm / 2
+    centre = (ball.x_cm, ball.y_cm, radius)
+    to_eye = [e - c for e, c in zip(eye, centre, strict=True)]
+    distance = math.sqrt(sum(v * v for v in to_eye))
+    axis = [v / distance for v in to_eye]
+    # The circle's centre and radius.
+    middle = [c + a * radius**2 / distance for c, a in zip(centre, axis, strict=True)]
+    circle = radius * math.sqrt(1 - (radius / distance) ** 2)
+    # Two unit vectors square to the axis and each other: one as near
+    # up as the axis leaves, and one level.
+    up = (0.0, 0.0, 1.0) if abs(axis[2]) < 0.9 else (1.0, 0.0, 0.0)
+    along = sum(a * u for a, u in zip(axis, up, strict=True))
+    upward = _unit([u - along * a for u, a in zip(up, axis, strict=True)])
+    across = _cross(axis, upward)
+    corners = []
+    for corner in range(_BALL_CORNERS):
+        angle = 2 * math.pi * corner / _BALL_CORNERS
+        cos, sin = math.cos(angle) * circle, math.sin(angle) * circle
+        corners.append(
+            tuple(
+                m + cos * a + sin * u
+                for m, a, u in zip(middle, across, upward, strict=True)
+            )
+        )
+    return corners
+
+
+def _cross(a, b) -> tuple[float, float, float]:
+    return (
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    )
+
+
+def _unit(vector) -> tuple[float, float, float]:
+    length = math.sqrt(sum(c * c for c in vector))
+    return tuple(c / length for c in vector)
 
 
 class _View:
@@ -289,31 +407,31 @@ def _distance(box: Obstacle, eye_x: float, eye_y: float) -> float:
     return math.hypot(max(x0 - eye_x, 0, eye_x - x1), max(y0 - eye_y, 0, eye_y - y1))
 
 
-def _far_to_near(
-    boxes: tuple[Obstacle, ...], eye_x: float, eye_y: float
-) -> list[Obstacle]:
-    """Returns `boxes` in an order to draw them in, so none is drawn
-    before a box it can hide (`_hides`).
+def _far_to_near(things: list[tuple], eye_x: float, eye_y: float) -> list[tuple]:
+    """Returns `things`, each a thing and the box that holds it, in an
+    order to draw them in, so none is drawn before one whose box can
+    hide its box (`_hides`). What's inside a box can hide only what its
+    box can, so this holds for balls in their footprints too.
     """
-    left = sorted(boxes, key=lambda box: -_distance(box, eye_x, eye_y))
+    left = sorted(things, key=lambda thing: -_distance(thing[1], eye_x, eye_y))
     ordered = []
     while left:
         # The farthest box that hides none of those left; boxes that
         # overlap could leave none, and then the farthest goes first.
-        box = next(
+        thing = next(
             (
-                box
-                for box in left
+                thing
+                for thing in left
                 if not any(
-                    _hides(box, other, eye_x, eye_y)
+                    _hides(thing[1], other[1], eye_x, eye_y)
                     for other in left
-                    if other is not box
+                    if other is not thing
                 )
             ),
             left[0],
         )
-        left.remove(box)
-        ordered.append(box)
+        left.remove(thing)
+        ordered.append(thing)
     return ordered
 
 

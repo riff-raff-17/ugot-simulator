@@ -146,7 +146,9 @@ On robot software V1.15.2.1.
 - Its calibration, from the AprilTag bearings below: a focal length of
   456 pixels, centred at (320, 240), so it sees 70° across and 56° up
   and down. On top of this build it points about 2° below level, and
-  sees the floor from 12.5 cm ahead of its face.
+  sees the floor from 12.5 cm ahead of its face. Things placed
+  straight ahead, from 30 cm to 1.5 m, showed at x 335 to 349, as if
+  it pointed about 2.5° left.
 
 Vision, by `doModelInference`, whose `data` is JSON, with boxes as
 `[x, y, width, height]` in the picture's pixels, and `null` when
@@ -160,8 +162,30 @@ nothing is seen:
   pictures; released, loaded again and read without pictures, they
   worked.
 - Colour recognition reports every object it sees, each with its
-  colour, its shape (`ball` or `square`) and box, without
-  `open_camera`; the SDK keeps the largest.
+  `color`, its `shape` (`ball` or `square`), its box (`position`) and
+  `area`, without `open_camera`, in no order of size; the SDK keeps
+  the largest. It named red, orange, yellow, green, blue and purple;
+  cubes with rounded edges came out as balls. `area` is 1 to 4% more
+  than width × height, and the SDK works out width × height instead.
+  Boxes run 2 to 13 pixels past the object, most at its top.
+- It reports an object cut off at the picture's edge, from x 0, and
+  one partly hidden by what shows: half a ball 50 cm ahead, but not a
+  quarter. A red ball and a red cube touching, or one behind the
+  other, came out as two. By distance from the camera's face to the
+  object's nearest side, straight ahead, with sizes in pixels:
+
+  | Object              | Ahead  | Width    | Height   | Centre, down | Reported     |
+  |---------------------|--------|----------|----------|--------------|--------------|
+  | Red ball, 4 cm      | 30 cm  | 60 to 71 | 60 to 71 | 302 to 304   | every read   |
+  | Red ball, 4 cm      | 50 cm  | 37 to 42 | 40 to 42 | about 262    | every read   |
+  | Red ball, 4 cm      | 60 cm  | 40 to 41 | 37 to 40 | about 260    | every read   |
+  | Red ball, 4 cm      | 1 m    | 24 to 27 | 24 to 26 | about 247    | every read   |
+  | Red ball, 4 cm      | 1.5 m  | 18       | 18       | about 240    | 1 read in 4  |
+  | Red ball, 4 cm      | 2 m    |          |          |              | never        |
+  | Red cube, 3 cm side | 30 cm  | 54 to 56 | 57 to 59 | about 312    | every read   |
+  | Blue cube, 5 cm side| 1.5 m  | 19 to 21 | 20       | about 238    | 2 reads in 4 |
+  | Blue cube, 5 cm side| 2 m    |          |          |              | never        |
+
 - AprilTag (`apriltag_qrcode`) reports each tag's ID, centre, box,
   bearing across and up and down in radians, its distance for 5, 7 and
   10 cm tags, and its pose.
