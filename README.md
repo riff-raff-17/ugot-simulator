@@ -69,12 +69,12 @@ This installs UBTECH's `ugot` SDK too, if you don't have it yet.
 ## What it simulates
 
 For now, the mecanum chassis: driving, turning and strafing, its
-wheel motors, its distance sensor, its list of devices, and its
-controller's gyro and attitude, in an arena with walls and obstacles,
-shown in 3D in your browser.
+wheel motors, its distance sensor, its camera's pictures, its list of
+devices, and its controller's gyro and attitude, in an arena with
+walls and obstacles, shown in 3D in your browser.
 
 Planned: the other models (balance, transform,
-wheel-legged, spider, dog, engineer), the camera and vision,
+wheel-legged, spider, dog, engineer), vision,
 audio, the screen and lights, and arenas you design.
 
 Calls the simulator doesn't simulate yet still work: your program

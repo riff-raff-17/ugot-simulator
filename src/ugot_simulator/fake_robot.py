@@ -1,4 +1,5 @@
-"""The fake robot: a gRPC server that stands in for the robot (ADR-0001).
+"""The fake robot: a gRPC server that stands in for the robot (ADR-0001),
+and the HTTP server the SDK uploads pictures to.
 
 `FakeRobot` answers every request the installed SDK can send
 (invariant: every-request-answered), from the service definitions in
@@ -6,11 +7,15 @@ the SDK's `ugot.grpc_pb` modules rather than a copy of them, so
 requests a newer SDK adds are answered too (ADR-0004).
 """
 
+import json
 import logging
 import pkgutil
+import socketserver
+import sys
 import threading
 from collections.abc import Callable, Iterator
 from concurrent import futures
+from http.server import BaseHTTPRequestHandler
 from importlib import import_module
 from importlib.metadata import version
 from itertools import chain
@@ -26,6 +31,12 @@ from ugot_simulator.simulation import Simulation
 
 # The SDK always connects to this port.
 PORT = 50051
+# The SDK uploads pictures to this port, over HTTP: only
+# `face_recognition_add_name` does, with the photo it takes.
+PICTURE_PORT = 7000
+# How often `PictureServer`'s thread looks for `PictureServer.close`,
+# which waits for it, in seconds.
+_CLOSE_CHECK_S = 0.05
 
 # `ugot` releases the simulator has been tested with; any other gets a
 # warning at start (ADR-0004).
@@ -519,6 +530,77 @@ def serve(
         raise OSError(f"can't listen on {host}:{PORT}") from error
     server.start()
     return server
+
+
+class PictureServer(socketserver.ThreadingTCPServer):
+    """Refuses every picture the SDK uploads, on a thread of its own.
+
+    Face recognition isn't simulated. Refused, the SDK says the upload
+    failed and `face_recognition_add_name` returns; with nothing
+    listening, it raises (invariant: every-request-answered).
+    """
+
+    daemon_threads = True
+    # As `view_server.ViewServer`'s, for the same reasons.
+    allow_reuse_address = sys.platform != "win32"
+
+    def __init__(self, host: str, port: int = PICTURE_PORT) -> None:
+        """Raises `OSError` when the port can't be opened, such as when
+        another program already listens on it.
+        """
+        super().__init__((host, port), _PictureHandler)
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        self._thread = threading.Thread(
+            target=self.serve_forever,
+            args=(_CLOSE_CHECK_S,),
+            name="picture server",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def close(self) -> None:
+        if self._thread is not None:
+            self.shutdown()
+            self._thread.join()
+        self.server_close()
+
+
+def serve_pictures(host: str) -> PictureServer | None:
+    """Starts a `PictureServer` on `host` and `PICTURE_PORT`, or returns
+    `None`, with a warning, when the port can't be opened.
+    """
+    try:
+        server = PictureServer(host)
+    except OSError:
+        log.warning(
+            "Port %d is in use, so face_recognition_add_name will stop your "
+            "program with an error. On a Mac, AirPlay Receiver uses it: turn "
+            "it off in System Settings, under General, AirDrop & Handoff.",
+            PICTURE_PORT,
+        )
+        return None
+    server.start()
+    return server
+
+
+class _PictureHandler(BaseHTTPRequestHandler):
+    def do_POST(self) -> None:
+        # Read whole, so the SDK has sent it all before the answer.
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        # The SDK reads any `code` but 0 as a failed upload.
+        body = json.dumps(
+            {"code": 1, "msg": "face recognition isn't simulated"}
+        ).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args) -> None:
+        pass  # The terminal is for what students need to see.
 
 
 def _message_class(message_descriptor: descriptor.Descriptor) -> type[Message]:

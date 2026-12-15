@@ -1,7 +1,8 @@
 """The mecanum chassis: its size, the kinematics between its body's
-velocity and its wheels' speeds, its distance sensor, and the handlers
-for its requests, its wheel motors', distance sensor's and controller's
-gyro and attitude included, and for the list of its devices.
+velocity and its wheels' speeds, its distance sensor and camera, and
+the handlers for its requests, its wheel motors', distance sensor's,
+camera's and controller's gyro and attitude included, and for the list
+of its devices.
 
 Sizes and directions are the robot's: docs/robot-behaviour.md ›
 Mecanum robot.
@@ -17,6 +18,8 @@ from typing import TYPE_CHECKING
 from google.protobuf.message import Message
 from ugot.grpc_pb import device_pb2, model_pb2, sensor_pb2, servo_pb2
 
+from ugot_simulator import camera
+from ugot_simulator.camera import Camera
 from ugot_simulator.simulation import (
     DistanceSensor,
     Motion,
@@ -40,9 +43,11 @@ WHEELBASE_CM = 21.0
 
 # The wheel motors' IDs.
 WHEEL_IDS = Wheels(lf=11, rf=61, lb=31, rb=41)
-# The distance sensor: its face is 18 cm ahead of the back of the
-# controller block, which is 14 long.
-DISTANCE_SENSOR = DistanceSensor(ahead_cm=18 - 14 / 2, height_cm=7.5, range_cm=250)
+# The distance sensor, and the camera stacked above it: their faces are
+# 18 cm ahead of the back of the controller block, which is 14 long.
+# The camera's tilt: docs/robot-behaviour.md › Camera.
+DISTANCE_SENSOR = DistanceSensor(ahead_cm=18 - 14 / 2, height_cm=3, range_cm=250)
+CAMERA = Camera(ahead_cm=DISTANCE_SENSOR.ahead_cm, height_cm=7.5, tilt_down_deg=2)
 DISTANCE_SENSOR_ID = 21
 BATTERY_ID = 71
 # The devices the robot lists, in its order: each one's type, ID and
@@ -149,6 +154,7 @@ def handlers(simulation: Simulation) -> dict[str, Handler]:
         f"{_SENSOR_SERVICE}/getIMUSensorValue": mecanum.read_imu,
         f"{_SENSOR_SERVICE}/getAttitudeTilt": mecanum.read_attitude,
         f"{_DEVICE_SERVICE}/getDeviceList": mecanum.list_devices,
+        **camera.handlers(simulation, CAMERA),
     }
 
 

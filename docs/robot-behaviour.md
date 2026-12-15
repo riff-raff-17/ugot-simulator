@@ -125,8 +125,51 @@ Measurements, in centimetres: 29 long, 21 wide and 12 high overall,
 wheels 8 in diameter and 3 wide, wheel centres 18 apart side to side
 and 21 apart front to back. The controller block is 14 long, 9.5 wide
 and 7.5 high, 4 above the floor, and the motors are 4 in diameter. The
-camera is low on the front, with the distance sensor, the same size,
-stacked on it; the two modules can swap places, and this build has the
-distance sensor on top. Both faces are 18 ahead of the back of the
-controller block, the camera's centre 3 above the floor and the
-distance sensor's 7.5.
+camera and the distance sensor, the same size, are stacked on the
+front; the two modules can swap places, and this build has the camera
+on top. Both faces are 18 ahead of the back of the controller block,
+the camera's centre 7.5 above the floor and the distance sensor's 3.
+The readings above were taken with the distance sensor on top.
+
+## Camera
+
+On robot software V1.15.2.1.
+
+- Before `open_camera`, `readCameraData` answers code -1, `failed`, and
+  `read_camera_data` returns `None`. `open_camera` gives a client ID,
+  counting up across programs (1, later 17). Then `readCameraData`
+  answers code 0, `success`, with `nDataLen` the JPEG's size in bytes.
+  Right after `open_camera`, a read sometimes brings nothing.
+- Pictures are 640 by 480 colour JPEGs, 4:2:2, with quality 20's
+  quantization tables rounded down, 12 to 14 KB. A read takes 11 to
+  50 ms, the first after opening about 0.3 s, and brings a new picture.
+- Its calibration, from the AprilTag bearings below: a focal length of
+  456 pixels, centred at (320, 240), so it sees 70° across and 56° up
+  and down. On top of this build it points about 2° below level, and
+  sees the floor from 12.5 cm ahead of its face.
+
+Vision, by `doModelInference`, whose `data` is JSON, with boxes as
+`[x, y, width, height]` in the picture's pixels, and `null` when
+nothing is seen:
+
+- A model that isn't loaded answers code 1006, `get pic failed!`, and
+  the SDK returns its empty result; so does one just loaded, for up to
+  about 1 s. The line model answers code 1, `failed`, until
+  `set_track_recognition_line` sets its line type. Twice, line and text
+  recognition answered 1006 for minutes while the program also read
+  pictures; released, loaded again and read without pictures, they
+  worked.
+- Colour recognition reports every object it sees, each with its
+  colour, its shape (`ball` or `square`) and box, without
+  `open_camera`; the SDK keeps the largest.
+- AprilTag (`apriltag_qrcode`) reports each tag's ID, centre, box,
+  bearing across and up and down in radians, its distance for 5, 7 and
+  10 cm tags, and its pose.
+- Single-track line following reports the line's points on rows about
+  445 and 350, about 15 and 26 cm ahead of the camera, and an `offset`
+  of 320 less their mean x; with no line, the points are `[-1, -1]`
+  and the offset -1. A Y junction or a crossroad 20 cm ahead adds a
+  `traffic_sign` 120 by 84 pixels around it, label 1 for a Y and 0 for
+  a crossroad; 40 cm ahead, neither is seen.
+- Text recognition reports the words, bottom line first, with a
+  score.

@@ -36,7 +36,8 @@ One process, started by one command, holds three parts:
 - **Fake robot**: a catch-all gRPC handler built from the service
   definitions in the installed SDK, so every request has a handler
   (invariant: every-request-answered). Requests the simulation models
-  go to it; the rest get a default response. A program's
+  go to it; the rest get a default response. It also refuses the SDK's
+  picture uploads on port 7000. A program's
   `initialize()` starts the simulation again
   ([0013](docs/decisions/0013-a-program-starting-starts-the-simulation-again.md)).
 - **Simulation**: steps the robot and arena on a clock that keeps to
@@ -47,7 +48,9 @@ One process, started by one command, holds three parts:
   (invariant: moves-answer-when-done); why is in `simulation.py`.
 - **View server**: serves the view on port 8050, at the fake robot's
   address, and streams it the simulation's state as server-sent events
-  ([0008](docs/decisions/0008-view-state-by-server-sent-events.md)).
+  ([0008](docs/decisions/0008-view-state-by-server-sent-events.md)),
+  and the robot's camera picture, which the simulator draws
+  ([0015](docs/decisions/0015-camera-pictures-drawn-in-python.md)).
   The view draws it in 3D with three.js
   ([0005](docs/decisions/0005-low-poly-3d-view-with-three-js.md)),
   copied into the package
@@ -127,3 +130,4 @@ and a browser view:
 - [0012: The gyro and attitude read ideally, flat on the floor](docs/decisions/0012-imu-reads-ideally-flat-on-the-floor.md)
 - [0013: A program starting starts the simulation again](docs/decisions/0013-a-program-starting-starts-the-simulation-again.md)
 - [0014: Skipped-call warnings name SDK methods, once for each program](docs/decisions/0014-skipped-call-warnings-once-for-each-program.md)
+- [0015: Camera pictures are drawn in Python](docs/decisions/0015-camera-pictures-drawn-in-python.md)

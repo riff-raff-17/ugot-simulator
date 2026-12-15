@@ -112,6 +112,12 @@ def main() -> None:
             "is in use or not available. Close the program using it, and try "
             "again."
         )
+    # Unlike the ports above, a program that doesn't call
+    # `face_recognition_add_name` runs without this one. Nor is it
+    # checked with `_require_no_listener`: on a Mac, AirPlay Receiver
+    # listens on it at every address, and a server at 127.0.0.1 still
+    # opens it and gets the connections made to 127.0.0.1.
+    pictures = fake_robot.serve_pictures(args.host)
     simulation.start()
     view.start()
     # The address ends its line, so a terminal that makes it a link
@@ -130,6 +136,8 @@ def main() -> None:
     finally:
         server.stop(grace=None)
         view.close()
+        if pictures is not None:
+            pictures.close()
         simulation.close()
 
 

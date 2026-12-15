@@ -3,6 +3,7 @@ skips, and what a program starting does.
 """
 
 import logging
+import socket
 from importlib.metadata import version
 
 import grpc
@@ -93,6 +94,14 @@ def test_warns_about_an_untested_ugot(monkeypatch):
 def test_tested_ugot_gets_no_warning(monkeypatch):
     monkeypatch.setattr(fake_robot, "TESTED_UGOT_VERSIONS", (version("ugot"),))
     assert fake_robot.ugot_version_warning() is None
+
+
+def test_picture_port_in_use_only_warns(caplog):
+    # As AirPlay Receiver holds it on a Mac.
+    with socket.create_server(("127.0.0.1", fake_robot.PICTURE_PORT)):
+        assert fake_robot.serve_pictures("127.0.0.1") is None
+    [warning] = warnings(caplog)
+    assert "face_recognition_add_name" in warning
 
 
 # A program starting, which its `initialize` marks (ADR-0013).

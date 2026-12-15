@@ -47,7 +47,11 @@ def ports_free_again():
     ports can be listened on again. A port already held before the test,
     as by a simulator left running, isn't waited for.
     """
-    ports = [port for port in (fake_robot.PORT, view_server.PORT) if can_listen(port)]
+    ports = [
+        port
+        for port in (fake_robot.PORT, fake_robot.PICTURE_PORT, view_server.PORT)
+        if can_listen(port)
+    ]
     yield
     deadline = time.monotonic() + PORT_WAIT_S
     for port in ports:
@@ -59,9 +63,9 @@ def ports_free_again():
 @pytest.fixture
 def start_simulation():
     """Returns a function that starts a simulation in `arena`, default
-    `default_arena()`, with a fake robot serving it, and returns the
-    simulation. `keep_position` is `fake_robot.serve`'s. Each is stopped
-    after the test.
+    `default_arena()`, with a fake robot serving it and a picture server,
+    and returns the simulation. `keep_position` is `fake_robot.serve`'s.
+    Each is stopped after the test.
     """
     running = []
 
@@ -69,12 +73,15 @@ def start_simulation():
         simulation = mecanum.simulation(arena or default_arena())
         simulation.start()
         server = fake_robot.serve("127.0.0.1", simulation, keep_position)
-        running.append((server, simulation))
+        pictures = fake_robot.PictureServer("127.0.0.1")
+        pictures.start()
+        running.append((server, pictures, simulation))
         return simulation
 
     yield start
-    for server, simulation in running:
+    for server, pictures, simulation in running:
         server.stop(grace=None).wait()
+        pictures.close()
         simulation.close()
 
 

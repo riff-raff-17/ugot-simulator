@@ -33,10 +33,17 @@ const FOLLOW_ABOVE_CM = 75;
 const FOLLOW_AHEAD_CM = 20;
 const FOLLOW_RATE = 4;
 
+// How long after the robot's camera picture arrives the next is
+// fetched, and after one fails, in milliseconds: about 30 a second,
+// near how often the robot's camera gives a new picture
+// (docs/robot-behaviour.md › Camera).
+const CAMERA_REFRESH_MS = 33;
+const CAMERA_RETRY_MS = 1000;
+
 const elements = Object.fromEntries(
   ['connection', 'doing', 'move-left', 'blocked', 'time', 'position', 'heading',
     'wheels', 'distance', 'skipped-note', 'warnings', 'trail', 'clear-trail', 'beam',
-    'no-webgl', 'scene']
+    'robot-camera', 'camera-picture', 'no-webgl', 'scene']
     .map((id) => [id, document.getElementById(id)]),
 );
 const cameraButtons = document.querySelectorAll('[data-camera]');
@@ -76,7 +83,29 @@ function start() {
   elements.beam.addEventListener('change', () => {
     view.beamShown = elements.beam.checked;
   });
+  // The simulator draws the picture, so it's shown without WebGL2 too.
+  elements['robot-camera'].addEventListener('change', () => {
+    elements['camera-picture'].hidden = !elements['robot-camera'].checked;
+  });
+  showCameraPictures();
   connect();
+}
+
+// Fetches the robot's camera picture, again and again while it's shown
+// and the page is visible, each once the last has arrived or failed.
+function showCameraPictures() {
+  const picture = elements['camera-picture'];
+  const fetchAfter = (delayMs) => setTimeout(() => {
+    if (picture.hidden || document.hidden) {
+      fetchAfter(CAMERA_REFRESH_MS);
+    } else {
+      // A new address each time, so the browser fetches it again.
+      picture.src = `camera.jpg?${Date.now()}`;
+    }
+  }, delayMs);
+  picture.addEventListener('load', () => fetchAfter(CAMERA_REFRESH_MS));
+  picture.addEventListener('error', () => fetchAfter(CAMERA_RETRY_MS));
+  fetchAfter(0);
 }
 
 function connect() {

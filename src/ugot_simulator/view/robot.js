@@ -32,11 +32,10 @@ const LOWER_BODY = { length: 9, width: 6, height: 3.5 };
 const MOTOR_DIAMETER = 4;
 // How far each motor's centre is ahead of or behind the robot's.
 const MOTOR_OFFSET = 3.7;
-// The camera, and the distance sensor above it, are each `size` square
-// across the front and `depth` deep. Their faces are as far ahead as
-// the `robot`'s `distance_sensor` says, and the camera's centre
-// `cameraCentre` above the floor.
-const FRONT_MODULE = { size: 3.4, depth: 2.4, cameraCentre: 3 };
+// The camera and the distance sensor, stacked on the front, are each
+// `size` square across the front and `depth` deep, where the `robot`'s
+// `camera` and `distance_sensor` say.
+const FRONT_MODULE = { size: 3.4, depth: 2.4 };
 // The distance sensor's beam: its radius, its colour, and how opaque it is.
 const BEAM = { radius: 0.3, color: 0xe5484d, opacity: 0.6 };
 
@@ -153,27 +152,33 @@ export class Robot {
     this.object.add(arrowMesh);
   }
 
-  // The camera low on the front, with the distance sensor above it and
-  // its beam.
+  // The camera and the distance sensor on the front, and the sensor's
+  // beam.
   _buildFront(shape) {
-    const { size, depth, cameraCentre } = FRONT_MODULE;
+    const { size, depth } = FRONT_MODULE;
     const front = shape.distance_sensor.ahead_cm;
     const z = -front + depth / 2;
     // Rounded at the edges seen from the front.
     const block = (width, height, length, radius) =>
       roundedBlock(width, length, height, radius).rotateX(Math.PI / 2);
+    // A module's mount, back to the controller block from a module level
+    // with it or higher, otherwise to the lower body.
+    const mount = (y) => {
+      const back = y >= BODY_BOTTOM + LOWER_BODY.height
+        ? -CONTROLLER.length / 2 + 0.5
+        : -LOWER_BODY.length / 2 + 0.5;
+      this.object.add(this._mesh(
+        new THREE.BoxGeometry(2, 2, back - (z + depth / 2)),
+        'dark', 0, y, (z + depth / 2 + back) / 2,
+      ));
+    };
 
-    // The camera: a dark face in an orange frame, on a mount back to the
-    // lower body.
-    const cameraY = cameraCentre;
+    // The camera: a dark face in an orange frame.
+    const cameraY = shape.camera.height_cm;
     this.object.add(this._mesh(
       block(size - 0.3, size - 0.3, depth, 0.6), 'body', 0, cameraY, z,
     ));
-    const mountBack = -LOWER_BODY.length / 2 + 0.5;
-    this.object.add(this._mesh(
-      new THREE.BoxGeometry(2, 2, mountBack - (z + depth / 2)),
-      'dark', 0, cameraY, (z + depth / 2 + mountBack) / 2,
-    ));
+    mount(cameraY);
     const frameDepth = 0.6;
     this.object.add(this._mesh(
       block(size, size, frameDepth, 0.7), 'orange', 0, cameraY, -front + frameDepth / 2,
@@ -182,18 +187,13 @@ export class Robot {
       block(size - 1, size - 1, 0.1, 0.4), 'panel', 0, cameraY, -front - 0.05,
     ));
 
-    // The distance sensor: orange, with a dark slit across its face, on
-    // a mount back to the controller block.
+    // The distance sensor: orange, with a dark slit across its face.
     const sensorY = shape.distance_sensor.height_cm;
     this.object.add(this._mesh(block(size, size, depth, 0.7), 'orange', 0, sensorY, z));
     this.object.add(this._mesh(
       new THREE.BoxGeometry(size * 0.65, 0.45, 0.1), 'panel', 0, sensorY, -front - 0.05,
     ));
-    const sensorMountBack = -CONTROLLER.length / 2 + 0.5;
-    this.object.add(this._mesh(
-      new THREE.BoxGeometry(2, 2, sensorMountBack - (z + depth / 2)),
-      'dark', 0, sensorY, (z + depth / 2 + sensorMountBack) / 2,
-    ));
+    mount(sensorY);
 
     // The beam: 1 cm long, ahead of the sensor's face, until
     // `setDistance` stretches it.
