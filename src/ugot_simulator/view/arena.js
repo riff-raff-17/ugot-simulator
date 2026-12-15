@@ -1,4 +1,5 @@
-// The arena in 3D: the mat, its walls, and the boxes and props on it.
+// The arena in 3D: the mat and its tracks, its walls, and the boxes and
+// props on it.
 //
 // The scene is in centimetres, y up, with the arena's centre at the
 // origin. The arena's coordinates (arena.py's module docstring) map to
@@ -11,12 +12,15 @@ import * as THREE from 'three';
 const WALL_THICKNESS_CM = 2;
 // Pixels per centimetre in the mat's texture.
 const MAT_PX_PER_CM = 4;
+// How wide a track's tape is: arena.py's `TRACK_CM`.
+const TRACK_CM = 2;
 
 const COLOURS = {
   mat: '#f4f1e8',
   minorLine: '#d8d3c4',
   majorLine: '#9c9583',
   label: '#6f6857',
+  track: '#222222',
   wall: 0x8fa3b8,
   box: 0xa8a196,
   ground: 0xc9d1da,
@@ -132,7 +136,8 @@ export function disposeArena(group) {
 
 // A mat like a competition one: a line every 10 cm, a heavier one every
 // 50 cm, labelled in centimetres from the arena's origin, its bottom
-// left corner seen from above.
+// left corner seen from above; and the arena's tracks on it, as
+// camera.py's `_track_shapes` draws them.
 function matTexture(arena, maxAnisotropy) {
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(arena.width_cm * MAT_PX_PER_CM);
@@ -162,6 +167,8 @@ function matTexture(arena, maxAnisotropy) {
     context.stroke();
   }
 
+  drawTracks(context, arena.tracks, px, row);
+
   context.fillStyle = COLOURS.label;
   context.font = `${px(3.5)}px system-ui, sans-serif`;
   context.textBaseline = 'bottom';
@@ -181,4 +188,35 @@ function matTexture(arena, maxAnisotropy) {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = maxAnisotropy;
   return texture;
+}
+
+// Draws `tracks` on the mat's canvas: each straight piece square at its
+// ends, and a round where two or more pieces meet. `px` and `row` turn
+// arena centimetres into the canvas's columns and rows.
+function drawTracks(context, tracks, px, row) {
+  context.strokeStyle = COLOURS.track;
+  context.fillStyle = COLOURS.track;
+  context.lineWidth = px(TRACK_CM);
+  context.lineCap = 'butt';
+  const ends = new Map();
+  for (const track of tracks) {
+    for (let i = 1; i < track.points.length; i++) {
+      const [x0, y0] = track.points[i - 1];
+      const [x1, y1] = track.points[i];
+      context.beginPath();
+      context.moveTo(px(x0), row(y0));
+      context.lineTo(px(x1), row(y1));
+      context.stroke();
+      for (const [x, y] of [track.points[i - 1], track.points[i]]) {
+        const key = `${x},${y}`;
+        ends.set(key, { x, y, count: (ends.get(key)?.count ?? 0) + 1 });
+      }
+    }
+  }
+  for (const { x, y, count } of ends.values()) {
+    if (count < 2) continue;
+    context.beginPath();
+    context.arc(px(x), row(y), px(TRACK_CM / 2), 0, 2 * Math.PI);
+    context.fill();
+  }
 }

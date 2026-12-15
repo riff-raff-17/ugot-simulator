@@ -8,6 +8,7 @@ robot's `z_speed` (docs/robot-behaviour.md › Requests).
 
 import math
 from dataclasses import dataclass
+from itertools import pairwise
 
 
 @dataclass(frozen=True)
@@ -85,6 +86,38 @@ class Prop:
         return Obstacle(self.x_cm, self.y_cm, self.size_cm, self.size_cm, self.size_cm)
 
 
+# How wide a track's tape is: the robot was tested on 2 cm tape
+# (docs/robot-behaviour.md › Camera).
+TRACK_CM = 2.0
+
+
+@dataclass(frozen=True)
+class Track:
+    """Black tape on the floor, `TRACK_CM` wide, along straight pieces
+    from each of `points` to the next, which line following sees. Tracks
+    meet only at points they share, exactly: `Arena.junctions`. A track
+    whose last point is its first goes round a loop.
+    """
+
+    # Each point's x and y.
+    points: tuple[tuple[float, float], ...]
+
+    def __post_init__(self) -> None:
+        if len(self.points) < 2:
+            raise ValueError(f"a track has at least two points: {self.points!r}")
+
+
+@dataclass(frozen=True)
+class Junction:
+    """A point where tracks meet, and how many straight pieces of them
+    leave it: 3 for a Y or a T, 4 for a crossroad.
+    """
+
+    x_cm: float
+    y_cm: float
+    branches: int
+
+
 @dataclass(frozen=True)
 class Arena:
     """A floor `width_cm` by `depth_cm`, walled on all four sides."""
@@ -96,6 +129,22 @@ class Arena:
     # Where the robot starts.
     start: Pose
     props: tuple[Prop, ...] = ()
+    tracks: tuple[Track, ...] = ()
+
+    def junctions(self) -> list[Junction]:
+        """Returns each point of `tracks` that 3 or more of their straight
+        pieces leave, in the order of the tracks' points.
+        """
+        ends: dict[tuple[float, float], int] = {}
+        for track in self.tracks:
+            for start, end in pairwise(track.points):
+                for point in (start, end):
+                    ends[point] = ends.get(point, 0) + 1
+        return [
+            Junction(x, y, branches)
+            for (x, y), branches in ends.items()
+            if branches >= 3
+        ]
 
     def blocks(self, pose: Pose, length_cm: float, width_cm: float) -> bool:
         """Returns whether a robot outlined by a `length_cm` by `width_cm`
@@ -214,21 +263,60 @@ def _to_ball_cm(
 
 
 def default_arena() -> Arena:
-    """Returns the arena the simulator starts with: two boxes and four
-    props, clear of the robot's straight paths from its start in the
-    middle. Two props are in the camera's view from the start, and two
-    behind it.
+    """Returns the arena the simulator starts with: a track, two boxes and
+    four props. The track goes round a loop, with a straight track up its
+    middle that crosses it at a crossroad and splits at a Y, whose
+    branches join the loop. The robot starts on the straight track,
+    facing the Y; two props are in the camera's view, beyond the loop,
+    and two behind the robot. Boxes and props are clear of a robot
+    following any track.
     """
     return Arena(
-        width_cm=240,
-        depth_cm=180,
+        width_cm=300,
+        depth_cm=240,
         wall_height_cm=15,
-        obstacles=(Obstacle(50, 140, 30, 30, 30), Obstacle(190, 40, 30, 30, 30)),
-        start=Pose(120, 90, 0),
+        obstacles=(Obstacle(35, 210, 30, 30, 30), Obstacle(265, 30, 30, 30, 30)),
+        start=Pose(150, 100, 0),
         props=(
-            Prop("ball", "red", 95, 165, BALL_CM),
-            Prop("cube", "blue", 150, 165, CUBE_CM),
-            Prop("ball", "green", 80, 20, BALL_CM),
-            Prop("cube", "yellow", 160, 20, CUBE_CM),
+            Prop("ball", "red", 125, 203, BALL_CM),
+            Prop("cube", "blue", 180, 203, CUBE_CM),
+            Prop("ball", "green", 110, 25, BALL_CM),
+            Prop("cube", "yellow", 190, 25, CUBE_CM),
         ),
+        tracks=(
+            # Round from the crossroad, anticlockwise, through the points
+            # the Y's branches join.
+            Track(
+                ((150, 50),)
+                + _arc((190, 80), 30, -90)
+                + _arc((190, 150), 30, 0)
+                + ((175, 180), (125, 180))
+                + _arc((110, 150), 30, 90)
+                + _arc((110, 80), 30, 180)
+                + ((150, 50),)
+            ),
+            Track(((150, 20), (150, 50), (150, 140))),
+            Track(((150, 140), (125, 180))),
+            Track(((150, 140), (175, 180))),
+        ),
+    )
+
+
+# How many straight pieces a quarter circle of track is drawn with.
+_QUARTER_PIECES = 8
+
+
+def _arc(
+    centre: tuple[float, float], radius_cm: float, from_deg: float
+) -> tuple[tuple[float, float], ...]:
+    """Returns the points of a quarter circle of track round `centre`,
+    anticlockwise from `from_deg`, where 0 is +x and 90 is +y.
+    """
+    x, y = centre
+    return tuple(
+        (
+            x + radius_cm * math.cos(math.radians(from_deg + 90 * i / _QUARTER_PIECES)),
+            y + radius_cm * math.sin(math.radians(from_deg + 90 * i / _QUARTER_PIECES)),
+        )
+        for i in range(_QUARTER_PIECES + 1)
     )

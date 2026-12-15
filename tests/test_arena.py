@@ -1,13 +1,22 @@
-"""The arena's geometry: what blocks a robot's outline, and how far it
-is to a wall, obstacle or prop straight ahead.
+"""The arena's geometry: what blocks a robot's outline, how far it is
+to a wall, obstacle or prop straight ahead, and where tracks meet.
 """
 
+import itertools
 import math
 
 import pytest
 
 from ugot_simulator import mecanum
-from ugot_simulator.arena import Arena, Obstacle, Pose, Prop
+from ugot_simulator.arena import (
+    Arena,
+    Junction,
+    Obstacle,
+    Pose,
+    Prop,
+    Track,
+    default_arena,
+)
 
 # Above the floor, below the walls and the boxes.
 HEIGHT_CM = 7.5
@@ -113,3 +122,30 @@ def test_prop_blocks_the_robot():
 def test_prop_of_a_colour_or_shape_not_recognised_is_refused(shape, colour):
     with pytest.raises(ValueError):
         Prop(shape, colour, 100, 150, 4)
+
+
+def test_junctions_are_where_three_or_more_pieces_of_track_meet():
+    tracks = (
+        # A loop, closed at its first point, with corners, and points on
+        # its bottom and top sides for the tracks below to meet it at.
+        Track(((20, 20), (40, 20), (60, 20), (60, 60), (40, 60), (20, 60), (20, 20))),
+        # Across the loop's bottom side, at a point both share: a crossroad.
+        Track(((40, 0), (40, 20), (40, 40))),
+        # Ending on the loop's top side: a T.
+        Track(((40, 60), (40, 80))),
+    )
+    with_tracks = Arena(200, 200, 15, (), Pose(100, 100, 0), tracks=tracks)
+    assert with_tracks.junctions() == [Junction(40, 20, 4), Junction(40, 60, 3)]
+
+
+def test_default_arenas_boxes_and_props_are_clear_of_its_tracks():
+    # A robot centred on each track, facing along it, every centimetre.
+    arena = default_arena()
+    for track in arena.tracks:
+        for (x0, y0), (x1, y1) in itertools.pairwise(track.points):
+            length = math.hypot(x1 - x0, y1 - y0)
+            heading = math.degrees(math.atan2(x0 - x1, y1 - y0))
+            for step in range(math.ceil(length) + 1):
+                f = min(step / length, 1)
+                pose = Pose(x0 + f * (x1 - x0), y0 + f * (y1 - y0), heading)
+                assert not arena.blocks(pose, *mecanum.OUTLINE_CM), pose

@@ -156,8 +156,10 @@ nothing is seen:
 
 - A model that isn't loaded answers code 1006, `get pic failed!`, and
   the SDK returns its empty result; so does one just loaded, for up to
-  about 1 s. The line model answers code 1, `failed`, until
-  `set_track_recognition_line` sets its line type. Twice, line and text
+  about 1 s. The line model answers code 1, `failed`, with data
+  `null`, until `set_track_recognition_line` sets its line type, and
+  again once it's released, by name or with every model, and loaded
+  again. Twice, line and text
   recognition answered 1006 for minutes while the program also read
   pictures; released, loaded again and read without pictures, they
   worked.
@@ -189,11 +191,23 @@ nothing is seen:
 - AprilTag (`apriltag_qrcode`) reports each tag's ID, centre, box,
   bearing across and up and down in radians, its distance for 5, 7 and
   10 cm tags, and its pose.
-- Single-track line following reports the line's points on rows about
-  445 and 350, about 15 and 26 cm ahead of the camera, and an `offset`
-  of 320 less their mean x; with no line, the points are `[-1, -1]`
-  and the offset -1. A Y junction or a crossroad 20 cm ahead adds a
-  `traffic_sign` 120 by 84 pixels around it, label 1 for a Y and 0 for
-  a crossroad; 40 cm ahead, neither is seen.
+- Single-track line following, on black tape 2 cm wide, reports the
+  line's points on rows about 445 and 351, about 15 and 26 cm ahead of
+  the camera, and an `offset` of 320 less their mean x; every x was
+  even. On a row across a Y's two branches, the point is between them.
+  With the line ending before the far row, or turning a right angle,
+  the far point took the near one's x. Now and then both rows were
+  about 15 pixels lower. With no line, the points are `[-1, -1]` and
+  the offset -1. Slid 2 cm to its left, the offset fell by 42; 2 cm to
+  its right, it rose by 49.
+- A junction whose centre is 15 or 20 cm ahead adds a `traffic_sign`
+  120 by 84 pixels around it: label 1 for a Y, seen from its stem or
+  along a branch, and for a T, from its stem or along its bar; 0 for a
+  crossroad. 25 cm or more ahead, neither is seen, nor a crossroad
+  10 cm ahead, below the picture; a Y 10 cm ahead, its branches alone
+  showing, came out as a crossroad. A right-angle corner is no
+  junction.
+- Set to a double track, line following reports a single line as a
+  double one, with `double_start` and `double_end`.
 - Text recognition reports the words, bottom line first, with a
   score.
