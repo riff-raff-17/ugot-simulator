@@ -227,13 +227,16 @@ export class Robot {
       ));
     };
 
-    // The camera: a dark face in an accent-coloured frame.
+    // The camera: a dark face in an accent-coloured frame. The body's
+    // front is set back inside the frame: level with the frame's, the two
+    // faces would flicker, the GPU unable to tell which is nearer.
     const cameraY = shape.camera.height_cm;
+    const frameDepth = 0.6;
+    const setBack = frameDepth / 2;
     this.object.add(this._mesh(
-      block(size - 0.3, size - 0.3, depth, 0.6), 'body', 0, cameraY, z,
+      block(size - 0.3, size - 0.3, depth - setBack, 0.6), 'body', 0, cameraY, z + setBack / 2,
     ));
     mount(cameraY);
-    const frameDepth = 0.6;
     this.object.add(this._mesh(
       block(size, size, frameDepth, 0.7), 'accent', 0, cameraY, -front + frameDepth / 2,
     ));
@@ -344,12 +347,15 @@ export class Robot {
     };
 
     const faceWidth = width - 2 * FACE_RECESS;
+    // A plate at each face, set in between the rollers' ends, and the
+    // hub between them, its ends inside the plates: level with the
+    // plates' faces, they would flicker, the GPU unable to tell which is
+    // nearer.
+    const plateWidth = 0.4;
     axial(this._mesh(
-      new THREE.CylinderGeometry(radius * 0.6, radius * 0.6, faceWidth, SEGMENTS),
+      new THREE.CylinderGeometry(radius * 0.6, radius * 0.6, faceWidth - plateWidth, SEGMENTS),
       'dark', 0, 0, 0,
     ));
-    // A plate at each face, set in between the rollers' ends.
-    const plateWidth = 0.4;
     for (const face of [-1, 1]) {
       axial(this._mesh(
         new THREE.CylinderGeometry(radius * 0.92, radius * 0.92, plateWidth, ROLLERS),
