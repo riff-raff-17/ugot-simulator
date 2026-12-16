@@ -328,9 +328,10 @@ const RIM_BUILDERS = {
       pivot.add(mesh(spoke, materials.accent, 0, radius * 0.47, 0));
       wheel.add(pivot);
     }
+    // Standing out as far as the face allows.
     const hub = mesh(
-      new THREE.CylinderGeometry(radius * 0.2, radius * 0.2, 0.5, SEGMENTS),
-      materials.body, face.x + face.side * 0.25, 0, 0,
+      new THREE.CylinderGeometry(radius * 0.2, radius * 0.2, face.depth, SEGMENTS),
+      materials.body, face.x + (face.side * face.depth) / 2, 0, 0,
     );
     hub.rotation.z = Math.PI / 2;
     wheel.add(hub);

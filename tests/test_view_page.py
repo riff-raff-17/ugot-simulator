@@ -9,6 +9,9 @@ renderer to the next; but for where the panel's camera picture shows a
 tag, black on white in any renderer. Drives Playwright itself, rather than through
 pytest-playwright, whose browser fixture can't skip.
 
+CI draws in software, several times slower than the sandbox: a test
+waits for what the page shows, never for a set time.
+
 Needs a Chromium that Playwright can start: its own, once
 `uv run playwright install chromium` has downloaded it, or
 `CHROMIUM_VARIABLE`'s. Where none starts the tests skip, unless
