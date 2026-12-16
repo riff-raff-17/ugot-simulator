@@ -1,9 +1,9 @@
 """The view server: serves the view's files, and streams the
-simulation's state to the page as server-sent events (ADR-0020).
+simulation's state to the page as server-sent events (ADR-0023).
 
 `ViewServer` reads the simulation, through `Simulation.snapshot` and
 `Simulation.arena`, and changes only its arena, when a page saves one,
-or uses or deletes an arena file (ADR-0020), and whether a program
+or uses or deletes an arena file (ADR-0023), and whether a program
 starting leaves the robot where it is (`keep_position`, ADR-0021).
 Each page holds one `/state` stream, which sends, in this order:
 
@@ -658,6 +658,11 @@ class _Handler(BaseHTTPRequestHandler):
         """Returns whether the request comes from this computer, to an
         address rather than a name, which a web page could have pointed
         here.
+
+        A forwarder on this computer (`socat`, a proxy) in front of the
+        view would make every request it passes on come from this
+        computer, and let every viewer edit (invariant:
+        edits-from-this-computer). ADR-0023.
         """
         address = ipaddress.ip_address(self.client_address[0].split("%")[0])
         if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:

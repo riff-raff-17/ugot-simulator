@@ -1,5 +1,5 @@
 """Arena files: an arena written as JSON, which `ugot-sim --arena` reads
-(ADR-0020). docs/arenas.md is the format, for students and teachers;
+(ADR-0023). docs/arenas.md is the format, for students and teachers;
 `load_arena` is what it's checked against.
 
 The keys are the names `arena.py` gives the same things, which the

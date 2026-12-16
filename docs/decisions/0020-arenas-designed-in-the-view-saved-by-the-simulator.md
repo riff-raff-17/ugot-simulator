@@ -1,6 +1,6 @@
 # 0020: Arenas are designed in the view, and the simulator checks, saves and uses them
 
-Status: Accepted
+Status: Superseded by 0023
 
 Supersedes [0008](0008-view-state-by-server-sent-events.md) and
 [0019](0019-arenas-are-json-files-read-at-start.md), and restates the
