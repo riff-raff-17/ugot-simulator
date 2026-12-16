@@ -101,6 +101,7 @@ def test_every_example_is_tested():
     assert examples == {*FINAL_POSES, NOTEBOOK.name}
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("name", FINAL_POSES)
 def test_example_ends_where_expected_and_stopped(name, start_simulation, caplog):
     simulation = start_simulation()
