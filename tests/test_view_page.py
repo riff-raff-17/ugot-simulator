@@ -462,6 +462,69 @@ def test_things_chosen_together_move_and_delete_together(page: Page, served):
     assert simulation.arena.props == (arena.props[1], arena.props[2])
 
 
+def test_track_chosen_with_other_things_moves_with_them_pulling_its_joins(
+    page: Page, served
+):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    title = page.locator("#editor-selected-title")
+    # The default arena's loop, by its straight right side, from (220, 80)
+    # to (220, 150), and its 3rd prop, a ball at (110, 25).
+    page.mouse.click(*on_page(page, arena, 220, 115))
+    expect(title).to_have_text("Track 1")
+    page.keyboard.down("Shift")
+    page.mouse.click(*on_page(page, arena, 110, 25))
+    page.keyboard.up("Shift")
+    expect(title).to_have_text("2 things chosen")
+
+    # By the loop, 10 cm up the arena.
+    page.mouse.move(*on_page(page, arena, 220, 115))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 220, 125), steps=5)
+    page.mouse.up()
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+    page.locator("#editor-name").fill("moved")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+
+    moved = simulation.arena
+    # Curves and all: their points are the simulator's, from their centres.
+    assert list(moved.tracks[0].points) == [
+        pytest.approx((x, y + 10), abs=0.011) for x, y in arena.tracks[0].points
+    ]
+    assert moved.props[2].y_cm == 35
+    # The tracks that join the loop, at (150, 50), (125, 180) and
+    # (175, 180), still do, at their other ends where they were.
+    assert moved.tracks[1].points == ((150, 20), (150, 60), (150, 140))
+    assert moved.tracks[2].points == ((150, 140), (125, 190))
+    assert moved.tracks[3].points == ((150, 140), (175, 190))
+    junctions = moved.junctions()
+    assert Junction(150, 60, 4) in junctions
+    assert Junction(125, 190, 3) in junctions
+    assert Junction(175, 190, 3) in junctions
+
+
+def test_drag_across_the_floor_chooses_only_tracks_wholly_inside(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    # Around the default arena's two short tracks, from (150, 140) to
+    # (125, 180) and (175, 180), which the loop and the track up the
+    # middle, each partly inside, join there.
+    page.mouse.move(*on_page(page, arena, 115, 135))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 185, 185), steps=5)
+    page.mouse.up()
+    expect(page.locator("#editor-selected-title")).to_have_text("2 things chosen")
+
+    page.keyboard.press("Delete")
+    page.locator("#editor-name").fill("deleted")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    assert simulation.arena.tracks == arena.tracks[:2]
+
+
 def test_chosen_things_fields_keep_the_focus_and_what_is_typed(page: Page, served):
     _, simulation, *_ = served
     arena = simulation.arena
