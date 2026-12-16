@@ -97,6 +97,7 @@ def test_tested_ugot_gets_no_warning(monkeypatch):
     assert fake_robot.ugot_version_warning() is None
 
 
+@pytest.mark.usefixtures("simulator_ports")
 def test_picture_port_in_use_only_warns(caplog):
     # As AirPlay Receiver holds it on a Mac.
     with socket.create_server(("127.0.0.1", fake_robot.PICTURE_PORT)):

@@ -145,11 +145,14 @@ def names(warned: str, name: str) -> bool:
 
 
 @pytest.mark.parametrize("name", SDK_METHODS)
-def test_every_sdk_method_completes(got, caplog, name):
+def test_every_sdk_method_completes(got, caplog, name, request):
     """Guards invariant: every-request-answered for the installed SDK,
     and that each warning for a skipped request names the method that
     sent it.
     """
+    # It uploads a photo to `fake_robot.PICTURE_PORT`.
+    if name == "face_recognition_add_name":
+        request.getfixturevalue("picture_server")
     call(got, name)
 
     for warned in skipped(caplog):

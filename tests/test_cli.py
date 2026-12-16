@@ -23,6 +23,10 @@ from ugot_simulator import __main__ as command
 from ugot_simulator import fake_robot, mecanum, view_server
 from ugot_simulator.arena_file import default_arena
 
+# These tests start simulators on the simulator's ports, or listen on
+# them.
+pytestmark = pytest.mark.usefixtures("simulator_ports")
+
 # Both ways a student can start the simulator.
 COMMANDS = [
     [shutil.which("ugot-sim", path=Path(sys.executable).parent)],

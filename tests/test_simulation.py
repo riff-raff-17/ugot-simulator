@@ -73,6 +73,14 @@ def test_moving_while_turning_drives_an_arc():
     )
 
 
+def test_heading_counts_whole_turns():
+    simulation, clock = simulation_in(empty_arena())
+    simulation.drive(mecanum.motion(0, 0, -90))
+    clock.now_s += 5
+
+    assert_pose(simulation.snapshot().pose, 100, 100, -450)
+
+
 def test_move_ends_exactly_at_its_time_then_stops():
     simulation, clock = simulation_in(empty_arena())
     move = simulation.start_move(mecanum.motion(0, 10, 0), 1.0)

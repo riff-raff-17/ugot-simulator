@@ -1,8 +1,8 @@
 """Fixtures several test files share: a simulation with a fake robot
 serving it, and the SDK connected to it; a view server serving a
-simulation on a clock the test sets; and for every test, the
-simulator's ports free again before the next. Also one test run at a
-time on a computer, as every run listens on the same ports.
+simulation on a clock the test sets; the simulator's ports, held by one
+test run at a time on a computer, and free again after each test that
+used them.
 """
 
 import socket
@@ -10,8 +10,8 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
-from typing import IO
 
 import grpc
 import pytest
@@ -25,33 +25,38 @@ from ugot_simulator.simulation import Simulation
 # The most `ports_free_again` waits after a test, in seconds.
 PORT_WAIT_S = 5
 
-# The file a test run holds a lock on while it runs, shared by every
-# checkout and worktree on this computer.
+# The file a test run holds a lock on while it uses the simulator's
+# ports, shared by every checkout and worktree on this computer.
 RUN_LOCK = Path(tempfile.gettempdir()) / "ugot-simulator-tests.lock"
-_RUN_LOCK_FILE = pytest.StashKey[IO[str]]()
 
 
-@pytest.hookimpl(trylast=True)
-def pytest_configure(config: pytest.Config) -> None:
-    """Waits until no other test run on this computer holds `RUN_LOCK`,
-    then holds it until this run ends: two runs at once would fail each
-    other's tests, both listening on the simulator's ports. Not on
-    Windows, which has no `fcntl`.
+@pytest.fixture(scope="session")
+def simulator_ports(pytestconfig: pytest.Config) -> Iterator[None]:
+    """Required by every test that listens on, connects to or checks the
+    simulator's ports (`fake_robot.PORT`, `fake_robot.PICTURE_PORT`,
+    `view_server.PORT`). Waits until no other test run on this computer
+    holds `RUN_LOCK`, then holds it until this run ends: two runs using
+    the ports at once would fail each other's tests. A run whose tests
+    don't require it never waits. Not on Windows, which has no `fcntl`.
     """
     try:
         import fcntl
     except ImportError:
+        yield
         return
-    lock = RUN_LOCK.open("a")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        reporter = config.pluginmanager.get_plugin("terminalreporter")
-        if reporter is not None:
-            reporter.write_line("Another test run is going: waiting for it to end.")
-        fcntl.flock(lock, fcntl.LOCK_EX)
-    # Kept open until the process ends, which lets go of the lock.
-    config.stash[_RUN_LOCK_FILE] = lock
+    with RUN_LOCK.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            reporter = pytestconfig.pluginmanager.get_plugin("terminalreporter")
+            if reporter is not None:
+                reporter.write_line(
+                    "Another test run is using the simulator's ports: "
+                    "waiting for it to end."
+                )
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        # Closing the file lets go of the lock.
+        yield
 
 
 def can_listen(port: int) -> bool:
@@ -76,11 +81,18 @@ def can_listen(port: int) -> bool:
 # can hold its ports a moment longer, and the next test's simulator or
 # socket then can't open them.
 @pytest.fixture(autouse=True)
-def ports_free_again():
-    """After each test, waits up to `PORT_WAIT_S` until the simulator's
-    ports can be listened on again. A port already held before the test,
-    as by a simulator left running, isn't waited for.
+def ports_free_again(request: pytest.FixtureRequest):
+    """After each test that requires `simulator_ports`, waits up to
+    `PORT_WAIT_S` until the simulator's ports can be listened on again.
+    A port already held before the test, as by a simulator left running,
+    isn't waited for. Other tests don't look at the ports, which another
+    test run may be using.
     """
+    if "simulator_ports" not in request.fixturenames:
+        yield
+        return
+    # Before looking: looking binds the ports for a moment.
+    request.getfixturevalue("simulator_ports")
     ports = [
         port
         for port in (fake_robot.PORT, fake_robot.PICTURE_PORT, view_server.PORT)
@@ -95,11 +107,12 @@ def ports_free_again():
 
 
 @pytest.fixture
-def start_simulation():
+def start_simulation(simulator_ports):
     """Returns a function that starts a simulation in `arena`, default
-    `default_arena()`, with a fake robot serving it and a picture server,
-    and returns the simulation. `keep_position` is `fake_robot.serve`'s.
-    Each is stopped after the test.
+    `default_arena()`, with a fake robot serving it, and returns the
+    simulation. `keep_position` is `fake_robot.serve`'s. Each is stopped
+    after the test. With no `picture_server`, the SDK's picture uploads
+    fail.
     """
     running = []
 
@@ -109,16 +122,25 @@ def start_simulation():
         simulation = mecanum.simulation(arena or default_arena())
         simulation.start()
         server = fake_robot.serve("127.0.0.1", simulation, keep_position)
-        pictures = fake_robot.PictureServer("127.0.0.1")
-        pictures.start()
-        running.append((server, pictures, simulation))
+        running.append((server, simulation))
         return simulation
 
     yield start
-    for server, pictures, simulation in running:
+    for server, simulation in running:
         server.stop(grace=None).wait()
-        pictures.close()
         simulation.close()
+
+
+# Not part of `start_simulation`: `PictureServer.close` waits for the
+# server's thread (`fake_robot._CLOSE_CHECK_S`), which a test that
+# uploads no pictures needn't wait for.
+@pytest.fixture
+def picture_server(simulator_ports):
+    """Starts a `fake_robot.PictureServer`, closed after the test."""
+    pictures = fake_robot.PictureServer("127.0.0.1")
+    pictures.start()
+    yield
+    pictures.close()
 
 
 # Requires `start_simulation`, so that it stops the fake robot only
