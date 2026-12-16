@@ -176,7 +176,12 @@ def arena_message(simulation: Simulation) -> dict:
             "track_cm": mecanum.TRACK_CM,
             "wheelbase_cm": mecanum.WHEELBASE_CM,
             "distance_sensor": asdict(mecanum.DISTANCE_SENSOR),
-            "camera": asdict(mecanum.CAMERA),
+            "camera": {
+                **asdict(mecanum.CAMERA),
+                "width_px": camera.WIDTH_PX,
+                "height_px": camera.HEIGHT_PX,
+                "focal_px": camera.FOCAL_PX,
+            },
         },
     }
 

@@ -68,6 +68,11 @@
     border-radius: 6px; background: #eef1f4;
   }
   #camera-picture[hidden] { display: none; }
+  #camera-lens {
+    display: block; width: 100%; height: auto; margin-top: 8px;
+    border-radius: 6px; background: #eef1f4;
+  }
+  #camera-lens[hidden] { display: none; }
   #doing { font-weight: 600; }
   #blocked {
     background: var(--warn-bg); color: var(--warn-text);
@@ -189,7 +194,9 @@
     <label><input type="checkbox" id="tag-ids" checked autocomplete="off"> Tag IDs</label>
     <label><input type="checkbox" id="robot-camera" checked autocomplete="off"> Robot's camera</label>
   </div>
+  <canvas id="camera-lens" width="640" height="480" hidden></canvas>
   <img id="camera-picture" alt="What the robot's camera sees" width="640" height="480">
+  <pre id="camera-stats" hidden></pre>
 
   <h2>Robot</h2>
   <!-- Ticked or not by the simulator's `keep-position` event; usable

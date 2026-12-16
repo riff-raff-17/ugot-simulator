@@ -48,7 +48,7 @@ const elements = Object.fromEntries(
     'tag-ids', 'robot-camera', 'camera-picture', 'no-webgl', 'scene', 'watching',
     'edit-arena', 'edit-arena-note', 'arena-files', 'arena-file', 'use-arena',
     'delete-arena', 'delete-arena-check', 'delete-arena-question', 'delete-arena-yes',
-    'delete-arena-no', 'arena-status', 'arena-folder', 'keep-position']
+    'delete-arena-no', 'arena-status', 'arena-folder', 'keep-position', 'camera-lens']
     .map((id) => [id, document.getElementById(id)]),
 );
 const cameraButtons = document.querySelectorAll('[data-camera]');
@@ -96,9 +96,14 @@ function start() {
   elements['tag-ids'].addEventListener('change', () => {
     view.setTagIdsShown(elements['tag-ids'].checked);
   });
-  // The simulator draws the picture, so it's shown without WebGL2 too.
+  // PROTOTYPE: drawn here with WebGL2, else the simulator's.
+  const usesLens = Boolean(view) && lensPicture;
+  elements['camera-lens'].hidden = !usesLens;
+  elements['camera-picture'].hidden = usesLens;
   elements['robot-camera'].addEventListener('change', () => {
-    elements['camera-picture'].hidden = !elements['robot-camera'].checked;
+    const shown = elements['robot-camera'].checked;
+    elements['camera-lens'].hidden = !shown || !usesLens;
+    elements['camera-picture'].hidden = !shown || usesLens;
   });
   elements['edit-arena'].addEventListener('click', startEditing);
   elements['keep-position'].addEventListener('change', changeKeepPosition);
@@ -336,9 +341,38 @@ function onState(state) {
   showInPanel(state);
 }
 
+// PROTOTYPE: the panel's picture drawn by three.js, unless the page's
+// address has `?picture=python`; `?camera-stats` shows its cost.
+const params = new URLSearchParams(location.search);
+const lensPicture = params.get('picture') !== 'python';
+const lensStats = params.has('camera-stats') ? { lastMs: null, frames: [], lens: [], main: [] } : null;
+
 function frame(nowMs) {
   requestAnimationFrame(frame);
-  view.render(drawnAt(nowMs / 1000), nowMs / 1000);
+  const lens = elements['camera-lens'];
+  const context = lensPicture && !lens.hidden ? lens.getContext('2d') : null;
+  view.render(drawnAt(nowMs / 1000), nowMs / 1000, context, lensStats);
+  if (lensStats) showLensStats(nowMs);
+}
+
+// PROTOTYPE: shows the median and 90th percentile of the last 120
+// frames' interval, and of the time the lens pass and the main pass
+// took, each waited out on the GPU.
+function showLensStats(nowMs) {
+  const s = lensStats;
+  if (s.lastMs !== null) s.frames.push(nowMs - s.lastMs);
+  s.lastMs = nowMs;
+  for (const list of [s.frames, s.lens, s.main]) while (list.length > 120) list.shift();
+  const summary = (list) => {
+    if (!list.length) return '-';
+    const sorted = [...list].sort((a, b) => a - b);
+    const at = (q) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
+    return `${at(0.5).toFixed(2)} / ${at(0.9).toFixed(2)} ms`;
+  };
+  const stats = document.getElementById('camera-stats');
+  stats.hidden = false;
+  stats.textContent = `median / 90%\nframe ${summary(s.frames)}\nlens  ${summary(s.lens)}\n`
+    + `main  ${summary(s.main)}`;
 }
 
 // Returns the robot `DRAW_DELAY_S` behind the simulation's time at
@@ -442,6 +476,14 @@ function hasWebGL2() {
   }
 }
 
+// PROTOTYPE: returns once the GPU has drawn what it was given, by
+// reading a pixel back, for `?camera-stats`.
+const gpuPixel = new Uint8Array(4);
+function waitForGpu(renderer) {
+  const gl = renderer.getContext();
+  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, gpuPixel);
+}
+
 // The 3D scene: the arena, the robot, its trail, and the cameras.
 class View {
   constructor(container) {
@@ -482,6 +524,16 @@ class View {
 
     this._followCamera = new THREE.PerspectiveCamera(50, 1, 1, 5000);
     this._followLook = new THREE.Vector3();
+
+    // PROTOTYPE: the robot's camera, as camera.py's `_View` places it;
+    // its field of view is set from the `arena` event's camera. Near as
+    // camera.py's `_NEAR_CM`.
+    this._lensCamera = new THREE.PerspectiveCamera(50, 4 / 3, 1, 5000);
+    this._lensCamera.rotation.order = 'YXZ';
+    this._lensShape = null;
+    // The shadow map is drawn once a frame, for the main view, and the
+    // lens pass uses the last one.
+    this._renderer.shadowMap.autoUpdate = false;
     // Whether the follow camera jumps to the robot, rather than
     // catching up.
     this._followJumps = true;
@@ -511,6 +563,11 @@ class View {
     this._robot = new Robot(message.robot);
     this._robot.object.visible = false;
     this._scene.add(this._robot.object);
+    const lens = message.robot.camera;
+    this._lensShape = lens;
+    this._lensCamera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(lens.height_px / 2 / lens.focal_px));
+    this._lensCamera.aspect = lens.width_px / lens.height_px;
+    this._lensCamera.updateProjectionMatrix();
 
     // A reconnection to the same arena keeps the cameras and the trail.
     const arenaJson = JSON.stringify(arena);
@@ -629,7 +686,7 @@ class View {
 
   // Draws a frame at the page's time `nowS`, in seconds, with the robot
   // at `drawn` (from `drawnAt`, or `null` for no robot yet).
-  render(drawn, nowS) {
+  render(drawn, nowS, lensContext = null, stats = null) {
     const frameS = this._lastFrameS === null ? 0 : nowS - this._lastFrameS;
     this._lastFrameS = nowS;
     if (this._robot && drawn && !this._editing) {
@@ -640,7 +697,9 @@ class View {
       this._robot.setWheelAngles(drawn.wheel_deg);
       this._robot.setDistance(this.beamShown ? drawn.distance_cm : null);
       this.trail.setTip(x, z);
+      if (lensContext) this._drawLens(lensContext, stats);
     }
+    this._renderer.shadowMap.needsUpdate = true;
 
     let camera = this._orbitCamera;
     if (this._mode === 'orbit') {
@@ -652,8 +711,66 @@ class View {
       this._follow(frameS);
       camera = this._followCamera;
     }
+    const mainStart = stats ? performance.now() : 0;
     this._renderer.render(this._scene, camera);
+    if (stats) {
+      waitForGpu(this._renderer);
+      stats.main.push(performance.now() - mainStart);
+    }
     this.onFrame?.();
+  }
+
+  // PROTOTYPE: draws what the robot's camera sees into `context`, a 2D
+  // canvas's, at its size: renders it into the corner of the view's
+  // canvas, copies it out, and leaves the main pass to draw over it.
+  // The robot, its trail and the cards' labels aren't in the picture.
+  _drawLens(context, stats) {
+    const start = stats ? performance.now() : 0;
+    const renderer = this._renderer;
+    const target = context.canvas;
+    const ratio = renderer.getPixelRatio();
+    const source = renderer.domElement;
+    // As large as the panel shows it, but no larger than the robot's.
+    const shownWidth = Math.round(target.clientWidth * window.devicePixelRatio);
+    const width = Math.min(this._lensShape.width_px, shownWidth, source.width);
+    const height = Math.min(
+      Math.round((width * this._lensShape.height_px) / this._lensShape.width_px),
+      source.height,
+    );
+    if (width <= 0 || height <= 0) return;
+    if (target.width !== width || target.height !== height) {
+      target.width = width;
+      target.height = height;
+    }
+
+    const robot = this._robot.object;
+    const heading = robot.rotation.y;
+    const ahead = this._lensShape.ahead_cm;
+    const lens = this._lensCamera;
+    lens.position.set(
+      robot.position.x - Math.sin(heading) * ahead,
+      this._lensShape.height_cm,
+      robot.position.z - Math.cos(heading) * ahead,
+    );
+    lens.rotation.set(-THREE.MathUtils.degToRad(this._lensShape.tilt_down_deg), heading, 0);
+
+    const labels = this._arenaGroup.userData.tagLabels;
+    const hidden = [robot, this.trail.mesh, labels].map((object) => [object, object.visible]);
+    for (const [object] of hidden) object.visible = false;
+    renderer.setViewport(0, 0, width / ratio, height / ratio);
+    renderer.setScissor(0, 0, width / ratio, height / ratio);
+    renderer.setScissorTest(true);
+    renderer.render(this._scene, lens);
+    renderer.setScissorTest(false);
+    const size = renderer.getSize(new THREE.Vector2());
+    renderer.setViewport(0, 0, size.x, size.y);
+    for (const [object, visible] of hidden) object.visible = visible;
+    // The viewport's origin is the canvas's bottom left.
+    context.drawImage(source, 0, source.height - height, width, height, 0, 0, width, height);
+    if (stats) {
+      waitForGpu(renderer);
+      stats.lens.push(performance.now() - start);
+    }
   }
 
   _follow(frameS) {
@@ -729,6 +846,7 @@ class Trail {
     mesh.frustumCulled = false;
     scene.add(mesh);
     this._mesh = mesh;
+    this.mesh = mesh;
     this.clear();
   }
 
