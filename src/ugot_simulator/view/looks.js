@@ -59,6 +59,7 @@ export const RIMS = {
   spokes: 'Spokes',
   turbine: 'Turbine',
   disc: 'Disc',
+  hypno: 'Hypno',
 };
 
 // On the controller block; all but `none` drawn by `DECAL_BUILDERS`.
@@ -68,6 +69,7 @@ export const DECALS = {
   flash: 'Side flash',
   chequered: 'Chequered',
   number: 'Race number',
+  hotrod: 'Hot rod flames',
 };
 
 // On top of the robot; all but `none` drawn by `TOPPER_BUILDERS`.
@@ -76,6 +78,7 @@ export const TOPPERS = {
   spoiler: 'Spoiler',
   antenna: 'Antenna',
   exhausts: 'Exhausts',
+  afterburner: 'Afterburner',
 };
 
 // The most characters a name can have.
@@ -292,6 +295,20 @@ function flatUp(geometry, material, x, y, z) {
   return part;
 }
 
+// Returns `shape`, drawn in z, y as x, y, as a solid `width` across x,
+// centred on x = 0, its edges bevelled by `bevel`.
+function alongX(shape, width, bevel) {
+  const geometry = new THREE.ExtrudeGeometry(shape, {
+    depth: width,
+    bevelEnabled: bevel > 0,
+    bevelSize: bevel,
+    bevelThickness: bevel,
+    bevelSegments: 1,
+  });
+  // Turned so the shape's x runs along z, and the extrusion along -x.
+  return geometry.rotateY(-Math.PI / 2).translate(width / 2, 0, 0);
+}
+
 // Each rim adds its parts to `wheel`, the group that turns, on `face`, a
 // `Robot.wheelFaces` entry; `parts` is `dressedRobot`'s.
 const RIM_BUILDERS = {
@@ -345,7 +362,47 @@ const RIM_BUILDERS = {
     wheel.add(onFace(slot, materials.panel, face, 0.06));
     wheel.add(onFace(new THREE.CircleGeometry(radius * 0.22, SEGMENTS), materials.panel, face, 0.06));
   },
+
+  // A two-armed spiral in the accent colour on a near-black disc, so a
+  // rolling wheel seems to drill out going forward and in going back,
+  // on both sides. A trim dot at one arm's end keeps it from looking the
+  // same a half turn on.
+  hypno({ shape, materials }, wheel, face) {
+    const disc = (shape.wheel_diameter_cm / 2) * 0.88;
+    const black = new THREE.MeshLambertMaterial({ color: HYPNO.black });
+    wheel.add(onFace(new THREE.CircleGeometry(disc, 2 * SEGMENTS), black, face, 0.03));
+    // The arm's middle runs out from the centre, `HYPNO.halfWidth` short
+    // of the disc's edge; drawn mirrored on the left, as seen from
+    // outside each turns the same way.
+    const reach = disc - HYPNO.halfWidth;
+    const point = (start, t, offset) => {
+      const angle = face.side * (start + t * HYPNO.turns * 2 * Math.PI);
+      const r = t * reach + offset;
+      return new THREE.Vector2(r * Math.cos(angle), r * Math.sin(angle));
+    };
+    for (const start of [0, Math.PI]) {
+      const outer = [];
+      const inner = [];
+      for (let i = 0; i <= HYPNO.steps; i++) {
+        const t = i / HYPNO.steps;
+        // Pointed at the centre.
+        const half = HYPNO.halfWidth * Math.min(1, t / HYPNO.pointShare);
+        outer.push(point(start, t, half));
+        inner.push(point(start, t, -half));
+      }
+      const geometry = new THREE.ShapeGeometry(new THREE.Shape([...outer, ...inner.reverse()]));
+      wheel.add(onFace(geometry, materials.accent, face, 0.06));
+    }
+    const end = point(0, 1, 0);
+    const dot = new THREE.CircleGeometry(HYPNO.halfWidth * 0.7, SEGMENTS).translate(end.x, end.y, 0);
+    wheel.add(onFace(dot, materials.trim, face, 0.09));
+  },
 };
+
+// The `hypno` rim: its disc's colour; how many turns each arm makes;
+// half an arm's width, in cm; the share of its length over which it
+// widens from its point; and the steps each arm is drawn in.
+const HYPNO = { black: '#141619', turns: 1.5, halfWidth: 0.28, pointShare: 0.25, steps: 64 };
 
 // Each decal adds its parts to the robot; `parts` is `dressedRobot`'s.
 const DECAL_BUILDERS = {
@@ -433,7 +490,139 @@ const DECAL_BUILDERS = {
     const y = sideMiddle(controller);
     for (const side of [-1, 1]) robot.object.add(onSide(robot, geometry, material, side, y));
   },
+
+  // Flames in two layers, the accent colour and the trim, licking back
+  // from the front of the controller block, round its corners and along
+  // its sides, and along the dark strip on each arm's top.
+  hotrod({ robot, materials }) {
+    const { controller, arms } = robot.places;
+    const add = (parent, place, size) => {
+      parent.add(mesh(flameGeometry(FLAMES, place, size, STAND_OFF), materials.accent));
+      parent.add(mesh(flameGeometry(innerFlames(), place, size, 2 * STAND_OFF), materials.trim));
+    };
+    const margin = 0.2;
+    const bottom = sideBottom(controller) + margin;
+    const height = controller.top - margin - bottom;
+    for (const side of [-1, 1]) {
+      const along = controllerSide(controller, side);
+      add(robot.object, (s, y) => along.place(margin + s, bottom + y), {
+        length: along.length - 2 * margin, height,
+      });
+    }
+    for (const { group, strip, backward } of arms) {
+      const length = strip.to - strip.from;
+      // From the strip's front end back, its height across the strip.
+      const z = (s) => (backward > 0 ? strip.from + s : strip.to - s);
+      add(group, (s, y) => ({
+        point: new THREE.Vector3(y - strip.width / 2, strip.y, z(s)),
+        normal: new THREE.Vector3(0, 1, 0),
+      }), { length, height: strip.width });
+    }
+  },
 };
+
+// The `hotrod` decal's outer layer: tongues for `flameGeometry`, in
+// shares of the space they're laid in, from its front and bottom.
+const FLAMES = [
+  { from: 0, to: 0.82, y: 0.7, rise: 0.12, height: 0.5, wave: 0.07 },
+  { from: 0.02, to: 1, y: 0.47, rise: 0.04, height: 0.66, wave: -0.08 },
+  { from: 0.04, to: 0.66, y: 0.26, rise: -0.08, height: 0.48, wave: 0.06 },
+  { from: 0.3, to: 0.92, y: 0.86, rise: 0.04, height: 0.22, wave: -0.04 },
+];
+
+// The `hotrod` decal's inner layer: `FLAMES` thinner and shorter.
+function innerFlames() {
+  return FLAMES.map((tongue) => ({
+    ...tongue,
+    from: tongue.from + 0.03,
+    to: tongue.from + 0.03 + (tongue.to - tongue.from) * 0.7,
+    height: tongue.height * 0.5,
+  }));
+}
+
+// Returns flames' geometry, laid on a surface `size.length` by
+// `size.height` cm by `place(s, y)`, which returns `{ point, normal }`:
+// the point `s` cm back from the space's front and `y` cm up from its
+// bottom, and the surface's outward normal there, each a
+// `THREE.Vector3` it may change. Each of `tongues` runs back from
+// `from` to `to`, its middle rising from `y` by `rise` and waving
+// `wave` either side, `height` tall behind its round front and
+// pointed at its tip, all in shares of `size`. It stands `out` cm off
+// the surface.
+function flameGeometry(tongues, place, size, out) {
+  const positions = [];
+  const normals = [];
+  const triangle = (a, b, c) => {
+    const facing = new THREE.Vector3()
+      .subVectors(b.point, a.point)
+      .cross(new THREE.Vector3().subVectors(c.point, a.point))
+      .dot(a.normal);
+    for (const corner of facing < 0 ? [a, c, b] : [a, b, c]) {
+      positions.push(...corner.point.toArray());
+      normals.push(...corner.normal.toArray());
+    }
+  };
+  for (const tongue of tongues) {
+    const lengthCm = (tongue.to - tongue.from) * size.length;
+    const halfCm = (tongue.height * size.height) / 2;
+    const steps = Math.ceil(lengthCm / FLAME_STEP_CM);
+    let previous = null;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const nose = Math.min((t * lengthCm) / halfCm, 1);
+      const half = halfCm * Math.sqrt(1 - (1 - nose) ** 2) * (1 - t) ** 1.2;
+      const wave = tongue.wave * Math.sin(1.5 * Math.PI * t);
+      const middle = (tongue.y + tongue.rise * t + wave) * size.height;
+      const s = tongue.from * size.length + t * lengthCm;
+      const row = [middle - half, middle + half].map((y) => {
+        const { point, normal } = place(s, y);
+        return { point: point.addScaledVector(normal, out), normal };
+      });
+      if (previous) {
+        triangle(previous[0], row[0], row[1]);
+        triangle(previous[0], row[1], previous[1]);
+      }
+      previous = row;
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  return geometry;
+}
+
+// How far apart, in cm, `flameGeometry` places the rows of a tongue:
+// near enough to follow the controller's rounded corners.
+const FLAME_STEP_CM = 0.25;
+
+// Returns `{ place, length }`: a `place` for `flameGeometry` around
+// `controller`'s side `side` (-1 left, 1 right), from the middle of its
+// front, round its rounded corner and back along its flat, for
+// `length` cm.
+function controllerSide(controller, side) {
+  const { radius } = controller;
+  const front = controller.width / 2 - radius;
+  const corner = (Math.PI / 2) * radius;
+  const flat = controller.length / 2 - radius;
+  const place = (s, y) => {
+    let x;
+    let z;
+    let angle;
+    if (s < front) {
+      [x, z, angle] = [s, -controller.length / 2, 0];
+    } else if (s < front + corner) {
+      angle = (s - front) / radius;
+      [x, z] = [front + radius * Math.sin(angle), -flat - radius * Math.cos(angle)];
+    } else {
+      [x, z, angle] = [front + radius, -flat + s - front - corner, Math.PI / 2];
+    }
+    return {
+      point: new THREE.Vector3(side * x, y, z),
+      normal: new THREE.Vector3(side * Math.sin(angle), 0, -Math.cos(angle)),
+    };
+  };
+  return { place, length: front + corner + 2 * flat };
+}
 
 // The lowest part of the controller block's sides that the motors and
 // arms leave in view, in cm above the floor.
@@ -510,26 +699,213 @@ const TOPPER_BUILDERS = {
     robot.object.add(flagMesh);
   },
 
-  // Two short pipes out of the back, angled up, dark with an accent rim.
+  // A supercar's rear: a tail behind the controller block in the body's
+  // colour, louvred on top, with two big hexagonal exhaust tips through
+  // a dark panel on its back, and a diffuser's fins under it. Nothing
+  // runs across the back in the accent colour, which would look like a
+  // light.
   exhausts({ robot, materials }) {
     const { controller } = robot.places;
-    const length = 2.6;
-    const tilt = THREE.MathUtils.degToRad(70);
-    for (const side of [-1, 1]) {
-      const pipe = new THREE.Group();
-      pipe.position.set(side * 2, sideMiddle(controller), controller.length / 2 - 0.6);
-      // Its +y, along the pipe, turned up and back.
-      pipe.rotation.x = tilt;
-      pipe.add(mesh(
-        new THREE.CylinderGeometry(0.6, 0.6, length, SEGMENTS), materials.dark, 0, length / 2, 0,
+    const { width, bevel, tipRadius, tipOut } = SUPERCAR;
+    // The tail's side, in z, y: from inside the controller's back, under
+    // its top, sloping down to the back.
+    const front = controller.length / 2 - 0.5;
+    const back = front + SUPERCAR.length;
+    const bottom = controller.bottom + 0.1;
+    const frontTop = controller.top - 0.2;
+    const backTop = frontTop - SUPERCAR.drop;
+    const side = new THREE.Shape();
+    side.moveTo(front, bottom);
+    side.lineTo(back, bottom);
+    side.lineTo(back, backTop);
+    side.lineTo(front, frontTop);
+    side.closePath();
+    robot.object.add(mesh(alongX(side, width - 2 * bevel, bevel), materials.body));
+    // The bevel stands the tail's faces `bevel` off its side's shape.
+    const backFace = back + bevel;
+
+    // Louvres across the engine cover.
+    const slope = Math.atan2(frontTop - backTop, back - front);
+    const louvre = new THREE.BoxGeometry(width - 2, 0.15, 0.35);
+    for (const share of [0.3, 0.5, 0.7]) {
+      const part = mesh(
+        louvre, materials.dark, 0,
+        frontTop + bevel + 0.05 - share * (frontTop - backTop), front + share * (back - front),
+      );
+      part.rotation.x = slope;
+      robot.object.add(part);
+    }
+
+    // The dark panel on the back, and the tips through it.
+    const panelHeight = backTop - bottom;
+    robot.object.add(mesh(
+      new THREE.BoxGeometry(width - 0.6, panelHeight, 0.1), materials.panel,
+      0, (bottom + backTop) / 2, backFace + 0.05,
+    ));
+    const tipY = (bottom + backTop) / 2 + 0.1;
+    const tipX = width / 2 - tipRadius - 0.45;
+    const liner = materials.panel.clone();
+    liner.side = THREE.BackSide;
+    // Hexagons, turned so that, laid along z, their top and bottom are
+    // flat.
+    const hexagon = (radius, length, open) =>
+      new THREE.CylinderGeometry(radius, radius, length, 6, 1, open).rotateY(Math.PI / 6);
+    const tipLength = tipOut + 0.6;
+    for (const x of [-tipX, tipX]) {
+      const tip = new THREE.Group();
+      tip.position.set(x, tipY, backFace + tipOut - tipLength / 2);
+      // Built around y, then laid along z, +y pointing back.
+      tip.rotation.x = Math.PI / 2;
+      tip.add(mesh(hexagon(tipRadius, tipLength, true), materials.body));
+      tip.add(mesh(hexagon(tipRadius - 0.08, tipLength, true), liner));
+      tip.add(mesh(hexagon(tipRadius + 0.12, 0.3, true), materials.accent, 0, tipLength / 2 - 0.15, 0));
+      // The mouth, deep inside.
+      tip.add(mesh(hexagon(tipRadius - 0.1, 0.05, false), materials.panel, 0, -tipLength / 2 + 0.3, 0));
+      robot.object.add(tip);
+      // The accent band's end, round the open mouth, its corners lined
+      // up with the tip's.
+      robot.object.add(mesh(
+        new THREE.RingGeometry(tipRadius - 0.08, tipRadius + 0.12, 6, 1, 0), materials.accent,
+        x, tipY, backFace + tipOut,
       ));
-      pipe.add(mesh(
-        new THREE.CylinderGeometry(0.7, 0.7, 0.4, SEGMENTS), materials.accent, 0, length, 0,
-      ));
-      robot.object.add(pipe);
+    }
+
+    // The diffuser's fins, deepest at the back.
+    const fin = new THREE.Shape();
+    fin.moveTo(front + 0.5, bottom);
+    fin.lineTo(back, bottom);
+    fin.lineTo(back, bottom - SUPERCAR.finDepth);
+    fin.closePath();
+    const fins = SUPERCAR.fins;
+    for (let i = 0; i < fins; i++) {
+      const x = (i / (fins - 1) - 0.5) * (width - 1.4);
+      robot.object.add(mesh(alongX(fin, 0.25, 0), materials.dark, x, 0, 0));
     }
   },
+
+  // Twin jet engine pods over the back, behind the dark top, joined by a
+  // wing on a swept pylon. Seen from behind, the pods sit either side of
+  // the name on the top, and from above, clear of it and the arrow.
+  afterburner({ robot, shape, materials }) {
+    const { controller, top } = robot.places;
+    const { radius, rise, ringTube } = AFTERBURNER;
+    const front = top.z + top.length / 2 + ringTube + 0.2;
+    const back = shape.length_cm / 2 - 0.3;
+    const y = top.y + rise;
+    // Out past the name's edge (`writeName`).
+    const x = top.width / 2 - NAME_CORNER_INSET + ringTube + radius + 0.1;
+    for (const side of [-1, 1]) {
+      // The fans turn opposite ways.
+      const pod = jetPod(robot, materials, front, back, side);
+      pod.position.set(side * x, y, 0);
+      robot.object.add(pod);
+    }
+
+    const wing = { y: y - radius + 0.4, thickness: 0.3, front: front + 1.2, back: front + 3.6 };
+    robot.object.add(mesh(
+      new THREE.BoxGeometry(2 * x, wing.thickness, wing.back - wing.front), materials.dark,
+      0, wing.y, (wing.front + wing.back) / 2,
+    ));
+    // The pylon, swept back from the controller's top behind the dark
+    // top up to the wing.
+    const below = wing.y - wing.thickness / 2 + 0.05;
+    const pylon = new THREE.Shape();
+    pylon.moveTo(top.z + top.length / 2 + 0.1, controller.top);
+    pylon.lineTo(controller.length / 2 - 0.2, controller.top);
+    pylon.lineTo(wing.back - 0.4, below);
+    pylon.lineTo(wing.front + 0.3, below);
+    pylon.closePath();
+    robot.object.add(mesh(alongX(pylon, 0.6, 0), materials.dark));
+  },
 };
+
+// The `exhausts` topper, in cm: the tail's width across, its length
+// back from inside the controller, how far its top drops to the back,
+// and the bevel on its edges; each tip's radius, corner to corner, and
+// how far it stands out of the tail; and the diffuser's fins, and how
+// far below the tail they reach at the back.
+const SUPERCAR = {
+  width: 7.2, length: 4.3, drop: 0.7, bevel: 0.15,
+  tipRadius: 1.4, tipOut: 0.8,
+  fins: 5, finDepth: 2.8,
+};
+
+// The `afterburner` topper: each pod's radius, and how far its axis is
+// above the robot's top, in cm; its intake ring's thickness, in cm; its
+// fan's blades, an odd number so it never looks the same a half turn
+// on; its nozzle's length, in cm; and the fan's turns for each of the
+// wheels'.
+const AFTERBURNER = { radius: 1.4, rise: 2.8, ringTube: 0.3, blades: 7, nozzleLength: 1.8, fanRatio: 4 };
+
+// Returns one of the `afterburner` topper's pods, in a group whose
+// origin is on its axis, which runs along z from `front` to `back`: an
+// intake ring in the accent colour, a fan inside that spins as the
+// robot drives, `spin` (-1 or 1) choosing which way, and a nozzle of
+// petals, dark inside. Registers the fan in `robot.spinners`.
+function jetPod(robot, materials, front, back, spin) {
+  const { radius, ringTube, blades, nozzleLength } = AFTERBURNER;
+  const pod = new THREE.Group();
+  // Round parts here are built around y, then laid along z, their +y
+  // pointing back.
+  const alongZ = (geometry, z) => geometry.rotateX(Math.PI / 2).translate(0, 0, z);
+
+  pod.add(mesh(new THREE.TorusGeometry(radius, ringTube, 8, SEGMENTS), materials.accent, 0, 0, front));
+  const bodyFront = front + ringTube / 2;
+  const bodyBack = back - nozzleLength;
+  pod.add(mesh(alongZ(
+    new THREE.CylinderGeometry(radius - 0.18, radius - 0.04, bodyBack - bodyFront, 12),
+    (bodyFront + bodyBack) / 2,
+  ), materials.body));
+  // The intake's dark back, facing forward.
+  const hole = radius - ringTube;
+  const intake = mesh(new THREE.CircleGeometry(hole, SEGMENTS), materials.panel, 0, 0, bodyFront - 0.02);
+  intake.rotation.y = Math.PI;
+  pod.add(intake);
+
+  // The fan: blades in the mark's colour, which shows on the panel's,
+  // round a spinner in the accent colour.
+  const fan = new THREE.Group();
+  fan.position.z = front - 0.08;
+  const spinner = 0.3 * hole;
+  const bladeFrom = 0.8 * spinner;
+  const bladeTo = hole - 0.1;
+  const blade = new THREE.BoxGeometry(0.3, bladeTo - bladeFrom, 0.08);
+  for (let i = 0; i < blades; i++) {
+    const pivot = new THREE.Group();
+    pivot.rotation.z = (i / blades) * 2 * Math.PI;
+    const part = mesh(blade, materials.mark, 0, (bladeFrom + bladeTo) / 2, 0);
+    // Pitched, as a fan's blades are.
+    part.rotation.y = spin * 0.6;
+    pivot.add(part);
+    fan.add(pivot);
+  }
+  fan.add(mesh(
+    alongZ(new THREE.ConeGeometry(spinner, 2 * spinner, 8), 0).rotateX(Math.PI),
+    materials.accent, 0, 0, 0,
+  ));
+  pod.add(fan);
+  robot.spinners.push({ object: fan, ratio: spin * AFTERBURNER.fanRatio });
+
+  // The nozzle: petals narrowing to the back, dark and the body's
+  // colour in turn, round a dark throat. Not the trim's, which in some
+  // schemes looks like fire or a glow.
+  const petals = 8;
+  for (let i = 0; i < petals; i++) {
+    const petal = new THREE.CylinderGeometry(
+      radius - 0.5, radius - 0.18, nozzleLength, 1, 1, true,
+      (i / petals) * 2 * Math.PI, (2 * Math.PI) / petals,
+    );
+    const material = i % 2 ? materials.body : materials.dark;
+    pod.add(mesh(alongZ(petal, bodyBack + nozzleLength / 2), material));
+  }
+  const throat = new THREE.CircleGeometry(radius - 0.22, SEGMENTS);
+  pod.add(mesh(throat, materials.panel, 0, 0, bodyBack + 0.05));
+  return pod;
+}
+
+// How far the name on the dark top keeps in from its sides, in cm, off
+// its rounded corners.
+const NAME_CORNER_INSET = 0.8;
 
 // Writes `name` flat on the robot's top, reading from behind: on the
 // topper's `nameBoard` where it has one, otherwise on the dark top
@@ -537,12 +913,10 @@ const TOPPER_BUILDERS = {
 function writeName(parts, name) {
   const { robot, colours } = parts;
   const { top } = robot.places;
-  // The top's corners are rounded; this keeps the name off them.
-  const cornerInset = 0.8;
   const board = parts.nameBoard ?? {
     y: top.y,
     z: (top.arrowBack + top.z + top.length / 2) / 2,
-    width: top.width - 2 * cornerInset,
+    width: top.width - 2 * NAME_CORNER_INSET,
     depth: top.z + top.length / 2 - top.arrowBack - 0.5,
     colour: colours.panel,
   };

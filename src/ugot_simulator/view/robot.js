@@ -68,7 +68,13 @@ export class Robot {
     // long, centred at `z`; the heading arrow on it ends at `arrowBack`.
     // `controller`: the block under it, from `bottom` to `top`, `width`
     // across and `length` long, its upright edges rounded to `radius`.
-    this.places = {};
+    // `arms`: one for each motor's arm, in the order of `wheels`, each
+    // `{ group, strip, backward }`. In `group`, the dark strip along the
+    // arm's top, facing +y, runs along z from `strip.from` to `strip.to`,
+    // `strip.width` across centred on x = 0, and nothing on it is higher
+    // than `strip.y`; `backward`, -1 or 1, is the way along z towards
+    // the robot's back.
+    this.places = { arms: [] };
     this._buildBody(shape);
     this._buildFront(shape);
     // In the order of `Wheels` in simulation.py: lf, rf, lb, rb.
@@ -86,6 +92,10 @@ export class Robot {
     this.wheelFaces = [];
     // A look's label above the robot, or `null` for none.
     this.nameTag = null;
+    // A look's parts that turn as the robot drives, each
+    // `{ object, ratio }`: `setWheelAngles` turns `object` about its own
+    // z axis to the wheels' mean angle times `ratio`.
+    this.spinners = [];
     this.wheels = corners.map(([side, end]) => this._buildWheel(shape, side, end));
   }
 
@@ -98,12 +108,17 @@ export class Robot {
 
   // Turns each wheel to `wheelDeg[i]`, in degrees from where it was
   // built, positive rolling the robot forward, as `Snapshot.wheel_deg`
-  // in simulation.py.
+  // in simulation.py, and each of `spinners` with them.
   setWheelAngles(wheelDeg) {
     wheelDeg.forEach((deg, i) => {
       // Rolling forward, towards -z, is a negative turn about x.
       this.wheels[i].rotation.x = -THREE.MathUtils.degToRad(deg);
     });
+    if (this.spinners.length === 0) return;
+    const meanDeg = wheelDeg.reduce((sum, deg) => sum + deg, 0) / wheelDeg.length;
+    for (const { object, ratio } of this.spinners) {
+      object.rotation.z = THREE.MathUtils.degToRad(meanDeg) * ratio;
+    }
   }
 
   // Draws the distance sensor's beam `distanceCm` long, or none for
@@ -309,16 +324,29 @@ export class Robot {
     ));
     // A dark strip along its top, with an accent-coloured line down the
     // middle.
+    const stripFrom = 0.5;
     const stripLength = length * 0.55;
+    const stripWidth = armWidth - 0.6;
     slope.add(this._mesh(
-      new THREE.BoxGeometry(armWidth - 0.6, 0.2, stripLength),
-      'dark', 0, thickness / 2 + 0.1, stripLength / 2 + 0.5,
+      new THREE.BoxGeometry(stripWidth, 0.2, stripLength),
+      'dark', 0, thickness / 2 + 0.1, stripFrom + stripLength / 2,
     ));
+    const lineHeight = 0.22;
     slope.add(this._mesh(
-      new THREE.BoxGeometry(0.3, 0.22, stripLength * 0.8),
-      'accent', 0, thickness / 2 + 0.12, stripLength / 2 + 0.5,
+      new THREE.BoxGeometry(0.3, lineHeight, stripLength * 0.8),
+      'accent', 0, thickness / 2 + 0.01 + lineHeight / 2, stripFrom + stripLength / 2,
     ));
     this.object.add(toward);
+    this.places.arms.push({
+      group: slope,
+      strip: {
+        from: stripFrom,
+        to: stripFrom + stripLength,
+        width: stripWidth,
+        y: thickness / 2 + 0.01 + lineHeight,
+      },
+      backward: end,
+    });
   }
 
   // `side` is -1 for left and 1 for right; `end` is -1 for front and 1
