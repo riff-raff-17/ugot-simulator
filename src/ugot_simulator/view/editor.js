@@ -36,8 +36,9 @@ const TURN_STEP_DEG = 5;
 // points: degrees per straight piece. Only for drawing it until then.
 const ROUGH_CURVE_STEP_DEG = 5;
 
-// What can be chosen together, by its field in an arena file.
-const GROUPED = ['obstacles', 'props', 'cards', 'start'];
+// What can be chosen together, by its field in an arena file. A track
+// is chosen whole, never one of its points.
+const GROUPED = ['obstacles', 'props', 'cards', 'tracks', 'start'];
 
 const COLOURS = {
   selected: '#2f80ed',
@@ -55,8 +56,8 @@ const FACINGS = [[0, 'Up (0°)'], [90, 'Left (90°)'], [180, 'Down (180°)'], [2
 const HINTS = {
   select: 'Click a thing to choose it; drag to move it. Drag a chosen box\'s '
     + 'edge to size it. Drag across empty floor to choose the boxes, props and '
-    + 'cards there, or Shift-click to add or take away one. Delete removes '
-    + 'what\'s chosen; R turns a card or the start.',
+    + 'cards there, and the tracks wholly inside, or Shift-click to add or take '
+    + 'away one. Delete removes what\'s chosen; R turns a card or the start.',
   box: 'Drag to draw a box, or click for one 20 cm across.',
   wall: 'Drag to draw a wall, along x or y, as thin and as high as the '
     + 'arena\'s walls. It\'s a box: choose it with Select to change it.',
@@ -600,11 +601,13 @@ export class Editor {
     return this._group.some((thing) => thing.kind === kind && thing.index === index);
   }
 
-  // Adds `thing` to what's chosen, or takes it away if it's there.
+  // Adds `thing` to what's chosen, or takes it away if it's there. A
+  // chosen track's point counts as its track.
   _toggleChosen(thing) {
+    const selected = this._selected;
     const chosen = this._group.length ? [...this._group]
-      : this._selected && this._selected.point === undefined
-        && GROUPED.includes(this._selected.kind) ? [this._selected] : [];
+      : selected && GROUPED.includes(selected.kind)
+        ? [{ kind: selected.kind, index: selected.index }] : [];
     const at = chosen.findIndex((other) => other.kind === thing.kind && other.index === thing.index);
     if (at >= 0) chosen.splice(at, 1);
     else chosen.push({ kind: thing.kind, index: thing.index });
@@ -613,7 +616,9 @@ export class Editor {
   }
 
   // Chooses every box, prop and card that the rectangle from `a` to `b`
-  // reaches, and the start if its centre is in it.
+  // reaches, every track wholly in it, curves and all, and the start if
+  // its centre is in it. A track only partly in it isn't chosen: one
+  // running across the floor would be, whatever else was meant.
   _chooseIn(a, b) {
     const [x0, x1] = [Math.min(a[0], b[0]), Math.max(a[0], b[0])];
     const [y0, y1] = [Math.min(a[1], b[1]), Math.max(a[1], b[1])];
@@ -627,6 +632,11 @@ export class Editor {
         }
       });
     }
+    this._draft.tracks.forEach((_, index) => {
+      const inside = this._trackPoints(index).points
+        .every(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
+      if (inside) things.push({ kind: 'tracks', index });
+    });
     const start = this._draft.start;
     if (start.x_cm >= x0 && start.x_cm <= x1 && start.y_cm >= y0 && start.y_cm <= y1) {
       things.push({ kind: 'start', index: 0 });
@@ -1047,21 +1057,29 @@ export class Editor {
     };
     if (this._tool === 'select') {
       const hit = this._hit(p);
-      const groupable = hit && hit.point === undefined && !hit.edge && GROUPED.includes(hit.kind);
+      const groupable = hit && !hit.edge && GROUPED.includes(hit.kind)
+        && (hit.point === undefined || hit.kind === 'tracks');
       if (event.shiftKey) {
         if (groupable) this._toggleChosen(hit);
       } else if (groupable && this._inGroup(hit.kind, hit.index)) {
-        // Takes hold of them all, by this one.
-        this._gesture.hit = hit;
-        this._gesture.original = copy(this._item(hit));
-        this._gesture.group = this._group.map((thing) => ({
-          ...thing,
-          original: copy(this._item(thing)),
+        // Takes hold of them all, by this one; a track by the whole of it.
+        const thing = { kind: hit.kind, index: hit.index };
+        this._gesture.hit = thing;
+        this._gesture.original = copy(this._item(thing));
+        this._gesture.group = this._group.map((other) => ({
+          ...other,
+          original: copy(this._item(other)),
         }));
+        this._gesture.tracks = this._trackMove(this._group
+          .filter((other) => other.kind === 'tracks')
+          .map((other) => other.index));
       } else if (hit) {
         this._select({ kind: hit.kind, index: hit.index, point: hit.point });
         this._gesture.hit = hit;
         this._gesture.original = copy(this._item(hit));
+        if (hit.kind === 'tracks' && hit.point === undefined) {
+          this._gesture.tracks = this._trackMove([hit.index]);
+        }
       } else {
         this._select(null);
         this._gesture.marquee = true;
@@ -1137,6 +1155,7 @@ export class Editor {
       item.y_cm = this._snapGrid(original.y_cm + dy, free);
     } else if (hit.kind === 'tracks') {
       if (hit.point !== undefined) this._dragTrackPoint(hit, original, p, free);
+      else this._moveTracks(gesture.tracks, this._snapGrid(dx, free), this._snapGrid(dy, free));
     } else if (hit.edge) {
       this._dragEdge(hit, original, p, free);
     } else {
@@ -1150,26 +1169,80 @@ export class Editor {
 
   // Moves every thing in `gesture.group` by as far as the one it took
   // hold of moves, which snaps as it would alone, but not to the others.
+  // Taken hold of by a track, they move by whole steps of the grid, so
+  // its points on the grid stay on it.
   _dragGroup(gesture, p, free) {
     const hit = gesture.hit;
     const original = gesture.original;
     const dx = p[0] - gesture.start[0];
     const dy = p[1] - gesture.start[1];
-    let to;
-    if (hit.kind === 'start') {
-      to = [this._snapGrid(original.x_cm + dx, free), this._snapGrid(original.y_cm + dy, free)];
+    let moveX;
+    let moveY;
+    if (hit.kind === 'tracks') {
+      [moveX, moveY] = [this._snapGrid(dx, free), this._snapGrid(dy, free)];
     } else {
-      const box = this._footprint(hit.kind, original);
-      const byCentre = hit.kind !== 'obstacles';
-      const y = original.y_cm + dy;
-      const x = this._snapAxis(original.x_cm + dx, box.w, 0, [y, box.d], gesture.group, free, byCentre);
-      to = [x, this._snapAxis(y, box.d, 1, [x, box.w], gesture.group, free, byCentre)];
+      let to;
+      if (hit.kind === 'start') {
+        to = [this._snapGrid(original.x_cm + dx, free), this._snapGrid(original.y_cm + dy, free)];
+      } else {
+        const box = this._footprint(hit.kind, original);
+        const byCentre = hit.kind !== 'obstacles';
+        const y = original.y_cm + dy;
+        const x = this._snapAxis(original.x_cm + dx, box.w, 0, [y, box.d], gesture.group, free, byCentre);
+        to = [x, this._snapAxis(y, box.d, 1, [x, box.w], gesture.group, free, byCentre)];
+      }
+      [moveX, moveY] = [to[0] - original.x_cm, to[1] - original.y_cm];
     }
-    const [moveX, moveY] = [to[0] - original.x_cm, to[1] - original.y_cm];
     for (const thing of gesture.group) {
+      if (thing.kind === 'tracks') continue;
       const item = this._item(thing);
       item.x_cm = rounded(thing.original.x_cm + moveX);
       item.y_cm = rounded(thing.original.y_cm + moveY);
+    }
+    this._moveTracks(gesture.tracks, moveX, moveY);
+  }
+
+  // Returns what `_moveTracks` needs to move the tracks `indices`, as the
+  // draft has them now: their points, and each point of another track
+  // that's one of their points, where it joins them. A join at one of
+  // their curves' ends is found only once the simulator has answered
+  // for the draft as it is (`_trackPoints`): until then, the curve's end
+  // is a rough one, which no other track's point is.
+  _trackMove(indices) {
+    const moving = new Set(indices);
+    const tracks = indices.map((index) => ({
+      index,
+      points: copy(this._draft.tracks[index].points),
+    }));
+    const ends = indices.flatMap((index) => {
+      const { points, ends: at } = this._trackPoints(index);
+      return at.map((end) => points[end]);
+    });
+    const joins = [];
+    this._draft.tracks.forEach((track, index) => {
+      if (moving.has(index)) return;
+      track.points.forEach((point, at) => {
+        if (Array.isArray(point) && ends.some((end) => samePoint(end, point))) {
+          joins.push({ index, at, point: [...point] });
+        }
+      });
+    });
+    return { tracks, joins };
+  }
+
+  // Moves the tracks of `move`, from `_trackMove`, by `dx` and `dy` cm
+  // from where they were, their curves' centres with them, and pulls
+  // the points that join them along. A join at another track's curve's
+  // end can't follow: the simulator works that end out from the curve.
+  _moveTracks(move, dx, dy) {
+    const moved = ([x, y]) => [rounded(x + dx), rounded(y + dy)];
+    for (const { index, points } of move.tracks) {
+      this._draft.tracks[index].points = points.map((point) => (Array.isArray(point)
+        ? moved(point)
+        : { ...point, centre: moved(point.centre) }));
+    }
+    for (const { index, at, point } of move.joins) {
+      this._draft.tracks[index].points[at] = moved(point);
     }
   }
 
@@ -1538,14 +1611,15 @@ export class Editor {
       });
     }
 
-    // Tracks: the chosen one's line, and every track's points.
+    // Tracks: the chosen ones' lines, and every track's points.
     this._draft.tracks.forEach((track, index) => {
       const { points, ends } = this._trackPoints(index);
       const chosen = this._selected?.kind === 'tracks' && this._selected.index === index;
+      const grouped = this._inGroup('tracks', index);
       const problem = problemThings.has(`tracks ${index}`);
-      if (chosen || problem) {
+      if (chosen || grouped || problem) {
         context.lineWidth = 3;
-        context.strokeStyle = problem && !chosen ? COLOURS.problem : COLOURS.selected;
+        context.strokeStyle = problem && !chosen && !grouped ? COLOURS.problem : COLOURS.selected;
         context.beginPath();
         points.forEach(([x, y], i) => {
           const [sx, sy] = at(x, y);
