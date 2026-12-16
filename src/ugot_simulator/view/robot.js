@@ -47,6 +47,10 @@ const BEAM = { radius: 0.3, color: 0xe5484d, opacity: 0.6 };
 
 // Rollers on each wheel, as on the robot.
 const ROLLERS = 12;
+// How far each wheel's outer face is set into the wheel, in cm, between
+// the rollers' ends: what stands on it no further out stays inside the
+// robot's outline (ADR-0024).
+const FACE_RECESS = 0.5;
 // Sides on round parts: enough to read as round, few enough to stay
 // low-poly.
 export const SEGMENTS = 16;
@@ -81,8 +85,9 @@ export class Robot {
     for (const [side, end] of corners) this._buildDrive(shape, side, end);
     // Each wheel's outer face: `group`, which a look may hide and draw
     // another face in place of, in the wheel's group so it turns with
-    // it; `side`, -1 for left and 1 for right; and `x`, where the face
-    // is in the wheel's group.
+    // it; `side`, -1 for left and 1 for right; `x`, where the face is in
+    // the wheel's group; and `depth`, in cm, how far out from it a part
+    // may stand.
     this.wheelFaces = [];
     // A look's label above the robot, or `null` for none.
     this.nameTag = null;
@@ -338,20 +343,22 @@ export class Robot {
       wheel.add(mesh);
     };
 
+    const faceWidth = width - 2 * FACE_RECESS;
     axial(this._mesh(
-      new THREE.CylinderGeometry(radius * 0.6, radius * 0.6, width, SEGMENTS), 'dark', 0, 0, 0,
+      new THREE.CylinderGeometry(radius * 0.6, radius * 0.6, faceWidth, SEGMENTS),
+      'dark', 0, 0, 0,
     ));
-    // A plate at each face, between the rollers' ends.
+    // A plate at each face, set in between the rollers' ends.
     const plateWidth = 0.4;
     for (const face of [-1, 1]) {
       axial(this._mesh(
         new THREE.CylinderGeometry(radius * 0.92, radius * 0.92, plateWidth, ROLLERS),
-        'body', face * (width / 2 - plateWidth / 2), 0, 0,
+        'body', face * (faceWidth / 2 - plateWidth / 2), 0, 0,
       ));
     }
     // On the outer face: a dark centre, rings, and a bar across it that
     // shows the wheel turning.
-    const face = side * (width / 2);
+    const face = side * (faceWidth / 2);
     const faceGroup = new THREE.Group();
     const centre = this._mesh(
       new THREE.CylinderGeometry(radius * 0.44, radius * 0.44, 0.1, SEGMENTS),
@@ -367,7 +374,7 @@ export class Robot {
     bar.rotation.x = Math.PI / 4;
     faceGroup.add(bar);
     wheel.add(faceGroup);
-    this.wheelFaces.push({ group: faceGroup, side, x: face });
+    this.wheelFaces.push({ group: faceGroup, side, x: face, depth: FACE_RECESS });
 
     // Rollers at 45°, the wheels on one diagonal mirroring the other's,
     // as mecanum wheels are. Seen from above, the top rollers of the
@@ -375,9 +382,12 @@ export class Robot {
     // right, as on the robot, and as `mecanum.motion`'s wheel speeds
     // need.
     const rollerRadius = 0.8;
-    const tilt = -side * end * (Math.PI / 4);
+    const rollerTilt = Math.PI / 4;
+    const tilt = -side * end * rollerTilt;
+    // As long as fits in the wheel's width at that tilt, ends included.
+    const rollerLength = (width - 2 * rollerRadius * Math.sin(rollerTilt)) / Math.cos(rollerTilt);
     const rollerGeometry = new THREE.CylinderGeometry(
-      rollerRadius, rollerRadius, width, 8,
+      rollerRadius, rollerRadius, rollerLength, 8,
     ).rotateZ(Math.PI / 2);
     for (let i = 0; i < ROLLERS; i++) {
       const pivot = new THREE.Group();
