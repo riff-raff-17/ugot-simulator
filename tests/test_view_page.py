@@ -227,6 +227,25 @@ def start_editing(page: Page) -> None:
     expect(page.locator("#editor-problems")).to_contain_text("None")
 
 
+def test_camera_picture_isnt_fetched_while_editing(page: Page):
+    page.wait_for_function(
+        "document.getElementById('camera-picture').naturalWidth > 0",
+        timeout=TIMEOUT_S * 1000,
+    )
+    start_editing(page)
+    fetched = []
+    page.on(
+        "request",
+        lambda request: "/camera.jpg" in request.url and fetched.append(request.url),
+    )
+    # Several times the page's interval between pictures.
+    page.wait_for_timeout(500)
+    assert fetched == []
+
+    with page.expect_request("**/camera.jpg*", timeout=TIMEOUT_S * 1000):
+        page.locator("#editor-done").click()
+
+
 def test_editor_shows_the_simulators_problems_and_saves_only_without_them(
     page: Page, served, tmp_path
 ):
