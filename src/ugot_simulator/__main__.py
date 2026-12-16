@@ -6,6 +6,7 @@ import os
 import socket
 import struct
 import sys
+import threading
 from importlib.metadata import metadata, version
 from pathlib import Path
 
@@ -111,12 +112,6 @@ def main() -> None:
         "only); 0.0.0.0 lets other computers connect",
     )
     parser.add_argument(
-        "--keep-position",
-        action="store_true",
-        help="leave the robot where it is when a program starts, rather than "
-        "putting it back at the start",
-    )
-    parser.add_argument(
         "--arena",
         type=Path,
         metavar="FILE",
@@ -145,10 +140,13 @@ def main() -> None:
     except ValueError as error:
         # Only an arena file's start can be blocked: `Simulation` says so.
         sys.exit(f"Can't start the simulator: {args.arena}: {error}")
+    # The view's Keep position box: set, a program starting leaves the
+    # robot where it is.
+    keep_position = threading.Event()
     try:
         _require_no_listener(args.host, fake_robot.PORT)
         server = fake_robot.serve(
-            args.host, simulation, args.keep_position, warning_log.program_started
+            args.host, simulation, keep_position, warning_log.program_started
         )
     except OSError:
         sys.exit(
@@ -167,6 +165,7 @@ def main() -> None:
             # Where a student keeps the arena they start with, or starts
             # the simulator, and finds the files they save.
             Path.cwd() if arena_path is None else arena_path.parent,
+            keep_position,
         )
     except OSError:
         server.stop(grace=None)

@@ -1,6 +1,6 @@
 # 0013: A program starting starts the simulation again
 
-Status: Accepted
+Status: Superseded by 0021
 
 ## Context
 

@@ -399,19 +399,21 @@ class FakeRobot(grpc.GenericRpcHandler):
     Responses that stream end with no messages.
 
     A `getLanguage` request is taken as a program starting: it starts
-    the simulation again (ADR-0013), unless `keep_position`, and calls
-    `on_program_start`.
+    the simulation again, unless `keep_position` is set when it comes
+    (ADR-0021), and calls `on_program_start`.
     """
 
     def __init__(
         self,
         simulation: Simulation,
-        keep_position: bool = False,
+        keep_position: threading.Event | None = None,
         on_program_start: Callable[[], None] | None = None,
     ) -> None:
         self._methods = sdk_methods()
         self._simulation = simulation
-        self._keep_position = keep_position
+        self._keep_position = (
+            threading.Event() if keep_position is None else keep_position
+        )
         self._on_program_start = on_program_start
         self._handlers: dict[str, Handler] = {
             "/DevicePackage.DeviceServiceGrpc/getDeviceModel": _get_device_model,
@@ -472,7 +474,7 @@ class FakeRobot(grpc.GenericRpcHandler):
             self._warned.clear()
         if self._on_program_start is not None:
             self._on_program_start()
-        if not self._keep_position:
+        if not self._keep_position.is_set():
             self._simulation.reset()
         # The robot's answer: docs/robot-behaviour.md › Requests.
         return device_pb2.GetLangResponse(code=0, lang="Global")
@@ -505,7 +507,7 @@ class FakeRobot(grpc.GenericRpcHandler):
 def serve(
     host: str,
     simulation: Simulation,
-    keep_position: bool = False,
+    keep_position: threading.Event | None = None,
     on_program_start: Callable[[], None] | None = None,
 ) -> grpc.Server:
     """Starts a `FakeRobot` server on `host` and `PORT`, commanding

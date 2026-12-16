@@ -3,12 +3,15 @@ simulation's state to the page as server-sent events (ADR-0020).
 
 `ViewServer` reads the simulation, through `Simulation.snapshot` and
 `Simulation.arena`, and changes only its arena, when a page saves one,
-or uses or deletes an arena file (ADR-0020). Each page holds one `/state` stream, which sends, in this
-order:
+or uses or deletes an arena file (ADR-0020), and whether a program
+starting leaves the robot where it is (`keep_position`, ADR-0021).
+Each page holds one `/state` stream, which sends, in this order:
 
 - `arena`: the arena and the robot's shape, as `arena_message` returns
   them, with the arena file's JSON and name (`file`) and what the
   editor needs (`editing`); then again each time the arena changes.
+- `keep-position`: whether `keep_position` is set, `{"keep": true}`,
+  then again each time `ViewServer.set_keep_position` is called.
 - `warning`: every warning `WarningLog` keeps, then each new one, with
   whether a program drew it.
 - `program`, each time `WarningLog.program_started` is called: the
@@ -22,8 +25,8 @@ restarts, and gets the arena, warnings and state again.
 `/camera.jpg` is the picture the robot's camera takes now, as
 `readCameraData` would answer with it (ADR-0015).
 
-The requests that read or change arena files are taken only from a page
-this server served, on this computer (invariant:
+The requests that read or change arena files, or `keep_position`, are
+taken only from a page this server served, on this computer (invariant:
 edits-from-this-computer):
 
 - `GET /arenas`: the arena folder, the arena files in it
@@ -37,6 +40,8 @@ edits-from-this-computer):
   "name": "..."}`: `ViewServer.save`.
 - `POST /arena/use`, with `{"file": "..."}`: `ViewServer.use`.
 - `POST /arena/delete`, with `{"file": "..."}`: `ViewServer.delete`.
+- `POST /keep-position`, with `{"keep": true}` or `false`:
+  `ViewServer.set_keep_position`, answered with it.
 """
 
 import ipaddress
@@ -234,12 +239,16 @@ class ViewServer(ThreadingHTTPServer):
         arena_value: Any,
         arena_path: Path | None,
         arena_folder: Path,
+        keep_position: threading.Event | None = None,
     ) -> None:
         """`arena_value` is the simulation's arena as an arena file's
         JSON, and `arena_path` the file it was read from, which `save`
         writes to, or `None` for the default arena. The arena
         folder, `arena_folder`, is where arena files are listed, used,
         deleted and saved as new; both paths are absolute.
+        `keep_position` is the view's Keep position box, which the
+        `FakeRobot` serving `simulation` reads, and `set_keep_position`
+        changes; `None`, one of its own.
 
         Raises `OSError` when the port can't be opened, such as when
         another program already listens on it.
@@ -252,6 +261,13 @@ class ViewServer(ThreadingHTTPServer):
         self.arena_value = arena_value
         self.arena_path = arena_path
         self.arena_folder = arena_folder
+        self.keep_position = (
+            threading.Event() if keep_position is None else keep_position
+        )
+        # How many times `set_keep_position` has been called, so each
+        # stream sends a change undone before it looked.
+        self.keep_position_changes = 0
+        self._keep_position_lock = threading.Lock()
         # Held while the arena, or a file, changes.
         self._changing = threading.Lock()
         self.files = _view_files()
@@ -306,6 +322,17 @@ class ViewServer(ThreadingHTTPServer):
                 Problem(START_BLOCKED, (("start", 0),), (start.x_cm, start.y_cm))
             )
         return arena, problems
+
+    def set_keep_position(self, keep: bool) -> None:
+        """Sets `keep_position` if `keep`, or else clears it, and tells
+        every page.
+        """
+        with self._keep_position_lock:
+            if keep:
+                self.keep_position.set()
+            else:
+                self.keep_position.clear()
+            self.keep_position_changes += 1
 
     def arena_files(self) -> list[str]:
         """Returns the names of the arena files in the arena folder, in
@@ -532,7 +559,7 @@ def _view_files() -> dict[str, Traversable]:
     return files
 
 
-_ONLY_THIS_COMPUTER = "Only the computer the simulator runs on can change the arena."
+_ONLY_THIS_COMPUTER = "Only the computer the simulator runs on can make changes."
 
 # What `_Handler._read_edit` returns for a request it has refused.
 _REFUSED = object()
@@ -579,13 +606,27 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urlsplit(self.path).path
-        if path not in ("/arena/check", "/arena/use", "/arena/delete"):
+        if path not in (
+            "/arena/check",
+            "/arena/use",
+            "/arena/delete",
+            "/keep-position",
+        ):
             self.send_error(404)
             return
         request = self._read_edit()
         if request is _REFUSED:
             return
-        if path == "/arena/check":
+        if path == "/keep-position":
+            keep = request.get("keep") if isinstance(request, dict) else None
+            if not isinstance(keep, bool):
+                self._send_json(
+                    400, {"error": "The request says neither true nor false."}
+                )
+                return
+            self.server.set_keep_position(keep)
+            self._send_json(200, {"keep": keep})
+        elif path == "/arena/check":
             arena, problems = self.server.check(request)
             answer = {
                 "problems": [asdict(problem) for problem in problems],
@@ -692,6 +733,7 @@ class _Handler(BaseHTTPRequestHandler):
         warnings_sent = 0
         editing = {"allowed": self._from_this_computer(), **_EDITING}
         arena_sent = None
+        keep_changes_sent = None
         try:
             self.wfile.write(f"retry: {_RETRY_MS}\n\n".encode())
             while not server.closed.is_set():
@@ -710,6 +752,10 @@ class _Handler(BaseHTTPRequestHandler):
                             "editing": editing,
                         },
                     )
+                if server.keep_position_changes != keep_changes_sent:
+                    # Read first: a newer change than this is sent again.
+                    keep_changes_sent = server.keep_position_changes
+                    self._send("keep-position", {"keep": server.keep_position.is_set()})
                 programs, messages = server.warning_log.read()
                 if programs != programs_seen:
                     self._send("program", {})

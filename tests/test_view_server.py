@@ -605,3 +605,32 @@ def test_arena_files_from_another_web_page_are_refused(served, tmp_path):
     connection.request("GET", "/arenas", headers={"Host": f"example.com:{server.port}"})
     assert connection.getresponse().status == 403
     assert (tmp_path / "small.json").exists()
+
+
+def test_keep_position_is_set_and_cleared_and_every_page_told(served):
+    server, *_ = served
+    stream = get(server, "/state")
+    assert next_event(stream, "keep-position") == {"keep": False}
+
+    status, answer = edit(server, "POST", "/keep-position", {"keep": True})
+    assert (status, answer) == (200, {"keep": True})
+    assert server.keep_position.is_set()
+    assert next_event(stream, "keep-position") == {"keep": True}
+
+    edit(server, "POST", "/keep-position", {"keep": False})
+    assert not server.keep_position.is_set()
+    assert next_event(stream, "keep-position") == {"keep": False}
+
+    status, _ = edit(server, "POST", "/keep-position", {"keep": "yes"})
+    assert status == 400
+    assert not server.keep_position.is_set()
+
+
+# invariant: edits-from-this-computer
+def test_keep_position_from_another_web_page_is_refused(served):
+    server, *_ = served
+    status, _ = edit(
+        server, "POST", "/keep-position", {"keep": True}, origin="http://example.com"
+    )
+    assert status == 403
+    assert not server.keep_position.is_set()
