@@ -246,6 +246,39 @@ def test_camera_picture_isnt_fetched_while_editing(page: Page):
         page.locator("#editor-done").click()
 
 
+# Run in the page before its own scripts: counts the shaders WebGL
+# compiles, in `window.shadersCompiled`.
+_COUNT_SHADER_COMPILES = """(() => {
+  window.shadersCompiled = 0;
+  for (const context of [WebGLRenderingContext, WebGL2RenderingContext]) {
+    const compile = context.prototype.compileShader;
+    context.prototype.compileShader = function (shader) {
+      window.shadersCompiled += 1;
+      return compile.call(this, shader);
+    };
+  }
+})();"""
+
+
+def test_arena_redrawn_while_editing_compiles_no_shaders_again(page: Page):
+    page.add_init_script(_COUNT_SHADER_COMPILES)
+    page.reload()
+    start_editing(page)
+    page.evaluate(_TWO_FRAMES)
+    compiled = page.evaluate("window.shadersCompiled")
+
+    width = page.locator("#editor-width")
+    width.fill("10")
+    width.dispatch_event("change")
+    expect(page.locator("#editor-problems")).not_to_contain_text("None")
+    width.fill("300")
+    width.dispatch_event("change")
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+    # three.js compiles a shader when it first draws with it.
+    page.evaluate(_TWO_FRAMES)
+    assert page.evaluate("window.shadersCompiled") == compiled
+
+
 def test_editor_shows_the_simulators_problems_and_saves_only_without_them(
     page: Page, served, tmp_path
 ):

@@ -510,16 +510,23 @@ class View {
   // Draws `arena`, as the `arena` event's message has it, in place of
   // the one drawn, keeping the cameras where they are.
   showArena(arena) {
-    if (this._arenaGroup) {
-      this._scene.remove(this._arenaGroup);
-      disposeArena(this._arenaGroup);
-    }
+    const shown = this._arenaGroup;
     const resized = arena.width_cm !== this._arena?.width_cm
       || arena.depth_cm !== this._arena?.depth_cm;
     this._arena = arena;
     this._arenaGroup = buildArena(arena, this._renderer.capabilities.getMaxAnisotropy());
     this._arenaGroup.userData.tagLabels.visible = this._tagIdsShown;
+    // Before the shown arena's materials are disposed, so the new ones
+    // take their shader programs: three.js deletes a program once no
+    // material uses it, and compiling it again is slow on Windows, where
+    // the browser translates it for Direct3D. Any camera serves; it's
+    // used only to gather the lights.
+    this._renderer.compile(this._arenaGroup, this._orbitCamera, this._scene);
     this._scene.add(this._arenaGroup);
+    if (shown) {
+      this._scene.remove(shown);
+      disposeArena(shown);
+    }
     if (!resized) return;
     const size = Math.max(arena.width_cm, arena.depth_cm);
     this._sun.position.set(-0.4 * size, 1.2 * size, 0.6 * size);
