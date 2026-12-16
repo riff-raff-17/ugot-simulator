@@ -414,13 +414,26 @@ export class Robot {
     const tilt = -side * end * rollerTilt;
     // As long as fits in the wheel's width at that tilt, ends included.
     const rollerLength = (width - 2 * rollerRadius * Math.sin(rollerTilt)) / Math.cos(rollerTilt);
-    const rollerGeometry = new THREE.CylinderGeometry(
-      rollerRadius, rollerRadius, rollerLength, 8,
-    ).rotateZ(Math.PI / 2);
+    // Barrel-shaped, as a mecanum wheel's rollers are: tilted, a straight
+    // roller's ends would stand out past the wheel's round. At `along` cm
+    // from its middle, a roller's axis is `Math.hypot(rollerAxis, along *
+    // sin(tilt))` from the wheel's, so its radius there is what's left of
+    // the wheel's. It's widest in its middle, at `rollerRadius`, which
+    // `rollerLength` is sized for.
+    const rollerAxis = radius - rollerRadius;
+    const profile = [new THREE.Vector2(0, -rollerLength / 2)];
+    const steps = 4;
+    for (let i = 0; i <= steps; i++) {
+      const along = (i / steps - 0.5) * rollerLength;
+      const reach = Math.hypot(rollerAxis, along * Math.sin(rollerTilt));
+      profile.push(new THREE.Vector2(radius - reach, along));
+    }
+    profile.push(new THREE.Vector2(0, rollerLength / 2));
+    const rollerGeometry = new THREE.LatheGeometry(profile, 8).rotateZ(Math.PI / 2);
     for (let i = 0; i < ROLLERS; i++) {
       const pivot = new THREE.Group();
       pivot.rotation.x = (i / ROLLERS) * 2 * Math.PI;
-      const roller = this._mesh(rollerGeometry, 'roller', 0, radius - rollerRadius, 0);
+      const roller = this._mesh(rollerGeometry, 'roller', 0, rollerAxis, 0);
       roller.rotation.y = tilt;
       pivot.add(roller);
       wheel.add(pivot);
