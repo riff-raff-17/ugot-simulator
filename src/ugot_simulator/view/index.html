@@ -189,7 +189,8 @@
     <label><input type="checkbox" id="tag-ids" checked autocomplete="off"> Tag IDs</label>
     <label><input type="checkbox" id="robot-camera" checked autocomplete="off"> Robot's camera</label>
   </div>
-  <img id="camera-picture" alt="What the robot's camera sees" width="640" height="480">
+  <canvas id="camera-picture" role="img" aria-label="What the robot's camera sees"
+          width="640" height="480"></canvas>
 
   <h2>Robot</h2>
   <!-- Ticked or not by the simulator's `keep-position` event; usable

@@ -1,7 +1,6 @@
 """The view server, serving a simulation on a clock the tests set."""
 
 import http.client
-import io
 import json
 import logging
 import posixpath
@@ -11,9 +10,8 @@ import struct
 import sys
 
 import pytest
-from PIL import Image
 
-from ugot_simulator import camera, mecanum, view_server
+from ugot_simulator import mecanum, view_server
 from ugot_simulator.arena_file import (
     arena_to_json,
     default_arena,
@@ -128,15 +126,6 @@ def test_every_module_the_page_loads_is_served(served):
     } <= loaded
 
 
-def test_camera_picture_is_served(served):
-    server, *_ = served
-    response = get(server, "/camera.jpg?1")
-    assert response.status == 200
-    assert response.getheader("Content-Type") == "image/jpeg"
-    image = Image.open(io.BytesIO(response.read()))
-    assert image.size == (camera.WIDTH_PX, camera.HEIGHT_PX)
-
-
 def test_a_page_closing_mid_response_prints_nothing(served, capsys):
     server, *_ = served
     page = socket.create_connection(("127.0.0.1", server.port), TIMEOUT_S)
@@ -145,11 +134,11 @@ def test_a_page_closing_mid_response_prints_nothing(served, capsys):
     # reloads a tab. Windows' `linger` is two shorts, others' two ints.
     linger = struct.pack("HH" if sys.platform == "win32" else "ii", 1, 0)
     page.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
-    page.sendall(b"GET /camera.jpg HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+    page.sendall(b"GET /three/three.core.js HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
     page.close()
     # The server takes connections in order, so it has taken the closed
     # page's by the time this one is answered.
-    get(server, "/camera.jpg").read()
+    get(server, "/three/three.core.js").read()
     server.close()  # Waits for each connection's thread to end.
     assert capsys.readouterr().err == ""
 

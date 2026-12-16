@@ -1,6 +1,6 @@
 # 0015: Camera pictures are drawn in Python
 
-Status: Accepted
+Status: Superseded by 0022
 
 ## Context
 

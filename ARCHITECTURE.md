@@ -49,13 +49,14 @@ One process, started by one command, holds three parts:
   (invariant: moves-answer-when-done); why is in `simulation.py`.
 - **View server**: serves the view on port 8050, at the fake robot's
   address, and streams it the simulation's state as server-sent events
-  ([0020](docs/decisions/0020-arenas-designed-in-the-view-saved-by-the-simulator.md)),
-  and the robot's camera picture, which the simulator draws
-  ([0015](docs/decisions/0015-camera-pictures-drawn-in-python.md)).
+  ([0020](docs/decisions/0020-arenas-designed-in-the-view-saved-by-the-simulator.md)).
   The view draws it in 3D with three.js
   ([0005](docs/decisions/0005-low-poly-3d-view-with-three-js.md)),
   copied into the package
-  ([0006](docs/decisions/0006-three-js-in-the-package-no-js-build.md)).
+  ([0006](docs/decisions/0006-three-js-in-the-package-no-js-build.md)),
+  and the robot's camera picture in its panel the same way; programs
+  get the simulator's own picture
+  ([0022](docs/decisions/0022-the-view-draws-the-robots-camera-picture.md)).
   It changes nothing but the arena, which its editor and arena list
   change through the view server
   ([0020](docs/decisions/0020-arenas-designed-in-the-view-saved-by-the-simulator.md)),
@@ -162,10 +163,11 @@ and a browser view:
 - [0012: The gyro and attitude read ideally, flat on the floor](docs/decisions/0012-imu-reads-ideally-flat-on-the-floor.md)
 - [0013: A program starting starts the simulation again](docs/decisions/0013-a-program-starting-starts-the-simulation-again.md) (superseded by 0021)
 - [0014: Skipped-call warnings name SDK methods, once for each program](docs/decisions/0014-skipped-call-warnings-once-for-each-program.md)
-- [0015: Camera pictures are drawn in Python](docs/decisions/0015-camera-pictures-drawn-in-python.md)
+- [0015: Camera pictures are drawn in Python](docs/decisions/0015-camera-pictures-drawn-in-python.md) (superseded by 0022)
 - [0016: Colour recognition measures props from a picture of their own](docs/decisions/0016-colour-recognition-measures-props-from-a-picture.md)
 - [0017: Line following measures tracks from a picture of their own](docs/decisions/0017-line-following-measures-tracks-from-a-picture.md)
 - [0018: AprilTag recognition reports tags that show whole](docs/decisions/0018-apriltag-recognition-reports-tags-that-show-whole.md)
 - [0019: Arenas are JSON files, read when the simulator starts](docs/decisions/0019-arenas-are-json-files-read-at-start.md) (superseded by 0020)
 - [0020: Arenas are designed in the view, and the simulator checks, saves and uses them](docs/decisions/0020-arenas-designed-in-the-view-saved-by-the-simulator.md)
 - [0021: A program starting starts the simulation again, unless Keep position is ticked](docs/decisions/0021-keep-position-box-in-the-view.md)
+- [0022: The view draws the robot's camera picture with three.js](docs/decisions/0022-the-view-draws-the-robots-camera-picture.md)
