@@ -4,7 +4,8 @@ the robot's camera picture and the warnings, and its editor changes
 the arena.
 
 Checks the page's elements, not what's drawn, which differs from one
-renderer to the next. Drives Playwright itself, rather than through
+renderer to the next; but for where the panel's camera picture shows a
+tag, black on white in any renderer. Drives Playwright itself, rather than through
 pytest-playwright, whose browser fixture can't skip.
 
 Needs a Chromium that Playwright can start: its own, once
@@ -22,9 +23,14 @@ import pytest
 from playwright.sync_api import Browser, Page, expect, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
 
-from ugot_simulator import mecanum
+from ugot_simulator import camera, mecanum
 from ugot_simulator.arena import Arena, Junction
-from ugot_simulator.arena_file import arena_to_json, default_arena, load_arena
+from ugot_simulator.arena_file import (
+    arena_from_json,
+    arena_to_json,
+    default_arena,
+    load_arena,
+)
 from ugot_simulator.simulation import Snapshot
 
 # Environment variables. Set to anything, a browser that can't start
@@ -157,15 +163,105 @@ def test_keep_position_box_sets_and_shows_the_simulators_setting(page: Page, ser
     expect(box).not_to_be_checked()
 
 
+# Returns whether anything is drawn in the panel's camera picture.
+_PICTURE_DRAWN = """() => {
+  const picture = document.getElementById('camera-picture');
+  const { data } = picture.getContext('2d')
+    .getImageData(0, 0, picture.width, picture.height);
+  for (let i = 3; i < data.length; i += 4) if (data[i] !== 0) return true;
+  return false;
+}"""
+
+_CLEAR_PICTURE = """() => {
+  const picture = document.getElementById('camera-picture');
+  picture.getContext('2d').clearRect(0, 0, picture.width, picture.height);
+}"""
+
+
+def picture_stays_blank(page: Page) -> bool:
+    """Returns whether the panel's camera picture, cleared, is still blank
+    once the page has drawn two more frames.
+    """
+    page.evaluate(_CLEAR_PICTURE)
+    page.evaluate(_TWO_FRAMES)
+    return not page.evaluate(_PICTURE_DRAWN)
+
+
 def test_panel_shows_the_robots_camera_until_unticked(page: Page):
     picture = page.locator("#camera-picture")
     expect(picture).to_be_visible()
-    page.wait_for_function(
-        "document.getElementById('camera-picture').naturalWidth > 0",
-        timeout=TIMEOUT_S * 1000,
-    )
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
     page.locator("#robot-camera").uncheck()
     expect(picture).to_be_hidden()
+    assert picture_stays_blank(page)
+
+
+# Returns the least box, `[left, top, right, bottom]` in the panel camera
+# picture's pixels, that holds every pixel darker than `DARK` inside
+# `area`, a box of the same form; and the picture's width.
+_DARK_BOX = """([left, top, right, bottom]) => {
+  const DARK = 80;
+  const picture = document.getElementById('camera-picture');
+  const { data } = picture.getContext('2d')
+    .getImageData(0, 0, picture.width, picture.height);
+  let box = null;
+  for (let y = Math.max(0, top); y < Math.min(picture.height, bottom); y++) {
+    for (let x = Math.max(0, left); x < Math.min(picture.width, right); x++) {
+      const i = 4 * (y * picture.width + x);
+      if (Math.max(data[i], data[i + 1], data[i + 2]) >= DARK) continue;
+      box = box
+        ? [Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x + 1),
+          Math.max(box[3], y + 1)]
+        : [x, y, x + 1, y + 1];
+    }
+  }
+  return { box, width: picture.width };
+}"""
+
+
+def test_camera_picture_shows_a_tag_where_the_simulators_camera_does(
+    page: Page, served
+):
+    """The view's camera, drawn by three.js, against camera.py's, which
+    draws the pictures programs get: a tag's black square falls in the
+    same place in both.
+    """
+    _, simulation, *_ = served
+    # A card on the far wall, about 40 cm ahead of the robot's camera.
+    arena = arena_from_json(
+        {
+            "width_cm": 100,
+            "depth_cm": 80,
+            "start": {"x_cm": 50, "y_cm": 30},
+            "cards": [{"tag_id": 0, "x_cm": 50, "y_cm": 79.85, "facing_deg": 180}],
+        }
+    )
+    simulation.use_arena(arena)
+    # The new arena's state, which the stream sends after its arena.
+    expect(page.locator("#position")).to_have_text(
+        readings(simulation.snapshot())["#position"]
+    )
+    page.evaluate(_TWO_FRAMES)
+    corners = [
+        camera.where_shown(arena.start, mecanum.CAMERA, corner)
+        for corner in camera.tag_square(arena.cards[0])
+    ]
+    xs, ys = zip(*corners, strict=True)
+    expected = (min(xs), min(ys), max(xs), max(ys))
+
+    width = page.evaluate(_DARK_BOX, [0, 0, 0, 0])["width"]
+    scale = width / camera.WIDTH_PX
+    margin = 10  # Pixels around the square that it's looked for in.
+    area = [
+        round(expected[0] * scale) - margin,
+        round(expected[1] * scale) - margin,
+        round(expected[2] * scale) + margin,
+        round(expected[3] * scale) + margin,
+    ]
+    found = page.evaluate(_DARK_BOX, area)["box"]
+    assert found is not None
+    # Each edge within 2 of the picture's pixels, for its edges' smoothing.
+    assert found == [pytest.approx(edge * scale, abs=2) for edge in expected]
 
 
 def test_panel_shows_the_state_as_the_robot_moves(page: Page, served):
@@ -245,23 +341,13 @@ def start_editing(page: Page) -> None:
     expect(page.locator("#editor-problems")).to_contain_text("None")
 
 
-def test_camera_picture_isnt_fetched_while_editing(page: Page):
-    page.wait_for_function(
-        "document.getElementById('camera-picture').naturalWidth > 0",
-        timeout=TIMEOUT_S * 1000,
-    )
+def test_camera_picture_isnt_drawn_while_editing(page: Page):
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
     start_editing(page)
-    fetched = []
-    page.on(
-        "request",
-        lambda request: "/camera.jpg" in request.url and fetched.append(request.url),
-    )
-    # Several times the page's interval between pictures.
-    page.wait_for_timeout(500)
-    assert fetched == []
+    assert picture_stays_blank(page)
 
-    with page.expect_request("**/camera.jpg*", timeout=TIMEOUT_S * 1000):
-        page.locator("#editor-done").click()
+    page.locator("#editor-done").click()
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
 
 
 # Run in the page before its own scripts: counts the shaders WebGL

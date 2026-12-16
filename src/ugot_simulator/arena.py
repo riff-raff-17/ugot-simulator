@@ -401,7 +401,7 @@ class Arena:
         `MAX_SIDE_CM`; more props or cards than `MAX_PROPS_OR_CARDS`; an
         obstacle, or a prop's or card's footprint, not inside the walls
         or overlapping another, which the camera can't draw in the right
-        order (ADR-0015); a track's point outside the walls, or two
+        order (ADR-0022); a track's point outside the walls, or two
         points in a row the same; and tracks that meet other than at a
         point they share (`Track`), or where more pieces meet than a
         junction has (`Junction`). Not whether the robot's start is

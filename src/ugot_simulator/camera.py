@@ -2,9 +2,9 @@
 where props, tracks and tags show in them, and the handlers for its
 requests.
 
-Pictures are drawn in Python, by the simulator, rather than by the
-view (ADR-0015): flat-shaded polygons, far ones first, in the robot's
-picture size and JPEG format, through its calibration
+The pictures programs get are drawn in Python, by the simulator; the
+view draws its own (ADR-0022). Flat-shaded polygons, far ones first,
+in the robot's picture size and JPEG format, through its calibration
 (docs/robot-behaviour.md › Camera). The camera is ideal, as motion is
 (ADR-0003): no noise, blur or lens distortion.
 """

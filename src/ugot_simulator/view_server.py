@@ -22,9 +22,6 @@ Each page holds one `/state` stream, which sends, in this order:
 A browser reconnects a stream that ends, such as when the simulator
 restarts, and gets the arena, warnings and state again.
 
-`/camera.jpg` is the picture the robot's camera takes now, as
-`readCameraData` would answer with it (ADR-0015).
-
 The requests that read or change arena files, or `keep_position`, are
 taken only from a page this server served, on this computer (invariant:
 edits-from-this-computer):
@@ -161,7 +158,8 @@ class WarningLog(logging.Handler):
 
 def arena_message(simulation: Simulation) -> dict:
     """Returns the arena, as `arena_json` does, and the robot's shape, for
-    the `arena` event.
+    the `arena` event, with its camera's picture size and focal length,
+    which the view draws its picture with (ADR-0022).
     """
     length_cm, width_cm = mecanum.OUTLINE_CM
     return {
@@ -593,15 +591,6 @@ class _Handler(BaseHTTPRequestHandler):
                 },
             )
             return
-        if path == "/camera.jpg":
-            simulation = self.server.simulation
-            self._send_body(
-                camera.picture(
-                    simulation.arena, simulation.snapshot().pose, mecanum.CAMERA
-                ),
-                "image/jpeg",
-            )
-            return
         file = self.server.files.get("/index.html" if path == "/" else path)
         if file is None:
             self.send_error(404)
@@ -719,8 +708,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        # An upgraded simulator's files replace the old ones at once, and
-        # each picture is new.
+        # An upgraded simulator's files replace the old ones at once.
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         self.wfile.write(body)
