@@ -196,6 +196,53 @@ def test_panel_shows_the_robots_camera_until_unticked(page: Page):
     assert picture_stays_blank(page)
 
 
+# Run in the page before its own scripts: holds back every animation
+# frame until `window.framesHeld` is set to false, as a page loading
+# slowly may not draw until the arena and states have arrived.
+_HOLD_FRAMES = """(() => {
+  const request = window.requestAnimationFrame.bind(window);
+  window.framesHeld = true;
+  window.requestAnimationFrame = (callback) => request(function held(time) {
+    if (window.framesHeld) request(held);
+    else callback(time);
+  });
+})();"""
+
+
+def test_first_frame_after_the_arena_and_state_draws_without_webgl_errors(
+    browser: Browser, served
+):
+    """The page's first frame can come after the arena and the robot are
+    there, as when it loads slowly: the robot camera's pass then draws
+    before anything else has, which once left the mat undrawn. The page
+    fixture's frames always come first, so this test opens its own.
+    """
+    server, simulation, *_ = served
+    page = browser.new_page()
+    page.add_init_script(_HOLD_FRAMES)
+    messages: list[str] = []
+    page.on("console", lambda message: messages.append(message.text))
+    page.on("pageerror", lambda error: messages.append(f"uncaught: {error.stack}"))
+    page.goto(f"http://127.0.0.1:{server.port}/")
+    # The panel shows states as they arrive, frames or not.
+    expect(page.locator("#position")).to_have_text(
+        readings(simulation.snapshot())["#position"]
+    )
+    page.evaluate("window.framesHeld = false")
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+    page.evaluate(_TWO_FRAMES)
+    page.close()
+    # WebGL's own messages, which some browsers log as warnings, not
+    # errors, and three.js's; not others a software renderer may log.
+    assert [
+        message
+        for message in messages
+        if "GL_INVALID" in message
+        or "WebGL: INVALID" in message
+        or message.startswith(("THREE.", "uncaught:"))
+    ] == []
+
+
 # Returns the least box, `[left, top, right, bottom]` in the panel camera
 # picture's pixels, that holds every pixel darker than `DARK` inside
 # `area`, a box of the same form; and the picture's width.
