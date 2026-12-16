@@ -185,7 +185,9 @@ def test_notebook_move_outlasts_its_cell_until_got_is_replaced(
 ):
     # Keeping position, so that running the first cell again stops the
     # robot by the SDK's stop requests alone, as it does the robot.
-    simulation = start_simulation(keep_position=True)
+    keep_position = threading.Event()
+    keep_position.set()
+    simulation = start_simulation(keep_position=keep_position)
     cells = {
         cell["id"]: "".join(cell["source"])
         for cell in json.loads(NOTEBOOK.read_text(encoding="utf-8"))["cells"]

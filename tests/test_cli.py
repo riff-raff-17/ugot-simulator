@@ -3,6 +3,7 @@ prints, what it serves, how it stops, and what it says when a port it
 needs is in use.
 """
 
+import http.client
 import json
 import re
 import shutil
@@ -152,8 +153,18 @@ got.mecanum_move_speed_times(0, 80, 8, 1)  # Forward 8 cm.
 """
 
 
-def test_keep_position_option_leaves_the_robot_where_a_program_left_it():
-    with running([*COMMANDS[0], "--keep-position"]):
+def test_keep_position_box_leaves_the_robot_where_a_program_left_it():
+    with running(COMMANDS[0]):
+        # As the view's box sends it, ticked.
+        view = f"127.0.0.1:{view_server.PORT}"
+        connection = http.client.HTTPConnection(view, timeout=10)
+        connection.request(
+            "POST",
+            "/keep-position",
+            json.dumps({"keep": True}),
+            {"Content-Type": "application/json", "Origin": f"http://{view}"},
+        )
+        assert connection.getresponse().status == 200
         for _ in range(2):
             subprocess.run(
                 [sys.executable, "-c", DRIVING_PROGRAM], capture_output=True, check=True

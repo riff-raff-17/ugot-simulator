@@ -48,7 +48,7 @@ const elements = Object.fromEntries(
     'tag-ids', 'robot-camera', 'camera-picture', 'no-webgl', 'scene', 'watching',
     'edit-arena', 'edit-arena-note', 'arena-files', 'arena-file', 'use-arena',
     'delete-arena', 'delete-arena-check', 'delete-arena-question', 'delete-arena-yes',
-    'delete-arena-no', 'arena-status', 'arena-folder']
+    'delete-arena-no', 'arena-status', 'arena-folder', 'keep-position']
     .map((id) => [id, document.getElementById(id)]),
 );
 const cameraButtons = document.querySelectorAll('[data-camera]');
@@ -101,6 +101,7 @@ function start() {
     elements['camera-picture'].hidden = !elements['robot-camera'].checked;
   });
   elements['edit-arena'].addEventListener('click', startEditing);
+  elements['keep-position'].addEventListener('change', changeKeepPosition);
   listenToArenaFiles();
   showCameraPictures();
   connect();
@@ -206,6 +207,24 @@ async function changeArenaFile(action) {
   await refreshArenaFiles();
 }
 
+// Has the simulator leave the robot where it is when a program starts,
+// or not, as the Keep position box now says. Every page's box follows
+// the `keep-position` event; this one's goes back if the change fails.
+async function changeKeepPosition() {
+  const box = elements['keep-position'];
+  const keep = box.checked;
+  try {
+    const response = await fetch('keep-position', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ keep }),
+    });
+    if (!response.ok) box.checked = !keep;
+  } catch {
+    box.checked = !keep;
+  }
+}
+
 // Allows editing, or says why it can't be, by the `arena` event's
 // `message`.
 function showEditable(message) {
@@ -252,6 +271,9 @@ function connect() {
     elements.connection.classList.remove('connected');
   });
   source.addEventListener('arena', (event) => onArena(JSON.parse(event.data)));
+  source.addEventListener('keep-position', (event) => {
+    elements['keep-position'].checked = JSON.parse(event.data).keep;
+  });
   source.addEventListener('warning', (event) => onWarning(JSON.parse(event.data)));
   source.addEventListener('program', onProgram);
   source.addEventListener('state', (event) => onState(JSON.parse(event.data)));
@@ -261,6 +283,8 @@ function onArena(message) {
   arena = message.arena;
   arenaMessage = message;
   showEditable(message);
+  // invariant: edits-from-this-computer
+  elements['keep-position'].disabled = !message.editing.allowed;
   // While editing, drawn when the editor stops.
   if (!editor?.editing) view?.setArena(message);
   // The stream sends one each time it connects, as when the simulator

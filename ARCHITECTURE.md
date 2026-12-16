@@ -38,8 +38,9 @@ One process, started by one command, holds three parts:
   (invariant: every-request-answered). Requests the simulation models
   go to it; the rest get a default response. It also refuses the SDK's
   picture uploads on port 7000. A program's
-  `initialize()` starts the simulation again
-  ([0013](docs/decisions/0013-a-program-starting-starts-the-simulation-again.md)).
+  `initialize()` starts the simulation again, unless the view's Keep
+  position box is ticked
+  ([0021](docs/decisions/0021-keep-position-box-in-the-view.md)).
 - **Simulation**: steps the robot and arena on a clock that keeps to
   wall-clock time (invariant: real-time). Motion is ideal: see
   [0003](docs/decisions/0003-ideal-motion-no-physics-engine.md). One
@@ -57,8 +58,10 @@ One process, started by one command, holds three parts:
   ([0006](docs/decisions/0006-three-js-in-the-package-no-js-build.md)).
   It changes nothing but the arena, which its editor and arena list
   change through the view server
-  ([0020](docs/decisions/0020-arenas-designed-in-the-view-saved-by-the-simulator.md)), so it can change
-  without changing the rest of the simulation.
+  ([0020](docs/decisions/0020-arenas-designed-in-the-view-saved-by-the-simulator.md)),
+  and the Keep position box
+  ([0021](docs/decisions/0021-keep-position-box-in-the-view.md)), so it
+  can change without changing the rest of the simulation.
 
 Why a fake robot rather than a replacement SDK:
 [0001](docs/decisions/0001-fake-robot-behind-real-sdk.md). Why Python
@@ -96,8 +99,8 @@ and a browser view:
   answered only when the move has ended, as on the real robot (see
   [Robot behaviour](docs/robot-behaviour.md)).
 - **edits-from-this-computer**: The view server lists, checks, saves,
-  uses or deletes arena files only for a request from a page it served,
-  on the computer it runs on. From another computer or another web
+  uses or deletes arena files, or changes Keep position, only for a
+  request from a page it served, on the computer it runs on. From another computer or another web
   page, the view only watches.
 
 ## Glossary
@@ -157,7 +160,7 @@ and a browser view:
 - [0010: Skipped-call warnings name SDK methods from a table](docs/decisions/0010-skipped-call-warnings-name-sdk-methods.md) (superseded by 0014)
 - [0011: The distance sensor reads one exact ray](docs/decisions/0011-distance-sensor-reads-one-exact-ray.md)
 - [0012: The gyro and attitude read ideally, flat on the floor](docs/decisions/0012-imu-reads-ideally-flat-on-the-floor.md)
-- [0013: A program starting starts the simulation again](docs/decisions/0013-a-program-starting-starts-the-simulation-again.md)
+- [0013: A program starting starts the simulation again](docs/decisions/0013-a-program-starting-starts-the-simulation-again.md) (superseded by 0021)
 - [0014: Skipped-call warnings name SDK methods, once for each program](docs/decisions/0014-skipped-call-warnings-once-for-each-program.md)
 - [0015: Camera pictures are drawn in Python](docs/decisions/0015-camera-pictures-drawn-in-python.md)
 - [0016: Colour recognition measures props from a picture of their own](docs/decisions/0016-colour-recognition-measures-props-from-a-picture.md)
@@ -165,3 +168,4 @@ and a browser view:
 - [0018: AprilTag recognition reports tags that show whole](docs/decisions/0018-apriltag-recognition-reports-tags-that-show-whole.md)
 - [0019: Arenas are JSON files, read when the simulator starts](docs/decisions/0019-arenas-are-json-files-read-at-start.md) (superseded by 0020)
 - [0020: Arenas are designed in the view, and the simulator checks, saves and uses them](docs/decisions/0020-arenas-designed-in-the-view-saved-by-the-simulator.md)
+- [0021: A program starting starts the simulation again, unless Keep position is ticked](docs/decisions/0021-keep-position-box-in-the-view.md)

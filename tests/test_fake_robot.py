@@ -4,6 +4,7 @@ skips, and what a program starting does.
 
 import logging
 import socket
+import threading
 from importlib.metadata import version
 
 import grpc
@@ -104,7 +105,7 @@ def test_picture_port_in_use_only_warns(caplog):
     assert "face_recognition_add_name" in warning
 
 
-# A program starting, which its `initialize` marks (ADR-0013).
+# A program starting, which its `initialize` marks (ADR-0021).
 
 START = default_arena().start
 # Yaw's place in `read_gyro_data`'s list.
@@ -132,21 +133,30 @@ def test_initialize_starts_the_simulation_again(start_simulation, connect_sdk):
 def test_keep_position_leaves_the_robot_where_the_last_program_left_it(
     start_simulation, connect_sdk
 ):
-    simulation = start_simulation(keep_position=True)
+    keep_position = threading.Event()
+    simulation = start_simulation(keep_position=keep_position)
     got = connect_sdk()
     got.mecanum_move_speed_times(0, 80, 8, 1)
 
+    # Set while the simulator runs, as the view's box is ticked.
+    keep_position.set()
     got.initialize("127.0.0.1")
     pose = simulation.snapshot().pose
     assert (pose.x_cm, pose.y_cm, pose.heading_deg) == pytest.approx(
         (START.x_cm, START.y_cm + 8, START.heading_deg), abs=1e-6
     )
 
+    keep_position.clear()
+    got.initialize("127.0.0.1")
+    assert simulation.snapshot().pose == START
+
 
 def test_keep_position_still_gives_warnings_again(
     start_simulation, connect_sdk, caplog
 ):
-    start_simulation(keep_position=True)
+    keep_position = threading.Event()
+    keep_position.set()
+    start_simulation(keep_position=keep_position)
     got = connect_sdk()
     got.balance_move_speed(0, 10)
 

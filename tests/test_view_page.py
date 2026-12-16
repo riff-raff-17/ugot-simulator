@@ -16,6 +16,7 @@ Needs a Chromium that Playwright can start: its own, once
 import json
 import logging
 import os
+import time
 
 import pytest
 from playwright.sync_api import Browser, Page, expect, sync_playwright
@@ -137,6 +138,23 @@ def test_page_connects_and_draws_in_3d(page: Page):
     expect(page.locator("#connection")).to_contain_class("connected")
     expect(page.locator("#no-webgl")).to_be_hidden()
     expect(page.locator("#scene canvas:not(#editor-overlay)")).to_be_visible()
+
+
+def test_keep_position_box_sets_and_shows_the_simulators_setting(page: Page, served):
+    server, *_ = served
+    box = page.locator("#keep-position")
+    expect(box).to_be_enabled()
+    expect(box).not_to_be_checked()
+
+    box.check()
+    deadline = time.monotonic() + TIMEOUT_S
+    while not server.keep_position.is_set():
+        assert time.monotonic() < deadline, "the box's change never arrived"
+        time.sleep(0.05)
+
+    # As another page unticking it, at once.
+    server.set_keep_position(False)
+    expect(box).not_to_be_checked()
 
 
 def test_panel_shows_the_robots_camera_until_unticked(page: Page):

@@ -8,6 +8,7 @@ time on a computer, as every run listens on the same ports.
 import socket
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import IO
@@ -102,7 +103,9 @@ def start_simulation():
     """
     running = []
 
-    def start(arena: Arena | None = None, keep_position: bool = False) -> Simulation:
+    def start(
+        arena: Arena | None = None, keep_position: threading.Event | None = None
+    ) -> Simulation:
         simulation = mecanum.simulation(arena or default_arena())
         simulation.start()
         server = fake_robot.serve("127.0.0.1", simulation, keep_position)
