@@ -85,7 +85,8 @@
     overflow-wrap: anywhere;
   }
   #warnings li.none { background: none; color: var(--muted); padding: 0; }
-  .note { color: var(--muted); }
+  /* A path may have no spaces to wrap at. */
+  .note { color: var(--muted); overflow-wrap: anywhere; }
   /* The editor's handles and outlines, over the 3D view; the canvas
      under it takes the pointer. */
   #editor-overlay {
@@ -119,6 +120,7 @@
   .confirm {
     background: var(--warn-bg); color: var(--warn-text);
     padding: 8px; border-radius: 6px; margin: 8px 0;
+    overflow-wrap: anywhere;
   }
   .confirm[hidden] { display: none; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }

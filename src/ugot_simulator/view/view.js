@@ -135,6 +135,8 @@ function listenToArenaFiles() {
     elements['delete-arena-question'].textContent =
       `Delete ${select.value} from ${arenaFiles.folder}? This can't be undone.`;
     elements['delete-arena-check'].hidden = false;
+    // Below the buttons, which can be the last thing scrolled into view.
+    elements['delete-arena-check'].scrollIntoView({ block: 'nearest' });
   });
   elements['delete-arena-yes'].addEventListener('click', () => changeArenaFile('delete'));
   elements['delete-arena-no'].addEventListener('click', () => {
