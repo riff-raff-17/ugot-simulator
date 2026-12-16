@@ -15,7 +15,6 @@ Needs a Chromium that Playwright can start: its own, once
 `REQUIRED_VARIABLE` is set.
 """
 
-import base64
 import json
 import logging
 import os
@@ -893,48 +892,100 @@ def test_panel_hides_and_shows_with_the_view_taking_its_place(page: Page):
     expect(toggle).to_be_visible()
 
 
-# Resolves to whether the PNG screenshot `png`, in base64, has any pixel
-# unlike the page's background behind the 3D view.
-_UNLIKE_BACKGROUND = """async (png) => {
-  const BACKGROUND = [0xdd, 0xe3, 0xea];
-  const image = new Image();
-  image.src = `data:image/png;base64,${png}`;
-  await image.decode();
-  const canvas = document.createElement('canvas');
-  canvas.width = image.width;
-  canvas.height = image.height;
-  const context = canvas.getContext('2d');
-  context.drawImage(image, 0, 0);
-  const { data } = context.getImageData(0, 0, image.width, image.height);
-  for (let i = 0; i < data.length; i += 4) {
-    if (BACKGROUND.some((value, c) => Math.abs(data[i + c] - value) > 12)) return true;
+# Run in the page before its own scripts: lists, in
+# `window.canvasEvents`, 'frame' as each animation frame starts, 'resize'
+# when the 3D view's canvas is resized, and 'draw' when WebGL draws.
+_LOG_CANVAS_EVENTS = """(() => {
+  window.canvasEvents = [];
+  const log = (event) => window.canvasEvents.push(event);
+  const request = window.requestAnimationFrame.bind(window);
+  let frameTime = null;
+  window.requestAnimationFrame = (callback) => request((time) => {
+    if (time !== frameTime) {
+      frameTime = time;
+      log('frame');
+    }
+    callback(time);
+  });
+  for (const side of ['width', 'height']) {
+    const property = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, side);
+    Object.defineProperty(HTMLCanvasElement.prototype, side, {
+      ...property,
+      set(value) {
+        if (this.parentElement?.id === 'scene' && this.id !== 'editor-overlay') log('resize');
+        property.set.call(this, value);
+      },
+    });
   }
-  return false;
+  for (const name of ['drawArrays', 'drawElements']) {
+    const draw = WebGL2RenderingContext.prototype[name];
+    WebGL2RenderingContext.prototype[name] = function (...args) {
+      log('draw');
+      return draw.apply(this, args);
+    };
+  }
+})();"""
+
+# Run in the page: empties `window.canvasEvents`, then, from the next
+# frame on, changes the panel's width on every frame, between its own and
+# 100 pixels less, as the panel's slide does, but however slowly the page
+# draws.
+_PANEL_WIDTH_CHANGES_EACH_FRAME = """() => {
+  window.canvasEvents = [];
+  const panel = document.getElementById('panel');
+  panel.style.transition = 'none';
+  let narrower = false;
+  const change = () => {
+    narrower = !narrower;
+    panel.style.marginRight = narrower ? '-100px' : '0px';
+    requestAnimationFrame(change);
+  };
+  requestAnimationFrame(change);
+}"""
+
+# Returns how many times `window.canvasEvents` has the canvas resized,
+# and the frames, counted from 0, that end with it resized and not drawn
+# again.
+_FRAMES_LEFT_BLANK = """() => {
+  let frame = -1;
+  let resizes = 0;
+  let undrawn = false;
+  const blank = [];
+  for (const event of window.canvasEvents) {
+    if (event === 'frame') {
+      if (undrawn) blank.push(frame);
+      undrawn = false;
+      frame += 1;
+    } else if (event === 'resize') {
+      resizes += 1;
+      undrawn = true;
+    } else {
+      undrawn = false;
+    }
+  }
+  return { resizes, blank };
 }"""
 
 
-def test_view_is_drawn_while_the_panel_slides(page: Page):
-    """The view's canvas, resized on each frame of the slide, is drawn at
-    its new size before the page shows it: resized after drawing, as by a
-    `ResizeObserver`, it shows blank for the whole slide.
+def test_view_is_drawn_after_each_resize_before_the_page_shows_it(page: Page):
+    """Resizing the 3D view's canvas clears it, so a frame that resizes it
+    must draw it again, or the page shows it blank: on every frame while
+    the panel slides, if it's resized after drawing, as by a
+    `ResizeObserver`. The test changes the panel's width itself, on every
+    frame, as a slow machine can finish the slide before it's measured;
+    and logs only from then, as a resize between frames, as when the
+    arena arrives, is drawn by the next frame.
     """
+    page.add_init_script(_LOG_CANVAS_EVENTS)
+    page.reload()
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
-    # Slowed, to be caught mid-slide.
-    page.add_style_tag(content=":root { --panel-slide: 3s; }")
-    page.locator("#toggle-panel").click()
-    page.wait_for_timeout(1000)
-    box = page.locator("#scene canvas:not(#editor-overlay)").bounding_box()
-    centre = {
-        "x": box["x"] + box["width"] / 2 - 20,
-        "y": box["y"] + box["height"] / 2 - 20,
-        "width": 40,
-        "height": 40,
-    }
-    png = base64.b64encode(page.screenshot(clip=centre)).decode()
-    assert page.evaluate("getComputedStyle(panel).visibility") == "visible", (
-        "the slide ended before the screenshot"
-    )
-    assert page.evaluate(_UNLIKE_BACKGROUND, png)
+    page.evaluate(_PANEL_WIDTH_CHANGES_EACH_FRAME)
+    for _ in range(4):
+        page.evaluate(_TWO_FRAMES)
+    page.evaluate("window.canvasEvents.push('frame')")
+    result = page.evaluate(_FRAMES_LEFT_BLANK)
+    assert result["resizes"] >= 4
+    assert result["blank"] == []
 
 
 def test_name_tag_box_is_offered_while_the_robot_has_a_name(page: Page):
