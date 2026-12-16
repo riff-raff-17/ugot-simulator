@@ -76,7 +76,7 @@ export const DECALS = {
 export const TOPPERS = {
   none: 'None',
   spoiler: 'Spoiler',
-  antenna: 'Antenna',
+  antenna: 'Buggy whip',
   exhausts: 'Exhausts',
   afterburner: 'Afterburner',
 };
@@ -273,19 +273,6 @@ function onFace(geometry, material, face, out) {
   return part;
 }
 
-// Returns `geometry`, drawn in x, y facing +z, as a part flat on
-// `robot`'s controller block's side `side` (-1 left, 1 right), its +x
-// forward, centred at height `y` and `z`.
-function onSide(robot, geometry, material, side, y, z = 0) {
-  const { controller } = robot.places;
-  const part = mesh(geometry, material, side * (controller.width / 2 + STAND_OFF), y, z);
-  part.rotation.y = (side * Math.PI) / 2;
-  // Turned to face left, its +x would point back.
-  if (side < 0) part.scale.x = -1;
-  part.castShadow = false;
-  return part;
-}
-
 // Returns `geometry`, drawn in x, y facing +z, laid flat facing up at
 // height `y`, its +y pointing forward.
 function flatUp(geometry, material, x, y, z) {
@@ -406,90 +393,163 @@ const RIM_BUILDERS = {
 const HYPNO = { black: '#141619', turns: 1.5, halfWidth: 0.28, pointShare: 0.25, steps: 64 };
 
 // Each decal adds its parts to the robot; `parts` is `dressedRobot`'s.
+// Those painted round the controller block (`paintSides`) cover its
+// sides in view whole, so they read from every camera.
 const DECAL_BUILDERS = {
-  // Two stripes in the accent colour along the controller's top, either
-  // side of its dark top, so neither covers the arrow or a name.
-  stripes({ robot, materials }) {
+  // Twin stripes in the accent colour, pinstriped in the trim, over the
+  // controller's top either side of its dark top, so neither covers the
+  // arrow or a name, and down its front and back; and along each arm.
+  stripes({ robot, materials, colours }) {
     const { controller, top } = robot.places;
-    const inner = top.width / 2 + 0.2;
-    const outer = controller.width / 2 - 0.25;
-    // As far forward and back as the controller's rounded corners leave
-    // the stripe's outer edge on its top.
-    const corner = controller.width / 2 - controller.radius;
-    const reach = controller.length / 2 - controller.radius
-      + Math.sqrt(controller.radius ** 2 - (outer - corner) ** 2);
-    const geometry = new THREE.PlaneGeometry(outer - inner, 2 * reach - 0.4);
-    for (const side of [-1, 1]) {
-      robot.object.add(flatUp(
-        geometry, materials.accent, (side * (inner + outer)) / 2, controller.top + STAND_OFF, 0,
-      ));
-    }
-  },
-
-  // A lightning bolt in the accent colour along each side, pointing
-  // forward.
-  flash({ robot, materials }) {
-    const { controller } = robot.places;
-    const half = controller.length / 2 - controller.radius - 0.3;
-    const bolt = new THREE.Shape();
-    bolt.moveTo(-half, 0.9);
-    bolt.lineTo(0.4, 0.1);
-    bolt.lineTo(0.2, 0.7);
-    bolt.lineTo(half, -0.9);
-    bolt.lineTo(-0.4, -0.1);
-    bolt.lineTo(-0.2, -0.7);
-    bolt.closePath();
-    const geometry = new THREE.ShapeGeometry(bolt);
-    const y = sideMiddle(controller);
-    for (const side of [-1, 1]) robot.object.add(onSide(robot, geometry, materials.accent, side, y));
-  },
-
-  // A band of black and white squares, two rows deep, along each side.
-  chequered({ robot }) {
-    const { controller } = robot.places;
-    const flat = controller.length / 2 - controller.radius;
-    const square = 0.7;
-    const columns = Math.floor((2 * flat) / square);
-    const canvas = document.createElement('canvas');
-    canvas.width = columns;
-    canvas.height = 2;
-    const context = canvas.getContext('2d');
-    for (let row = 0; row < 2; row++) {
-      for (let column = 0; column < columns; column++) {
-        context.fillStyle = (row + column) % 2 ? '#1f2933' : '#f5f7fa';
-        context.fillRect(column, row, 1, 1);
+    const accent = canvasColour(colours.accent);
+    const trim = canvasColour(colours.trim);
+    // Out from the middle, in cm: each stripe's edges, and its material
+    // and colour.
+    const inner = top.width / 2 + 0.15;
+    const edge = controller.width / 2;
+    const stripes = [
+      { from: inner, to: inner + 0.12, material: materials.trim, colour: trim },
+      { from: inner + 0.24, to: edge - 0.32, material: materials.accent, colour: accent },
+      { from: edge - 0.2, to: edge - 0.08, material: materials.trim, colour: trim },
+    ];
+    // On the top, each stripe runs from the controller's front edge to
+    // its back, where its rounded corners leave it.
+    const front = controller.width / 2 - controller.radius;
+    const end = (x) => controller.length / 2 - controller.radius
+      + Math.sqrt(Math.max(controller.radius ** 2 - (x - front) ** 2, 0));
+    const steps = 6;
+    for (const { from, to, material } of stripes) {
+      const outline = new THREE.Shape();
+      for (let i = 0; i <= steps; i++) {
+        const x = from + ((to - from) * i) / steps;
+        if (i === 0) outline.moveTo(x, end(x));
+        else outline.lineTo(x, end(x));
+      }
+      for (let i = steps; i >= 0; i--) {
+        const x = from + ((to - from) * i) / steps;
+        outline.lineTo(x, -end(x));
+      }
+      const geometry = new THREE.ShapeGeometry(outline);
+      for (const side of [-1, 1]) {
+        const part = flatUp(geometry, material, 0, controller.top + STAND_OFF, 0);
+        part.scale.x = side;
+        robot.object.add(part);
       }
     }
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.magFilter = THREE.NearestFilter;
-    const material = new THREE.MeshLambertMaterial({ map: texture });
-    const geometry = new THREE.PlaneGeometry(columns * square, 2 * square);
-    const y = controller.top - 0.25 - square;
-    for (const side of [-1, 1]) robot.object.add(onSide(robot, geometry, material, side, y));
+    // Down the front and back, from where they leave the top.
+    paintSides(robot, (context, { length, height }, along) => {
+      for (const { from, to, colour } of stripes) {
+        const [start, stop] = [along.across(from), along.across(to)];
+        context.fillStyle = colour;
+        context.fillRect(start, 0, stop - start, height);
+        context.fillRect(length - stop, 0, stop - start, height);
+      }
+    });
+    // Either side of the line down each arm.
+    paintArms(robot, (context, { length, height }) => {
+      for (const side of [-1, 1]) {
+        const band = (from, to, colour) => {
+          context.fillStyle = colour;
+          context.fillRect(0, height / 2 + side * from, length, side * (to - from));
+        };
+        band(0.3, 0.75, accent);
+        band(0.84, 0.92, trim);
+      }
+    });
   },
 
-  // The look's number in a light roundel on each side.
-  number({ robot, look }) {
-    const { controller } = robot.places;
-    const sizeCm = Math.min(controller.top - sideBottom(controller) - 0.4, 3);
-    const px = Math.round(sizeCm * TEXT_PX_PER_CM);
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = px;
-    const context = canvas.getContext('2d');
-    context.fillStyle = '#f5f7fa';
-    context.beginPath();
-    context.roundRect(0, 0, px, px, px * 0.22);
-    context.fill();
-    context.fillStyle = '#1f2933';
-    context.font = `700 ${Math.round(px * 0.66)}px system-ui, sans-serif`;
-    context.textAlign = 'center';
-    context.textBaseline = 'middle';
-    context.fillText(String(look.number), px / 2, px * 0.54);
-    const material = textMaterial(canvas);
-    const geometry = new THREE.PlaneGeometry(sizeCm, sizeCm);
-    const y = sideMiddle(controller);
-    for (const side of [-1, 1]) robot.object.add(onSide(robot, geometry, material, side, y));
+  // A forked lightning bolt in the accent colour, edged dark with a core
+  // in the trim, striking back from the middle of the front along each
+  // side; and one down each arm.
+  flash({ robot, colours }) {
+    // Each bolt's points, in shares of the space it's painted on from
+    // its front and bottom, and its width in cm.
+    const side = [
+      {
+        // Level across the middle of the front, where the two sides'
+        // bolts meet as one.
+        points: [
+          [-0.02, 0.84], [0.04, 0.84],
+          [0.3, 0.3], [0.26, 0.72], [0.62, 0.2], [0.58, 0.62], [0.98, 0.14],
+        ],
+        width: 0.95,
+      },
+      { points: [[0.3, 0.3], [0.38, 0.1], [0.37, 0.2], [0.46, 0.05]], width: 0.3 },
+      { points: [[0.26, 0.72], [0.36, 0.92], [0.35, 0.84], [0.45, 0.96]], width: 0.28 },
+      { points: [[0.58, 0.62], [0.68, 0.86], [0.665, 0.78], [0.78, 0.94]], width: 0.26 },
+    ];
+    const arm = [
+      { points: [[0.02, 0.7], [0.42, 0.38], [0.36, 0.62], [0.98, 0.26]], width: 0.5 },
+    ];
+    const paint = (bolts) => (context, { length, height }) => {
+      // Each layer's colour, and its width for a bolt `width` wide.
+      const layers = [
+        [canvasColour(colours.panel), (width) => width + 0.3],
+        [canvasColour(colours.accent), (width) => width],
+        [canvasColour(colours.trim), (width) => width * 0.3],
+      ];
+      for (const [colour, layerWidth] of layers) {
+        context.fillStyle = context.strokeStyle = colour;
+        for (const { points, width } of bolts) {
+          const at = points.map(([s, y]) => new THREE.Vector2(s * length, y * height));
+          strokeBolt(context, at, layerWidth(width));
+        }
+      }
+    };
+    paintSides(robot, paint(side));
+    paintArms(robot, paint(arm));
+  },
+
+  // A chequered flag's squares round the front, breaking up into squares
+  // flying back along each side; and along each arm.
+  chequered({ robot }) {
+    paintSides(robot, (context, { length, height }, along, side) => {
+      // From solid, round the front corner, to none.
+      const density = (s) =>
+        Math.min(1, Math.max(0, 1 - (s - along.length * 0.3) / (along.length * 0.5)));
+      // The two sides' squares meet in turn at the middle of the front.
+      chequers(context, { length, height }, 6, density, side > 0 ? 1 : 0);
+    });
+    paintArms(robot, (context, { length, height }) => {
+      chequers(context, { length, height }, 4, (s) => Math.min(1, 1.4 - (1.4 * s) / length), 0);
+    });
+  },
+
+  // The look's number in a light roundel on each side and on the back,
+  // on a sash in the accent colour pinstriped in the trim, raked
+  // forward, and the sash along each arm.
+  number({ robot, look, colours }) {
+    const accent = canvasColour(colours.accent);
+    const trim = canvasColour(colours.trim);
+    paintSides(robot, (context, { length, height }, along, side) => {
+      // The sash's front edge, at height `y`: further forward higher up.
+      const lead = (y, start) => start + 1.2 * (1 - y / height);
+      const band = (bottom, top, start, colour) => {
+        context.fillStyle = colour;
+        context.beginPath();
+        context.moveTo(lead(bottom, start), bottom);
+        context.lineTo(length, bottom);
+        context.lineTo(length, top);
+        context.lineTo(lead(top, start), top);
+        context.closePath();
+        context.fill();
+      };
+      band(0.5, height - 0.5, 0.6, accent);
+      band(0.18, 0.34, 1.2, trim);
+      band(height - 0.34, height - 0.18, 0.2, trim);
+      // At the middle of the side's flat, and at the middle of the back,
+      // where each side paints half.
+      const radius = height / 2 - 0.04;
+      for (const s of [length / 2, length]) {
+        roundel(context, String(look.number), s, height / 2, radius, side);
+      }
+    });
+    paintArms(robot, (context, { length, height }) => {
+      context.fillStyle = trim;
+      context.fillRect(0, 0.12, length, height - 0.24);
+      context.fillStyle = accent;
+      context.fillRect(0, 0.26, length, height - 0.52);
+    });
   },
 
   // Flames in two layers, the accent colour and the trim, licking back
@@ -507,7 +567,7 @@ const DECAL_BUILDERS = {
     for (const side of [-1, 1]) {
       const along = controllerSide(controller, side);
       add(robot.object, (s, y) => along.place(margin + s, bottom + y), {
-        length: along.length - 2 * margin, height,
+        length: along.back - 2 * margin, height,
       });
     }
     for (const { group, strip, backward } of arms) {
@@ -592,37 +652,47 @@ function flameGeometry(tongues, place, size, out) {
   return geometry;
 }
 
-// How far apart, in cm, `flameGeometry` places the rows of a tongue:
-// near enough to follow the controller's rounded corners.
+// How far apart, in cm, `flameGeometry` places the rows of a tongue,
+// and `paintedSkin` its columns: near enough to follow the
+// controller's rounded corners.
 const FLAME_STEP_CM = 0.25;
 
-// Returns `{ place, length }`: a `place` for `flameGeometry` around
-// `controller`'s side `side` (-1 left, 1 right), from the middle of its
-// front, round its rounded corner and back along its flat, for
-// `length` cm.
+// Returns `{ place, length, back, across }`: a `place` for
+// `flameGeometry` around `controller`'s side `side` (-1 left, 1 right),
+// from the middle of its front, round its rounded corner, back along
+// its flat and round its back corner to the middle of its back,
+// `length` cm; the back corner starts `back` cm along. `across(x)` is
+// how far along the front corner is `x` cm out from the middle, for an
+// `x` on it.
 function controllerSide(controller, side) {
   const { radius } = controller;
   const front = controller.width / 2 - radius;
   const corner = (Math.PI / 2) * radius;
   const flat = controller.length / 2 - radius;
+  const length = 2 * (front + corner + flat);
   const place = (s, y) => {
+    // The back half mirrors the front half.
+    const ahead = s <= length / 2;
+    const t = ahead ? s : length - s;
     let x;
     let z;
     let angle;
-    if (s < front) {
-      [x, z, angle] = [s, -controller.length / 2, 0];
-    } else if (s < front + corner) {
-      angle = (s - front) / radius;
+    if (t < front) {
+      [x, z, angle] = [t, -controller.length / 2, 0];
+    } else if (t < front + corner) {
+      angle = (t - front) / radius;
       [x, z] = [front + radius * Math.sin(angle), -flat - radius * Math.cos(angle)];
     } else {
-      [x, z, angle] = [front + radius, -flat + s - front - corner, Math.PI / 2];
+      [x, z, angle] = [front + radius, -flat + t - front - corner, Math.PI / 2];
     }
+    const way = ahead ? 1 : -1;
     return {
-      point: new THREE.Vector3(side * x, y, z),
-      normal: new THREE.Vector3(side * Math.sin(angle), 0, -Math.cos(angle)),
+      point: new THREE.Vector3(side * x, y, way * z),
+      normal: new THREE.Vector3(side * Math.sin(angle), 0, -way * Math.cos(angle)),
     };
   };
-  return { place, length: front + corner + 2 * flat };
+  const across = (x) => front + radius * Math.asin(Math.min((x - front) / radius, 1));
+  return { place, length, back: front + corner + 2 * flat, across };
 }
 
 // The lowest part of the controller block's sides that the motors and
@@ -631,9 +701,193 @@ function sideBottom(controller) {
   return controller.bottom + 0.6;
 }
 
-// The middle height of the controller block's sides in view.
-function sideMiddle(controller) {
-  return (sideBottom(controller) + controller.top) / 2;
+// Returns `colour`, any colour three.js reads, as '#rrggbb', for a
+// canvas.
+function canvasColour(colour) {
+  return `#${new THREE.Color(colour).getHexString()}`;
+}
+
+// Near black and near white, for painted squares, roundels and
+// numbers.
+const INK = '#1f2933';
+const PAPER = '#f5f7fa';
+
+// Returns a canvas `size.length` by `size.height` cm, painted by
+// `paint(context)` in cm: x from its left, y up from its bottom.
+function paintedCanvas(size, paint) {
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.ceil(size.length * TEXT_PX_PER_CM);
+  canvas.height = Math.ceil(size.height * TEXT_PX_PER_CM);
+  const context = canvas.getContext('2d');
+  context.setTransform(
+    canvas.width / size.length, 0, 0, -canvas.height / size.height, 0, canvas.height,
+  );
+  paint(context);
+  return canvas;
+}
+
+// Returns a part showing a painting, laid on a surface `size.length` by
+// `size.height` cm by `place`, as `flameGeometry`'s, and `STAND_OFF` off
+// it. `paint(context)` paints it, in cm: x back from the space's front,
+// y up from its bottom.
+function paintedSkin(place, size, paint) {
+  const canvas = paintedCanvas(size, paint);
+
+  // A strip of quads across the surface, short enough along it to
+  // follow the controller's rounded corners.
+  const positions = [];
+  const normals = [];
+  const uvs = [];
+  const columns = Math.max(1, Math.ceil(size.length / FLAME_STEP_CM));
+  for (let i = 0; i <= columns; i++) {
+    const s = (i / columns) * size.length;
+    for (const y of [0, size.height]) {
+      const { point, normal } = place(s, y);
+      positions.push(...point.addScaledVector(normal, STAND_OFF).toArray());
+      normals.push(...normal.toArray());
+      uvs.push(s / size.length, y / size.height);
+    }
+  }
+  // Each quad's two triangles, wound to face out along the normal.
+  const corner = (i) => new THREE.Vector3().fromArray(positions, 3 * i);
+  const facing = new THREE.Vector3()
+    .subVectors(corner(2), corner(0))
+    .cross(new THREE.Vector3().subVectors(corner(1), corner(0)))
+    .dot(new THREE.Vector3().fromArray(normals, 0));
+  const index = [];
+  for (let i = 0; i < columns; i++) {
+    const [a, b, c, d] = [2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 3];
+    if (facing > 0) index.push(a, c, b, b, c, d);
+    else index.push(a, b, c, b, d, c);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(index);
+  const part = mesh(geometry, textMaterial(canvas));
+  part.castShadow = false;
+  return part;
+}
+
+// Paints the controller block's sides in view, each from the middle of
+// its front round to the middle of its back, by
+// `paint(context, size, along, side)`: `paintedSkin`'s `paint`, on a
+// space `size.length` by `size.height` cm, `along` the side's
+// `controllerSide`, and `side` -1 for left and 1 for right. Seen from
+// outside, the left side's painting reads left to right, and the
+// right's right to left (`upright`).
+function paintSides(robot, paint) {
+  const { controller } = robot.places;
+  const bottom = sideBottom(controller);
+  for (const side of [-1, 1]) {
+    const along = controllerSide(controller, side);
+    const size = { length: along.length, height: controller.top - bottom };
+    robot.object.add(paintedSkin(
+      (s, y) => along.place(s, bottom + y), size, (context) => paint(context, size, along, side),
+    ));
+  }
+}
+
+// Paints the dark strip along each arm's top by `paint(context, size)`:
+// `paintedSkin`'s `paint`, on a space `size.length` by `size.height` cm,
+// x back from the strip's front end and y across it.
+function paintArms(robot, paint) {
+  for (const { group, strip, backward } of robot.places.arms) {
+    const size = { length: strip.to - strip.from, height: strip.width };
+    const z = (s) => (backward > 0 ? strip.from + s : strip.to - s);
+    group.add(paintedSkin((s, y) => ({
+      point: new THREE.Vector3(y - strip.width / 2, strip.y, z(s)),
+      normal: new THREE.Vector3(0, 1, 0),
+    }), size, (context) => paint(context, size)));
+  }
+}
+
+// Runs `draw(context)` with `context`'s origin at `x`, `y`, in cm, and
+// its units pixels, turned so that what it draws reads the right way
+// round on `paintSides`' side `side`.
+function upright(context, x, y, side, draw) {
+  const { a, d, e, f } = context.getTransform();
+  context.save();
+  context.setTransform(side > 0 ? -1 : 1, 0, 0, 1, a * x + e, d * y + f);
+  draw(context);
+  context.restore();
+}
+
+// Strokes a lightning bolt through `points`, `THREE.Vector2`s in cm,
+// `width` cm wide, narrowing to a point at the last, in `context`'s
+// stroke and fill colours.
+function strokeBolt(context, points, width) {
+  const tip = points.at(-1);
+  const last = points.at(-2);
+  const way = new THREE.Vector2().subVectors(tip, last).normalize();
+  // The stroke runs a hair past the last point but one, so it ends
+  // square to the last stretch, where the point starts.
+  const base = last.clone().addScaledVector(way, 0.01);
+  context.lineWidth = width;
+  context.lineJoin = 'miter';
+  context.miterLimit = 8;
+  context.beginPath();
+  context.moveTo(points[0].x, points[0].y);
+  for (const point of [...points.slice(1, -1), base]) context.lineTo(point.x, point.y);
+  context.stroke();
+  const across = new THREE.Vector2(-way.y, way.x).multiplyScalar(width / 2);
+  context.beginPath();
+  context.moveTo(base.x + across.x, base.y + across.y);
+  context.lineTo(tip.x, tip.y);
+  context.lineTo(base.x - across.x, base.y - across.y);
+  context.closePath();
+  context.fill();
+}
+
+// Paints chequers `rows` deep over a space `size.length` by
+// `size.height` cm, kept where `density(s)`, from 1 to 0, at `s` cm
+// back from the front: where it's under 1, squares go missing, shrink
+// and fly back, the same ones each time it's painted. `turn` (0 or 1)
+// chooses which colour starts.
+function chequers(context, size, rows, density, turn) {
+  const square = size.height / rows;
+  const columns = Math.ceil(size.length / square);
+  for (let column = 0; column < columns; column++) {
+    for (let row = 0; row < rows; row++) {
+      const kept = density((column + 0.5) * square);
+      if (kept <= 0 || (kept < 1 && scatter(column, row) > kept)) continue;
+      const side = square * (0.45 + 0.55 * kept);
+      const back = (1 - kept) * square * 2 * scatter(row, column + 101);
+      context.fillStyle = (column + row + turn) % 2 ? INK : PAPER;
+      context.fillRect(
+        (column + 0.5) * square - side / 2 + back, (row + 0.5) * square - side / 2, side, side,
+      );
+    }
+  }
+}
+
+// Returns a number from 0 to 1 that looks random, the same for the same
+// `a` and `b`.
+function scatter(a, b) {
+  let hash = Math.imul(a, 374761393) + Math.imul(b, 668265263);
+  hash = Math.imul(hash ^ (hash >>> 13), 1274126177);
+  return ((hash ^ (hash >>> 16)) >>> 0) / 2 ** 32;
+}
+
+// Paints `text`, a race number, on a roundel of `radius` cm centred at
+// `x`, `y`, reading the right way round on `paintSides`' side `side`.
+function roundel(context, text, x, y, radius, side) {
+  context.fillStyle = PAPER;
+  context.strokeStyle = INK;
+  context.lineWidth = 0.12;
+  context.beginPath();
+  context.arc(x, y, radius, 0, 2 * Math.PI);
+  context.fill();
+  context.stroke();
+  const pixels = context.getTransform().a * radius;
+  upright(context, x, y, side, () => {
+    context.fillStyle = INK;
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    fitText(context, text, 1.5 * pixels, 1.6 * pixels, 800);
+    context.fillText(text, 0, 0.08 * pixels);
+  });
 }
 
 // Each topper adds its parts to the robot; `parts` is `dressedRobot`'s.
@@ -673,31 +927,103 @@ const TOPPER_BUILDERS = {
     };
   },
 
-  // A thin mast at the back left with a flag in the trim colour, flying
-  // back, and a ball on top.
-  antenna({ robot, materials }) {
+  // A dune buggy's whip at the back left: a dark rod on a coiled spring
+  // in the accent colour, swept back as if by the wind, with a ball on
+  // top and a swallowtail pennant streaming back from it, rippling.
+  antenna({ robot, shape, materials, colours }) {
     const { controller } = robot.places;
-    const height = 12;
+    const { coil, height, sweep } = WHIP;
     const x = -(controller.width / 2 - 0.85);
     const z = controller.length / 2 - 1.4;
+    const mountHeight = 0.35;
     robot.object.add(mesh(
-      new THREE.CylinderGeometry(0.15, 0.15, height, 8), materials.dark,
-      x, controller.top + height / 2, z,
+      new THREE.CylinderGeometry(0.55, 0.6, mountHeight, 12), materials.dark,
+      x, controller.top + mountHeight / 2, z,
     ));
+    const coilBottom = controller.top + mountHeight;
+    const coilTop = coilBottom + coil.height;
+    const turns = [];
+    const steps = coil.turns * 12;
+    for (let i = 0; i <= steps; i++) {
+      const angle = (i / steps) * coil.turns * 2 * Math.PI;
+      turns.push(new THREE.Vector3(
+        x + coil.radius * Math.cos(angle),
+        coilBottom + (i / steps) * coil.height,
+        z + coil.radius * Math.sin(angle),
+      ));
+    }
+    const spring = new THREE.CatmullRomCurve3(turns);
+    robot.object.add(mesh(new THREE.TubeGeometry(spring, steps * 2, coil.wire, 5), materials.accent));
     robot.object.add(mesh(
-      new THREE.SphereGeometry(0.45, 12, 8), materials.accent, x, controller.top + height, z,
+      new THREE.CylinderGeometry(0.12, 0.12, coil.height, 6), materials.dark,
+      x, (coilBottom + coilTop) / 2, z,
     ));
-    const flag = new THREE.Shape();
-    flag.moveTo(0, 0);
-    flag.lineTo(3.2, 0.9);
-    flag.lineTo(0, 1.8);
-    flag.closePath();
-    const material = materials.trim.clone();
-    material.side = THREE.DoubleSide;
-    const flagMesh = mesh(new THREE.ShapeGeometry(flag), material, x, controller.top + height - 2.6, z);
-    // Drawn in x, y; turned so its +x points back.
-    flagMesh.rotation.y = -Math.PI / 2;
-    robot.object.add(flagMesh);
+
+    const whip = new THREE.QuadraticBezierCurve3(
+      new THREE.Vector3(x, coilTop, z),
+      new THREE.Vector3(x, coilTop + 0.7 * height, z),
+      new THREE.Vector3(x, coilTop + height, z + sweep),
+    );
+    robot.object.add(mesh(new THREE.TubeGeometry(whip, 32, 0.1, 6), materials.dark));
+    robot.object.add(mesh(
+      new THREE.SphereGeometry(0.32, 12, 8), materials.accent, ...whip.getPoint(1).toArray(),
+    ));
+
+    // The pennant, along the whip's top from `WHIP.flagFrom` of the way
+    // up to just under the ball, as long as the robot's outline leaves
+    // it at the top.
+    const flagTo = 0.97;
+    const length = shape.length_cm / 2 - 0.4 - whip.getPoint(flagTo).z;
+    const luff = whip.getLength() * (flagTo - WHIP.flagFrom);
+    const canvas = paintedCanvas({ length, height: luff }, (context) => {
+      context.beginPath();
+      context.moveTo(0, 0);
+      context.lineTo(length, 0);
+      context.lineTo(length * 0.7, luff / 2);
+      context.lineTo(length, luff);
+      context.lineTo(0, luff);
+      context.closePath();
+      context.clip();
+      context.fillStyle = canvasColour(colours.accent);
+      context.fillRect(0, 0, length, luff);
+      // Chevrons pointing back.
+      context.fillStyle = canvasColour(colours.trim);
+      for (const from of [0.18, 0.4]) {
+        const s = from * length;
+        const width = 0.45;
+        const point = 0.9;
+        context.beginPath();
+        context.moveTo(s, 0);
+        context.lineTo(s + width, 0);
+        context.lineTo(s + width + point, luff / 2);
+        context.lineTo(s + width, luff);
+        context.lineTo(s, luff);
+        context.lineTo(s + point, luff / 2);
+        context.closePath();
+        context.fill();
+      }
+      // The sleeve round the whip.
+      context.fillStyle = canvasColour(colours.dark);
+      context.fillRect(0, 0, 0.3, luff);
+    });
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 4;
+    const flag = new THREE.PlaneGeometry(1, 1, 24, 4);
+    const position = flag.getAttribute('position');
+    const uv = flag.getAttribute('uv');
+    for (let i = 0; i < position.count; i++) {
+      const [u, v] = [uv.getX(i), uv.getY(i)];
+      const point = whip.getPoint(WHIP.flagFrom + v * (flagTo - WHIP.flagFrom));
+      point.x += WHIP.ripple * u * Math.sin(2.5 * Math.PI * u);
+      point.y -= 0.6 * u * u;
+      point.z += u * length;
+      position.setXYZ(i, point.x, point.y, point.z);
+    }
+    flag.computeVertexNormals();
+    robot.object.add(mesh(flag, new THREE.MeshLambertMaterial({
+      map: texture, alphaTest: 0.5, side: THREE.DoubleSide,
+    })));
   },
 
   // A supercar's rear: a tail behind the controller block in the body's
@@ -708,12 +1034,14 @@ const TOPPER_BUILDERS = {
   exhausts({ robot, materials }) {
     const { controller } = robot.places;
     const { width, bevel, tipRadius, tipOut } = SUPERCAR;
-    // The tail's side, in z, y: from inside the controller's back, under
-    // its top, sloping down to the back.
+    // The tail's side, in z, y: from inside the controller's back,
+    // sloping down to the back. Where it leaves the controller, its top,
+    // raised by the bevel, is above the controller's, so it covers what
+    // `paintSides` paints on the controller's back.
     const front = controller.length / 2 - 0.5;
     const back = front + SUPERCAR.length;
     const bottom = controller.bottom + 0.1;
-    const frontTop = controller.top - 0.2;
+    const frontTop = controller.top;
     const backTop = frontTop - SUPERCAR.drop;
     const side = new THREE.Shape();
     side.moveTo(front, bottom);
@@ -818,6 +1146,15 @@ const TOPPER_BUILDERS = {
     pylon.closePath();
     robot.object.add(mesh(alongX(pylon, 0.6, 0), materials.dark));
   },
+};
+
+// The `antenna` topper, in cm: its spring's radius, turns, height and
+// wire's radius; how far its whip's tip is above the spring and behind
+// it; how far up the whip, as a share of its length, the pennant
+// starts; and how far its tail ripples either side.
+const WHIP = {
+  coil: { radius: 0.34, turns: 7, height: 2.2, wire: 0.1 },
+  height: 10, sweep: 3.2, flagFrom: 0.45, ripple: 0.5,
 };
 
 // The `exhausts` topper, in cm: the tail's width across, its length
