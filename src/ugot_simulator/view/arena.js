@@ -59,13 +59,22 @@ export function sceneZ(arena, yCm) {
 // Returns a group holding `arena`, as the `arena` event sends one, with
 // the cards' ID labels in a group of their own, its
 // `userData.tagLabels`. `maxAnisotropy` is the renderer's, for a mat
-// that stays sharp seen at a low angle.
-export function buildArena(arena, maxAnisotropy) {
+// that stays sharp seen at a low angle. `shown`, a group this returned
+// that the new one replaces, if any, lends it its mat's picture when
+// the arena's size and tracks are the same, as drawing and uploading a
+// new one is slow for some computers' GPUs, at each change in the
+// editor. Pass the new group to `disposeArena` with `shown`.
+export function buildArena(arena, maxAnisotropy, shown = null) {
   const group = new THREE.Group();
 
+  const matKey = JSON.stringify([arena.width_cm, arena.depth_cm, arena.tracks]);
+  const matPicture = shown?.userData.mat.key === matKey
+    ? shown.userData.mat.picture
+    : matTexture(arena, maxAnisotropy);
+  group.userData.mat = { key: matKey, picture: matPicture };
   const mat = new THREE.Mesh(
     new THREE.PlaneGeometry(arena.width_cm, arena.depth_cm),
-    new THREE.MeshLambertMaterial({ map: matTexture(arena, maxAnisotropy) }),
+    new THREE.MeshLambertMaterial({ map: matPicture }),
   );
   mat.rotation.x = -Math.PI / 2;
   mat.receiveShadow = true;
@@ -240,8 +249,10 @@ function tagTexture(card) {
   return texture;
 }
 
-// Frees the GPU memory of a group `buildArena` returned.
-export function disposeArena(group) {
+// Frees the GPU memory of a group `buildArena` returned, except its
+// mat's picture if `successor`, the group that replaces it, took it.
+export function disposeArena(group, successor = null) {
+  const kept = successor?.userData.mat.picture;
   group.traverse((object) => {
     if (object.isSprite) {
       // Sprites share one geometry, which stays.
@@ -253,7 +264,7 @@ export function disposeArena(group) {
     object.geometry.dispose();
     // A card's mesh has a material for each side.
     for (const material of [object.material].flat()) {
-      if (material.map) material.map.dispose();
+      if (material.map && material.map !== kept) material.map.dispose();
       material.dispose();
     }
   });

@@ -279,6 +279,57 @@ def test_arena_redrawn_while_editing_compiles_no_shaders_again(page: Page):
     assert page.evaluate("window.shadersCompiled") == compiled
 
 
+# Run in the page before its own scripts: lists the width of each canvas
+# WebGL takes a texture from, in `window.canvasesUploaded`.
+_LIST_CANVAS_UPLOADS = """(() => {
+  window.canvasesUploaded = [];
+  for (const context of [WebGLRenderingContext, WebGL2RenderingContext]) {
+    for (const name of ['texImage2D', 'texSubImage2D']) {
+      const upload = context.prototype[name];
+      context.prototype[name] = function (...args) {
+        const source = args.find((arg) => arg instanceof HTMLCanvasElement);
+        if (source) window.canvasesUploaded.push(source.width);
+        return upload.apply(this, args);
+      };
+    }
+  }
+})();"""
+
+
+def test_mat_is_drawn_again_only_when_its_size_or_tracks_change(page: Page):
+    page.add_init_script(_LIST_CANVAS_UPLOADS)
+    page.reload()
+    start_editing(page)
+    page.evaluate(_TWO_FRAMES)
+    uploaded = page.evaluate("window.canvasesUploaded")
+    # The mat's picture is the widest canvas, the arena's width at
+    # arena.js's `MAT_PX_PER_CM`.
+    mat_px = max(uploaded)
+    px_per_cm = mat_px / default_arena().width_cm
+
+    walls = page.locator("#editor-wall-height")
+    walls.fill("20")
+    walls.dispatch_event("change")
+    width = page.locator("#editor-width")
+    width.fill("310")
+    width.dispatch_event("change")
+    # The first change is checked at once, and drawn before the second.
+    wider_px = round(310 * px_per_cm)
+    page.wait_for_function(
+        f"window.canvasesUploaded.includes({wider_px})", timeout=TIMEOUT_S * 1000
+    )
+    page.evaluate(_TWO_FRAMES)
+    new = page.evaluate("window.canvasesUploaded")[len(uploaded) :]
+    assert [px for px in new if px >= mat_px] == [wider_px]
+
+    # The same size, with no tracks.
+    page.locator("#editor-empty").click()
+    page.wait_for_function(
+        f"window.canvasesUploaded.filter((px) => px === {wider_px}).length === 2",
+        timeout=TIMEOUT_S * 1000,
+    )
+
+
 def test_editor_shows_the_simulators_problems_and_saves_only_without_them(
     page: Page, served, tmp_path
 ):

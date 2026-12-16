@@ -514,7 +514,11 @@ class View {
     const resized = arena.width_cm !== this._arena?.width_cm
       || arena.depth_cm !== this._arena?.depth_cm;
     this._arena = arena;
-    this._arenaGroup = buildArena(arena, this._renderer.capabilities.getMaxAnisotropy());
+    this._arenaGroup = buildArena(
+      arena,
+      this._renderer.capabilities.getMaxAnisotropy(),
+      shown,
+    );
     this._arenaGroup.userData.tagLabels.visible = this._tagIdsShown;
     // Before the shown arena's materials are disposed, so the new ones
     // take their shader programs: three.js deletes a program once no
@@ -525,7 +529,7 @@ class View {
     this._scene.add(this._arenaGroup);
     if (shown) {
       this._scene.remove(shown);
-      disposeArena(shown);
+      disposeArena(shown, this._arenaGroup);
     }
     if (!resized) return;
     const size = Math.max(arena.width_cm, arena.depth_cm);
