@@ -1,7 +1,7 @@
 // The view's page: connects to the view server's `/state` stream
 // (view_server.py's module docstring has its events), draws the robot
 // in the arena smoothly between states, and keeps the panel up to date.
-// Its editing mode is editor.js's.
+// Its editing mode is editor.js's, and its garage garage.js's.
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -41,7 +41,8 @@ const elements = Object.fromEntries(
     'tag-ids', 'robot-camera', 'camera-picture', 'no-webgl', 'scene', 'watching',
     'edit-arena', 'edit-arena-note', 'arena-files', 'arena-file', 'use-arena',
     'delete-arena', 'delete-arena-check', 'delete-arena-question', 'delete-arena-yes',
-    'delete-arena-no', 'arena-status', 'arena-folder', 'keep-position']
+    'delete-arena-no', 'arena-status', 'arena-folder', 'keep-position', 'open-garage', 'toggle-panel', 'panel',
+    'name-tag']
     .map((id) => [id, document.getElementById(id)]),
 );
 const cameraButtons = document.querySelectorAll('[data-camera]');
@@ -60,6 +61,9 @@ let view = null;
 let arenaMessage = null;
 // The arena's editor, or `null` in a browser without WebGL2.
 let editor = null;
+// The garage, or `null` until garage.js has loaded, where it fails to,
+// and in a browser without WebGL2.
+let garage = null;
 
 // Requires `View` and `Trail` to be defined, which classes aren't
 // until their declarations run.
@@ -67,6 +71,7 @@ function start() {
   if (hasWebGL2()) {
     view = new View(elements.scene);
     editor = new Editor(view, leaveEditing);
+    loadGarage();
     requestAnimationFrame(frame);
   } else {
     elements['no-webgl'].hidden = false;
@@ -80,7 +85,7 @@ function start() {
       view.setCamera(button.dataset.camera);
     });
   }
-  for (const id of ['trail', 'clear-trail', 'beam', 'tag-ids', 'robot-camera']) {
+  for (const id of ['trail', 'clear-trail', 'beam', 'tag-ids', 'robot-camera', 'name-tag']) {
     elements[id].disabled = !view;
   }
   elements.trail.addEventListener('change', () => view.trail.setShown(elements.trail.checked));
@@ -91,12 +96,21 @@ function start() {
   elements['tag-ids'].addEventListener('change', () => {
     view.setTagIdsShown(elements['tag-ids'].checked);
   });
+  elements['name-tag'].addEventListener('change', () => {
+    view.setNameTagShown(elements['name-tag'].checked);
+  });
   // The 3D view draws the picture (ADR-0022), so there's none without it.
   elements['camera-picture'].hidden = !view;
   elements['robot-camera'].addEventListener('change', () => {
     elements['camera-picture'].hidden = !elements['robot-camera'].checked;
   });
   elements['edit-arena'].addEventListener('click', startEditing);
+  elements['open-garage'].addEventListener('click', startGarage);
+  elements['toggle-panel'].addEventListener('click', () => {
+    setPanelShown(elements.panel.classList.contains('closed'));
+  });
+  // Without the 3D view, the panel is all the page shows.
+  elements['toggle-panel'].hidden = !view;
   elements['keep-position'].addEventListener('change', changeKeepPosition);
   listenToArenaFiles();
   connect();
@@ -104,16 +118,76 @@ function start() {
 
 function startEditing() {
   elements.watching.hidden = true;
+  // The editor's tools are in the panel.
+  setPanelShown(true);
   view.trail.setShown(false);
   editor.start(arenaMessage);
+  showViewButtons();
 }
 
 // Shows the simulation again, once the editor has stopped.
 function leaveEditing() {
   elements.watching.hidden = false;
+  showViewButtons();
   view.trail.setShown(elements.trail.checked);
   view.setTagIdsShown(elements['tag-ids'].checked);
   view.setArena(arenaMessage);
+}
+
+// Loads the garage and robots' looks, apart from the rest of the page:
+// where they fail to load, the view draws the robot without a look and
+// has no garage.
+async function loadGarage() {
+  try {
+    const { Garage } = await import('./garage.js');
+    garage = new Garage(view, leaveGarage);
+  } catch (error) {
+    console.warn('The garage could not be loaded: the robot is drawn without a look.', error);
+    return;
+  }
+  view.makeRobot = (shape) => garage.robotFor(shape);
+  view.dressRobot();
+  showLookChoices();
+}
+
+function startGarage() {
+  if (!arenaMessage) return;
+  elements.watching.hidden = true;
+  garage.start(arenaMessage.robot);
+  showViewButtons();
+}
+
+// Shows the simulation again, with the robot in its look, once the
+// garage has closed.
+function leaveGarage() {
+  elements.watching.hidden = false;
+  view.dressRobot();
+  showLookChoices();
+}
+
+// Offers Show's Name tag while the robot's look has a name, and the
+// garage's button.
+function showLookChoices() {
+  elements['name-tag'].parentElement.hidden = !garage.hasName();
+  showViewButtons();
+}
+
+// Shows the buttons over the 3D view that can be used now: neither
+// while editing, nor the garage's while it's open or not loaded.
+function showViewButtons() {
+  const editing = Boolean(editor?.editing);
+  elements['open-garage'].hidden = !garage || garage.open || editing;
+  elements['toggle-panel'].hidden = !view || editing;
+}
+
+// Slides the panel in or out; the 3D view takes its place.
+function setPanelShown(shown) {
+  elements.panel.classList.toggle('closed', !shown);
+  const button = elements['toggle-panel'];
+  const label = shown ? 'Hide the panel' : 'Show the panel';
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.setAttribute('aria-expanded', String(shown));
 }
 
 // The arena folder's listing, from the view server's `/arenas`, or
@@ -313,6 +387,15 @@ function onState(state) {
 
 function frame(nowMs) {
   requestAnimationFrame(frame);
+  if (garage?.open) {
+    try {
+      garage.render(nowMs / 1000);
+      return;
+    } catch (error) {
+      console.warn('The garage could not be drawn, so it has closed.', error);
+      garage.stop();
+    }
+  }
   const picture = elements['camera-picture'];
   view.render(drawnAt(nowMs / 1000), nowMs / 1000, picture.hidden ? null : picture);
 }
@@ -426,6 +509,8 @@ class View {
     this.beamShown = true;
     // Whether the cards' ID labels are drawn.
     this._tagIdsShown = true;
+    // Whether the robot's name tag is drawn, if its look has one.
+    this._nameTagShown = true;
     this._renderer = new THREE.WebGLRenderer({ antialias: true });
     this._renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this._renderer.shadowMap.enabled = true;
@@ -475,6 +560,11 @@ class View {
     // catching up.
     this._followJumps = true;
 
+    // Returns the robot for the `arena` event's `robot`, or throws, for
+    // `_newRobot` to draw the robot as robot.js does instead.
+    this.makeRobot = (shape) => new Robot(shape);
+    this._robotShape = null;
+
     this._mode = 'orbit';
     // The camera's mode before `setEditing`, while editing.
     this._modeBeforeEditing = null;
@@ -486,20 +576,16 @@ class View {
     this._robot = null;
     this._lastFrameS = null;
 
-    new ResizeObserver(() => this._resize()).observe(container);
+    // The container's size, in CSS pixels, when `fit` last saw it.
+    this._size = [0, 0];
   }
 
   // Builds the arena and the robot from an `arena` event's message.
   setArena(message) {
-    if (this._robot) {
-      this._scene.remove(this._robot.object);
-      this._robot.dispose();
-    }
     const arena = message.arena;
     this.showArena(arena);
-    this._robot = new Robot(message.robot);
-    this._robot.object.visible = false;
-    this._scene.add(this._robot.object);
+    this._robotShape = message.robot;
+    this.dressRobot();
     const shape = message.robot.camera;
     this._robotCameraShape = shape;
     this._robotCamera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(shape.height_px / 2 / shape.focal_px));
@@ -560,6 +646,31 @@ class View {
     this._resize();
   }
 
+  // Builds the robot again, by `makeRobot`, as after its look changes.
+  // Shown once `render` places it.
+  dressRobot() {
+    if (!this._robotShape) return;
+    if (this._robot) {
+      this._scene.remove(this._robot.object);
+      this._robot.dispose();
+    }
+    this._robot = this._newRobot(this._robotShape);
+    this._robot.object.visible = false;
+    if (this._robot.nameTag) this._robot.nameTag.visible = this._nameTagShown;
+    this._scene.add(this._robot.object);
+  }
+
+  // Returns `makeRobot`'s robot for `shape`, or, if it throws, the robot
+  // as robot.js draws it.
+  _newRobot(shape) {
+    try {
+      return this.makeRobot(shape);
+    } catch (error) {
+      console.warn('The robot\'s look could not be built, so it is drawn without one.', error);
+      return new Robot(shape);
+    }
+  }
+
   // Shows the arena from above, without the robot or shadows, while
   // `editing`; otherwise as before. Shadows from above lie beside each
   // box, as grey as its top, and blur thin walls into them.
@@ -578,6 +689,23 @@ class View {
 
   get canvas() {
     return this._renderer.domElement;
+  }
+
+  // Draws on the canvas. Drawing a scene of its own there requires the
+  // view's cameras' controls off meanwhile (`setControlsOn`).
+  get renderer() {
+    return this._renderer;
+  }
+
+  // Turns the cameras' controls off, so the canvas's pointer moves
+  // nothing of the view's, or back on for the camera's mode.
+  setControlsOn(on) {
+    if (on) {
+      this.setCamera(this._mode);
+    } else {
+      this._orbitControls.enabled = false;
+      this._topControls.enabled = false;
+    }
   }
 
   // Returns the arena's x and y, in cm, at the page's point (`clientX`,
@@ -613,6 +741,12 @@ class View {
     if (this._arenaGroup) this._arenaGroup.userData.tagLabels.visible = shown;
   }
 
+  // Draws the robot's name tag or hides it, on this robot and the next.
+  setNameTagShown(shown) {
+    this._nameTagShown = shown;
+    if (this._robot?.nameTag) this._robot.nameTag.visible = shown;
+  }
+
   // `mode` is 'orbit', 'top' or 'follow'.
   setCamera(mode) {
     this._mode = mode;
@@ -626,6 +760,7 @@ class View {
   // the robot's camera sees into the canvas `picture`, unless it's
   // `null`, or there's no robot yet or the arena is being edited.
   render(drawn, nowS, picture = null) {
+    this.fit();
     const frameS = this._lastFrameS === null ? 0 : nowS - this._lastFrameS;
     this._lastFrameS = nowS;
     if (this._robot && drawn && !this._editing) {
@@ -731,6 +866,18 @@ class View {
     this._followCamera.position.lerp(eye, catchUp);
     this._followLook.lerp(look, catchUp);
     this._followCamera.lookAt(this._followLook);
+  }
+
+  // Fits the canvas and the cameras to the container, if its size has
+  // changed. Requires a frame drawn straight after: resizing clears the
+  // canvas, and the page would show it blank, as on every frame while the
+  // panel slides. So each frame, the view's or a mode's, calls this
+  // first; a `ResizeObserver`'s callbacks run after the frame is drawn.
+  fit() {
+    const size = [this._container.clientWidth, this._container.clientHeight];
+    if (size[0] === this._size[0] && size[1] === this._size[1]) return;
+    this._size = size;
+    this._resize();
   }
 
   _resize() {

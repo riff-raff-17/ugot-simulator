@@ -77,7 +77,10 @@ recognition, single-track line following, AprilTag recognition, its
 list of devices, and its controller's gyro and attitude, in an arena
 with walls, boxes, coloured balls and cubes, a track to follow, and
 cards with AprilTags, shown in 3D in your browser. You can design
-arenas of your own in your browser, and keep them as files.
+arenas of your own in your browser, and keep them as files. In the
+view's garage, you can give the robot a look of your own: colours,
+rims, decals, a topper and a name. It's only for show, and kept in
+your browser.
 
 Planned: the other models (balance, transform,
 wheel-legged, spider, dog, engineer), the rest of vision,

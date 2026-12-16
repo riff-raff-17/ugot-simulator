@@ -1,7 +1,8 @@
 """The view's page, opened in a browser from a view server: it connects
 and draws without an error, its panel shows the simulation's state,
-the robot's camera picture and the warnings, and its editor changes
-the arena.
+the robot's camera picture and the warnings, its editor changes the
+arena, and its garage the robot's look, which gives way to the robot
+without one when anything about it fails.
 
 Checks the page's elements, not what's drawn, which differs from one
 renderer to the next; but for where the panel's camera picture shows a
@@ -14,6 +15,7 @@ Needs a Chromium that Playwright can start: its own, once
 `REQUIRED_VARIABLE` is set.
 """
 
+import base64
 import json
 import logging
 import os
@@ -824,3 +826,235 @@ def test_arena_files_are_used_saved_as_and_deleted_from_the_page(
     expect(choice).to_have_value("")
     expect(page.locator("#delete-arena")).to_be_disabled()
     assert simulation.arena == default_arena()
+
+
+# Where looks.js keeps the robot's look, in `localStorage`.
+LOOK_KEY = "ugot-simulator.robot-look"
+
+# The garage's choices, by its fields' selectors, as `DEFAULT_LOOK` in
+# looks.js has them.
+CLASSIC_LOOK = {
+    "#garage-scheme": "classic",
+    "#garage-rim": "classic",
+    "#garage-decal": "none",
+    "#garage-topper": "none",
+    "#garage-name": "",
+}
+
+
+def open_garage(page: Page) -> None:
+    page.locator("#open-garage").click()
+    expect(page.locator("#garage")).to_be_visible()
+    expect(page.locator("#watching")).to_be_hidden()
+
+
+def warnings_logged(page: Page) -> list[str]:
+    """Returns the list the page's console warnings go in, from now on."""
+    warnings: list[str] = []
+    page.on(
+        "console",
+        lambda message: message.type == "warning" and warnings.append(message.text),
+    )
+    return warnings
+
+
+def test_garage_opens_on_the_robot_and_closes_back_to_the_view(page: Page):
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+    open_garage(page)
+    expect(page.locator("#edit-arena")).to_be_hidden()
+    expect(page.locator("#open-garage")).to_be_hidden()
+    page.locator("#garage-done").click()
+    expect(page.locator("#garage")).to_be_hidden()
+    expect(page.locator("#watching")).to_be_visible()
+    expect(page.locator("#open-garage")).to_be_visible()
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+
+
+def test_panel_hides_and_shows_with_the_view_taking_its_place(page: Page):
+    canvas = "#scene canvas:not(#editor-overlay)"
+    toggle = page.locator("#toggle-panel")
+    beside_panel = page.locator(canvas).bounding_box()["width"]
+    toggle.click()
+    expect(page.locator("#panel")).to_be_hidden()
+    expect(toggle).to_have_attribute("aria-expanded", "false")
+    page.wait_for_function(
+        f"document.querySelector({json.dumps(canvas)}).clientWidth > {beside_panel}",
+        timeout=TIMEOUT_S * 1000,
+    )
+
+    toggle.click()
+    expect(page.locator("#panel")).to_be_visible()
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+    # The editor's tools are in the panel, so it stays while editing.
+    start_editing(page)
+    expect(toggle).to_be_hidden()
+    page.locator("#editor-done").click()
+    expect(toggle).to_be_visible()
+
+
+# Resolves to whether the PNG screenshot `png`, in base64, has any pixel
+# unlike the page's background behind the 3D view.
+_UNLIKE_BACKGROUND = """async (png) => {
+  const BACKGROUND = [0xdd, 0xe3, 0xea];
+  const image = new Image();
+  image.src = `data:image/png;base64,${png}`;
+  await image.decode();
+  const canvas = document.createElement('canvas');
+  canvas.width = image.width;
+  canvas.height = image.height;
+  const context = canvas.getContext('2d');
+  context.drawImage(image, 0, 0);
+  const { data } = context.getImageData(0, 0, image.width, image.height);
+  for (let i = 0; i < data.length; i += 4) {
+    if (BACKGROUND.some((value, c) => Math.abs(data[i + c] - value) > 12)) return true;
+  }
+  return false;
+}"""
+
+
+def test_view_is_drawn_while_the_panel_slides(page: Page):
+    """The view's canvas, resized on each frame of the slide, is drawn at
+    its new size before the page shows it: resized after drawing, as by a
+    `ResizeObserver`, it shows blank for the whole slide.
+    """
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+    # Slowed, to be caught mid-slide.
+    page.add_style_tag(content=":root { --panel-slide: 3s; }")
+    page.locator("#toggle-panel").click()
+    page.wait_for_timeout(1000)
+    box = page.locator("#scene canvas:not(#editor-overlay)").bounding_box()
+    centre = {
+        "x": box["x"] + box["width"] / 2 - 20,
+        "y": box["y"] + box["height"] / 2 - 20,
+        "width": 40,
+        "height": 40,
+    }
+    png = base64.b64encode(page.screenshot(clip=centre)).decode()
+    assert page.evaluate("getComputedStyle(panel).visibility") == "visible", (
+        "the slide ended before the screenshot"
+    )
+    assert page.evaluate(_UNLIKE_BACKGROUND, png)
+
+
+def test_name_tag_box_is_offered_while_the_robot_has_a_name(page: Page):
+    box = page.locator("#name-tag")
+    expect(page.locator("#open-garage")).to_be_visible()
+    expect(box).to_be_hidden()
+
+    open_garage(page)
+    page.locator("#garage-name").fill("Zippy")
+    page.locator("#garage-done").click()
+    expect(box).to_be_visible()
+    expect(box).to_be_checked()
+    box.uncheck()
+    page.evaluate(_TWO_FRAMES)
+
+    open_garage(page)
+    page.locator("#garage-name").fill("")
+    page.locator("#garage-done").click()
+    expect(box).to_be_hidden()
+
+
+def test_every_look_is_built_without_giving_way(page: Page):
+    """Every choice of each field, and a name both on the robot and above
+    it, on the top and on the spoiler. A part that fails gives way to
+    the robot without a look, which only a warning shows.
+    """
+    warnings = warnings_logged(page)
+    open_garage(page)
+    page.locator("#garage-name").fill("Rover 7")
+    for field in ("#garage-scheme", "#garage-rim", "#garage-decal", "#garage-topper"):
+        select = page.locator(field)
+        for value in select.locator("option").evaluate_all(
+            "options => options.map((option) => option.value)"
+        ):
+            select.select_option(value)
+            page.evaluate(_TWO_FRAMES)
+    page.locator("#garage-scheme").select_option("custom")
+    page.locator("#garage-body").fill("#ffffff")
+    page.locator("#garage-accent").fill("#123456")
+    page.locator("#garage-topper").select_option("spoiler")
+    page.evaluate(_TWO_FRAMES)
+    page.locator("#garage-done").click()
+    page.evaluate(_TWO_FRAMES)
+    assert warnings == []
+
+
+def test_robot_look_is_kept_after_a_reload(page: Page):
+    open_garage(page)
+    page.locator("#garage-scheme").select_option("lava")
+    page.locator("#garage-decal").select_option("number")
+    page.locator("#garage-number").fill("42")
+    page.locator("#garage-number").dispatch_event("change")
+    page.locator("#garage-name").fill("Zippy")
+    page.locator("#garage-done").click()
+
+    page.reload()
+    open_garage(page)
+    expect(page.locator("#garage-scheme")).to_have_value("lava")
+    expect(page.locator("#garage-decal")).to_have_value("number")
+    expect(page.locator("#garage-number")).to_have_value("42")
+    expect(page.locator("#garage-name")).to_have_value("Zippy")
+
+
+@pytest.mark.parametrize(
+    "kept, shown",
+    [
+        ("{not JSON", CLASSIC_LOOK),
+        (
+            json.dumps(
+                {"scheme": "lava", "rim": "square", "topper": 3, "name": "Z" * 20}
+            ),
+            CLASSIC_LOOK | {"#garage-scheme": "lava", "#garage-name": "Z" * 12},
+        ),
+    ],
+    ids=["unreadable", "some-fields-wrong"],
+)
+def test_kept_look_takes_the_classic_choice_for_what_it_gets_wrong(
+    page: Page, kept: str, shown: dict[str, str]
+):
+    page.add_init_script(
+        f"localStorage.setItem({json.dumps(LOOK_KEY)}, {json.dumps(kept)})"
+    )
+    page.reload()
+    open_garage(page)
+    for selector, value in shown.items():
+        expect(page.locator(selector)).to_have_value(value)
+
+
+def test_look_that_fails_to_build_gives_way_to_the_robot_without_one(page: Page):
+    warnings = warnings_logged(page)
+
+    def failing(route):
+        body = route.fetch().text()
+        start = "export function dressedRobot(shape, look) {\n"
+        assert start in body
+        route.fulfill(
+            body=body.replace(start, f"{start}  throw new Error('a part failed');\n"),
+            content_type="text/javascript",
+        )
+
+    page.route("**/looks.js", failing)
+    page.reload()
+    expect(page.locator("#open-garage")).to_be_visible()
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+    open_garage(page)
+    page.evaluate(_TWO_FRAMES)
+    page.locator("#garage-done").click()
+    page.evaluate(_TWO_FRAMES)
+    assert any("could not be built" in warning for warning in warnings)
+
+
+def test_view_works_without_the_garage_when_it_fails_to_load(page: Page):
+    warnings = warnings_logged(page)
+    page.route(
+        "**/garage.js",
+        lambda route: route.fulfill(
+            body="this isn't JavaScript(", content_type="text/javascript"
+        ),
+    )
+    page.reload()
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+    expect(page.locator("#open-garage")).to_be_hidden()
+    assert any("garage could not be loaded" in warning for warning in warnings)
