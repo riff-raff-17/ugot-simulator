@@ -229,8 +229,13 @@ export class Editor {
     });
     e['editor-name'].addEventListener('input', () => this._showSaveState());
     e['editor-done'].addEventListener('click', () => {
-      if (this._dirty()) e['editor-leave-check'].hidden = false;
-      else this._stop();
+      if (!this._dirty()) {
+        this._stop();
+        return;
+      }
+      e['editor-leave-check'].hidden = false;
+      // Below the Save row, which can be the last thing scrolled into view.
+      e['editor-leave-check'].scrollIntoView({ block: 'nearest' });
     });
     e['editor-leave'].addEventListener('click', () => this._stop());
     e['editor-stay'].addEventListener('click', () => {
@@ -501,6 +506,8 @@ export class Editor {
     const status = this._elements['editor-save-status'];
     status.textContent = text;
     status.classList.toggle('failed', failed);
+    // Below the Save row, which can be the last thing scrolled into view.
+    if (text) status.scrollIntoView({ block: 'nearest' });
   }
 
   // --- Changes ---
