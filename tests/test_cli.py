@@ -20,7 +20,7 @@ import pytest
 
 from ugot_simulator import __main__ as command
 from ugot_simulator import fake_robot, mecanum, view_server
-from ugot_simulator.arena import default_arena
+from ugot_simulator.arena_file import default_arena
 
 # Both ways a student can start the simulator.
 COMMANDS = [

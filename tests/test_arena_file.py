@@ -21,13 +21,13 @@ from ugot_simulator.arena import (
     Pose,
     Prop,
     arc_points,
-    default_arena,
 )
 from ugot_simulator.arena_file import (
     ArenaFileError,
     arena_from_json,
     arena_text,
     arena_to_json,
+    default_arena,
     load_arena,
     save_arena,
     track_ends,

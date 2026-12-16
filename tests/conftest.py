@@ -17,8 +17,8 @@ import pytest
 from ugot import ugot
 
 from ugot_simulator import fake_robot, mecanum, view_server
-from ugot_simulator.arena import Arena, default_arena
-from ugot_simulator.arena_file import arena_to_json
+from ugot_simulator.arena import Arena
+from ugot_simulator.arena_file import default_arena, default_arena_json
 from ugot_simulator.simulation import Simulation
 
 # The most `ports_free_again` waits after a test, in seconds.
@@ -180,7 +180,7 @@ def served(tmp_path):
         0,
         simulation,
         warning_log,
-        arena_to_json(default_arena()),
+        default_arena_json(),
         None,
         tmp_path,
     )

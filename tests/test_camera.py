@@ -9,7 +9,8 @@ import pytest
 from PIL import Image, JpegImagePlugin
 
 from ugot_simulator import camera, mecanum
-from ugot_simulator.arena import Card, Obstacle, Pose, Prop, Track, default_arena
+from ugot_simulator.arena import Card, Obstacle, Pose, Prop, Track
+from ugot_simulator.arena_file import default_arena
 
 
 def test_picture_is_the_robots_jpeg():

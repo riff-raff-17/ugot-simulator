@@ -664,75 +664,8 @@ def _to_ball_cm(
     return max(0.0, along - half_chord)
 
 
-def default_arena() -> Arena:
-    """Returns the arena the simulator starts with unless it's given an
-    arena file: a track, two boxes, four props and four cards. The track
-    goes round a loop, with a straight track up its middle that crosses
-    it at a crossroad and splits at a Y, whose branches join the loop. The robot starts on the
-    straight track, facing the Y; two props are in the camera's view,
-    beyond the loop, and two behind the robot. A card stands against the
-    middle of each wall, facing in, tags 0 to 3 clockwise from the one
-    straight ahead. Boxes, props and cards are clear of a robot following
-    any track.
-    """
-    width, depth = 300, 240
-    # How far a card's middle is from the wall it stands against.
-    off_wall = CARD_THICKNESS_CM / 2
-    return Arena(
-        width_cm=width,
-        depth_cm=depth,
-        wall_height_cm=DEFAULT_WALL_HEIGHT_CM,
-        obstacles=(Obstacle(35, 210, 30, 30, 30), Obstacle(265, 30, 30, 30, 30)),
-        start=Pose(150, 100, 0),
-        props=(
-            Prop("ball", "red", 125, 203, BALL_CM),
-            Prop("cube", "blue", 180, 203, CUBE_CM),
-            Prop("ball", "green", 110, 25, BALL_CM),
-            Prop("cube", "yellow", 190, 25, CUBE_CM),
-        ),
-        tracks=(
-            # Round from the crossroad, anticlockwise, through the points
-            # the Y's branches join.
-            Track(
-                ((150, 50),)
-                + _arc((190, 80), 30, -90)
-                + _arc((190, 150), 30, 0)
-                + ((175, 180), (125, 180))
-                + _arc((110, 150), 30, 90)
-                + _arc((110, 80), 30, 180)
-                + ((150, 50),)
-            ),
-            Track(((150, 20), (150, 50), (150, 140))),
-            Track(((150, 140), (125, 180))),
-            Track(((150, 140), (175, 180))),
-        ),
-        cards=(
-            Card(width / 2, depth - off_wall, 180, 0, DEFAULT_TAG_CM),
-            Card(width - off_wall, depth / 2, 90, 1, DEFAULT_TAG_CM),
-            Card(width / 2, off_wall, 0, 2, DEFAULT_TAG_CM),
-            Card(off_wall, depth / 2, 270, 3, DEFAULT_TAG_CM),
-        ),
-    )
-
-
 # How many straight pieces a quarter circle of track is drawn with.
 _QUARTER_PIECES = 8
-
-
-def _arc(
-    centre: tuple[float, float], radius_cm: float, from_deg: float
-) -> tuple[tuple[float, float], ...]:
-    """Returns the points of a quarter circle of track round `centre`,
-    anticlockwise from `from_deg`, where 0 is +x and 90 is +y.
-    """
-    x, y = centre
-    return tuple(
-        (
-            x + radius_cm * math.cos(math.radians(from_deg + 90 * i / _QUARTER_PIECES)),
-            y + radius_cm * math.sin(math.radians(from_deg + 90 * i / _QUARTER_PIECES)),
-        )
-        for i in range(_QUARTER_PIECES + 1)
-    )
 
 
 def arc_points(

@@ -14,8 +14,12 @@ import pytest
 from PIL import Image
 
 from ugot_simulator import camera, mecanum, view_server
-from ugot_simulator.arena import default_arena
-from ugot_simulator.arena_file import arena_to_json, load_arena
+from ugot_simulator.arena_file import (
+    arena_to_json,
+    default_arena,
+    default_arena_json,
+    load_arena,
+)
 from ugot_simulator.simulation import START_BLOCKED
 
 # Longer than any response here takes, in seconds.
@@ -247,7 +251,7 @@ def test_closing_ends_the_streams(served):
 def test_stream_sends_the_arena_file_and_what_the_editor_needs(served):
     server, *_ = served
     arena = next_event(get(server, "/state"), "arena")
-    assert arena["file"] == {"name": None, "value": default_value()}
+    assert arena["file"] == {"name": None, "value": default_arena_json()}
     assert arena["editing"]["allowed"] is True
     assert arena["editing"]["defaults"]["ball_cm"] == 4
 
@@ -521,6 +525,11 @@ def test_arena_files_are_listed_and_used_by_name(served, tmp_path, capsys):
     status, answer = edit(server, "POST", "/arena/use", {"file": None})
     assert (status, answer) == (200, {"name": None})
     assert simulation.arena == default_arena()
+    # In file form, so the editor shows its curves as curves.
+    assert next_event(stream, "arena")["file"] == {
+        "name": None,
+        "value": default_arena_json(),
+    }
 
     for file in ("settings.json", "notes.txt", "../small.json"):
         status, _ = edit(server, "POST", "/arena/use", {"file": file})
