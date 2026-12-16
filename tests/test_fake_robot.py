@@ -11,7 +11,7 @@ import pytest
 from ugot.grpc_pb import device_pb2, device_pb2_grpc
 
 from ugot_simulator import fake_robot
-from ugot_simulator.arena import default_arena
+from ugot_simulator.arena_file import default_arena
 from ugot_simulator.simulation import WHEELS_STILL
 
 

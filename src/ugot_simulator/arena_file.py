@@ -17,6 +17,7 @@ from typing import Any
 
 from ugot_simulator.arena import (
     BALL_CM,
+    CARD_THICKNESS_CM,
     CUBE_CM,
     DEFAULT_TAG_CM,
     DEFAULT_WALL_HEIGHT_CM,
@@ -336,6 +337,83 @@ def _card(value: Any, name: str) -> Card:
         fields["tag_id"],
         fields.get("tag_cm", DEFAULT_TAG_CM),
     )
+
+
+def default_arena() -> Arena:
+    """Returns the arena the simulator starts with unless it's given an
+    arena file, built from `default_arena_json`.
+    """
+    return arena_from_json(default_arena_json())
+
+
+def default_arena_json() -> dict:
+    """Returns the default arena as an arena file's JSON, a new copy each
+    time: a track, two boxes, four props and four cards. The track goes
+    round a loop, with a straight track up its middle that crosses it at
+    a crossroad and splits at a Y, whose branches join the loop. The
+    robot starts on the straight track, facing the Y; two props are in
+    the camera's view, beyond the loop, and two behind the robot. A card
+    stands against the middle of each wall, facing in, tags 0 to 3
+    clockwise from the one straight ahead. Boxes, props and cards are
+    clear of a robot following any track.
+    """
+    width, depth = 300, 240
+    # How far a card's middle is from the wall it stands against.
+    off_wall = CARD_THICKNESS_CM / 2
+    return {
+        "width_cm": width,
+        "depth_cm": depth,
+        "start": {"x_cm": 150, "y_cm": 100},
+        "obstacles": [
+            {"x_cm": 35, "y_cm": 210, "width_cm": 30, "depth_cm": 30, "height_cm": 30},
+            {"x_cm": 265, "y_cm": 30, "width_cm": 30, "depth_cm": 30, "height_cm": 30},
+        ],
+        "props": [
+            {"shape": "ball", "colour": "red", "x_cm": 125, "y_cm": 203},
+            {"shape": "cube", "colour": "blue", "x_cm": 180, "y_cm": 203},
+            {"shape": "ball", "colour": "green", "x_cm": 110, "y_cm": 25},
+            {"shape": "cube", "colour": "yellow", "x_cm": 190, "y_cm": 25},
+        ],
+        "tracks": [
+            # Round from the crossroad, anticlockwise, through the points
+            # the Y's branches join.
+            {
+                "points": [
+                    [150, 50],
+                    [190, 50],
+                    {"centre": [190, 80], "turn_deg": 90},
+                    [220, 150],
+                    {"centre": [190, 150], "turn_deg": 90},
+                    [175, 180],
+                    [125, 180],
+                    [110, 180],
+                    {"centre": [110, 150], "turn_deg": 90},
+                    [80, 80],
+                    {"centre": [110, 80], "turn_deg": 90},
+                    [150, 50],
+                ]
+            },
+            {"points": [[150, 20], [150, 50], [150, 140]]},
+            {"points": [[150, 140], [125, 180]]},
+            {"points": [[150, 140], [175, 180]]},
+        ],
+        "cards": [
+            {
+                "tag_id": 0,
+                "x_cm": width / 2,
+                "y_cm": depth - off_wall,
+                "facing_deg": 180,
+            },
+            {
+                "tag_id": 1,
+                "x_cm": width - off_wall,
+                "y_cm": depth / 2,
+                "facing_deg": 90,
+            },
+            {"tag_id": 2, "x_cm": width / 2, "y_cm": off_wall, "facing_deg": 0},
+            {"tag_id": 3, "x_cm": off_wall, "y_cm": depth / 2, "facing_deg": 270},
+        ],
+    }
 
 
 def arena_to_json(arena: Arena) -> dict:

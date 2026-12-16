@@ -17,8 +17,8 @@ from ugot_simulator.arena import (
     Obstacle,
     Pose,
     Prop,
-    default_arena,
 )
+from ugot_simulator.arena_file import default_arena
 from ugot_simulator.vision import (
     APRILTAG_MODEL,
     COLOUR_MODEL,

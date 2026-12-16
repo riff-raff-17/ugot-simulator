@@ -70,12 +70,12 @@ from ugot_simulator.arena import (
     TAG_INSIDES,
     Arena,
     Problem,
-    default_arena,
 )
 from ugot_simulator.arena_file import (
     ArenaFileError,
     arena_from_json,
-    arena_to_json,
+    default_arena,
+    default_arena_json,
     load_arena,
     save_arena,
     track_ends,
@@ -391,8 +391,7 @@ class ViewServer(ThreadingHTTPServer):
         """
         with self._changing:
             if file is None:
-                arena = default_arena()
-                self._use(arena, arena_to_json(arena), None)
+                self._use(default_arena(), default_arena_json(), None)
                 print("Using the default arena.", flush=True)
                 return 200, {"name": None}
             path = self._arena_file(file)
@@ -423,8 +422,7 @@ class ViewServer(ThreadingHTTPServer):
             except OSError as error:
                 return 500, {"error": f"Can't delete {path}: {error.strerror}"}
             if path == self.arena_path:
-                arena = default_arena()
-                self._use(arena, arena_to_json(arena), None)
+                self._use(default_arena(), default_arena_json(), None)
             current = self.arena_path
         print(f"Deleted {path}.", flush=True)
         return 200, {"name": None if current is None else current.name}

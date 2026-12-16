@@ -17,7 +17,7 @@ import pytest
 from jupyter_client import KernelManager
 from jupyter_client.kernelspec import KernelSpecManager
 
-from ugot_simulator.arena import default_arena
+from ugot_simulator.arena_file import default_arena
 from ugot_simulator.simulation import WHEELS_STILL, Simulation
 
 EXAMPLES = Path(__file__).parent.parent / "examples"

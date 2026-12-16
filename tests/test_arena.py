@@ -19,9 +19,9 @@ from ugot_simulator.arena import (
     Prop,
     Track,
     arc_points,
-    default_arena,
     nth,
 )
+from ugot_simulator.arena_file import default_arena
 
 # Above the floor, below the walls and the boxes.
 HEIGHT_CM = 7.5

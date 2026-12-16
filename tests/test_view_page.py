@@ -22,8 +22,8 @@ from playwright.sync_api import Browser, Page, expect, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
 
 from ugot_simulator import mecanum
-from ugot_simulator.arena import Arena, Junction, default_arena
-from ugot_simulator.arena_file import arena_to_json, load_arena
+from ugot_simulator.arena import Arena, Junction
+from ugot_simulator.arena_file import arena_to_json, default_arena, load_arena
 from ugot_simulator.simulation import Snapshot
 
 # Environment variables. Set to anything, a browser that can't start

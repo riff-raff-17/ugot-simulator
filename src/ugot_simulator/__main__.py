@@ -14,8 +14,12 @@ from pathlib import Path
 os.environ.setdefault("GRPC_VERBOSITY", "NONE")
 
 from ugot_simulator import fake_robot, mecanum, view_server
-from ugot_simulator.arena import default_arena
-from ugot_simulator.arena_file import ArenaFileError, arena_to_json, load_arena
+from ugot_simulator.arena_file import (
+    ArenaFileError,
+    default_arena,
+    default_arena_json,
+    load_arena,
+)
 
 log = logging.getLogger("ugot_simulator")
 
@@ -134,7 +138,7 @@ def main() -> None:
             arena, arena_value = load_arena(args.arena)
         else:
             arena = default_arena()
-            arena_value = arena_to_json(arena)
+            arena_value = default_arena_json()
         simulation = mecanum.simulation(arena)
     except ArenaFileError as error:
         sys.exit(f"Can't start the simulator: {error}")
