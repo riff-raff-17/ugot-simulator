@@ -266,6 +266,42 @@ def test_serves_the_view_at_the_address_it_prints():
             assert "<title>UGOT Simulator</title>" in page.read().decode()
 
 
+def network_address() -> str | None:
+    """Returns this computer's address on its network, or `None` when
+    it has none. Connecting a UDP socket sends nothing: it only picks
+    the address a packet to 192.0.2.1, a documentation address, would
+    leave from.
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            probe.connect(("192.0.2.1", 9))
+        except OSError:
+            return None
+        address = probe.getsockname()[0]
+    return None if address.startswith("127.") else address
+
+
+def test_watch_from_network_opens_the_view_alone_to_other_computers():
+    address = network_address()
+    if address is None:
+        pytest.skip("this computer has no network address")
+    with running([*COMMANDS[0], "--watch-from-network"]):
+        # Not urllib, which would send the request through a proxy the
+        # environment names.
+        view = http.client.HTTPConnection(address, view_server.PORT, timeout=10)
+        try:
+            view.request("GET", "/")
+            assert view.getresponse().status == 200
+            # The request comes from the network address, as another
+            # computer's would.
+            view.request("GET", "/arenas")
+            assert view.getresponse().status == 403
+        finally:
+            view.close()
+        with pytest.raises(OSError):
+            socket.create_connection((address, fake_robot.PORT), timeout=5).close()
+
+
 def test_reports_the_views_port_in_use():
     with socket.socket() as other_program:
         if sys.platform != "win32":

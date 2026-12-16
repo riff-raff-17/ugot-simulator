@@ -112,6 +112,12 @@ def main() -> None:
         "only); 0.0.0.0 lets other computers connect",
     )
     parser.add_argument(
+        "--watch-from-network",
+        action="store_true",
+        help="let other computers watch in their browsers, without running "
+        "programs or changing the arena",
+    )
+    parser.add_argument(
         "--arena",
         type=Path,
         metavar="FILE",
@@ -153,10 +159,14 @@ def main() -> None:
             f"Can't start the simulator: port {fake_robot.PORT} on {args.host} "
             "is in use or not available. Is another simulator already running?"
         )
+    # Only the view is opened to the network: the fake robot and the
+    # picture port stay at `--host`, or anyone on the network could run
+    # programs. ADR-0023.
+    view_host = "0.0.0.0" if args.watch_from_network else args.host
     try:
-        _require_no_listener(args.host, view_server.PORT)
+        _require_no_listener(view_host, view_server.PORT)
         view = view_server.ViewServer(
-            args.host,
+            view_host,
             view_server.PORT,
             simulation,
             warning_log,
@@ -170,7 +180,7 @@ def main() -> None:
     except OSError:
         server.stop(grace=None)
         sys.exit(
-            f"Can't start the simulator: port {view_server.PORT} on {args.host} "
+            f"Can't start the simulator: port {view_server.PORT} on {view_host} "
             "is in use or not available. Close the program using it, and try "
             "again."
         )
@@ -182,11 +192,18 @@ def main() -> None:
     pictures = fake_robot.serve_pictures(args.host)
     simulation.start()
     view.start()
+    watching = (
+        "Other computers on your network can watch it at this computer's "
+        f"address, port {view_server.PORT}.\n"
+        if args.watch_from_network
+        else ""
+    )
     # The address ends its line, so a terminal that makes it a link
     # doesn't take in what follows.
     print(
         "The simulator is running. Watch it in your browser: "
         f"http://127.0.0.1:{view_server.PORT}\n"
+        f"{watching}"
         "In your program, use got.initialize('127.0.0.1'). "
         "Press Ctrl+C to stop it.",
         flush=True,
