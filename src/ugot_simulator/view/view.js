@@ -495,7 +495,11 @@ class View {
     this._renderer = new THREE.WebGLRenderer({ antialias: true });
     this._renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this._renderer.shadowMap.enabled = true;
-    this._renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Not `PCFSoftShadowMap`, which this three.js no longer draws: it
+    // swaps it for this when it first draws a shadow, and doesn't
+    // rebuild materials drawn before then, whose shaders then read the
+    // shadow wrongly and draw nothing.
+    this._renderer.shadowMap.type = THREE.PCFShadowMap;
     container.append(this._renderer.domElement);
 
     this._scene = new THREE.Scene();
