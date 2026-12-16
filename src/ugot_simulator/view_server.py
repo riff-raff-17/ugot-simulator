@@ -683,10 +683,6 @@ class _Handler(BaseHTTPRequestHandler):
         `_REFUSED`, having answered it, when it isn't from a page this
         server served, on this computer, or isn't JSON.
         """
-        origin = f"http://{self.headers.get('Host', '')}"
-        if not self._from_this_computer() or self.headers.get("Origin") != origin:
-            self._send_json(403, {"error": _ONLY_THIS_COMPUTER})
-            return _REFUSED
         try:
             length = int(self.headers.get("Content-Length", ""))
         except ValueError:
@@ -694,8 +690,17 @@ class _Handler(BaseHTTPRequestHandler):
         if not 0 <= length <= _MAX_REQUEST_BYTES:
             self._send_json(413, {"error": "The arena is too large to send."})
             return _REFUSED
+        # Read before any refusal: a connection closed with the body
+        # unread is reset, and Windows then drops the answer before the
+        # sender reads it. A body over `_MAX_REQUEST_BYTES` stays
+        # unread, so its answer can be lost that way.
+        body = self.rfile.read(length)
+        origin = f"http://{self.headers.get('Host', '')}"
+        if not self._from_this_computer() or self.headers.get("Origin") != origin:
+            self._send_json(403, {"error": _ONLY_THIS_COMPUTER})
+            return _REFUSED
         try:
-            return json.loads(self.rfile.read(length))
+            return json.loads(body)
         except ValueError:
             self._send_json(400, {"error": "The request isn't JSON."})
             return _REFUSED
