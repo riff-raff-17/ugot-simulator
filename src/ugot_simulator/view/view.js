@@ -218,12 +218,15 @@ function showEditable(message) {
   note.hidden = editable;
 }
 
-// Fetches the robot's camera picture, again and again while it's shown
-// and the page is visible, each once the last has arrived or failed.
+// Fetches the robot's camera picture, again and again while it's shown,
+// the page is visible and the arena isn't being edited, each once the
+// last has arrived or failed. While editing, the panel hides it, and
+// the simulator drawing it would hold up its answers to the editor's
+// checks.
 function showCameraPictures() {
   const picture = elements['camera-picture'];
   const fetchAfter = (delayMs) => setTimeout(() => {
-    if (picture.hidden || document.hidden) {
+    if (picture.hidden || document.hidden || editor?.editing) {
       fetchAfter(CAMERA_REFRESH_MS);
     } else {
       // A new address each time, so the browser fetches it again.
