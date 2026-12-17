@@ -1,4 +1,5 @@
-"""The fake robot: a gRPC server that stands in for the robot (ADR-0001).
+"""The fake robot: a gRPC server that stands in for the robot (ADR-0001),
+and the HTTP server the SDK uploads pictures to.
 
 `FakeRobot` answers every request the installed SDK can send
 (invariant: every-request-answered), from the service definitions in
@@ -6,13 +7,18 @@ the SDK's `ugot.grpc_pb` modules rather than a copy of them, so
 requests a newer SDK adds are answered too (ADR-0004).
 """
 
+import json
 import logging
 import pkgutil
+import socketserver
+import sys
 import threading
 from collections.abc import Callable, Iterator
 from concurrent import futures
+from http.server import BaseHTTPRequestHandler
 from importlib import import_module
-from importlib.metadata import version
+from importlib.metadata import metadata, version
+from itertools import chain
 
 import grpc
 import ugot.grpc_pb
@@ -25,6 +31,12 @@ from ugot_simulator.simulation import Simulation
 
 # The SDK always connects to this port.
 PORT = 50051
+# The SDK uploads pictures to this port, over HTTP: only
+# `face_recognition_add_name` does, with the photo it takes.
+PICTURE_PORT = 7000
+# How often `PictureServer`'s thread looks for `PictureServer.close`,
+# which waits for it, in seconds.
+_CLOSE_CHECK_S = 0.05
 
 # `ugot` releases the simulator has been tested with; any other gets a
 # warning at start (ADR-0004).
@@ -67,6 +79,291 @@ _DEFAULT_FIELDS: dict[str, dict[str, object]] = {
 }
 
 
+# The SDK's `UGOT` methods that send each request, by gRPC path, which
+# its warning names (ADR-0014): those of `ugot` 0.2.13, which
+# `test_every_sdk_method_completes` checks against the installed SDK.
+# Requests whose methods a field tells apart are in `_SENT_BY_FIELD`
+# instead. A request in neither, such as one a newer SDK adds, is named
+# by its request.
+_SENT_BY: dict[str, tuple[str, ...]] = {
+    "/AIVisionPackage.AIVisionServiceGrpc/loadModel": (
+        "face_recognition_add_name",
+        "get_knn_result",
+        "load_models",
+    ),
+    "/AIVisionPackage.AIVisionServiceGrpc/openCamera": (
+        "face_recognition_add_name",
+        "open_camera",
+    ),
+    "/AIVisionPackage.AIVisionServiceGrpc/readCameraData": (
+        "face_recognition_add_name",
+        "read_camera_data",
+    ),
+    "/AIVisionPackage.AIVisionServiceGrpc/releaseModel": ("release_models",),
+    "/AIVisionPackage.AIVisionServiceGrpc/trainAndSave": ("knn_train",),
+    "/AudioPackage.AudioServiceGrpc/disableAudioDirection": (
+        "disable_audio_direction",
+    ),
+    "/AudioPackage.AudioServiceGrpc/enableAudioDirection": ("enable_audio_direction",),
+    "/AudioPackage.AudioServiceGrpc/getAsrAndDoa": ("start_audio_asr_doa",),
+    "/AudioPackage.AudioServiceGrpc/getDirectionOfAudio": ("get_audio_direction",),
+    "/AudioPackage.AudioServiceGrpc/playAudioFile": (
+        "play_record",
+        "play_sound",
+        "play_sound_upload",
+        "play_tone",
+    ),
+    "/AudioPackage.AudioServiceGrpc/setAudioAsr": ("start_audio_asr",),
+    "/AudioPackage.AudioServiceGrpc/setAudioNlp": ("start_audio_nlp",),
+    "/AudioPackage.AudioServiceGrpc/setAudioTts": ("play_audio_tts", "start_audio_nlp"),
+    "/AudioPackage.AudioServiceGrpc/stopPlayAudio": ("stop_audio",),
+    "/BluetoothPackage.BluetoothServiceGrpc/getBtStatus": ("get_bluetooth_status",),
+    "/DevicePackage.DeviceServiceGrpc/getDeviceList": ("get_peripheral_devices_list",),
+    "/DevicePackage.DeviceServiceGrpc/getDeviceModel": (
+        "model_common_move",
+        "perform_action",
+    ),
+    "/DevicePackage.DeviceServiceGrpc/getLanguage": ("initialize",),
+    "/DevicePackage.DeviceServiceGrpc/getMacAddress": (
+        "get_device_name",
+        "get_mac_address",
+    ),
+    "/DevicePackage.DeviceServiceGrpc/getVolume": ("get_volume",),
+    "/DevicePackage.DeviceServiceGrpc/setDisplayEmotion": ("screen_display_emotion",),
+    "/DevicePackage.DeviceServiceGrpc/setDisplayUI": (
+        "screen_clear",
+        "screen_display_background",
+        "screen_print_text",
+        "screen_print_text_newline",
+    ),
+    "/DevicePackage.DeviceServiceGrpc/setVolume": ("set_volume",),
+    "/DevicePackage.DeviceServiceGrpc/showLightColor": (
+        "show_light_hsv",
+        "show_light_rgb",
+    ),
+    "/DevicePackage.DeviceServiceGrpc/showLightEffect": (
+        "show_light_hsv_effect",
+        "show_light_rgb_effect",
+        "turn_off_lights",
+    ),
+    "/GpioPackage.GpioServiceGrpc/clearAllGpioAndSerial": ("clear_gpio_serial",),
+    "/GpioPackage.GpioServiceGrpc/readGpio": ("read_pin_level",),
+    "/GpioPackage.GpioServiceGrpc/serialExportString": (
+        "write_serial_number",
+        "write_serial_string",
+    ),
+    "/GpioPackage.GpioServiceGrpc/serialReadByte": ("read_serial_byte",),
+    "/GpioPackage.GpioServiceGrpc/serialReadString": ("read_serial_string",),
+    "/GpioPackage.GpioServiceGrpc/serialReadUtil": ("read_serial_string_until",),
+    "/GpioPackage.GpioServiceGrpc/setGpioExport": ("set_pin_level",),
+    "/GpioPackage.GpioServiceGrpc/setGpioStartExportPwm": ("set_pin_pwm",),
+    "/GpioPackage.GpioServiceGrpc/setGpioStartExportPwmWithDutyCycle": (
+        "set_pin_pwm_duty_cycle",
+    ),
+    "/GpioPackage.GpioServiceGrpc/setSerbaud": ("set_serial_serbaud",),
+    "/ModelPackage.ModelServiceGrpc/balanceKeepBalancing": (
+        "balance_start_balancing",
+        "balance_stop_balancing",
+        "wheelleg_start_balancing",
+        "wheelleg_stop_balancing",
+    ),
+    "/ModelPackage.ModelServiceGrpc/enableAdaptivePose": (
+        "dog_adaption_control",
+        "transform_adaption_control",
+        "wheelleg_adaption_control",
+    ),
+    "/ModelPackage.ModelServiceGrpc/mecanumMotorControl": (
+        "mecanum_motor_control",
+        "transform_motor_control",
+    ),
+    "/ModelPackage.ModelServiceGrpc/mecanumStop": (
+        "dog_stop",
+        "mecanum_stop",
+        "perform_action",
+        "spider_stop",
+        "stop_chassis",
+    ),
+    "/ModelPackage.ModelServiceGrpc/mecanumXYZControl": ("mecanum_move_xyz",),
+    "/ModelPackage.ModelServiceGrpc/performAction": (
+        "dog_perform_action",
+        "perform_action",
+    ),
+    "/ModelPackage.ModelServiceGrpc/resetAcceleration": ("balance_reset_acceleration",),
+    "/ModelPackage.ModelServiceGrpc/setAcceleration": ("balance_set_acceleration",),
+    "/ModelPackage.ModelServiceGrpc/transformArmsControl": ("transform_arm_control",),
+    "/ModelPackage.ModelServiceGrpc/transformSetHeight": (
+        "transform_set_chassis_height",
+        "wheelleg_set_chassis_height",
+    ),
+    "/ModelPackage.ModelServiceGrpc/wheelleggedRestory": (
+        "dog_restory",
+        "spider_restory",
+        "transform_restory",
+        "wheelleg_restory",
+        "wheelleg_start_balancing",
+    ),
+    "/ModelPackage.ModelServiceGrpc/wheelleggedSetLeanAngle": (
+        "dog_set_decline_angle",
+        "wheelleg_set_decline_angle",
+    ),
+    "/NetworkPackage.NetworkServiceGrpc/getBTJoypadStatus": (
+        "get_joypad_coordinate",
+        "get_joypad_pressing_buttons",
+    ),
+    "/NetworkPackage.NetworkServiceGrpc/getReceivedBrocastMsg": (
+        "get_broadcast_message",
+    ),
+    "/NetworkPackage.NetworkServiceGrpc/getWifiStatus": ("get_wifi_status",),
+    "/NetworkPackage.NetworkServiceGrpc/sendBrocastMsg": ("send_broadcast_message",),
+    "/NetworkPackage.NetworkServiceGrpc/setBrocastEnable": (
+        "disable_broadcast",
+        "enable_broadcast",
+    ),
+    "/NetworkPackage.NetworkServiceGrpc/setBrocastPort": ("set_broadcast_channel",),
+    "/PowerPackage.PowerServiceGrpc/getPowerValue": ("get_power_status",),
+    "/SensorPackage.SensorServiceGrpc/getAttitudeTilt": ("get_attitude",),
+    "/SensorPackage.SensorServiceGrpc/getDistanceSensorValue": ("read_distance_data",),
+    "/SensorPackage.SensorServiceGrpc/getIMUSensorValue": ("read_gyro_data",),
+    "/ServoPackage.ServoServiceGrpc/controlSingleClamp": (
+        "mechanical_clamp_close",
+        "mechanical_clamp_release",
+    ),
+    "/ServoPackage.ServoServiceGrpc/getClampStatus": ("mechanical_get_clamp_status",),
+    "/ServoPackage.ServoServiceGrpc/getMotionInfo": ("read_motor_speed",),
+    "/ServoPackage.ServoServiceGrpc/roboticArmMoveToTargetPostion": (
+        "mechanical_move_axis",
+    ),
+    "/ServoPackage.ServoServiceGrpc/roboticArmRestory": ("mechanical_arms_restory",),
+    "/ServoPackage.ServoServiceGrpc/roboticArmSetJointPosition": (
+        "mechanical_joint_control",
+        "mechanical_single_joint_control",
+    ),
+}
+
+# Requests whose `UGOT` methods a field tells apart: a function that
+# returns the request's value for it, and the methods that send each
+# value. A value not listed, or a field the installed SDK's request
+# lacks, gets every method listed.
+_SENT_BY_FIELD: dict[
+    str, tuple[Callable[[Message], object], dict[object, tuple[str, ...]]]
+] = {
+    "/AIVisionPackage.AIVisionServiceGrpc/doModelInference": (
+        lambda request: request.models[0].model if request.models else None,
+        {
+            "apriltag_qrcode": (
+                "get_apriltag_total_info",
+                "get_qrcode_apriltag_total_info",
+                "get_qrcode_total_info",
+            ),
+            "color_recognition": ("get_color_total_info",),
+            "custom_knn": ("get_knn_result",),
+            "face_attribute": ("get_face_characteristic_total_info",),
+            "face_recognition": ("get_face_recognition_total_info",),
+            "gesture": ("get_gesture_result",),
+            "human_pose": ("get_pose_total_info",),
+            "line_recognition": (
+                "get_double_track_total_info",
+                "get_single_track_total_info",
+            ),
+            "lpd_recognition": ("get_license_plate_total_info",),
+            "toy_recognition": ("get_toy_total_info",),
+            "traffic_sign": ("get_traffic_total_info",),
+            "word_recognition": ("get_words_result",),
+        },
+    ),
+    "/AIVisionPackage.AIVisionServiceGrpc/setModelPara": (
+        lambda request: request.invoke,
+        {
+            "KnnModelAndLabelDelete": ("knn_delete",),
+            "KnnModelRename": ("knn_rename",),
+            "deleteFeature": ("face_recognition_delete_name",),
+            "extractionFeatureAndSave": ("face_recognition_add_name",),
+            "getAllFace": (
+                "face_recognition_add_name",
+                "face_recognition_get_all_names",
+            ),
+            "knnModelAndLabelQuery": ("knn_query",),
+            "setTrackingColorAndLineType": ("set_track_recognition_line",),
+        },
+    ),
+    "/ModelPackage.ModelServiceGrpc/modelCommonControl": (
+        lambda request: request.type,
+        {
+            "balance": (
+                "balance_move_speed",
+                "balance_move_speed_times",
+                "balance_move_turn",
+                "balance_turn_speed",
+                "balance_turn_speed_times",
+            ),
+            "dog": (
+                "dog_move_speed",
+                "dog_move_speed_times",
+                "dog_move_turn",
+                "dog_turn_speed",
+                "dog_turn_speed_times",
+            ),
+            # `model_common_move` sends the type `getDeviceModel` answers.
+            "mecanum": (
+                "mecanum_move_speed",
+                "mecanum_move_speed_times",
+                "mecanum_move_turn",
+                "mecanum_translate_speed",
+                "mecanum_translate_speed_times",
+                "mecanum_turn_speed",
+                "mecanum_turn_speed_times",
+                "model_common_move",
+            ),
+            "spider": (
+                "spider_move_speed",
+                "spider_move_speed_times",
+                "spider_move_turn",
+                "spider_turn_speed",
+                "spider_turn_speed_times",
+            ),
+            "transform": (
+                "transform_move_speed",
+                "transform_move_speed_times",
+                "transform_move_turn",
+                "transform_stop",
+                "transform_turn_speed",
+                "transform_turn_speed_times",
+            ),
+            "wheel_legged": (
+                "wheelleg_move_speed",
+                "wheelleg_move_speed_times",
+                "wheelleg_move_turn",
+                "wheelleg_turn_speed",
+                "wheelleg_turn_speed_times",
+            ),
+        },
+    ),
+    "/ServoPackage.ServoServiceGrpc/getServoAngle": (
+        lambda request: _device_kind(request.angle_info),
+        {"motor": ("read_motor_angle",), "servo": ("read_servo_angle",)},
+    ),
+    "/ServoPackage.ServoServiceGrpc/setServoRotateByAngle": (
+        lambda request: _device_kind(request.servo_rotate),
+        {"motor": ("turn_motor_angle",), "servo": ("turn_servo_angle",)},
+    ),
+    "/ServoPackage.ServoServiceGrpc/setServoRotateBySpeed": (
+        lambda request: _device_kind(request.servo_rotate),
+        {
+            "motor": ("turn_motor_speed", "turn_motor_speed_times"),
+            "servo": ("turn_servo_speed", "turn_servo_speed_times"),
+        },
+    ),
+    "/ServoPackage.ServoServiceGrpc/stopServoRotate": (
+        lambda request: "all" if request.is_all else _device_kind(request.servo_list),
+        {
+            "all": ("stop_all_servos",),
+            "motor": ("stop_motor", "turn_motor_speed_times"),
+            "servo": ("stop_servo", "turn_servo_speed_times"),
+        },
+    ),
+}
+
+
 def ugot_version_warning() -> str | None:
     """Returns a warning when the installed `ugot` hasn't been tested."""
     installed = version("ugot")
@@ -75,8 +372,18 @@ def ugot_version_warning() -> str | None:
     return (
         f"ugot {installed} hasn't been tested with the simulator (tested: "
         f"{', '.join(TESTED_UGOT_VERSIONS)}). Most programs will still run; "
-        "if yours doesn't, tell us which ugot version you have."
+        f"if yours doesn't, report it: {_bug_report_url()}"
     )
+
+
+def _bug_report_url() -> str:
+    """Returns the address of a new issue with the bug report form,
+    `.github/ISSUE_TEMPLATE/bug_report.yml`, from pyproject.toml's
+    `Issues`.
+    """
+    urls = metadata("ugot-simulator").get_all("Project-URL")
+    issues = dict(url.split(", ", 1) for url in urls)["Issues"]
+    return f"{issues}/new?template=bug_report.yml"
 
 
 def sdk_methods() -> dict[str, descriptor.MethodDescriptor]:
@@ -95,16 +402,32 @@ def sdk_methods() -> dict[str, descriptor.MethodDescriptor]:
 class FakeRobot(grpc.GenericRpcHandler):
     """Answers every request: modelled ones by their handler, the rest
     with a default response and, unless it's in `_CLEANUP_REQUESTS`, a
-    warning the first time each is sent.
+    warning naming the `UGOT` methods that send it (`_sent_by`), the
+    first time those methods are named since a program started
+    (ADR-0014).
 
     Responses that stream end with no messages.
+
+    A `getLanguage` request is taken as a program starting: it starts
+    the simulation again, unless `keep_position` is set when it comes
+    (ADR-0021), and calls `on_program_start`.
     """
 
-    def __init__(self, simulation: Simulation) -> None:
+    def __init__(
+        self,
+        simulation: Simulation,
+        keep_position: threading.Event | None = None,
+        on_program_start: Callable[[], None] | None = None,
+    ) -> None:
         self._methods = sdk_methods()
+        self._simulation = simulation
+        self._keep_position = (
+            threading.Event() if keep_position is None else keep_position
+        )
+        self._on_program_start = on_program_start
         self._handlers: dict[str, Handler] = {
             "/DevicePackage.DeviceServiceGrpc/getDeviceModel": _get_device_model,
-            "/DevicePackage.DeviceServiceGrpc/getLanguage": _get_language,
+            "/DevicePackage.DeviceServiceGrpc/getLanguage": self._get_language,
             **mecanum.handlers(simulation),
         }
         self._cleanup_requests = {
@@ -154,25 +477,52 @@ class FakeRobot(grpc.GenericRpcHandler):
             response_serializer=response_class.SerializeToString,
         )
 
-    def _warn_once(self, path: str, request: Message) -> None:
+    def _get_language(self, request: Message, context) -> Message:
+        # The SDK sends this from `initialize` alone, as `_SENT_BY`
+        # records, so it marks a program starting.
         with self._warned_lock:
-            if path in self._warned:
+            self._warned.clear()
+        if self._on_program_start is not None:
+            self._on_program_start()
+        if not self._keep_position.is_set():
+            self._simulation.reset()
+        # The robot's answer: docs/robot-behaviour.md › Requests.
+        return device_pb2.GetLangResponse(code=0, lang="Global")
+
+    def _warn_once(self, path: str, request: Message) -> None:
+        name = _sent_by(path, request)
+        with self._warned_lock:
+            if name in self._warned:
                 return
-            self._warned.add(path)
-        name = path.rsplit(".", 1)[-1]
+            first = not self._warned
+            self._warned.add(name)
         fields = text_format.MessageToString(request, as_one_line=True)
         log.warning(
-            "Not simulated yet, so skipped: %s%s. Your program carries on, and "
-            "any reading it asked for is 0 or empty. Further calls to it "
-            "aren't reported.",
+            "Not simulated yet, so skipped: %s%s.",
             name,
             f" ({fields})" if fields else "",
+            # `view_server.WarningLog` forgets these when a program starts.
+            extra={"from_program": True},
         )
+        if first:
+            # Information, which `view_server.WarningLog` doesn't keep: the
+            # view's `skipped-note` says this instead.
+            log.info(
+                "Skipped calls don't stop your program, and any reading they "
+                "asked for is 0 or empty. Each is reported once for each run of "
+                "your program."
+            )
 
 
-def serve(host: str, simulation: Simulation) -> grpc.Server:
+def serve(
+    host: str,
+    simulation: Simulation,
+    keep_position: threading.Event | None = None,
+    on_program_start: Callable[[], None] | None = None,
+) -> grpc.Server:
     """Starts a `FakeRobot` server on `host` and `PORT`, commanding
-    `simulation`.
+    `simulation`, with `keep_position` and `on_program_start` as
+    `FakeRobot` takes them.
 
     Raises `OSError` when the port can't be opened, such as when another
     program already listens on it.
@@ -183,7 +533,9 @@ def serve(host: str, simulation: Simulation) -> grpc.Server:
         # already on it, rather than failing.
         options=[("grpc.so_reuseport", 0)],
     )
-    server.add_generic_rpc_handlers((FakeRobot(simulation),))
+    server.add_generic_rpc_handlers(
+        (FakeRobot(simulation, keep_position, on_program_start),)
+    )
     try:
         server.add_insecure_port(f"{host}:{PORT}")
     except RuntimeError as error:
@@ -192,16 +544,114 @@ def serve(host: str, simulation: Simulation) -> grpc.Server:
     return server
 
 
+class PictureServer(socketserver.ThreadingTCPServer):
+    """Refuses every picture the SDK uploads, on a thread of its own.
+
+    Face recognition isn't simulated. Refused, the SDK says the upload
+    failed and `face_recognition_add_name` returns; with nothing
+    listening, it raises (invariant: every-request-answered).
+    """
+
+    daemon_threads = True
+    # As `view_server.ViewServer`'s, for the same reasons.
+    allow_reuse_address = sys.platform != "win32"
+
+    def __init__(self, host: str, port: int = PICTURE_PORT) -> None:
+        """Raises `OSError` when the port can't be opened, such as when
+        another program already listens on it.
+        """
+        super().__init__((host, port), _PictureHandler)
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        self._thread = threading.Thread(
+            target=self.serve_forever,
+            args=(_CLOSE_CHECK_S,),
+            name="picture server",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def close(self) -> None:
+        if self._thread is not None:
+            self.shutdown()
+            self._thread.join()
+        self.server_close()
+
+
+def serve_pictures(host: str) -> PictureServer | None:
+    """Starts a `PictureServer` on `host` and `PICTURE_PORT`, or returns
+    `None`, with a warning, when the port can't be opened.
+    """
+    try:
+        server = PictureServer(host)
+    except OSError:
+        log.warning(
+            "Port %d is in use, so face_recognition_add_name will stop your "
+            "program with an error. On a Mac, AirPlay Receiver uses it: turn "
+            "it off in System Settings, under General, AirDrop & Handoff.",
+            PICTURE_PORT,
+        )
+        return None
+    server.start()
+    return server
+
+
+class _PictureHandler(BaseHTTPRequestHandler):
+    def do_POST(self) -> None:
+        # Read whole, so the SDK has sent it all before the answer.
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        # The SDK reads any `code` but 0 as a failed upload.
+        body = json.dumps(
+            {"code": 1, "msg": "face recognition isn't simulated"}
+        ).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args) -> None:
+        pass  # The terminal is for what students need to see.
+
+
 def _message_class(message_descriptor: descriptor.Descriptor) -> type[Message]:
     return message_factory.GetMessageClass(message_descriptor)
 
 
-# The answers below are the robot's: see docs/robot-behaviour.md.
+def _sent_by(path: str, request: Message) -> str:
+    """Returns the `UGOT` methods that send `request`, for a warning to
+    name, or the request's name when they're unknown.
+    """
+    methods = _SENT_BY.get(path, ())
+    if path in _SENT_BY_FIELD:
+        field, by_value = _SENT_BY_FIELD[path]
+        try:
+            methods = by_value.get(field(request), ())
+        except AttributeError:
+            methods = ()
+        # Each method once, as some send several values.
+        methods = methods or tuple(
+            dict.fromkeys(chain.from_iterable(by_value.values()))
+        )
+    if not methods:
+        return path.rsplit(".", 1)[-1]
+    if len(methods) == 1:
+        return methods[0]
+    return f"{', '.join(methods[:-1])} or {methods[-1]}"
+
+
+def _device_kind(devices) -> str | None:
+    """Returns whether the first of `devices`, the devices a servo request
+    names, is a `"motor"` or a `"servo"`, or `None` when it names none.
+    """
+    if not devices:
+        return None
+    return "motor" if devices[0].dev == mecanum.MOTOR_DEV else "servo"
+
+
+# The answer below is the robot's: see docs/robot-behaviour.md.
 
 
 def _get_device_model(request: Message, context) -> Message:
     return device_pb2.DeviceModelResponse(name="mecanum")
-
-
-def _get_language(request: Message, context) -> Message:
-    return device_pb2.GetLangResponse(code=0, lang="Global")

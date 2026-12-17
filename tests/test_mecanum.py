@@ -4,11 +4,12 @@ import logging
 import math
 import threading
 import time
+from dataclasses import replace
 
 import pytest
 from ugot import ugot
 
-from ugot_simulator import fake_robot, mecanum
+from ugot_simulator import mecanum
 from ugot_simulator.arena import Arena, Obstacle, Pose
 from ugot_simulator.simulation import WHEELS_STILL, Simulation, Wheels
 
@@ -22,30 +23,29 @@ MOVE_TIMEOUT_S = 5
 
 
 @pytest.fixture
-def simulator():
-    """Starts a simulator in an arena, default `OPEN_ARENA`, and returns
-    its simulation and an SDK connected to it.
+def simulator(start_simulation, connect_sdk):
+    """Returns a function that starts a simulation in an arena, default
+    `OPEN_ARENA`, and returns it and an SDK connected to it.
     """
-    running = []
 
     def start(arena: Arena = OPEN_ARENA) -> tuple[Simulation, ugot.UGOT]:
-        simulation = Simulation(arena, mecanum.OUTLINE_CM, mecanum.motion_from_wheels)
-        simulation.start()
-        running.append((fake_robot.serve("127.0.0.1", simulation), simulation))
-        got = ugot.UGOT()
-        got.initialize("127.0.0.1")
-        return simulation, got
+        return start_simulation(arena), connect_sdk()
 
-    yield start
-    for server, simulation in running:
-        server.stop(grace=None).wait()
-        simulation.close()
+    return start
 
 
 def in_thread(call) -> threading.Thread:
     thread = threading.Thread(target=call, daemon=True)
     thread.start()
     return thread
+
+
+def wait_for_move(simulation: Simulation) -> None:
+    """Waits until a timed, distance or angle move is in progress."""
+    deadline = time.monotonic() + MOVE_TIMEOUT_S
+    while simulation.snapshot().move_left_s is None:
+        assert time.monotonic() < deadline, "no move started"
+        time.sleep(0.005)
 
 
 def assert_pose(pose: Pose, x_cm: float, y_cm: float, heading_deg: float) -> None:
@@ -164,12 +164,15 @@ def test_continuous_move_keeps_going_until_stopped(simulator, drive, stop, wheel
 
 
 def test_motor_control_drives_at_the_wheels_speed(simulator):
+    """The robot's speed at 60 RPM: docs/robot-behaviour.md › Mecanum robot."""
     simulation, got = simulator()
     got.mecanum_motor_control(60, 60, 60, 60)
-    time.sleep(0.2)
-    got.mecanum_stop()
 
-    assert simulation.snapshot().pose.y_cm > 200
+    motion = simulation.snapshot().motion
+    assert (motion.right_cm_s, motion.forward_cm_s, motion.left_turn_deg_s) == (
+        pytest.approx((0, 25.1, 0), abs=0.05)
+    )
+    got.mecanum_stop()
 
 
 @pytest.mark.parametrize(
@@ -183,9 +186,9 @@ def test_motor_control_drives_at_the_wheels_speed(simulator):
 )
 def test_command_ends_a_timed_move_in_progress(simulator, command):
     """These answer the move's request at once: docs/robot-behaviour.md › Requests."""
-    _, got = simulator()
+    simulation, got = simulator()
     timed = in_thread(lambda: got.mecanum_move_speed_times(0, 10, 10, 0))
-    time.sleep(0.2)
+    wait_for_move(simulation)
     command(got)
 
     timed.join(MOVE_TIMEOUT_S)
@@ -197,7 +200,7 @@ def test_continuous_move_keeps_a_timed_move_waiting(simulator):
     """The move's request waits past its time: docs/robot-behaviour.md › Requests."""
     simulation, got = simulator()
     timed = in_thread(lambda: got.mecanum_move_speed_times(0, 10, 1, 0))
-    time.sleep(0.2)
+    wait_for_move(simulation)
     got.mecanum_move_xyz(0, -10, 0)
     time.sleep(1.2)
 
@@ -231,7 +234,7 @@ def test_another_models_request_is_skipped_with_a_warning(simulator, caplog):
 
     assert simulation.snapshot().pose == START
     assert any(
-        "modelCommonControl" in r.getMessage()
+        "skipped: balance_move_speed," in r.getMessage()
         for r in caplog.records
         if r.levelno == logging.WARNING
     )
@@ -321,7 +324,117 @@ def test_motor_request_naming_another_device_is_skipped_with_a_warning(
 
     assert simulation.snapshot().motion.wheel_rpm == WHEELS_STILL
     assert any(
-        "setServoRotateBySpeed" in r.getMessage()
+        "skipped: turn_motor_speed or" in r.getMessage()
         for r in caplog.records
         if r.levelno == logging.WARNING
     )
+
+
+def test_devices_are_listed_with_the_robots_types_and_ids(simulator):
+    """docs/robot-behaviour.md › Mecanum robot."""
+    _, got = simulator()
+    devices = got.get_peripheral_devices_list()
+
+    assert sorted((device["type"], device["deviceId"]) for device in devices) == [
+        ("Infrared", "21"),
+        ("motor", "11"),
+        ("motor", "31"),
+        ("motor", "41"),
+        ("motor", "61"),
+        ("power", "71"),
+    ]
+    assert all(device["firmware"] and not device["serial"] for device in devices)
+
+
+# The distance sensor through the SDK: docs/robot-behaviour.md › Requests.
+
+# The robot's, written out so that the simulator's are checked against
+# them: docs/robot-behaviour.md › Mecanum robot.
+SENSOR_ID = 21
+SENSOR_RANGE_CM = 250
+# From the robot's centre to the sensor's face.
+SENSOR_AHEAD_CM = 11
+
+
+@pytest.mark.parametrize(
+    ("start", "expected_cm"),
+    [
+        (START, OPEN_ARENA.depth_cm - START.y_cm - SENSOR_AHEAD_CM),
+        (Pose(100, 200, 90), 100 - SENSOR_AHEAD_CM),
+        # Whole millimetres.
+        (Pose(200, 200.04, 0), OPEN_ARENA.depth_cm - 200 - SENSOR_AHEAD_CM),
+    ],
+    ids=["ahead", "turned left", "rounded"],
+)
+def test_distance_sensor_reads_from_its_face_to_the_wall_ahead(
+    simulator, start, expected_cm
+):
+    _, got = simulator(replace(OPEN_ARENA, start=start))
+    assert got.read_distance_data(SENSOR_ID) == expected_cm
+
+
+def test_distance_sensor_reads_an_obstacle_ahead(simulator):
+    _, got = simulator(replace(OPEN_ARENA, obstacles=(Obstacle(200, 260, 20, 20, 30),)))
+    assert got.read_distance_data(SENSOR_ID) == 250 - START.y_cm - SENSOR_AHEAD_CM
+
+
+def test_distance_sensor_reads_its_range_with_nothing_nearer(simulator):
+    _, got = simulator(replace(OPEN_ARENA, depth_cm=1000))
+    assert got.read_distance_data(SENSOR_ID) == SENSOR_RANGE_CM
+
+
+def test_distance_sensor_with_another_id_reads_minus_1(simulator):
+    _, got = simulator()
+    assert got.read_distance_data(SENSOR_ID + 1) == -1
+
+
+# The gyro and attitude through the SDK: docs/robot-behaviour.md ›
+# Requests.
+
+# In `read_gyro_data`'s list.
+YAW, GYRO_Z = 2, 5
+
+
+def test_yaw_starts_at_0_and_follows_turns(simulator):
+    # Started facing 30° left, which yaw doesn't count.
+    _, got = simulator(replace(OPEN_ARENA, start=replace(START, heading_deg=30)))
+    assert got.read_gyro_data()[YAW] == 0
+
+    got.mecanum_turn_speed_times(2, 280, 90, 2)  # Left 90°.
+    assert got.read_gyro_data()[YAW] == pytest.approx(90)
+    got.mecanum_turn_speed_times(3, 280, 120, 2)  # Right 120°.
+    assert got.read_gyro_data()[YAW] == pytest.approx(-30)
+
+
+def test_yaw_wraps_past_180(simulator):
+    _, got = simulator()
+    got.mecanum_turn_speed_times(2, 270, 270, 2)  # Left 270°.
+    assert got.read_gyro_data()[YAW] == pytest.approx(-90)
+
+
+def test_gyro_reads_the_turn_rate_in_radians_per_second(simulator):
+    _, got = simulator()
+    got.mecanum_turn_speed(2, 45)
+    time.sleep(0.1)
+    assert got.read_gyro_data()[GYRO_Z] == pytest.approx(math.radians(45), abs=0.01)
+
+    got.mecanum_stop()
+    assert got.read_gyro_data()[GYRO_Z] == 0
+
+
+def test_gyro_reads_no_turn_when_a_wall_stops_it(simulator):
+    # Square against the far wall, which a turn would push a corner into.
+    against = replace(START, y_cm=OPEN_ARENA.depth_cm - mecanum.OUTLINE_CM[0] / 2)
+    _, got = simulator(replace(OPEN_ARENA, start=against))
+    got.mecanum_turn_speed(2, 45)
+    time.sleep(0.1)
+
+    gyro = got.read_gyro_data()
+    assert (gyro[YAW], gyro[GYRO_Z]) == (0, 0)
+    got.mecanum_stop()
+
+
+def test_flat_and_still_it_reads_gravity_and_screen_up(simulator):
+    _, got = simulator()
+    assert got.read_gyro_data() == [0, 0, 0, 0, 0, 0, 0, 0, 9.81]
+    assert got.get_attitude() == [False, False, False, False, True, False, False]

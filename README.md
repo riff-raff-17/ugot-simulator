@@ -4,8 +4,7 @@ A simulated UGOT robot on your computer. Run the programs you write
 with UBTECH's `ugot` Python SDK, as `.py` scripts or Jupyter
 notebooks, and see what the robot would do, without the robot.
 
-An unofficial project, not made or supported by UBTECH. **Work in
-progress: not usable yet.**
+An unofficial project, not made or supported by UBTECH.
 
 ## How it works
 
@@ -19,32 +18,91 @@ got = ugot.UGOT()
 got.initialize('127.0.0.1')  # the simulator, instead of your robot
 ```
 
+`scan_device()` doesn't find the simulator
+([decision 0025](https://github.com/riff-raff-17/ugot-simulator/blob/main/docs/decisions/0025-scan-device-doesnt-find-the-simulator.md)):
+give `initialize()` the simulator's address yourself.
+
 The simulated robot moves exactly as commanded. The real one speeds
 up, slips and slows down as its battery runs low, so tune distances and
 timings on the robot itself. Why:
-[decision 0003](docs/decisions/0003-ideal-motion-no-physics-engine.md).
+[decision 0003](https://github.com/riff-raff-17/ugot-simulator/blob/main/docs/decisions/0003-ideal-motion-no-physics-engine.md).
+
+## Install
+
+On macOS or Windows, with Python 3.11 or later:
+
+```
+pip install ugot-simulator
+```
+
+This installs UBTECH's `ugot` SDK too, if you don't have it yet.
+
+## Quickstart
+
+1. Start the simulator:
+
+   ```
+   ugot-sim
+   ```
+
+   If your terminal can't find `ugot-sim`, run
+   `python -m ugot_simulator` instead. To design an arena of your own,
+   click Edit arena in the view; to start with one,
+   `ugot-sim --arena my-arena.json`. How arena files work:
+   [Arena files](https://github.com/riff-raff-17/ugot-simulator/blob/main/docs/arenas.md).
+
+2. Watch the robot: open the address the simulator prints,
+   http://127.0.0.1:8050, in your browser.
+
+   In VS Code, you can watch it beside your code: press Cmd+Option+/
+   (macOS) or Ctrl+Alt+/ (Windows) to open the Integrated Browser,
+   then enter the address. In a Jupyter notebook, show it in a cell:
+
+   ```python
+   from IPython.display import IFrame
+   IFrame('http://127.0.0.1:8050', width=800, height=500)
+   ```
+
+   Tested with VS Code 1.148 and 1.150.
+
+3. Run your program, with the simulator's address in `initialize()`
+   (see How it works, above), or one of the
+   [examples](https://github.com/riff-raff-17/ugot-simulator/tree/main/examples).
+
+   Each time a program starts, the simulated robot goes back to its
+   start. To keep it where the last program left it, tick "Keep its
+   position when a program starts", under Robot in the view's panel.
 
 ## What it simulates
 
-First, the mecanum chassis: driving, turning and strafing, and its
-wheel motors, in an arena with walls and obstacles, shown in 3D in
-your browser.
+For now, the mecanum chassis:
 
-Planned after that: the other models (balance, transform,
-wheel-legged, spider, dog, engineer), sensors, the camera and vision,
-audio, the screen and lights, and arenas you design.
+- **Moving:** driving, turning and strafing, and its wheel motors.
+- **Sensing:** its distance sensor, and its controller's gyro and
+  attitude.
+- **Its camera:** its pictures, colour recognition, single-track line
+  following and AprilTag recognition.
+- **Its list of devices.**
+
+It drives in an arena with walls, boxes, coloured balls and cubes, a
+track to follow, and cards with AprilTags, shown in 3D in your browser.
+There you can also:
+
+- design arenas of your own, and keep them as files;
+- give the robot a look of your own in the garage: colours, rims,
+  decals, a topper and a name. It's only for show, and kept in your
+  browser.
+
+Planned: the other models (balance, transform, wheel-legged, spider,
+dog, engineer), the rest of vision, audio, the screen and lights.
 
 Calls the simulator doesn't simulate yet still work: your program
 keeps running, and the simulator tells you which call it skipped.
 
-## Requirements
-
-macOS or Windows, with Python 3.11 or later and the `ugot` package.
-
 ## More
 
-- [ARCHITECTURE.md](ARCHITECTURE.md): how the simulator is built, for
-  contributors.
-- [Robot behaviour](docs/robot-behaviour.md): what the real robot
-  does, which the simulator copies.
-- [Decisions](docs/decisions/): why it's built this way.
+- [ARCHITECTURE.md](https://github.com/riff-raff-17/ugot-simulator/blob/main/ARCHITECTURE.md):
+  how the simulator is built, for contributors.
+- [Robot behaviour](https://github.com/riff-raff-17/ugot-simulator/blob/main/docs/robot-behaviour.md):
+  what the real robot does, which the simulator copies.
+- [Decisions](https://github.com/riff-raff-17/ugot-simulator/tree/main/docs/decisions): why it's built this way.

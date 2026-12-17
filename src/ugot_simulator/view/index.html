@@ -15,12 +15,16 @@
     --accent: #2f80ed;
     --warn-bg: #fff4e0;
     --warn-text: #8a4b00;
+    --panel-width: 300px;
+    /* How long the panel takes to slide out or in. */
+    --panel-slide: 0.2s;
     font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
     font-size: 14px;
     color: var(--text);
   }
   html, body { margin: 0; height: 100%; }
-  body { display: flex; background: #dde3ea; }
+  /* The panel slides out past the right edge, unseen. */
+  body { display: flex; background: #dde3ea; overflow: hidden; }
   #scene { flex: 1; position: relative; min-width: 0; }
   #scene canvas { display: block; }
   #no-webgl {
@@ -28,9 +32,19 @@
     max-width: 28em; padding: 1em; text-align: center;
   }
   #panel {
-    width: 300px; flex: none; overflow-y: auto; padding: 16px;
+    width: var(--panel-width); flex: none; overflow-y: auto; padding: 16px;
     box-sizing: border-box; background: var(--panel);
     box-shadow: 0 0 12px rgba(0, 0, 0, 0.12);
+    transition: margin-right var(--panel-slide) ease;
+  }
+  /* Slid out, the 3D view widening as it goes, then hidden, so the
+     keyboard can't reach it; shown at once as it slides back in. */
+  #panel.closed {
+    margin-right: calc(-1 * var(--panel-width)); visibility: hidden;
+    transition: margin-right var(--panel-slide) ease, visibility 0s var(--panel-slide);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #panel, #panel.closed { transition: none; }
   }
   h1 { font-size: 18px; margin: 0 0 4px; }
   h2 {
@@ -40,7 +54,22 @@
   p { margin: 4px 0; }
   #connection { color: var(--muted); }
   #connection.connected { color: #1e7b45; }
-  .buttons { display: flex; gap: 6px; flex-wrap: wrap; }
+  /* One control of joined buttons, one of them pressed. */
+  .segmented { display: inline-flex; }
+  .segmented button { border-radius: 0; }
+  .segmented button + button { margin-left: -1px; }
+  .segmented button:first-child { border-radius: 6px 0 0 6px; }
+  .segmented button:last-child { border-radius: 0 6px 6px 0; }
+  .segmented button[aria-pressed="true"] { position: relative; }
+  .show { display: grid; gap: 4px; }
+  .show label { display: flex; align-items: center; gap: 6px; }
+  .show .row { display: flex; align-items: center; }
+  /* A one-off action beside a setting, unlike the toggles. */
+  button.link {
+    margin-left: auto; padding: 0; border: none; background: none;
+    color: var(--accent); text-decoration: underline;
+  }
+  button.link:disabled { color: var(--muted); cursor: default; }
   button {
     font: inherit; padding: 5px 10px; border-radius: 6px; cursor: pointer;
     border: 1px solid #c4ccd6; background: #f5f7fa; color: var(--text);
@@ -48,6 +77,11 @@
   button[aria-pressed="true"] {
     background: var(--accent); border-color: var(--accent); color: #fff;
   }
+  #camera-picture {
+    display: block; width: 100%; height: auto; margin-top: 8px;
+    border-radius: 6px; background: #eef1f4;
+  }
+  #camera-picture[hidden] { display: none; }
   #doing { font-weight: 600; }
   #blocked {
     background: var(--warn-bg); color: var(--warn-text);
@@ -57,6 +91,7 @@
   dt { color: var(--muted); }
   dd { margin: 0; font-variant-numeric: tabular-nums; }
   #wheels { white-space: pre; }
+  #skipped-note { color: var(--muted); margin: 0 0 8px; }
   #warnings { padding: 0; margin: 0; list-style: none; }
   #warnings li {
     background: var(--warn-bg); color: var(--warn-text);
@@ -64,6 +99,65 @@
     overflow-wrap: anywhere;
   }
   #warnings li.none { background: none; color: var(--muted); padding: 0; }
+  /* A path may have no spaces to wrap at. */
+  .note { color: var(--muted); overflow-wrap: anywhere; }
+  /* The editor's handles and outlines, over the 3D view; the canvas
+     under it takes the pointer. */
+  #editor-overlay {
+    position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
+  }
+  #editor-overlay[hidden] { display: none; }
+  /* Buttons over the 3D view's top right, beside the panel. */
+  #view-buttons {
+    position: absolute; top: 10px; right: 10px; z-index: 1;
+    display: flex; gap: 6px;
+  }
+  button.icon {
+    display: grid; place-items: center; width: 34px; height: 34px; padding: 0;
+    background: rgba(255, 255, 255, 0.92); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
+  }
+  button.icon[hidden], .show label[hidden] { display: none; }
+  button.icon svg {
+    width: 20px; height: 20px; fill: none; stroke: currentColor;
+    stroke-linecap: round; stroke-linejoin: round;
+  }
+  #editor[hidden], #watching[hidden], #garage[hidden] { display: none; }
+  #editor label.field[hidden], #garage label.field[hidden], #garage-custom[hidden] {
+    display: none;
+  }
+  #editor .segmented { flex-wrap: wrap; }
+  #editor label.field, #garage label.field {
+    display: grid; grid-template-columns: 7em 1fr; align-items: center;
+    gap: 6px; margin: 3px 0;
+  }
+  #editor input[type="number"], #editor input[type="text"], #editor select,
+  #garage input[type="number"], #garage input[type="text"], #garage select {
+    font: inherit; min-width: 0; padding: 3px 5px;
+    border: 1px solid #c4ccd6; border-radius: 4px;
+  }
+  #garage input[type="color"] { width: 100%; height: 28px; padding: 0 2px; }
+  #garage .show { margin: 8px 0; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+  .note.failed { color: #a12622; }
+  #arena-file { font: inherit; width: 100%; padding: 3px 5px; }
+  #editor-problems { padding: 0; margin: 0; list-style: none; }
+  #editor-problems li {
+    background: #fdecea; color: #a12622; padding: 6px 8px;
+    border-radius: 6px; margin-bottom: 6px; overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+  #editor-problems li.none { background: none; color: #1e7b45; padding: 0; cursor: default; }
+  #editor-save-status { color: var(--muted); overflow-wrap: anywhere; }
+  #editor-save-status.failed { color: #a12622; }
+  /* A question before something that can't be undone. */
+  .confirm {
+    background: var(--warn-bg); color: var(--warn-text);
+    padding: 8px; border-radius: 6px; margin: 8px 0;
+    overflow-wrap: anywhere;
+  }
+  .confirm[hidden] { display: none; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: 0.5; cursor: default; }
 </style>
 <script type="importmap">
 {
@@ -77,6 +171,27 @@
 </head>
 <body>
 <main id="scene">
+  <canvas id="editor-overlay" hidden></canvas>
+  <!-- view.js shows each when it can be used: the garage once garage.js
+       has loaded, and neither while editing. -->
+  <div id="view-buttons">
+    <button type="button" id="open-garage" class="icon" title="Garage" aria-label="Garage" hidden>
+      <!-- A wrench: its open head at the top right, its handle down to
+           the bottom left. -->
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M19.44 7.81 A4 4 0 1 1 16.19 4.56" stroke-width="2.6"/>
+        <line x1="12.7" y1="11.3" x2="5" y2="19" stroke-width="3.2"/>
+      </svg>
+    </button>
+    <button type="button" id="toggle-panel" class="icon" title="Hide the panel"
+            aria-label="Hide the panel" aria-controls="panel" aria-expanded="true" hidden>
+      <!-- A window with the panel down its right side. -->
+      <svg viewBox="0 0 24 24" aria-hidden="true" stroke-width="2">
+        <rect x="3" y="4" width="18" height="16" rx="2"/>
+        <line x1="15" y1="4" x2="15" y2="20"/>
+      </svg>
+    </button>
+  </div>
   <p id="no-webgl" hidden>
     This browser can't draw the 3D view: it needs WebGL2. Try an
     up-to-date Chrome, Edge, Firefox or Safari. The panel still shows
@@ -87,27 +202,167 @@
   <h1>UGOT Simulator</h1>
   <p id="connection">Connecting to the simulator…</p>
 
+  <div id="watching">
+  <h2>Arena</h2>
+  <div id="arena-files" hidden>
+    <select id="arena-file" aria-label="Arena"></select>
+    <p id="arena-folder" class="note"></p>
+    <div class="buttons">
+      <button type="button" id="use-arena">Use</button>
+      <button type="button" id="delete-arena">Delete…</button>
+    </div>
+    <div id="delete-arena-check" class="confirm" hidden>
+      <p id="delete-arena-question"></p>
+      <div class="buttons">
+        <button type="button" id="delete-arena-yes">Delete</button>
+        <button type="button" id="delete-arena-no">Keep it</button>
+      </div>
+    </div>
+    <p id="arena-status" class="note"></p>
+  </div>
+  <button type="button" id="edit-arena" disabled>Edit arena</button>
+  <p id="edit-arena-note" class="note" hidden></p>
+
   <h2>Camera</h2>
-  <div class="buttons" role="group" aria-label="Camera">
+  <div class="segmented" role="group" aria-label="Camera">
     <button type="button" data-camera="orbit" aria-pressed="true">Orbit</button>
     <button type="button" data-camera="top" aria-pressed="false">Top-down</button>
     <button type="button" data-camera="follow" aria-pressed="false">Follow</button>
   </div>
-  <p><button type="button" id="clear-trail">Clear trail</button></p>
+
+  <h2>Show</h2>
+  <!-- autocomplete="off": the page starts with everything shown, so a
+       reload mustn't restore an unticked box. -->
+  <div class="show">
+    <div class="row">
+      <label><input type="checkbox" id="trail" checked autocomplete="off"> Trail</label>
+      <button type="button" id="clear-trail" class="link">Clear</button>
+    </div>
+    <label><input type="checkbox" id="beam" checked autocomplete="off"> Distance beam</label>
+    <label><input type="checkbox" id="tag-ids" checked autocomplete="off"> Tag IDs</label>
+    <!-- view.js shows it while the robot's look has a name. -->
+    <label hidden><input type="checkbox" id="name-tag" checked autocomplete="off"> Name tag</label>
+    <label><input type="checkbox" id="robot-camera" checked autocomplete="off"> Robot's camera</label>
+  </div>
+  <canvas id="camera-picture" role="img" aria-label="What the robot's camera sees"
+          width="640" height="480"></canvas>
 
   <h2>Robot</h2>
+  <!-- Ticked or not by the simulator's `keep-position` event; usable
+       once the `arena` event says this computer may change it. -->
+  <div class="show">
+    <label><input type="checkbox" id="keep-position" disabled autocomplete="off">
+      Keep its position when a program starts</label>
+  </div>
   <p id="doing">Waiting for the simulator</p>
   <p id="move-left"></p>
-  <p id="blocked" hidden>Pushing against a wall or a box</p>
+  <p id="blocked" hidden>Pushing against a wall, a box, a ball or a cube</p>
   <dl>
     <dt>Time</dt><dd id="time"></dd>
     <dt>Position</dt><dd id="position"></dd>
     <dt>Heading</dt><dd id="heading"></dd>
     <dt>Wheels</dt><dd id="wheels"></dd>
+    <dt>Distance</dt><dd id="distance"></dd>
   </dl>
 
   <h2>Warnings</h2>
+  <p id="skipped-note" hidden>Your program carries on past a skipped call, and
+    any reading it asked for is 0 or empty. Each call is listed once for each
+    run of your program.</p>
   <ul id="warnings"><li class="none">None so far.</li></ul>
+  </div>
+
+  <!-- editor.js fills in what's chosen, and the problems. -->
+  <section id="editor" hidden>
+    <h2>Editing the arena</h2>
+    <p id="editor-file" class="note"></p>
+    <div class="segmented" role="group" aria-label="Tool">
+      <button type="button" data-tool="select" aria-pressed="true">Select</button>
+      <button type="button" data-tool="box" aria-pressed="false">Box</button>
+      <button type="button" data-tool="wall" aria-pressed="false">Wall</button>
+      <button type="button" data-tool="prop" aria-pressed="false">Prop</button>
+      <button type="button" data-tool="card" aria-pressed="false">Card</button>
+      <button type="button" data-tool="track" aria-pressed="false">Track</button>
+    </div>
+    <div id="editor-prop-options" hidden>
+      <label class="field">Shape <select id="editor-prop-shape"></select></label>
+      <label class="field">Colour <select id="editor-prop-colour"></select></label>
+    </div>
+    <div id="editor-track-options" hidden>
+      <label><input type="checkbox" id="editor-curve" autocomplete="off"> Curve (C)</label>
+    </div>
+    <p id="editor-hint" class="note"></p>
+    <p class="note">Things snap to the mat's grid and to each other; hold
+      Alt (Option on a Mac) while you drag or click for them not to.
+      Scroll to zoom; right-drag to move the view.</p>
+
+    <h2 id="editor-selected-title">Chosen</h2>
+    <div id="editor-selected"></div>
+
+    <h2>Arena</h2>
+    <label class="field">Width, cm <input type="number" id="editor-width" min="1" step="any"></label>
+    <label class="field">Depth, cm <input type="number" id="editor-depth" min="1" step="any"></label>
+    <label class="field">Walls, cm <input type="number" id="editor-wall-height" min="1" step="any"></label>
+    <div class="buttons">
+      <button type="button" id="editor-undo">Undo</button>
+      <button type="button" id="editor-redo">Redo</button>
+      <button type="button" id="editor-empty">Empty the arena</button>
+    </div>
+
+    <h2>Problems</h2>
+    <ul id="editor-problems"></ul>
+
+    <h2>Save</h2>
+    <div class="buttons">
+      <button type="button" id="editor-save" class="primary">Save</button>
+      <button type="button" id="editor-save-as">Save as…</button>
+      <button type="button" id="editor-done">Done</button>
+    </div>
+    <div id="editor-save-as-row" hidden>
+      <label class="field">New file
+        <input type="text" id="editor-name" autocomplete="off" placeholder="my-arena"></label>
+      <div class="buttons">
+        <button type="button" id="editor-save-new" class="primary">Save as a new file</button>
+      </div>
+    </div>
+    <p id="editor-save-status"></p>
+    <div id="editor-leave-check" class="confirm" hidden>
+      <p>Leave without saving? Your changes will be lost.</p>
+      <div class="buttons">
+        <button type="button" id="editor-leave">Leave</button>
+        <button type="button" id="editor-stay">Keep editing</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- garage.js fills in the choices. -->
+  <section id="garage" hidden>
+    <h2>Garage</h2>
+    <p class="note">Drag to turn the robot round, and scroll to zoom. Its
+      look is only for show, and kept in this browser. To hide its name
+      above it in the arena, untick Name tag under Show.</p>
+    <label class="field">Colours <select id="garage-scheme"></select></label>
+    <div id="garage-custom">
+      <label class="field">Body <input type="color" id="garage-body"></label>
+      <label class="field">Accent <input type="color" id="garage-accent"></label>
+    </div>
+    <label class="field">Rims <select id="garage-rim"></select></label>
+    <label class="field">Decals <select id="garage-decal"></select></label>
+    <label class="field" id="garage-number-field">Number
+      <input type="number" id="garage-number" min="0" max="99" step="1"></label>
+    <label class="field">Topper <select id="garage-topper"></select></label>
+    <label class="field">Name
+      <input type="text" id="garage-name" autocomplete="off" placeholder="Rover"></label>
+    <div class="show">
+      <label><input type="checkbox" id="garage-name-on-robot" autocomplete="off">
+        Write it on the robot</label>
+    </div>
+    <div class="buttons">
+      <button type="button" id="garage-random">Random</button>
+      <button type="button" id="garage-reset">Reset to classic</button>
+      <button type="button" id="garage-done" class="primary">Done</button>
+    </div>
+  </section>
 </aside>
 </body>
 </html>

@@ -1,7 +1,8 @@
 # Runs on GitHub's runners: the tests on every pull request and push to
-# main, on Linux, macOS and Windows, with the locked dependencies; and
-# weekly, the tests with the newest release of every dependency, `ugot`
-# included (ADR-0004). Start any of them by hand from the Actions tab.
+# main, on Linux, macOS and Windows, with the locked dependencies, and
+# those of the view's page in a browser, on Linux; and weekly, the tests
+# with the newest release of every dependency, `ugot` included
+# (ADR-0004). Start any of them by hand from the Actions tab.
 
 name: Tests
 
@@ -29,9 +30,20 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv run --locked ruff format --check
       - run: uv run --locked ruff check
+      # The syntax of the view's own JavaScript. One file at a time, as
+      # `node --check` reads only the first file it's given.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: |
+          for file in src/ugot_simulator/view/*.js; do
+            node --check "$file" || exit 1
+          done
 
   test:
     if: github.event_name != 'schedule'
+    # A run that hangs stops here, rather than after GitHub's 6 hours.
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -49,8 +61,29 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: uv run --locked pytest
 
+  # The tests that open the view's page in a browser, which the other
+  # jobs skip for want of one. On Linux alone: the page's JavaScript is
+  # the same on every system, and each job would download the browser.
+  view:
+    if: github.event_name != 'schedule'
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    env:
+      # No browser fails the tests, rather than skipping them.
+      VIEW_TEST_REQUIRED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.15"
+      # The headless Chromium that the locked Playwright drives, and the
+      # system's libraries it needs.
+      - run: uv run --locked playwright install --with-deps --only-shell chromium
+      - run: uv run --locked pytest tests/test_view_page.py
+
   newest-dependencies:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

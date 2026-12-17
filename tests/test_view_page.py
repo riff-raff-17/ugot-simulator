@@ -1,0 +1,1114 @@
+"""The view's page, opened in a browser from a view server: it connects
+and draws without an error, its panel shows the simulation's state,
+the robot's camera picture and the warnings, its editor changes the
+arena, and its garage the robot's look, which gives way to the robot
+without one when anything about it fails.
+
+Checks the page's elements, not what's drawn, which differs from one
+renderer to the next; but for where the panel's camera picture shows a
+tag, black on white in any renderer. Drives Playwright itself, rather than through
+pytest-playwright, whose browser fixture can't skip.
+
+CI draws in software, several times slower than the sandbox: a test
+waits for what the page shows, never for a set time.
+
+Needs a Chromium that Playwright can start: its own, once
+`uv run playwright install chromium` has downloaded it, or
+`CHROMIUM_VARIABLE`'s. Where none starts the tests skip, unless
+`REQUIRED_VARIABLE` is set.
+"""
+
+import json
+import logging
+import os
+import time
+
+import pytest
+from playwright.sync_api import Browser, Page, expect, sync_playwright
+from playwright.sync_api import Error as PlaywrightError
+
+from ugot_simulator import camera, mecanum
+from ugot_simulator.arena import Arena, Junction
+from ugot_simulator.arena_file import (
+    arena_from_json,
+    arena_to_json,
+    default_arena,
+    load_arena,
+)
+from ugot_simulator.simulation import Snapshot
+
+# Environment variables. Set to anything, a browser that can't start
+# fails the tests rather than skipping them, as in CI, where a skip
+# would pass unseen.
+REQUIRED_VARIABLE = "VIEW_TEST_REQUIRED"
+# A Chromium's executable, to start instead of Playwright's own.
+CHROMIUM_VARIABLE = "VIEW_TEST_CHROMIUM"
+# More arguments for the browser, separated by spaces.
+CHROMIUM_ARGS_VARIABLE = "VIEW_TEST_CHROMIUM_ARGS"
+
+# The longest the page may take to show what a test expects, in seconds:
+# longer than a page drawing in software on a busy machine takes.
+TIMEOUT_S = 10
+
+# Resolves once the page has drawn two more frames, so with every state
+# it had received.
+_TWO_FRAMES = """() => new Promise((resolve) => {
+  requestAnimationFrame(() => requestAnimationFrame(resolve));
+})"""
+
+# Run in the page before its own scripts: has `JSON.parse` give the
+# `arena` event's message, an object with `arena` and `robot`, wrapped so
+# that reading a field it doesn't have logs an error, which fails the
+# test. Catches a field renamed in `view_server.arena_message`, or in
+# `arena.py`, but not in the view, which would otherwise draw something
+# wrong without an error. Symbols, and the `toJSON` that
+# `JSON.stringify` looks for, are let through.
+_MISSING_FIELDS_LOGGED = """(() => {
+  const parse = JSON.parse;
+  const checked = (value, path) => {
+    if (value === null || typeof value !== 'object') return value;
+    return new Proxy(value, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && key !== 'toJSON' && !Reflect.has(target, key)) {
+          console.error(`the view read ${path}.${key}, which the arena event hasn't`);
+        }
+        return checked(Reflect.get(target, key, receiver), `${path}.${String(key)}`);
+      },
+    });
+  };
+  JSON.parse = (...args) => {
+    const value = parse(...args);
+    const isArena = value && typeof value === 'object' && 'arena' in value && 'robot' in value;
+    return isArena ? checked(value, 'message') : value;
+  };
+})();"""
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with sync_playwright() as playwright:
+        try:
+            browser = playwright.chromium.launch(
+                executable_path=os.environ.get(CHROMIUM_VARIABLE) or None,
+                args=os.environ.get(CHROMIUM_ARGS_VARIABLE, "").split(),
+            )
+        except PlaywrightError as error:
+            if os.environ.get(REQUIRED_VARIABLE):
+                raise
+            # The rest of the message is a box around how to install,
+            # which this says first, in one line.
+            pytest.skip(
+                "no browser (for Playwright's own: "
+                "uv run playwright install chromium): "
+                f"{error.message.splitlines()[0]}"
+            )
+        expect.set_options(timeout=TIMEOUT_S * 1000)
+        yield browser
+        browser.close()
+
+
+@pytest.fixture
+def page(browser: Browser, served):
+    """Returns the view's page, opened on `served`'s server. After the
+    test, fails it if the page logged an error to the console or threw
+    an exception nothing caught, up to its next two frames, or read a
+    field the `arena` event hasn't (`_MISSING_FIELDS_LOGGED`).
+    """
+    server, *_ = served
+    page = browser.new_page()
+    page.add_init_script(_MISSING_FIELDS_LOGGED)
+    errors: list[str] = []
+    page.on(
+        "console",
+        lambda message: message.type == "error" and errors.append(message.text),
+    )
+    page.on("pageerror", lambda error: errors.append(f"uncaught: {error.stack}"))
+    page.goto(f"http://127.0.0.1:{server.port}/")
+    yield page
+    page.evaluate(_TWO_FRAMES)
+    page.close()
+    assert not errors, "\n".join(errors)
+
+
+def readings(snapshot: Snapshot) -> dict[str, str]:
+    """Returns the text the panel shows for `snapshot`, by its element's
+    selector. Requires a heading from -180° to 180°, as the panel shows
+    it, and a robot with a distance sensor.
+    """
+    pose = snapshot.pose
+    return {
+        "#time": f"{snapshot.time_s:.1f} s",
+        "#position": f"x {pose.x_cm:.1f} cm, y {pose.y_cm:.1f} cm",
+        "#heading": f"{pose.heading_deg:.1f}°",
+        "#distance": f"{snapshot.distance_cm:.1f} cm",
+    }
+
+
+def test_page_connects_and_draws_in_3d(page: Page):
+    expect(page.locator("#connection")).to_contain_class("connected")
+    expect(page.locator("#no-webgl")).to_be_hidden()
+    expect(page.locator("#scene canvas:not(#editor-overlay)")).to_be_visible()
+
+
+def test_keep_position_box_sets_and_shows_the_simulators_setting(page: Page, served):
+    server, *_ = served
+    box = page.locator("#keep-position")
+    expect(box).to_be_enabled()
+    expect(box).not_to_be_checked()
+
+    box.check()
+    deadline = time.monotonic() + TIMEOUT_S
+    while not server.keep_position.is_set():
+        assert time.monotonic() < deadline, "the box's change never arrived"
+        time.sleep(0.05)
+
+    # As another page unticking it, at once.
+    server.set_keep_position(False)
+    expect(box).not_to_be_checked()
+
+
+# Returns whether anything is drawn in the panel's camera picture.
+_PICTURE_DRAWN = """() => {
+  const picture = document.getElementById('camera-picture');
+  const { data } = picture.getContext('2d')
+    .getImageData(0, 0, picture.width, picture.height);
+  for (let i = 3; i < data.length; i += 4) if (data[i] !== 0) return true;
+  return false;
+}"""
+
+_CLEAR_PICTURE = """() => {
+  const picture = document.getElementById('camera-picture');
+  picture.getContext('2d').clearRect(0, 0, picture.width, picture.height);
+}"""
+
+
+def picture_stays_blank(page: Page) -> bool:
+    """Returns whether the panel's camera picture, cleared, is still blank
+    once the page has drawn two more frames.
+    """
+    page.evaluate(_CLEAR_PICTURE)
+    page.evaluate(_TWO_FRAMES)
+    return not page.evaluate(_PICTURE_DRAWN)
+
+
+def test_panel_shows_the_robots_camera_until_unticked(page: Page):
+    picture = page.locator("#camera-picture")
+    expect(picture).to_be_visible()
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+    page.locator("#robot-camera").uncheck()
+    expect(picture).to_be_hidden()
+    assert picture_stays_blank(page)
+
+
+# Run in the page before its own scripts: holds back every animation
+# frame until `window.framesHeld` is set to false, as a page loading
+# slowly may not draw until the arena and states have arrived.
+_HOLD_FRAMES = """(() => {
+  const request = window.requestAnimationFrame.bind(window);
+  window.framesHeld = true;
+  window.requestAnimationFrame = (callback) => request(function held(time) {
+    if (window.framesHeld) request(held);
+    else callback(time);
+  });
+})();"""
+
+
+def test_first_frame_after_the_arena_and_state_draws_without_webgl_errors(
+    browser: Browser, served
+):
+    """The page's first frame can come after the arena and the robot are
+    there, as when it loads slowly: the robot camera's pass then draws
+    before anything else has, which once left the mat undrawn. The page
+    fixture's frames always come first, so this test opens its own.
+    """
+    server, simulation, *_ = served
+    page = browser.new_page()
+    page.add_init_script(_HOLD_FRAMES)
+    messages: list[str] = []
+    page.on("console", lambda message: messages.append(message.text))
+    page.on("pageerror", lambda error: messages.append(f"uncaught: {error.stack}"))
+    page.goto(f"http://127.0.0.1:{server.port}/")
+    # The panel shows states as they arrive, frames or not.
+    expect(page.locator("#position")).to_have_text(
+        readings(simulation.snapshot())["#position"]
+    )
+    page.evaluate("window.framesHeld = false")
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+    page.evaluate(_TWO_FRAMES)
+    page.close()
+    # WebGL's own messages, which some browsers log as warnings, not
+    # errors, and three.js's; not others a software renderer may log.
+    assert [
+        message
+        for message in messages
+        if "GL_INVALID" in message
+        or "WebGL: INVALID" in message
+        or message.startswith(("THREE.", "uncaught:"))
+    ] == []
+
+
+# Returns the least box, `[left, top, right, bottom]` in the panel camera
+# picture's pixels, that holds every pixel darker than `DARK` inside
+# `area`, a box of the same form; and the picture's width.
+_DARK_BOX = """([left, top, right, bottom]) => {
+  const DARK = 80;
+  const picture = document.getElementById('camera-picture');
+  const { data } = picture.getContext('2d')
+    .getImageData(0, 0, picture.width, picture.height);
+  let box = null;
+  for (let y = Math.max(0, top); y < Math.min(picture.height, bottom); y++) {
+    for (let x = Math.max(0, left); x < Math.min(picture.width, right); x++) {
+      const i = 4 * (y * picture.width + x);
+      if (Math.max(data[i], data[i + 1], data[i + 2]) >= DARK) continue;
+      box = box
+        ? [Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x + 1),
+          Math.max(box[3], y + 1)]
+        : [x, y, x + 1, y + 1];
+    }
+  }
+  return { box, width: picture.width };
+}"""
+
+
+def test_camera_picture_shows_a_tag_where_the_simulators_camera_does(
+    page: Page, served
+):
+    """The view's camera, drawn by three.js, against camera.py's, which
+    draws the pictures programs get: a tag's black square falls in the
+    same place in both.
+    """
+    _, simulation, *_ = served
+    # A card on the far wall, about 40 cm ahead of the robot's camera.
+    arena = arena_from_json(
+        {
+            "width_cm": 100,
+            "depth_cm": 80,
+            "start": {"x_cm": 50, "y_cm": 30},
+            "cards": [{"tag_id": 0, "x_cm": 50, "y_cm": 79.85, "facing_deg": 180}],
+        }
+    )
+    simulation.use_arena(arena)
+    # The new arena's state, which the stream sends after its arena.
+    expect(page.locator("#position")).to_have_text(
+        readings(simulation.snapshot())["#position"]
+    )
+    page.evaluate(_TWO_FRAMES)
+    corners = [
+        camera.where_shown(arena.start, mecanum.CAMERA, corner)
+        for corner in camera.tag_square(arena.cards[0])
+    ]
+    xs, ys = zip(*corners, strict=True)
+    expected = (min(xs), min(ys), max(xs), max(ys))
+
+    width = page.evaluate(_DARK_BOX, [0, 0, 0, 0])["width"]
+    scale = width / camera.WIDTH_PX
+    margin = 10  # Pixels around the square that it's looked for in.
+    area = [
+        round(expected[0] * scale) - margin,
+        round(expected[1] * scale) - margin,
+        round(expected[2] * scale) + margin,
+        round(expected[3] * scale) + margin,
+    ]
+    found = page.evaluate(_DARK_BOX, area)["box"]
+    assert found is not None
+    # Each edge within 2 of the picture's pixels, for its edges' smoothing.
+    assert found == [pytest.approx(edge * scale, abs=2) for edge in expected]
+
+
+def test_panel_shows_the_state_as_the_robot_moves(page: Page, served):
+    _, simulation, clock, _ = served
+    at_start = readings(simulation.snapshot())
+    for selector, text in at_start.items():
+        expect(page.locator(selector)).to_have_text(text)
+
+    # Every way at once, so that each reading changes.
+    simulation.start_move(mecanum.motion(5, 10, 30), 5)
+    clock.now_s += 2
+    moving = readings(simulation.snapshot())
+    for selector, text in moving.items():
+        assert text != at_start[selector]
+        expect(page.locator(selector)).to_have_text(text)
+    for speed in ("5.0 cm/s", "10.0 cm/s", "30.0°/s"):
+        expect(page.locator("#doing")).to_contain_text(speed)
+    expect(page.locator("#move-left")).to_contain_text("3.0 s")
+
+
+def test_panel_says_when_the_robot_is_blocked(page: Page, served):
+    _, simulation, clock, _ = served
+    # Shows the first state has arrived, so `#blocked` is as it says.
+    expect(page.locator("#time")).to_have_text("0.0 s")
+    expect(page.locator("#blocked")).to_be_hidden()
+
+    simulation.drive(mecanum.motion(0, 50, 0))
+    clock.now_s += 5
+    assert simulation.snapshot().blocked
+    expect(page.locator("#blocked")).to_be_visible()
+
+
+def test_warnings_are_listed_until_a_program_starts(page: Page, served):
+    *_, warning_log = served
+    warnings = page.locator("#warnings li:not(.none)")
+    skipped_note = page.locator("#skipped-note")
+    logger = logging.getLogger("test_view_page")
+    logger.addHandler(warning_log)
+    try:
+        logger.warning("the simulator's")
+        expect(warnings).to_have_text(["the simulator's"])
+        expect(skipped_note).to_be_hidden()
+
+        logger.warning("a program's", extra={"from_program": True})
+        expect(warnings).to_have_text(["the simulator's", "a program's"])
+        expect(skipped_note).to_be_visible()
+
+        warning_log.program_started()
+        expect(warnings).to_have_text(["the simulator's"])
+        expect(skipped_note).to_be_hidden()
+    finally:
+        logger.removeHandler(warning_log)
+
+
+def on_page(page: Page, arena: Arena, x_cm: float, y_cm: float) -> tuple[float, float]:
+    """Returns where the arena's point (`x_cm`, `y_cm`) is on the page,
+    seen by the top-down camera before it's zoomed or moved: framed as
+    `View._resize` in view/view.js frames it, the arena and a margin as
+    large as fits, centred.
+    """
+    box = page.locator("#scene canvas:not(#editor-overlay)").bounding_box()
+    half_width = 0.55 * arena.width_cm + 2
+    half_depth = 0.55 * arena.depth_cm + 2
+    half_height = max(half_depth, half_width / (box["width"] / box["height"]))
+    px_per_cm = box["height"] / (2 * half_height)
+    return (
+        box["x"] + box["width"] / 2 + (x_cm - arena.width_cm / 2) * px_per_cm,
+        box["y"] + box["height"] / 2 - (y_cm - arena.depth_cm / 2) * px_per_cm,
+    )
+
+
+def start_editing(page: Page) -> None:
+    page.locator("#edit-arena").click()
+    expect(page.locator("#editor")).to_be_visible()
+    expect(page.locator("#watching")).to_be_hidden()
+    # The first check's answer.
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+
+
+def test_camera_picture_isnt_drawn_while_editing(page: Page):
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+    start_editing(page)
+    assert picture_stays_blank(page)
+
+    page.locator("#editor-done").click()
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+
+
+# Run in the page before its own scripts: counts the shaders WebGL
+# compiles, in `window.shadersCompiled`.
+_COUNT_SHADER_COMPILES = """(() => {
+  window.shadersCompiled = 0;
+  for (const context of [WebGLRenderingContext, WebGL2RenderingContext]) {
+    const compile = context.prototype.compileShader;
+    context.prototype.compileShader = function (shader) {
+      window.shadersCompiled += 1;
+      return compile.call(this, shader);
+    };
+  }
+})();"""
+
+
+def test_arena_redrawn_while_editing_compiles_no_shaders_again(page: Page):
+    page.add_init_script(_COUNT_SHADER_COMPILES)
+    page.reload()
+    start_editing(page)
+    page.evaluate(_TWO_FRAMES)
+    compiled = page.evaluate("window.shadersCompiled")
+
+    width = page.locator("#editor-width")
+    width.fill("10")
+    width.dispatch_event("change")
+    expect(page.locator("#editor-problems")).not_to_contain_text("None")
+    width.fill("300")
+    width.dispatch_event("change")
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+    # three.js compiles a shader when it first draws with it.
+    page.evaluate(_TWO_FRAMES)
+    assert page.evaluate("window.shadersCompiled") == compiled
+
+
+# Run in the page before its own scripts: lists the width of each canvas
+# WebGL takes a texture from, in `window.canvasesUploaded`.
+_LIST_CANVAS_UPLOADS = """(() => {
+  window.canvasesUploaded = [];
+  for (const context of [WebGLRenderingContext, WebGL2RenderingContext]) {
+    for (const name of ['texImage2D', 'texSubImage2D']) {
+      const upload = context.prototype[name];
+      context.prototype[name] = function (...args) {
+        const source = args.find((arg) => arg instanceof HTMLCanvasElement);
+        if (source) window.canvasesUploaded.push(source.width);
+        return upload.apply(this, args);
+      };
+    }
+  }
+})();"""
+
+
+def test_mat_is_drawn_again_only_when_its_size_or_tracks_change(page: Page):
+    page.add_init_script(_LIST_CANVAS_UPLOADS)
+    page.reload()
+    start_editing(page)
+    page.evaluate(_TWO_FRAMES)
+    uploaded = page.evaluate("window.canvasesUploaded")
+    # The mat's picture is the widest canvas, the arena's width at
+    # arena.js's `MAT_PX_PER_CM`.
+    mat_px = max(uploaded)
+    px_per_cm = mat_px / default_arena().width_cm
+
+    walls = page.locator("#editor-wall-height")
+    walls.fill("20")
+    walls.dispatch_event("change")
+    width = page.locator("#editor-width")
+    width.fill("310")
+    width.dispatch_event("change")
+    # The first change is checked at once, and drawn before the second.
+    wider_px = round(310 * px_per_cm)
+    page.wait_for_function(
+        f"window.canvasesUploaded.includes({wider_px})", timeout=TIMEOUT_S * 1000
+    )
+    page.evaluate(_TWO_FRAMES)
+    new = page.evaluate("window.canvasesUploaded")[len(uploaded) :]
+    assert [px for px in new if px >= mat_px] == [wider_px]
+
+    # The same size, with no tracks.
+    page.locator("#editor-empty").click()
+    page.wait_for_function(
+        f"window.canvasesUploaded.filter((px) => px === {wider_px}).length === 2",
+        timeout=TIMEOUT_S * 1000,
+    )
+
+
+def test_editor_shows_the_simulators_problems_and_saves_only_without_them(
+    page: Page, served, tmp_path
+):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    page.locator("#editor-name").fill("maze")
+    page.locator("[data-tool=box]").click()
+    # Onto the default arena's 2nd box, at (265, 30).
+    page.mouse.move(*on_page(page, arena, 240, 20))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 260, 30), steps=5)
+    page.mouse.up()
+
+    problems = page.locator("#editor-problems li")
+    expect(problems).to_have_text(["The 2nd obstacle overlaps the 3rd obstacle"])
+    expect(page.locator("#editor-save-new")).to_be_disabled()
+
+    page.keyboard.press("Control+z")
+    expect(problems).to_have_text(["None: the simulator can use this arena."])
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved to maze.json")
+    saved, _ = load_arena(tmp_path / "maze.json")
+    assert simulation.arena == saved
+    # Saved to that file from then on: no name to give, unless saving as
+    # another.
+    expect(page.locator("#editor-name")).to_be_hidden()
+    expect(page.locator("#editor-save")).to_have_text("Saved")
+
+    page.locator("#editor-done").click()
+    expect(page.locator("#watching")).to_be_visible()
+
+
+def test_track_drawn_from_another_tracks_straight_piece_joins_it_there(
+    page: Page, served, tmp_path
+):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    page.locator("[data-tool=track]").click()
+    # Partway along the default arena's straight track, from (150, 20) to
+    # (150, 50), then away from it.
+    for point in ((150, 30), (200, 30)):
+        page.mouse.click(*on_page(page, arena, *point))
+    page.keyboard.press("Escape")
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+    page.locator("#editor-name").fill("joined")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+
+    assert Junction(150, 30, 3) in simulation.arena.junctions()
+
+
+def test_delete_while_drawing_a_track_takes_back_its_last_point(
+    page: Page, served, tmp_path
+):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    page.locator("[data-tool=track]").click()
+    for point in ((20, 80), (20, 140)):
+        page.mouse.click(*on_page(page, arena, *point))
+    # Takes back the track's second point, and so the track, and draws on
+    # from its first.
+    page.keyboard.press("Delete")
+    page.mouse.click(*on_page(page, arena, 60, 80))
+    page.keyboard.press("Escape")
+    page.locator("#editor-name").fill("tracks")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+
+    assert simulation.arena.tracks[-1].points == ((20, 80), (60, 80))
+    assert len(simulation.arena.tracks) == len(default_arena().tracks) + 1
+
+
+def test_things_chosen_together_move_and_delete_together(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    title = page.locator("#editor-selected-title")
+    # Across the default arena's 2nd box, at (265, 30), and its 4th prop,
+    # a cube at (190, 25), from empty floor.
+    page.mouse.move(*on_page(page, arena, 180, 10))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 290, 50), steps=5)
+    page.mouse.up()
+    expect(title).to_have_text("2 things chosen")
+    page.keyboard.down("Shift")
+    page.mouse.click(*on_page(page, arena, 125, 203))  # The 1st prop, a ball.
+    page.keyboard.up("Shift")
+    expect(title).to_have_text("3 things chosen")
+
+    # By the box, 30 cm up the arena.
+    page.mouse.move(*on_page(page, arena, 265, 30))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 265, 60), steps=5)
+    page.mouse.up()
+    page.locator("#editor-name").fill("moved")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    moved = simulation.arena
+    assert moved.obstacles[1].y_cm == 60
+    assert moved.props[3].y_cm == 55
+    assert moved.props[0].y_cm == 233
+    assert moved.obstacles[0] == arena.obstacles[0]
+
+    page.keyboard.press("Delete")
+    expect(title).to_have_text("Chosen")
+    page.locator("#editor-save").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    assert simulation.arena.obstacles == arena.obstacles[:1]
+    assert simulation.arena.props == (arena.props[1], arena.props[2])
+
+
+def test_track_chosen_with_other_things_moves_with_them_pulling_its_joins(
+    page: Page, served
+):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    title = page.locator("#editor-selected-title")
+    # The default arena's loop, by its straight right side, from (220, 80)
+    # to (220, 150), and its 3rd prop, a ball at (110, 25).
+    page.mouse.click(*on_page(page, arena, 220, 115))
+    expect(title).to_have_text("Track 1")
+    page.keyboard.down("Shift")
+    page.mouse.click(*on_page(page, arena, 110, 25))
+    page.keyboard.up("Shift")
+    expect(title).to_have_text("2 things chosen")
+
+    # By the loop, 10 cm up the arena.
+    page.mouse.move(*on_page(page, arena, 220, 115))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 220, 125), steps=5)
+    page.mouse.up()
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+    page.locator("#editor-name").fill("moved")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+
+    moved = simulation.arena
+    # Curves and all: their points are the simulator's, from their centres.
+    assert list(moved.tracks[0].points) == [
+        pytest.approx((x, y + 10), abs=0.011) for x, y in arena.tracks[0].points
+    ]
+    assert moved.props[2].y_cm == 35
+    # The tracks that join the loop, at (150, 50), (125, 180) and
+    # (175, 180), still do, at their other ends where they were.
+    assert moved.tracks[1].points == ((150, 20), (150, 60), (150, 140))
+    assert moved.tracks[2].points == ((150, 140), (125, 190))
+    assert moved.tracks[3].points == ((150, 140), (175, 190))
+    junctions = moved.junctions()
+    assert Junction(150, 60, 4) in junctions
+    assert Junction(125, 190, 3) in junctions
+    assert Junction(175, 190, 3) in junctions
+
+
+def test_drag_across_the_floor_chooses_only_tracks_wholly_inside(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    # Around the default arena's two short tracks, from (150, 140) to
+    # (125, 180) and (175, 180), which the loop and the track up the
+    # middle, each partly inside, join there.
+    page.mouse.move(*on_page(page, arena, 115, 135))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 185, 185), steps=5)
+    page.mouse.up()
+    expect(page.locator("#editor-selected-title")).to_have_text("2 things chosen")
+
+    page.keyboard.press("Delete")
+    page.locator("#editor-name").fill("deleted")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    assert simulation.arena.tracks == arena.tracks[:2]
+
+
+def test_chosen_things_fields_keep_the_focus_and_what_is_typed(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    title = page.locator("#editor-selected-title")
+    fields = page.locator("#editor-selected input")
+    page.mouse.click(*on_page(page, arena, 35, 210))  # The 1st box.
+    expect(title).to_have_text("Box 1")
+
+    fields.nth(0).fill("40")
+    # On to y, which is still there to type into: Backspace is the
+    # field's, not Delete's.
+    page.keyboard.press("Tab")
+    expect(fields.nth(1)).to_be_focused()
+    page.keyboard.press("Backspace")
+    expect(title).to_have_text("Box 1")
+    fields.nth(1).fill("200")
+    page.keyboard.press("Enter")
+    expect(fields.nth(1)).to_be_focused()
+    # Typed, then the box clicked rather than Enter pressed.
+    fields.nth(4).fill("50")
+    page.mouse.click(*on_page(page, arena, 40, 200))
+
+    page.locator("#editor-name").fill("typed")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    box = simulation.arena.obstacles[0]
+    assert (box.x_cm, box.y_cm, box.height_cm) == (40, 200, 50)
+
+
+def test_chosen_wall_moves_when_dragged(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    page.locator("[data-tool=wall]").click()
+    page.mouse.move(*on_page(page, arena, 100, 60))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 200, 60), steps=5)
+    page.mouse.up()
+    # Still chosen: dragged by its middle, it moves rather than sizing.
+    page.locator("[data-tool=select]").click()
+    page.mouse.move(*on_page(page, arena, 150, 60))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 150, 80), steps=5)
+    page.mouse.up()
+
+    page.locator("#editor-name").fill("wall")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    wall = simulation.arena.obstacles[-1]
+    assert (wall.width_cm, wall.depth_cm) == (100, 2)
+    assert 79 <= wall.y_cm <= 81
+
+
+def test_arena_file_that_leaves_out_its_lists_is_edited(page: Page, served, tmp_path):
+    _, simulation, *_ = served
+    least = {"width_cm": 200, "depth_cm": 150, "start": {"x_cm": 30, "y_cm": 25}}
+    (tmp_path / "least.json").write_text(json.dumps(least), encoding="utf-8")
+    choice = page.locator("#arena-file")
+    choice.focus()
+    choice.select_option("least.json")
+    page.locator("#use-arena").click()
+    expect(page.locator("#arena-status")).to_contain_text("Using least.json")
+    least_arena = simulation.arena
+
+    start_editing(page)
+    expect(page.locator("#editor-save")).to_have_text("Saved")
+    page.locator("[data-tool=prop]").click()
+    page.mouse.click(*on_page(page, least_arena, 150, 100))
+    page.locator("#editor-save").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved to least.json")
+    assert len(simulation.arena.props) == 1
+
+
+def test_track_left_starting_with_a_curve_is_still_drawn_and_chosen(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    page.locator("[data-tool=track]").click()
+    for point in ((20, 80), (20, 120)):
+        page.mouse.click(*on_page(page, arena, *point))
+    page.keyboard.press("c")
+    page.mouse.click(*on_page(page, arena, 50, 140))
+    page.keyboard.press("c")
+    page.mouse.click(*on_page(page, arena, 70, 140))
+    expect(page.locator("#editor-selected")).to_contain_text("4 points")
+    page.keyboard.press("Escape")
+    page.locator("[data-tool=select]").click()
+    # The 2nd point, then the 1st: the curve is left first.
+    for point in ((20, 120), (20, 80)):
+        page.mouse.click(*on_page(page, arena, *point))
+        page.keyboard.press("Delete")
+    expect(page.locator("#editor-problems")).to_contain_text("is a curve")
+    # Pointed at and clicked, as the page fixture checks, without throwing.
+    page.mouse.click(*on_page(page, arena, 35, 210))
+    expect(page.locator("#editor-selected-title")).to_have_text("Box 1")
+
+
+def test_track_end_dragged_onto_another_tracks_straight_piece_joins_it(
+    page: Page, served
+):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    page.locator("[data-tool=track]").click()
+    for point in ((260, 100), (240, 100)):
+        page.mouse.click(*on_page(page, arena, *point))
+    page.keyboard.press("Escape")
+    page.locator("[data-tool=select]").click()
+    # Onto the default arena's loop, partway up its straight right side,
+    # from (220, 80) to (220, 150).
+    page.mouse.move(*on_page(page, arena, 240, 100))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 220, 110), steps=5)
+    page.mouse.up()
+
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+    page.locator("#editor-name").fill("joined")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    assert Junction(220, 110, 3) in simulation.arena.junctions()
+
+
+def test_arena_files_are_used_saved_as_and_deleted_from_the_page(
+    page: Page, served, tmp_path
+):
+    _, simulation, *_ = served
+    small = arena_to_json(default_arena()) | {"width_cm": 310}
+    for name in ("small.json", "other.json"):
+        (tmp_path / name).write_text(json.dumps(small), encoding="utf-8")
+    choice = page.locator("#arena-file")
+    status = page.locator("#arena-status")
+    # Lists the files again, as they've changed since the page opened.
+    choice.focus()
+    expect(choice.locator("option")).to_have_text(
+        ["Default", "other.json", "small.json"]
+    )
+    expect(page.locator("#arena-folder")).to_have_text(f"Saved in {tmp_path}")
+
+    choice.select_option("small.json")
+    page.locator("#use-arena").click()
+    expect(status).to_contain_text("Using small.json")
+    assert simulation.arena.width_cm == 310
+
+    start_editing(page)
+    page.locator("#editor-save-as").click()
+    page.locator("#editor-name").fill("copy")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved to copy.json")
+    assert load_arena(tmp_path / "copy.json")[1] == small
+    page.locator("#editor-done").click()
+
+    choice.select_option("other.json")
+    page.locator("#delete-arena").click()
+    expect(page.locator("#delete-arena-question")).to_contain_text("Delete other.json")
+    page.locator("#delete-arena-yes").click()
+    expect(status).to_have_text("Deleted other.json.")
+    assert not (tmp_path / "other.json").exists()
+    expect(choice).to_have_value("copy.json")
+    expect(page.locator("#delete-arena")).to_be_enabled()
+    page.locator("#delete-arena").click()
+    page.locator("#delete-arena-yes").click()
+    # Back to the default arena, which can't be deleted.
+    expect(choice).to_have_value("")
+    expect(page.locator("#delete-arena")).to_be_disabled()
+    assert simulation.arena == default_arena()
+
+
+# Where looks.js keeps the robot's look, in `localStorage`.
+LOOK_KEY = "ugot-simulator.robot-look"
+
+# The garage's choices, by its fields' selectors, as `DEFAULT_LOOK` in
+# looks.js has them.
+CLASSIC_LOOK = {
+    "#garage-scheme": "classic",
+    "#garage-rim": "classic",
+    "#garage-decal": "none",
+    "#garage-topper": "none",
+    "#garage-name": "",
+}
+
+
+def open_garage(page: Page) -> None:
+    page.locator("#open-garage").click()
+    expect(page.locator("#garage")).to_be_visible()
+    expect(page.locator("#watching")).to_be_hidden()
+
+
+def warnings_logged(page: Page) -> list[str]:
+    """Returns the list the page's console warnings go in, from now on."""
+    warnings: list[str] = []
+    page.on(
+        "console",
+        lambda message: message.type == "warning" and warnings.append(message.text),
+    )
+    return warnings
+
+
+def test_garage_opens_on_the_robot_and_closes_back_to_the_view(page: Page):
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+    open_garage(page)
+    expect(page.locator("#edit-arena")).to_be_hidden()
+    expect(page.locator("#open-garage")).to_be_hidden()
+    page.locator("#garage-done").click()
+    expect(page.locator("#garage")).to_be_hidden()
+    expect(page.locator("#watching")).to_be_visible()
+    expect(page.locator("#open-garage")).to_be_visible()
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+
+
+def test_panel_hides_and_shows_with_the_view_taking_its_place(page: Page):
+    canvas = "#scene canvas:not(#editor-overlay)"
+    toggle = page.locator("#toggle-panel")
+    beside_panel = page.locator(canvas).bounding_box()["width"]
+    toggle.click()
+    expect(page.locator("#panel")).to_be_hidden()
+    expect(toggle).to_have_attribute("aria-expanded", "false")
+    page.wait_for_function(
+        f"document.querySelector({json.dumps(canvas)}).clientWidth > {beside_panel}",
+        timeout=TIMEOUT_S * 1000,
+    )
+
+    toggle.click()
+    expect(page.locator("#panel")).to_be_visible()
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+    # The editor's tools are in the panel, so it stays while editing.
+    start_editing(page)
+    expect(toggle).to_be_hidden()
+    page.locator("#editor-done").click()
+    expect(toggle).to_be_visible()
+
+
+# Run in the page before its own scripts: lists, in
+# `window.canvasEvents`, 'frame' as each animation frame starts, 'resize'
+# when the 3D view's canvas is resized, and 'draw' when WebGL draws.
+_LOG_CANVAS_EVENTS = """(() => {
+  window.canvasEvents = [];
+  const log = (event) => window.canvasEvents.push(event);
+  const request = window.requestAnimationFrame.bind(window);
+  let frameTime = null;
+  window.requestAnimationFrame = (callback) => request((time) => {
+    if (time !== frameTime) {
+      frameTime = time;
+      log('frame');
+    }
+    callback(time);
+  });
+  for (const side of ['width', 'height']) {
+    const property = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, side);
+    Object.defineProperty(HTMLCanvasElement.prototype, side, {
+      ...property,
+      set(value) {
+        if (this.parentElement?.id === 'scene' && this.id !== 'editor-overlay') log('resize');
+        property.set.call(this, value);
+      },
+    });
+  }
+  for (const name of ['drawArrays', 'drawElements']) {
+    const draw = WebGL2RenderingContext.prototype[name];
+    WebGL2RenderingContext.prototype[name] = function (...args) {
+      log('draw');
+      return draw.apply(this, args);
+    };
+  }
+})();"""
+
+# Run in the page: empties `window.canvasEvents`, then, from the next
+# frame on, changes the panel's width on every frame, between its own and
+# 100 pixels less, as the panel's slide does, but however slowly the page
+# draws.
+_PANEL_WIDTH_CHANGES_EACH_FRAME = """() => {
+  window.canvasEvents = [];
+  const panel = document.getElementById('panel');
+  panel.style.transition = 'none';
+  let narrower = false;
+  const change = () => {
+    narrower = !narrower;
+    panel.style.marginRight = narrower ? '-100px' : '0px';
+    requestAnimationFrame(change);
+  };
+  requestAnimationFrame(change);
+}"""
+
+# Returns how many times `window.canvasEvents` has the canvas resized,
+# and the frames, counted from 0, that end with it resized and not drawn
+# again.
+_FRAMES_LEFT_BLANK = """() => {
+  let frame = -1;
+  let resizes = 0;
+  let undrawn = false;
+  const blank = [];
+  for (const event of window.canvasEvents) {
+    if (event === 'frame') {
+      if (undrawn) blank.push(frame);
+      undrawn = false;
+      frame += 1;
+    } else if (event === 'resize') {
+      resizes += 1;
+      undrawn = true;
+    } else {
+      undrawn = false;
+    }
+  }
+  return { resizes, blank };
+}"""
+
+
+def test_view_is_drawn_after_each_resize_before_the_page_shows_it(page: Page):
+    """Resizing the 3D view's canvas clears it, so a frame that resizes it
+    must draw it again, or the page shows it blank: on every frame while
+    the panel slides, if it's resized after drawing, as by a
+    `ResizeObserver`. The test changes the panel's width itself, on every
+    frame, as a slow machine can finish the slide before it's measured;
+    and logs only from then, as a resize between frames, as when the
+    arena arrives, is drawn by the next frame.
+    """
+    page.add_init_script(_LOG_CANVAS_EVENTS)
+    page.reload()
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+    page.evaluate(_PANEL_WIDTH_CHANGES_EACH_FRAME)
+    for _ in range(4):
+        page.evaluate(_TWO_FRAMES)
+    page.evaluate("window.canvasEvents.push('frame')")
+    result = page.evaluate(_FRAMES_LEFT_BLANK)
+    assert result["resizes"] >= 4
+    assert result["blank"] == []
+
+
+def test_name_tag_box_is_offered_while_the_robot_has_a_name(page: Page):
+    box = page.locator("#name-tag")
+    expect(page.locator("#open-garage")).to_be_visible()
+    expect(box).to_be_hidden()
+
+    open_garage(page)
+    page.locator("#garage-name").fill("Zippy")
+    page.locator("#garage-done").click()
+    expect(box).to_be_visible()
+    expect(box).to_be_checked()
+    box.uncheck()
+    page.evaluate(_TWO_FRAMES)
+
+    open_garage(page)
+    page.locator("#garage-name").fill("")
+    page.locator("#garage-done").click()
+    expect(box).to_be_hidden()
+
+
+def test_every_look_is_built_without_giving_way(page: Page):
+    """Every choice of each field, and a name both on the robot and above
+    it, on the top and on the spoiler. A part that fails gives way to
+    the robot without a look, which only a warning shows.
+    """
+    warnings = warnings_logged(page)
+    open_garage(page)
+    page.locator("#garage-name").fill("Rover 7")
+    for field in ("#garage-scheme", "#garage-rim", "#garage-decal", "#garage-topper"):
+        select = page.locator(field)
+        for value in select.locator("option").evaluate_all(
+            "options => options.map((option) => option.value)"
+        ):
+            select.select_option(value)
+            page.evaluate(_TWO_FRAMES)
+    page.locator("#garage-scheme").select_option("custom")
+    page.locator("#garage-body").fill("#ffffff")
+    page.locator("#garage-accent").fill("#123456")
+    page.locator("#garage-topper").select_option("spoiler")
+    page.evaluate(_TWO_FRAMES)
+    page.locator("#garage-done").click()
+    page.evaluate(_TWO_FRAMES)
+    assert warnings == []
+
+
+def test_robot_look_is_kept_after_a_reload(page: Page):
+    open_garage(page)
+    page.locator("#garage-scheme").select_option("lava")
+    page.locator("#garage-decal").select_option("number")
+    page.locator("#garage-number").fill("42")
+    page.locator("#garage-number").dispatch_event("change")
+    page.locator("#garage-name").fill("Zippy")
+    page.locator("#garage-done").click()
+
+    page.reload()
+    open_garage(page)
+    expect(page.locator("#garage-scheme")).to_have_value("lava")
+    expect(page.locator("#garage-decal")).to_have_value("number")
+    expect(page.locator("#garage-number")).to_have_value("42")
+    expect(page.locator("#garage-name")).to_have_value("Zippy")
+
+
+@pytest.mark.parametrize(
+    "kept, shown",
+    [
+        ("{not JSON", CLASSIC_LOOK),
+        (
+            json.dumps(
+                {"scheme": "lava", "rim": "square", "topper": 3, "name": "Z" * 20}
+            ),
+            CLASSIC_LOOK | {"#garage-scheme": "lava", "#garage-name": "Z" * 12},
+        ),
+    ],
+    ids=["unreadable", "some-fields-wrong"],
+)
+def test_kept_look_takes_the_classic_choice_for_what_it_gets_wrong(
+    page: Page, kept: str, shown: dict[str, str]
+):
+    page.add_init_script(
+        f"localStorage.setItem({json.dumps(LOOK_KEY)}, {json.dumps(kept)})"
+    )
+    page.reload()
+    open_garage(page)
+    for selector, value in shown.items():
+        expect(page.locator(selector)).to_have_value(value)
+
+
+def test_look_that_fails_to_build_gives_way_to_the_robot_without_one(page: Page):
+    warnings = warnings_logged(page)
+
+    def failing(route):
+        body = route.fetch().text()
+        start = "export function dressedRobot(shape, look) {\n"
+        assert start in body
+        route.fulfill(
+            body=body.replace(start, f"{start}  throw new Error('a part failed');\n"),
+            content_type="text/javascript",
+        )
+
+    page.route("**/looks.js", failing)
+    page.reload()
+    expect(page.locator("#open-garage")).to_be_visible()
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+    open_garage(page)
+    page.evaluate(_TWO_FRAMES)
+    page.locator("#garage-done").click()
+    page.evaluate(_TWO_FRAMES)
+    assert any("could not be built" in warning for warning in warnings)
+
+
+def test_view_works_without_the_garage_when_it_fails_to_load(page: Page):
+    warnings = warnings_logged(page)
+    page.route(
+        "**/garage.js",
+        lambda route: route.fulfill(
+            body="this isn't JavaScript(", content_type="text/javascript"
+        ),
+    )
+    page.reload()
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+    expect(page.locator("#open-garage")).to_be_hidden()
+    assert any("garage could not be loaded" in warning for warning in warnings)

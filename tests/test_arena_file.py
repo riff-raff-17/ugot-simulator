@@ -1,0 +1,380 @@
+"""Arena files: what one describes, the example arenas, and what a
+student is told about a file that isn't right.
+"""
+
+import json
+import re
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+
+from ugot_simulator import mecanum
+from ugot_simulator.arena import (
+    BALL_CM,
+    CUBE_CM,
+    DEFAULT_TAG_CM,
+    DEFAULT_WALL_HEIGHT_CM,
+    Card,
+    Obstacle,
+    Pose,
+    Prop,
+    arc_points,
+)
+from ugot_simulator.arena_file import (
+    ArenaFileError,
+    arena_from_json,
+    arena_text,
+    arena_to_json,
+    default_arena,
+    load_arena,
+    save_arena,
+    track_ends,
+)
+
+EXAMPLES = sorted((Path(__file__).parent.parent / "examples" / "arenas").glob("*.json"))
+
+# The least an arena file has.
+LEAST = {"width_cm": 200, "depth_cm": 150, "start": {"x_cm": 30, "y_cm": 25}}
+
+
+def written(tmp_path: Path, value, name: str = "arena.json") -> Path:
+    """Returns the path of a file in `tmp_path` holding `value` as JSON,
+    or `value` itself when it's a string.
+    """
+    path = tmp_path / name
+    text = value if isinstance(value, str) else json.dumps(value)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def problem(tmp_path: Path, value) -> str:
+    """Returns what loading `value`, as `written` writes it, says, less
+    the file's path.
+    """
+    path = written(tmp_path, value)
+    with pytest.raises(ArenaFileError) as raised:
+        load_arena(path)
+    message = str(raised.value)
+    assert message.startswith(str(path))
+    return message.removeprefix(str(path))
+
+
+def test_there_are_examples():
+    assert EXAMPLES
+
+
+@pytest.mark.parametrize("path", EXAMPLES, ids=[path.name for path in EXAMPLES])
+def test_example_loads_and_its_start_is_clear(path):
+    # Raises if the start overlaps anything.
+    mecanum.simulation(load_arena(path)[0])
+
+
+def test_file_describes_each_kind_of_thing(tmp_path):
+    arena, _ = load_arena(
+        written(
+            tmp_path,
+            {
+                "width_cm": 200,
+                "depth_cm": 150,
+                "wall_height_cm": 20,
+                "start": {"x_cm": 30, "y_cm": 25, "heading_deg": 90},
+                "obstacles": [
+                    {
+                        "x_cm": 100,
+                        "y_cm": 120,
+                        "width_cm": 30,
+                        "depth_cm": 20,
+                        "height_cm": 10,
+                    }
+                ],
+                "props": [
+                    {"shape": "ball", "colour": "red", "x_cm": 150, "y_cm": 40},
+                    {
+                        "shape": "cube",
+                        "colour": "blue",
+                        "x_cm": 160,
+                        "y_cm": 40,
+                        "size_cm": 3,
+                    },
+                ],
+                "tracks": [
+                    {
+                        "points": [
+                            [30, 60],
+                            {"centre": [60, 60], "turn_deg": -90},
+                            [100, 90],
+                        ]
+                    }
+                ],
+                "cards": [
+                    {"tag_id": 3, "x_cm": 50, "y_cm": 148, "facing_deg": 180},
+                    {
+                        "tag_id": 4,
+                        "x_cm": 198,
+                        "y_cm": 50,
+                        "facing_deg": 90,
+                        "tag_cm": 5,
+                    },
+                ],
+            },
+        )
+    )
+
+    assert (arena.width_cm, arena.depth_cm, arena.wall_height_cm) == (200, 150, 20)
+    assert arena.start == Pose(30, 25, 90)
+    assert arena.obstacles == (Obstacle(100, 120, 30, 20, 10),)
+    assert arena.props == (
+        Prop("ball", "red", 150, 40, BALL_CM),
+        Prop("cube", "blue", 160, 40, 3),
+    )
+    [track] = arena.tracks
+    assert track.points == (
+        (30, 60),
+        *arc_points((30, 60), (60, 60), -90),
+        (100, 90),
+    )
+    assert arena.cards == (
+        Card(50, 148, 180, 3, DEFAULT_TAG_CM),
+        Card(198, 50, 90, 4, 5),
+    )
+
+
+def test_what_a_file_leaves_out_takes_a_default(tmp_path):
+    arena, _ = load_arena(
+        written(
+            tmp_path,
+            LEAST
+            | {"props": [{"shape": "cube", "colour": "red", "x_cm": 9, "y_cm": 9}]},
+        )
+    )
+    assert arena.wall_height_cm == DEFAULT_WALL_HEIGHT_CM
+    assert arena.start.heading_deg == 0
+    assert arena.props[0].size_cm == CUBE_CM
+    assert arena.obstacles == arena.tracks == arena.cards == ()
+
+
+def test_file_saved_with_a_byte_order_mark_loads(tmp_path):
+    # As Windows' Notepad may save one.
+    path = tmp_path / "arena.json"
+    path.write_text(json.dumps(LEAST), encoding="utf-8-sig")
+    assert load_arena(path)[0].width_cm == 200
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        (
+            '{"width_cm": 200 "depth_cm": 150}',
+            (
+                ", line 1, column 18: a comma is missing between two things, "
+                "or a closing bracket"
+            ),
+        ),
+        ('{"width_cm": NaN}', ": NaN isn't a number an arena can have"),
+        (
+            '{"width_cm": 1e400, "depth_cm": 150, "start": {"x_cm": 30, "y_cm": 25}}',
+            ": the arena's width_cm is too large a number",
+        ),
+    ],
+)
+def test_json_mistake_is_said_in_a_students_terms(tmp_path, text, said):
+    assert problem(tmp_path, text) == said
+
+
+# Python 3.13 and later name a comma after the last thing, where it is;
+# earlier ones say what they expected after it, where that is.
+NAMES_TRAILING_COMMAS = sys.version_info >= (3, 13)
+
+
+@pytest.mark.parametrize(
+    ("text", "said", "said_before_3_13"),
+    [
+        (
+            '{"width_cm": 200,\n "depth_cm": 150,\n}',
+            ", line 2, column 17: there's a comma after the last thing in { }",
+            (
+                ', line 3, column 1: expected a name in double quotes, such as "x_cm"; '
+                "a comma after the last thing in { }, or single quotes, give this"
+            ),
+        ),
+        (
+            '{"obstacles": [1, 2, ]}',
+            ", line 1, column 20: there's a comma after the last thing in [ ]",
+            (
+                ", line 1, column 22: expected a value; a comma after the last thing "
+                "in [ ] gives this"
+            ),
+        ),
+    ],
+)
+def test_comma_after_the_last_thing_is_said_in_a_students_terms(
+    tmp_path, text, said, said_before_3_13
+):
+    expected = said if NAMES_TRAILING_COMMAS else said_before_3_13
+    assert problem(tmp_path, text) == expected
+
+
+@pytest.mark.parametrize(
+    ("change", "said"),
+    [
+        ({"width_cm": "200"}, ': the arena\'s width_cm is "200"; it must be a number'),
+        ({"width_cm": True}, ": the arena's width_cm is true; it must be a number"),
+        ({"start": None}, ": the arena's start must be in { }, with names and values"),
+        ({"start": {"x_cm": 30}}, ': the start needs "y_cm"'),
+        (
+            {"walls": 4},
+            (
+                ': the arena has "walls", which isn\'t a name it can have; it can have '
+                "width_cm, depth_cm, start, wall_height_cm, obstacles, props, tracks, "
+                "cards"
+            ),
+        ),
+        (
+            {"props": [{"shape": "ball", "color": "red", "x_cm": 9, "y_cm": 9}]},
+            (
+                ': the 1st prop has "color", which isn\'t a name it can have; it can '
+                "have shape, colour, x_cm, y_cm, size_cm"
+            ),
+        ),
+        (
+            {"props": [{"shape": "sphere", "colour": "red", "x_cm": 9, "y_cm": 9}]},
+            ': the 1st prop: a prop\'s shape is "ball" or "cube", not "sphere"',
+        ),
+        (
+            {"props": [{"shape": "ball", "colour": "pink", "x_cm": 9, "y_cm": 9}]},
+            (
+                ': the 1st prop: a prop\'s colour is "red", "orange", "yellow", '
+                '"green", "blue" or "purple", not "pink"'
+            ),
+        ),
+        (
+            {"cards": [{"tag_id": 1.0, "x_cm": 50, "y_cm": 148, "facing_deg": 180}]},
+            ": the 1st card's tag_id is 1.0; it must be a whole number",
+        ),
+        (
+            {"cards": [{"tag_id": 12, "x_cm": 50, "y_cm": 148, "facing_deg": 180}]},
+            ": the 1st card: a card's tag ID is from 0 to 9: 12",
+        ),
+        (
+            {"tracks": [{"points": [[10, 10], [20, 20, 30]]}]},
+            (
+                ": the 1st track's 2nd point is [20, 20, 30]; it must be [x, y], or a "
+                'curve such as {"centre": [x, y], "turn_deg": 90}'
+            ),
+        ),
+        (
+            {"tracks": [{"points": [{"centre": [10, 10], "turn_deg": 90}]}]},
+            (
+                ": the 1st track's 1st point is a curve, which must come after a "
+                "point it starts from"
+            ),
+        ),
+        (
+            {"tracks": [{"points": [[10, 10], {"centre": [10, 10], "turn_deg": 90}]}]},
+            ": the 1st track: a curve's centre can't be the point it starts from",
+        ),
+    ],
+)
+def test_file_not_as_described_is_said_in_a_students_terms(tmp_path, change, said):
+    assert problem(tmp_path, LEAST | change) == said
+
+
+def test_every_problem_in_the_arena_is_listed(tmp_path):
+    box = {"x_cm": 100, "y_cm": 100, "width_cm": 30, "depth_cm": 30, "height_cm": 10}
+    said = problem(
+        tmp_path,
+        LEAST
+        | {
+            "obstacles": [box, box | {"x_cm": 110}],
+            "cards": [{"tag_id": 3, "x_cm": 300, "y_cm": 10, "facing_deg": 0}],
+        },
+    )
+    assert said == (
+        " has 2 problems:\n"
+        "  - the 1st card isn't inside the walls\n"
+        "  - the 1st obstacle overlaps the 2nd obstacle"
+    )
+
+
+def test_file_that_cant_be_read_is_named(tmp_path):
+    path = tmp_path / "missing.json"
+    # Escaped, as a Windows path's backslashes would start escapes.
+    with pytest.raises(ArenaFileError, match=f"^can't read {re.escape(str(path))}: "):
+        load_arena(path)
+
+
+@pytest.mark.parametrize("path", EXAMPLES, ids=[path.name for path in EXAMPLES])
+def test_file_is_written_as_the_examples_are_laid_out(path):
+    text = path.read_text(encoding="utf-8")
+    assert arena_text(json.loads(text)) == text
+
+
+def test_default_arena_as_a_file_is_the_same_arena_to_0_01_cm():
+    arena = default_arena()
+    value = arena_to_json(arena)
+    read = arena_from_json(value)
+    assert read.problems() == []
+    assert read.junctions() == arena.junctions()
+    assert read.start == arena.start
+    assert read.obstacles == arena.obstacles
+    assert read.props == arena.props
+    assert read.cards == arena.cards
+    for read_track, track in zip(read.tracks, arena.tracks, strict=True):
+        assert len(read_track.points) == len(track.points)
+        for read_point, point in zip(read_track.points, track.points, strict=True):
+            assert read_point == pytest.approx(point, abs=0.005)
+    # What takes its default is left out.
+    assert "wall_height_cm" not in value
+    assert "size_cm" not in value["props"][0]
+    assert "tag_cm" not in value["cards"][0]
+
+
+def test_track_ends_say_where_each_of_a_files_points_ends():
+    value = LEAST | {
+        "width_cm": 200,
+        "tracks": [
+            {
+                "points": [
+                    [30, 10],
+                    [30, 60],
+                    {"centre": [60, 60], "turn_deg": -90},
+                    [100, 90],
+                ]
+            }
+        ],
+    }
+    [points] = [track.points for track in arena_from_json(value).tracks]
+    curve = arc_points((30, 60), (60, 60), -90)
+    assert track_ends(value) == [[0, 1, 1 + len(curve), 2 + len(curve)]]
+    assert points[1 + len(curve)] == curve[-1]
+
+
+def test_saved_file_loads_as_the_json_it_was_given(tmp_path):
+    path = tmp_path / "arena.json"
+    value = arena_to_json(default_arena())
+    save_arena(path, value, new=True)
+    assert load_arena(path)[1] == value
+
+    # Saved again, it's replaced, with nothing left beside it.
+    value["start"]["x_cm"] = 140
+    save_arena(path, value, new=False)
+    assert load_arena(path)[1] == value
+    assert [file.name for file in tmp_path.iterdir()] == ["arena.json"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no read permissions")
+def test_saved_again_file_keeps_who_can_read_it(tmp_path):
+    path = tmp_path / "arena.json"
+    save_arena(path, LEAST, new=True)
+    path.chmod(0o644)
+    save_arena(path, LEAST, new=False)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o644
+
+
+def test_new_file_isnt_written_over_one_already_there(tmp_path):
+    path = written(tmp_path, "not an arena")
+    with pytest.raises(FileExistsError):
+        save_arena(path, LEAST, new=True)
+    assert path.read_text(encoding="utf-8") == "not an arena"

@@ -1,22 +1,52 @@
 """The view server: serves the view's files, and streams the
-simulation's state to the page as server-sent events (ADR-0008).
+simulation's state to the page as server-sent events (ADR-0026).
 
-`ViewServer` only reads the simulation, through `Simulation.snapshot`
-and `Simulation.arena`. Each page holds one `/state` stream, which
-sends, in this order:
+`ViewServer` reads the simulation, through `Simulation.snapshot` and
+`Simulation.arena`, and changes only its arena, when a page saves one,
+or uses or deletes an arena file (ADR-0026), and whether a program
+starting leaves the robot where it is (`keep_position`, ADR-0021).
+Each page holds one `/state` stream, which sends, in this order:
 
-- `arena`, once: the arena and the robot's shape, as `arena_message`
-  returns them.
-- `warning`: every warning logged so far, then each new one.
+- `arena`: the arena and the robot's shape, as `arena_message` returns
+  them, with the arena file's JSON and name (`file`) and what the
+  editor needs (`editing`); then again each time the arena changes.
+- `keep-position`: whether `keep_position` is set, `{"keep": true}`,
+  then again each time `ViewServer.set_keep_position` is called.
+- `warning`: every warning `WarningLog` keeps, then each new one, with
+  whether a program drew it.
+- `program`, each time `WarningLog.program_started` is called: the
+  page forgets the warnings it has, and those still kept follow again.
 - `state`: a `Snapshot`, as `state_message` returns it, every
   `SEND_INTERVAL_S`.
 
 A browser reconnects a stream that ends, such as when the simulator
-restarts, and gets all three again.
+restarts, and gets the arena, warnings and state again.
+
+The requests that read or change arena files, or `keep_position`, are
+taken only from a page this server served, on this computer (invariant:
+edits-from-this-computer):
+
+- `GET /arenas`: the arena folder, the arena files in it
+  (`ViewServer.arena_files`), and the one in use, `null` for the
+  simulator's own.
+- `POST /arena/check`, with an arena file's JSON: answers with its
+  problems, as `ViewServer.check` finds them, and the arena as the
+  `arena` event sends it, with each track's `track_ends`. Changes
+  nothing.
+- `PUT /arena`, with `{"value": JSON, "file": "...", "base": JSON,
+  "name": "..."}`: `ViewServer.save`.
+- `POST /arena/use`, with `{"file": "..."}`: `ViewServer.use`.
+- `POST /arena/delete`, with `{"file": "..."}`: `ViewServer.delete`.
+- `POST /keep-position`, with `{"keep": true}` or `false`:
+  `ViewServer.set_keep_position`, answered with it.
 """
 
+import ipaddress
 import json
 import logging
+import os
+import re
+import socket
 import socketserver
 import sys
 import threading
@@ -24,10 +54,36 @@ from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from importlib.resources.abc import Traversable
+from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
-from ugot_simulator import mecanum
-from ugot_simulator.simulation import Simulation, Snapshot
+from ugot_simulator import camera, mecanum
+from ugot_simulator.arena import (
+    BALL_CM,
+    CARD_CELLS,
+    CARD_THICKNESS_CM,
+    CUBE_CM,
+    DEFAULT_TAG_CM,
+    DEFAULT_WALL_HEIGHT_CM,
+    MAX_SIDE_CM,
+    PROP_COLOURS,
+    PROP_SHAPES,
+    TAG_CELLS,
+    TAG_INSIDES,
+    Arena,
+    Problem,
+)
+from ugot_simulator.arena_file import (
+    ArenaFileError,
+    arena_from_json,
+    default_arena,
+    default_arena_json,
+    load_arena,
+    save_arena,
+    track_ends,
+)
+from ugot_simulator.simulation import START_BLOCKED, Simulation, Snapshot
 
 # The port the view is served on, unless the caller gives another.
 PORT = 8050
@@ -40,6 +96,10 @@ SEND_INTERVAL_S = 0.05
 # milliseconds.
 _RETRY_MS = 1000
 
+# How often the server's thread looks for `ViewServer.close`, which
+# waits for it, in seconds.
+_CLOSE_CHECK_S = 0.05
+
 # Only these files are served, by suffix. Set here rather than from the
 # `mimetypes` module, which on Windows reads them from the registry,
 # where `.js` may be `text/plain`: browsers then refuse to run the
@@ -49,33 +109,81 @@ _CONTENT_TYPES = {
     ".js": "text/javascript; charset=utf-8",
 }
 
+# The largest request the view server reads, and arena file it lists,
+# in bytes: many times an arena at the limits `Arena.problems` sets.
+_MAX_REQUEST_BYTES = 2_000_000
+
+# The most connections from other computers the view server holds open
+# at once. A browser opens at most 6 to one server, and a page keeps one
+# of them, its stream. Well under the 256 files a process may have open
+# on macOS unless it asks for more, as the fake robot needs some too.
+_MOST_FROM_OTHER_COMPUTERS = 64
+
+# How long the view server waits for each part of a request to arrive,
+# in seconds, before it closes the connection. A request sent a little
+# at a time, each part within this, isn't cut off: from another
+# computer, it holds one of `_MOST_FROM_OTHER_COMPUTERS` meanwhile.
+_READ_TIMEOUT_S = 10
+
+# How long the view server waits for a page to take each thing written
+# to it, in seconds, before it closes the connection: a whole file, or
+# one event of the stream. Ends the stream of a computer that has gone
+# to sleep or off the network. Long enough for `three.core.js` over a
+# slow network.
+_WRITE_TIMEOUT_S = 60
+
+# A name for a new arena file, without `.json`: letters, digits, spaces,
+# - and _, neither starting nor ending with a space, which Windows
+# drops.
+_FILE_NAME = re.compile(r"[\w-]([\w -]*[\w-])?")
+# Names Windows keeps for devices, whatever follows them.
+_WINDOWS_DEVICES = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)", re.IGNORECASE)
+_LONGEST_FILE_NAME = 100
+
 
 class WarningLog(logging.Handler):
     """Keeps the message of every warning logged, for pages that connect
-    later. Thread-safe.
+    later. A warning whose record has a true `from_program`, as
+    `FakeRobot` logs a skipped call's, is kept until `program_started`
+    (ADR-0014). Thread-safe.
     """
 
     def __init__(self) -> None:
         super().__init__(logging.WARNING)
-        self._messages: list[str] = []
+        # Each message, and its record's `from_program`.
+        self._messages: list[tuple[str, bool]] = []
+        self._programs = 0
         self._messages_lock = threading.Lock()
 
     def emit(self, record: logging.LogRecord) -> None:
         message = record.getMessage()
+        from_program = getattr(record, "from_program", False)
         with self._messages_lock:
-            self._messages.append(message)
+            self._messages.append((message, from_program))
 
-    def since(self, count: int) -> list[str]:
-        """Returns the messages after the first `count`, oldest first."""
+    def program_started(self) -> None:
+        """Forgets the warnings from programs."""
         with self._messages_lock:
-            return self._messages[count:]
+            self._messages = [kept for kept in self._messages if not kept[1]]
+            self._programs += 1
+
+    def read(self) -> tuple[int, list[tuple[str, bool]]]:
+        """Returns how many times `program_started` has been called, and
+        each message kept, oldest first, with its record's `from_program`.
+        Between two reads with the same count, messages are only added.
+        """
+        with self._messages_lock:
+            return self._programs, list(self._messages)
 
 
 def arena_message(simulation: Simulation) -> dict:
-    """Returns the arena and the robot's shape, for the `arena` event."""
+    """Returns the arena, as `arena_json` does, and the robot's shape, for
+    the `arena` event, with its camera's picture size and focal length,
+    which the view draws its picture with (ADR-0022).
+    """
     length_cm, width_cm = mecanum.OUTLINE_CM
     return {
-        "arena": asdict(simulation.arena),
+        "arena": arena_json(simulation.arena),
         "robot": {
             "model": "mecanum",
             "length_cm": length_cm,
@@ -85,8 +193,47 @@ def arena_message(simulation: Simulation) -> dict:
             "wheel_width_cm": mecanum.WHEEL_WIDTH_CM,
             "track_cm": mecanum.TRACK_CM,
             "wheelbase_cm": mecanum.WHEELBASE_CM,
+            "distance_sensor": asdict(mecanum.DISTANCE_SENSOR),
+            "camera": {
+                **asdict(mecanum.CAMERA),
+                "width_px": camera.WIDTH_PX,
+                "height_px": camera.HEIGHT_PX,
+                "focal_px": camera.FOCAL_PX,
+            },
         },
     }
+
+
+def arena_json(arena: Arena) -> dict:
+    """Returns `arena` for the view. Each card also has its `size_cm` and
+    `thickness_cm`, and its tag's cells, as `Card.tag_cells` gives them.
+    """
+    sent = asdict(arena)
+    for card, sent_card in zip(arena.cards, sent["cards"], strict=True):
+        sent_card.update(
+            size_cm=card.size_cm(),
+            thickness_cm=CARD_THICKNESS_CM,
+            cells=card.tag_cells(),
+        )
+    return sent
+
+
+# What the editor needs to know of arenas, beside what's in one: values
+# a file can leave out, and the choices it has.
+_EDITING = {
+    "defaults": {
+        "wall_height_cm": DEFAULT_WALL_HEIGHT_CM,
+        "ball_cm": BALL_CM,
+        "cube_cm": CUBE_CM,
+        "tag_cm": DEFAULT_TAG_CM,
+    },
+    "card_cm_per_tag_cm": CARD_CELLS / TAG_CELLS,
+    "card_thickness_cm": CARD_THICKNESS_CM,
+    "prop_shapes": PROP_SHAPES,
+    "prop_colours": PROP_COLOURS,
+    "tag_ids": len(TAG_INSIDES),
+    "max_side_cm": MAX_SIDE_CM,
+}
 
 
 def state_message(snapshot: Snapshot) -> dict:
@@ -100,6 +247,11 @@ class ViewServer(ThreadingHTTPServer):
     """Serves the view, and the `/state` stream, on a thread of its own."""
 
     daemon_threads = True
+    # How many connections can wait to be taken, which the system caps:
+    # at 128 on macOS unless set higher. When more arrive at once than
+    # wait, macOS resets some, this computer's among them, where Linux
+    # has them try again.
+    request_queue_size = 128
     # On Windows, reusing the address would let a second simulator
     # listen on the port too, rather than failing. Elsewhere it lets a
     # restarted simulator listen at once, while the last one's closed
@@ -107,14 +259,49 @@ class ViewServer(ThreadingHTTPServer):
     allow_reuse_address = sys.platform != "win32"
 
     def __init__(
-        self, host: str, port: int, simulation: Simulation, warning_log: WarningLog
+        self,
+        host: str,
+        port: int,
+        simulation: Simulation,
+        warning_log: WarningLog,
+        arena_value: Any,
+        arena_path: Path | None,
+        arena_folder: Path,
+        keep_position: threading.Event | None = None,
     ) -> None:
-        """Raises `OSError` when the port can't be opened, such as when
+        """`arena_value` is the simulation's arena as an arena file's
+        JSON, and `arena_path` the file it was read from, which `save`
+        writes to, or `None` for the default arena. The arena
+        folder, `arena_folder`, is where arena files are listed, used,
+        deleted and saved as new; both paths are absolute.
+        `keep_position` is the view's Keep position box, which the
+        `FakeRobot` serving `simulation` reads, and `set_keep_position`
+        changes; `None`, one of its own.
+
+        Raises `OSError` when the port can't be opened, such as when
         another program already listens on it.
         """
         super().__init__((host, port), _Handler)
         self.simulation = simulation
         self.warning_log = warning_log
+        # Replaced whole by `_use`, before the simulation's arena, so a
+        # page that reads the new arena reads these with it.
+        self.arena_value = arena_value
+        self.arena_path = arena_path
+        self.arena_folder = arena_folder
+        self.keep_position = (
+            threading.Event() if keep_position is None else keep_position
+        )
+        # How many times `set_keep_position` has been called, so each
+        # stream sends a change undone before it looked.
+        self.keep_position_changes = 0
+        self._keep_position_lock = threading.Lock()
+        # Held while the arena, or a file, changes.
+        self._changing = threading.Lock()
+        # The connections from other computers open now: no more than
+        # `_MOST_FROM_OTHER_COMPUTERS`.
+        self._from_other_computers: set[socket.socket] = set()
+        self._from_other_computers_lock = threading.Lock()
         self.files = _view_files()
         self.closed = threading.Event()
         self._thread: threading.Thread | None = None
@@ -125,15 +312,218 @@ class ViewServer(ThreadingHTTPServer):
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[:2]
 
+    def handle_error(self, request, client_address) -> None:
+        # A page that closes or reloads while it's being answered ends
+        # its connection, and the read or write that meets that raises a
+        # `ConnectionError`: not a fault to show in the terminal. Caught
+        # here rather than around each of `_Handler`'s writes, as a
+        # request can also be cut off while it's read, or while
+        # `send_error` writes. Any other error is printed.
+        if not isinstance(sys.exception(), ConnectionError):
+            super().handle_error(request, client_address)
+
+    def verify_request(self, request, client_address) -> bool:
+        # Refuses a connection from another computer while
+        # `_MOST_FROM_OTHER_COMPUTERS` are open, so that many can't slow
+        # or stop the simulator. Taking the connection only to answer
+        # that would take a thread for each, so it's closed unanswered:
+        # a page's stream tries again (`_RETRY_MS`). ADR-0026.
+        if _is_loopback(client_address):
+            return True
+        with self._from_other_computers_lock:
+            if len(self._from_other_computers) >= _MOST_FROM_OTHER_COMPUTERS:
+                return False
+            self._from_other_computers.add(request)
+        return True
+
+    def shutdown_request(self, request) -> None:
+        # Called once for each connection taken, refused or not, as it
+        # closes. Forgotten before it's closed, so a page that sees it
+        # close can open another.
+        with self._from_other_computers_lock:
+            self._from_other_computers.discard(request)
+        super().shutdown_request(request)
+
     @property
     def port(self) -> int:
         return self.server_address[1]
 
     def start(self) -> None:
         self._thread = threading.Thread(
-            target=self.serve_forever, name="view server", daemon=True
+            target=self.serve_forever,
+            args=(_CLOSE_CHECK_S,),
+            name="view server",
+            daemon=True,
         )
         self._thread.start()
+
+    def check(self, value: Any) -> tuple[Arena | None, list[Problem]]:
+        """Returns the arena `value`, an arena file's JSON, describes, and
+        its problems: what `arena_from_json` refuses, with no arena;
+        otherwise `Arena.problems`, and, if none is about the arena as a
+        whole, whether `Simulation.blocks_start`.
+        """
+        try:
+            arena = arena_from_json(value)
+        except ValueError as error:
+            return None, [Problem(str(error))]
+        problems = arena.problems()
+        if all(problem.things for problem in problems) and (
+            self.simulation.blocks_start(arena)
+        ):
+            start = arena.start
+            problems.append(
+                Problem(START_BLOCKED, (("start", 0),), (start.x_cm, start.y_cm))
+            )
+        return arena, problems
+
+    def set_keep_position(self, keep: bool) -> None:
+        """Sets `keep_position` if `keep`, or else clears it, and tells
+        every page.
+        """
+        with self._keep_position_lock:
+            if keep:
+                self.keep_position.set()
+            else:
+                self.keep_position.clear()
+            self.keep_position_changes += 1
+
+    def arena_files(self) -> list[str]:
+        """Returns the names of the arena files in the arena folder, in
+        alphabetical order: the files that end in `.json` and
+        `_looks_like_an_arena`, so nothing else there is used or deleted.
+        """
+        try:
+            paths = list(self.arena_folder.glob("*.json"))
+        except OSError:
+            return []
+        return sorted(
+            (path.name for path in paths if _looks_like_an_arena(path)),
+            key=str.casefold,
+        )
+
+    def save(
+        self, value: Any, file: Any, name: Any, base: Any = None
+    ) -> tuple[int, dict]:
+        """Writes `value`, an arena file's JSON, if it has no problems
+        (`check`), then starts the simulation again in it. With a `name`,
+        writes a new file of that name and `.json` in the arena folder,
+        and saves to it from then on; otherwise writes the arena file in
+        use, which must be the one called `file`, and must still hold
+        `base`, the JSON the page started editing from, unless it's gone:
+        not changed by hand, or by another page, since. Returns the HTTP
+        status and the answer: the file's `name`, or the `problems`, or
+        an `error` saying what went wrong.
+        """
+        with self._changing:
+            arena, problems = self.check(value)
+            if arena is None or problems:
+                return 409, {"problems": [asdict(p) for p in problems]}
+            new = name is not None
+            if new:
+                if error := _file_name_error(name):
+                    return 400, {"error": error}
+                path = self.arena_folder / f"{name}.json"
+            elif self.arena_path is None or file != self.arena_path.name:
+                using = (
+                    "the default arena"
+                    if self.arena_path is None
+                    else self.arena_path.name
+                )
+                return 409, {
+                    "error": f"The simulator now uses {using}. To keep your "
+                    "changes, save them as a new file."
+                }
+            else:
+                path = self.arena_path
+                if _changed_since(path, base):
+                    return 409, {
+                        "error": f"{path.name} has changed since you started "
+                        "editing it. To keep your changes, save them as a new "
+                        "file; to see its changes, leave without saving, then "
+                        "click Read again."
+                    }
+            try:
+                save_arena(path, value, new)
+            except FileExistsError:
+                return 400, {
+                    "error": f"There's already a file called {path.name} in "
+                    f"{path.parent}. Give the arena another name."
+                }
+            except OSError as error:
+                return 500, {"error": f"Can't save to {path}: {error.strerror}"}
+            self._use(arena, value, path)
+        if new:
+            print(
+                f"Saved the arena to {path}. To start with it next time: "
+                f"ugot-sim --arena {_as_typed(path)}",
+                flush=True,
+            )
+        else:
+            print(f"Saved the arena to {path}.", flush=True)
+        return 200, {"name": path.name}
+
+    def use(self, file: Any) -> tuple[int, dict]:
+        """Starts the simulation again in the arena file called `file`,
+        one of `arena_files`, read again, or the default arena
+        when it's `None`, unless the file can't be used. Returns the HTTP
+        status and the answer: the file's `name`, or an `error` saying
+        what's wrong with it, as `ugot-sim --arena` would.
+        """
+        with self._changing:
+            if file is None:
+                self._use(default_arena(), default_arena_json(), None)
+                print("Using the default arena.", flush=True)
+                return 200, {"name": None}
+            path = self._arena_file(file)
+            if path is None:
+                return 404, {"error": _not_an_arena_file(file, self.arena_folder)}
+            try:
+                arena, value = load_arena(path)
+            except ArenaFileError as error:
+                return 409, {"error": str(error)}
+            if self.simulation.blocks_start(arena):
+                return 409, {"error": f"{path}: {START_BLOCKED}"}
+            self._use(arena, value, path)
+        print(f"Using the arena in {path}.", flush=True)
+        return 200, {"name": path.name}
+
+    def delete(self, file: Any) -> tuple[int, dict]:
+        """Deletes the arena file called `file`, one of `arena_files`; if
+        it's the one in use, starts the simulation again in the
+        default arena. Returns the HTTP status and the answer:
+        the `name` of the file in use, or an `error`.
+        """
+        with self._changing:
+            path = self._arena_file(file)
+            if path is None:
+                return 404, {"error": _not_an_arena_file(file, self.arena_folder)}
+            try:
+                os.remove(path)
+            except OSError as error:
+                return 500, {"error": f"Can't delete {path}: {error.strerror}"}
+            if path == self.arena_path:
+                self._use(default_arena(), default_arena_json(), None)
+            current = self.arena_path
+        print(f"Deleted {path}.", flush=True)
+        return 200, {"name": None if current is None else current.name}
+
+    def _arena_file(self, file: Any) -> Path | None:
+        """Returns the path of the arena file called `file`, if it's one
+        of `arena_files`, or `None`.
+        """
+        if not isinstance(file, str) or file not in self.arena_files():
+            return None
+        return self.arena_folder / file
+
+    def _use(self, arena: Arena, value: Any, path: Path | None) -> None:
+        """Starts the simulation again in `arena`, read from `value`, the
+        JSON of the file at `path`. Requires `_changing`, and an arena
+        whose start isn't blocked.
+        """
+        self.arena_value = value
+        self.arena_path = path
+        self.simulation.use_arena(arena)
 
     def close(self) -> None:
         """Stops serving, and ends the streams."""
@@ -142,6 +532,71 @@ class ViewServer(ThreadingHTTPServer):
             self.shutdown()
             self._thread.join()
         self.server_close()
+
+
+def _looks_like_an_arena(path: Path) -> bool:
+    """Returns whether the file at `path` holds JSON for an object with
+    an arena's `width_cm`, `depth_cm` and `start`; or, when it isn't
+    JSON, whether its text names all three, as an arena file with a
+    mistake typed into it does, so that using it shows the mistake.
+    """
+    names = ("width_cm", "depth_cm", "start")
+    try:
+        if not path.is_file() or path.stat().st_size > _MAX_REQUEST_BYTES:
+            return False
+        text = path.read_text(encoding="utf-8-sig")
+    except (OSError, ValueError):
+        return False
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return all(f'"{name}"' in text for name in names)
+    return isinstance(value, dict) and set(names) <= value.keys()
+
+
+def _changed_since(path: Path, base: Any) -> bool:
+    """Returns whether the file at `path` no longer holds the JSON `base`:
+    it reads as other JSON, or not as JSON. Not when it's gone.
+    """
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig")) != base
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+
+
+def _not_an_arena_file(file: Any, folder: Path) -> str:
+    return f"There's no arena file called {file} in {folder}."
+
+
+def _as_typed(path: Path) -> str:
+    """Returns `path` as a student types it after `ugot-sim --arena` in
+    the folder they started the simulator in.
+    """
+    try:
+        typed = str(path.relative_to(Path.cwd()))
+    except ValueError:
+        typed = str(path)
+    return f'"{typed}"' if " " in typed else typed
+
+
+def _file_name_error(name: Any) -> str | None:
+    """Returns what's wrong with `name` for a new arena file, in a
+    student's terms: `None` when nothing is.
+    """
+    if not isinstance(name, str) or not name:
+        return "Give the arena's file a name."
+    if len(name) > _LONGEST_FILE_NAME:
+        return f"A file's name can be at most {_LONGEST_FILE_NAME} letters long."
+    if not _FILE_NAME.fullmatch(name):
+        return (
+            "A file's name can have letters, digits, spaces, - and _, and "
+            "can't start or end with a space."
+        )
+    if _WINDOWS_DEVICES.fullmatch(name):
+        return f"Windows keeps the name {name} for itself. Give the arena another name."
+    return None
 
 
 def _view_files() -> dict[str, Traversable]:
@@ -158,22 +613,179 @@ def _view_files() -> dict[str, Traversable]:
     return files
 
 
+_ONLY_THIS_COMPUTER = "Only the computer the simulator runs on can make changes."
+
+# What `_Handler._read_edit` returns for a request it has refused.
+_REFUSED = object()
+
+
+def _is_loopback(client_address) -> bool:
+    """Returns whether a connection's `client_address`, as
+    `socket.accept` gives it, is this computer's loopback address.
+    """
+    address = ipaddress.ip_address(client_address[0].split("%")[0])
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        address = address.ipv4_mapped
+    return address.is_loopback
+
+
 class _Handler(BaseHTTPRequestHandler):
     server: ViewServer
+
+    def setup(self) -> None:
+        super().setup()
+        # The limit for reading the request; `send_response` sets the one
+        # for writing the answer. `handle_one_request` ends a request that
+        # meets either.
+        self.connection.settimeout(_READ_TIMEOUT_S)
+
+    def send_response(self, code: int, message: str | None = None) -> None:
+        self.connection.settimeout(_WRITE_TIMEOUT_S)
+        super().send_response(code, message)
 
     def do_GET(self) -> None:
         path = urlsplit(self.path).path
         if path == "/state":
             self._stream()
             return
+        if path == "/arenas":
+            if not self._from_this_computer():
+                self._send_json(403, {"error": _ONLY_THIS_COMPUTER})
+                return
+            server = self.server
+            current = server.arena_path
+            self._send_json(
+                200,
+                {
+                    "folder": str(server.arena_folder),
+                    "files": server.arena_files(),
+                    "current": None if current is None else current.name,
+                },
+            )
+            return
         file = self.server.files.get("/index.html" if path == "/" else path)
         if file is None:
             self.send_error(404)
             return
-        body = file.read_bytes()
         suffix = file.name[file.name.rindex(".") :]
+        self._send_body(file.read_bytes(), _CONTENT_TYPES[suffix])
+
+    def do_POST(self) -> None:
+        path = urlsplit(self.path).path
+        if path not in (
+            "/arena/check",
+            "/arena/use",
+            "/arena/delete",
+            "/keep-position",
+        ):
+            self.send_error(404)
+            return
+        request = self._read_edit()
+        if request is _REFUSED:
+            return
+        if path == "/keep-position":
+            keep = request.get("keep") if isinstance(request, dict) else None
+            if not isinstance(keep, bool):
+                self._send_json(
+                    400, {"error": "The request says neither true nor false."}
+                )
+                return
+            self.server.set_keep_position(keep)
+            self._send_json(200, {"keep": keep})
+        elif path == "/arena/check":
+            arena, problems = self.server.check(request)
+            answer = {
+                "problems": [asdict(problem) for problem in problems],
+                "arena": None if arena is None else arena_json(arena),
+                "track_ends": None if arena is None else track_ends(request),
+            }
+            self._send_json(200, answer)
+        elif not isinstance(request, dict) or "file" not in request:
+            self._send_json(400, {"error": "The request names no file."})
+        elif path == "/arena/use":
+            self._send_json(*self.server.use(request["file"]))
+        else:
+            self._send_json(*self.server.delete(request["file"]))
+
+    def do_PUT(self) -> None:
+        if urlsplit(self.path).path != "/arena":
+            self.send_error(404)
+            return
+        request = self._read_edit()
+        if request is _REFUSED:
+            return
+        if not isinstance(request, dict) or "value" not in request:
+            self._send_json(400, {"error": "The request has no arena."})
+            return
+        self._send_json(
+            *self.server.save(
+                request["value"],
+                request.get("file"),
+                request.get("name"),
+                request.get("base"),
+            )
+        )
+
+    def _from_this_computer(self) -> bool:
+        """Returns whether the request comes from this computer, to an
+        address rather than a name, which a web page could have pointed
+        here.
+
+        A forwarder on this computer (`socat`, a proxy) in front of the
+        view would make every request it passes on come from this
+        computer, and let every viewer edit (invariant:
+        edits-from-this-computer). ADR-0026.
+        """
+        if not _is_loopback(self.client_address):
+            return False
+        hostname = urlsplit(f"//{self.headers.get('Host', '')}").hostname
+        if hostname == "localhost":
+            return True
+        try:
+            ipaddress.ip_address(hostname or "")
+        except ValueError:
+            return False
+        return True
+
+    def _read_edit(self) -> Any:
+        """Returns the JSON in the body of an editor's request, or
+        `_REFUSED`, having answered it, when it isn't from a page this
+        server served, on this computer, or isn't JSON.
+        """
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            length = -1
+        if not 0 <= length <= _MAX_REQUEST_BYTES:
+            self._send_json(413, {"error": "The arena is too large to send."})
+            return _REFUSED
+        # Read before any refusal: a connection closed with the body
+        # unread is reset, and Windows then drops the answer before the
+        # sender reads it. A body over `_MAX_REQUEST_BYTES` stays
+        # unread, so its answer can be lost that way.
+        body = self.rfile.read(length)
+        origin = f"http://{self.headers.get('Host', '')}"
+        if not self._from_this_computer() or self.headers.get("Origin") != origin:
+            self._send_json(403, {"error": _ONLY_THIS_COMPUTER})
+            return _REFUSED
+        try:
+            return json.loads(body)
+        except ValueError:
+            self._send_json(400, {"error": "The request isn't JSON."})
+            return _REFUSED
+
+    def _send_json(self, status: int, data: dict) -> None:
+        body = json.dumps(data).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_body(self, body: bytes, content_type: str) -> None:
         self.send_response(200)
-        self.send_header("Content-Type", _CONTENT_TYPES[suffix])
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         # An upgraded simulator's files replace the old ones at once.
         self.send_header("Cache-Control", "no-cache")
@@ -189,14 +801,42 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
+        programs_seen, _ = server.warning_log.read()
         warnings_sent = 0
+        editing = {"allowed": self._from_this_computer(), **_EDITING}
+        arena_sent = None
+        keep_changes_sent = None
         try:
             self.wfile.write(f"retry: {_RETRY_MS}\n\n".encode())
-            self._send("arena", arena_message(server.simulation))
             while not server.closed.is_set():
-                for message in server.warning_log.since(warnings_sent):
-                    self._send("warning", {"message": message})
-                    warnings_sent += 1
+                if server.simulation.arena is not arena_sent:
+                    # Read first: a newer arena than this is sent again.
+                    arena_sent = server.simulation.arena
+                    path = server.arena_path
+                    self._send(
+                        "arena",
+                        {
+                            **arena_message(server.simulation),
+                            "file": {
+                                "name": None if path is None else path.name,
+                                "value": server.arena_value,
+                            },
+                            "editing": editing,
+                        },
+                    )
+                if server.keep_position_changes != keep_changes_sent:
+                    # Read first: a newer change than this is sent again.
+                    keep_changes_sent = server.keep_position_changes
+                    self._send("keep-position", {"keep": server.keep_position.is_set()})
+                programs, messages = server.warning_log.read()
+                if programs != programs_seen:
+                    self._send("program", {})
+                    programs_seen, warnings_sent = programs, 0
+                for message, from_program in messages[warnings_sent:]:
+                    self._send(
+                        "warning", {"message": message, "from_program": from_program}
+                    )
+                warnings_sent = len(messages)
                 self._send("state", state_message(server.simulation.snapshot()))
                 server.closed.wait(SEND_INTERVAL_S)
         except OSError:

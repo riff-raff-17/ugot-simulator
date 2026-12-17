@@ -1,6 +1,6 @@
 [project]
 name = "ugot-simulator"
-version = "0.1.0"
+version = "0.10.0"
 description = "A simulated UGOT robot for programs written with UBTECH's ugot SDK"
 readme = "README.md"
 license = "MIT"
@@ -8,9 +8,14 @@ license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "grpcio",
+    "pillow>=13.0.0",
     "protobuf",
     "ugot>=0.2.13",
 ]
+
+[project.urls]
+Source = "https://github.com/riff-raff-17/ugot-simulator"
+Issues = "https://github.com/riff-raff-17/ugot-simulator/issues"
 
 [project.scripts]
 ugot-sim = "ugot_simulator.__main__:main"
@@ -26,8 +31,22 @@ exclude = ["*.md"]
 [tool.ruff.lint]
 extend-select = ["I", "UP", "B"]
 
+[tool.pytest.ini_options]
+# The summary lists skipped tests with why, besides the failures and
+# errors it lists unasked.
+addopts = "-rfEs"
+# After this many seconds in one test, pytest prints every thread's
+# stack and lets the test go on, so the log of a run that hangs shows
+# where.
+faulthandler_timeout = 30
+markers = [
+    "slow: runs a student program in real time; -m 'not slow' leaves these out",
+]
+
 [dependency-groups]
 dev = [
+    "ipykernel>=7.4.0",
+    "playwright>=1.66.0",
     "pytest>=9.2.0",
     "ruff>=0.17.7",
 ]

@@ -1,10 +1,12 @@
 // The view's page: connects to the view server's `/state` stream
 // (view_server.py's module docstring has its events), draws the robot
 // in the arena smoothly between states, and keeps the panel up to date.
+// Its editing mode is editor.js's, and its garage garage.js's.
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { buildArena, disposeArena, sceneX, sceneZ } from './arena.js';
+import { Editor } from './editor.js';
 import { Robot } from './robot.js';
 
 // How far behind the newest state the robot is drawn, in seconds. The
@@ -35,7 +37,12 @@ const FOLLOW_RATE = 4;
 
 const elements = Object.fromEntries(
   ['connection', 'doing', 'move-left', 'blocked', 'time', 'position', 'heading',
-    'wheels', 'warnings', 'clear-trail', 'no-webgl', 'scene']
+    'wheels', 'distance', 'skipped-note', 'warnings', 'trail', 'clear-trail', 'beam',
+    'tag-ids', 'robot-camera', 'camera-picture', 'no-webgl', 'scene', 'watching',
+    'edit-arena', 'edit-arena-note', 'arena-files', 'arena-file', 'use-arena',
+    'delete-arena', 'delete-arena-check', 'delete-arena-question', 'delete-arena-yes',
+    'delete-arena-no', 'arena-status', 'arena-folder', 'keep-position', 'open-garage', 'toggle-panel', 'panel',
+    'name-tag']
     .map((id) => [id, document.getElementById(id)]),
 );
 const cameraButtons = document.querySelectorAll('[data-camera]');
@@ -48,16 +55,23 @@ let states = [];
 // The page's clock (performance.now(), in seconds) minus the
 // simulation's `time_s`, when states arrive quickest.
 let arrivalOffsetS = null;
-// The simulation time last drawn.
-let drawnTimeS = null;
 // The 3D scene, or `null` in a browser without WebGL2.
 let view = null;
+// The last `arena` event's message.
+let arenaMessage = null;
+// The arena's editor, or `null` in a browser without WebGL2.
+let editor = null;
+// The garage, or `null` until garage.js has loaded, where it fails to,
+// and in a browser without WebGL2.
+let garage = null;
 
 // Requires `View` and `Trail` to be defined, which classes aren't
 // until their declarations run.
 function start() {
   if (hasWebGL2()) {
     view = new View(elements.scene);
+    editor = new Editor(view, leaveEditing);
+    loadGarage();
     requestAnimationFrame(frame);
   } else {
     elements['no-webgl'].hidden = false;
@@ -71,10 +85,233 @@ function start() {
       view.setCamera(button.dataset.camera);
     });
   }
-  elements['clear-trail'].disabled = !view;
+  for (const id of ['trail', 'clear-trail', 'beam', 'tag-ids', 'robot-camera', 'name-tag']) {
+    elements[id].disabled = !view;
+  }
+  elements.trail.addEventListener('change', () => view.trail.setShown(elements.trail.checked));
   elements['clear-trail'].addEventListener('click', () => view.trail.clear());
+  elements.beam.addEventListener('change', () => {
+    view.beamShown = elements.beam.checked;
+  });
+  elements['tag-ids'].addEventListener('change', () => {
+    view.setTagIdsShown(elements['tag-ids'].checked);
+  });
+  elements['name-tag'].addEventListener('change', () => {
+    view.setNameTagShown(elements['name-tag'].checked);
+  });
+  // The 3D view draws the picture (ADR-0022), so there's none without it.
+  elements['camera-picture'].hidden = !view;
+  elements['robot-camera'].addEventListener('change', () => {
+    elements['camera-picture'].hidden = !elements['robot-camera'].checked;
+  });
+  elements['edit-arena'].addEventListener('click', startEditing);
+  elements['open-garage'].addEventListener('click', startGarage);
+  elements['toggle-panel'].addEventListener('click', () => {
+    setPanelShown(elements.panel.classList.contains('closed'));
+  });
+  // Without the 3D view, the panel is all the page shows.
+  elements['toggle-panel'].hidden = !view;
+  elements['keep-position'].addEventListener('change', changeKeepPosition);
+  listenToArenaFiles();
   connect();
 }
+
+function startEditing() {
+  elements.watching.hidden = true;
+  // The editor's tools are in the panel.
+  setPanelShown(true);
+  view.trail.setShown(false);
+  editor.start(arenaMessage);
+  showViewButtons();
+}
+
+// Shows the simulation again, once the editor has stopped.
+function leaveEditing() {
+  elements.watching.hidden = false;
+  showViewButtons();
+  view.trail.setShown(elements.trail.checked);
+  view.setTagIdsShown(elements['tag-ids'].checked);
+  view.setArena(arenaMessage);
+}
+
+// Loads the garage and robots' looks, apart from the rest of the page:
+// where they fail to load, the view draws the robot without a look and
+// has no garage.
+async function loadGarage() {
+  try {
+    const { Garage } = await import('./garage.js');
+    garage = new Garage(view, leaveGarage);
+  } catch (error) {
+    console.warn('The garage could not be loaded: the robot is drawn without a look.', error);
+    return;
+  }
+  view.makeRobot = (shape) => garage.robotFor(shape);
+  view.dressRobot();
+  showLookChoices();
+}
+
+function startGarage() {
+  if (!arenaMessage) return;
+  elements.watching.hidden = true;
+  garage.start(arenaMessage.robot);
+  showViewButtons();
+}
+
+// Shows the simulation again, with the robot in its look, once the
+// garage has closed.
+function leaveGarage() {
+  elements.watching.hidden = false;
+  view.dressRobot();
+  showLookChoices();
+}
+
+// Offers Show's Name tag while the robot's look has a name, and the
+// garage's button.
+function showLookChoices() {
+  elements['name-tag'].parentElement.hidden = !garage.hasName();
+  showViewButtons();
+}
+
+// Shows the buttons over the 3D view that can be used now: neither
+// while editing, nor the garage's while it's open or not loaded.
+function showViewButtons() {
+  const editing = Boolean(editor?.editing);
+  elements['open-garage'].hidden = !garage || garage.open || editing;
+  elements['toggle-panel'].hidden = !view || editing;
+}
+
+// Slides the panel in or out; the 3D view takes its place.
+function setPanelShown(shown) {
+  elements.panel.classList.toggle('closed', !shown);
+  const button = elements['toggle-panel'];
+  const label = shown ? 'Hide the panel' : 'Show the panel';
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.setAttribute('aria-expanded', String(shown));
+}
+
+// The arena folder's listing, from the view server's `/arenas`, or
+// `null` before it arrives or where it's refused.
+let arenaFiles = null;
+
+function listenToArenaFiles() {
+  const select = elements['arena-file'];
+  // The files may have changed on disk since the list was filled.
+  select.addEventListener('focus', refreshArenaFiles);
+  window.addEventListener('focus', refreshArenaFiles);
+  select.addEventListener('change', showArenaFileButtons);
+  elements['use-arena'].addEventListener('click', () => changeArenaFile('use'));
+  elements['delete-arena'].addEventListener('click', () => {
+    elements['delete-arena-question'].textContent =
+      `Delete ${select.value} from ${arenaFiles.folder}? This can't be undone.`;
+    elements['delete-arena-check'].hidden = false;
+    // Below the buttons, which can be the last thing scrolled into view.
+    elements['delete-arena-check'].scrollIntoView({ block: 'nearest' });
+  });
+  elements['delete-arena-yes'].addEventListener('click', () => changeArenaFile('delete'));
+  elements['delete-arena-no'].addEventListener('click', () => {
+    elements['delete-arena-check'].hidden = true;
+  });
+}
+
+// Lists the arena files, choosing the one in use; hides the list where
+// the server refuses it, on another computer.
+async function refreshArenaFiles() {
+  try {
+    const response = await fetch('arenas');
+    if (!response.ok) throw new Error(response.statusText);
+    arenaFiles = await response.json();
+  } catch {
+    arenaFiles = null;
+  }
+  elements['arena-files'].hidden = !arenaFiles;
+  if (!arenaFiles) return;
+  elements['arena-folder'].textContent = `Saved in ${arenaFiles.folder}`;
+  const select = elements['arena-file'];
+  const chosen = select.value;
+  select.replaceChildren(
+    new Option('Default', ''),
+    ...arenaFiles.files.map((file) => new Option(file, file)),
+  );
+  // What the student is choosing stays chosen, if it's still there;
+  // otherwise, the one in use.
+  const choosing = document.activeElement === select
+    && (chosen === '' || arenaFiles.files.includes(chosen));
+  select.value = choosing ? chosen : (arenaFiles.current ?? '');
+  showArenaFileButtons();
+}
+
+// For the file in use, Use reads it again, as after changing it by
+// hand, and says so; for the default arena in use, it has nothing to do.
+function showArenaFileButtons() {
+  const chosen = elements['arena-file'].value;
+  const inUse = Boolean(arenaFiles) && chosen === (arenaFiles.current ?? '');
+  elements['use-arena'].textContent = inUse && chosen !== '' ? 'Read again' : 'Use';
+  elements['use-arena'].disabled = inUse && chosen === '';
+  elements['delete-arena'].disabled = chosen === '';
+  elements['delete-arena-check'].hidden = true;
+}
+
+// Has the simulator use, or delete, the chosen arena file: `action` is
+// 'use' or 'delete'.
+async function changeArenaFile(action) {
+  const file = elements['arena-file'].value || null;
+  const status = elements['arena-status'];
+  elements['delete-arena-check'].hidden = true;
+  try {
+    const response = await fetch(`arena/${action}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ file }),
+    });
+    const answer = await response.json();
+    status.textContent = !response.ok ? answer.error
+      : action === 'use' ? `Using ${file ?? 'the default arena'}.`
+        : `Deleted ${file}.`;
+    status.classList.toggle('failed', !response.ok);
+  } catch {
+    status.textContent = 'Can\'t reach the simulator. Is it running?';
+    status.classList.add('failed');
+  }
+  await refreshArenaFiles();
+}
+
+// Has the simulator leave the robot where it is when a program starts,
+// or not, as the Keep position box now says. Every page's box follows
+// the `keep-position` event; this one's goes back if the change fails.
+async function changeKeepPosition() {
+  const box = elements['keep-position'];
+  const keep = box.checked;
+  try {
+    const response = await fetch('keep-position', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ keep }),
+    });
+    if (!response.ok) box.checked = !keep;
+  } catch {
+    box.checked = !keep;
+  }
+}
+
+// Allows editing, or says why it can't be, by the `arena` event's
+// `message`.
+function showEditable(message) {
+  const note = elements['edit-arena-note'];
+  if (!view) {
+    note.textContent = 'Editing the arena needs a browser that draws in 3D.';
+  } else if (!message.editing.allowed) {
+    note.textContent = 'Only the computer the simulator runs on can edit the arena.';
+  }
+  const editable = Boolean(view) && message.editing.allowed;
+  elements['edit-arena'].disabled = !editable;
+  note.hidden = editable;
+}
+
+// Whether the page was opened at this computer's loopback address. The
+// simulator can turn another computer's connections away
+// (`ViewServer.verify_request`), and the page can't tell when it has.
+const atLoopback = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 
 function connect() {
   const source = new EventSource('state');
@@ -83,36 +320,62 @@ function connect() {
     elements.connection.classList.add('connected');
   });
   source.addEventListener('error', () => {
-    elements.connection.textContent =
-      'Not connected. Is the simulator running? Trying again…';
+    elements.connection.textContent = atLoopback
+      ? 'Not connected. Is the simulator running? Trying again…'
+      : 'Not connected. Is the simulator running, or are many computers ' +
+        'watching it? Trying again…';
     elements.connection.classList.remove('connected');
   });
   source.addEventListener('arena', (event) => onArena(JSON.parse(event.data)));
+  source.addEventListener('keep-position', (event) => {
+    elements['keep-position'].checked = JSON.parse(event.data).keep;
+  });
   source.addEventListener('warning', (event) => onWarning(JSON.parse(event.data)));
+  source.addEventListener('program', onProgram);
   source.addEventListener('state', (event) => onState(JSON.parse(event.data)));
 }
 
 function onArena(message) {
   arena = message.arena;
-  view?.setArena(message);
+  arenaMessage = message;
+  showEditable(message);
+  // invariant: edits-from-this-computer
+  elements['keep-position'].disabled = !message.editing.allowed;
+  // While editing, drawn when the editor stops.
+  if (!editor?.editing) view?.setArena(message);
+  // The stream sends one each time it connects, as when the simulator
+  // is back.
+  editor?.checkAgainIfFailed();
+  refreshArenaFiles();
   // The server sends every warning again after this.
-  elements.warnings.replaceChildren(noneYet());
+  clearWarnings();
 }
 
-function onWarning({ message }) {
+function onProgram() {
+  // The server sends every warning it still keeps again after this.
+  clearWarnings();
+}
+
+function clearWarnings() {
+  elements.warnings.replaceChildren(noneYet());
+  elements['skipped-note'].hidden = true;
+}
+
+function onWarning({ message, from_program: fromProgram }) {
   elements.warnings.querySelector('.none')?.remove();
   const item = document.createElement('li');
   item.textContent = message;
   elements.warnings.append(item);
+  // The note explains skipped calls, which are the warnings programs draw.
+  if (fromProgram) elements['skipped-note'].hidden = false;
 }
 
 function onState(state) {
   const last = states[states.length - 1];
   if (last && state.time_s < last.time_s) {
-    // The simulator restarted.
+    // The simulator restarted, or a program started (`Simulation.reset`).
     states = [];
     arrivalOffsetS = null;
-    drawnTimeS = null;
     view?.trail.clear();
   }
   // A state that arrives late would make the robot jump, so the robot
@@ -131,17 +394,17 @@ function onState(state) {
 
 function frame(nowMs) {
   requestAnimationFrame(frame);
-  const drawn = drawnAt(nowMs / 1000);
-  // Whole turns each wheel has made since the last frame.
-  let turns = [0, 0, 0, 0];
-  if (drawn) {
-    if (drawnTimeS !== null && drawn.time_s > drawnTimeS) {
-      const elapsedS = drawn.time_s - drawnTimeS;
-      turns = drawn.wheel_rpm.map((rpm) => (rpm / 60) * elapsedS);
+  if (garage?.open) {
+    try {
+      garage.render(nowMs / 1000);
+      return;
+    } catch (error) {
+      console.warn('The garage could not be drawn, so it has closed.', error);
+      garage.stop();
     }
-    drawnTimeS = drawn.time_s;
   }
-  view.render(drawn, turns, nowMs / 1000);
+  const picture = elements['camera-picture'];
+  view.render(drawnAt(nowMs / 1000), nowMs / 1000, picture.hidden ? null : picture);
 }
 
 // Returns the robot `DRAW_DELAY_S` behind the simulation's time at
@@ -153,18 +416,26 @@ function drawnAt(nowS) {
   while (states.length > 1 && states[1].time_s <= timeS) passed(states.shift());
   const [before, after] = states;
   if (!after || timeS <= before.time_s) {
-    return { time_s: before.time_s, ...before.pose, wheel_rpm: before.motion.wheel_rpm };
+    return {
+      time_s: before.time_s,
+      ...before.pose,
+      wheel_deg: before.wheel_deg,
+      distance_cm: before.distance_cm,
+    };
   }
   const f = (timeS - before.time_s) / (after.time_s - before.time_s);
-  const between = (key) => before.pose[key] + f * (after.pose[key] - before.pose[key]);
+  const between = (from, to) => from + f * (to - from);
   return {
     time_s: timeS,
-    x_cm: between('x_cm'),
-    y_cm: between('y_cm'),
-    // Headings aren't wrapped (arena.py's `Pose`), so this never turns
-    // the long way round.
-    heading_deg: between('heading_deg'),
-    wheel_rpm: before.motion.wheel_rpm,
+    x_cm: between(before.pose.x_cm, after.pose.x_cm),
+    y_cm: between(before.pose.y_cm, after.pose.y_cm),
+    // Headings and wheel angles aren't wrapped (arena.py's `Pose`,
+    // simulation.py's `Snapshot`), so neither turns the long way round.
+    heading_deg: between(before.pose.heading_deg, after.pose.heading_deg),
+    wheel_deg: before.wheel_deg.map((deg, i) => between(deg, after.wheel_deg[i])),
+    distance_cm: before.distance_cm === null || after.distance_cm === null
+      ? before.distance_cm
+      : between(before.distance_cm, after.distance_cm),
   };
 }
 
@@ -193,6 +464,8 @@ function showInPanel(state) {
   elements.heading.textContent = `${format(heading)}°`;
   const [lf, rf, lb, rb] = motion.wheel_rpm.map((rpm) => format(rpm, 0).padStart(4));
   elements.wheels.textContent = `LF ${lf}   RF ${rf}\nLB ${lb}   RB ${rb}  RPM`;
+  elements.distance.textContent =
+    state.distance_cm === null ? 'No sensor' : `${format(state.distance_cm)} cm`;
 }
 
 function describe(motion) {
@@ -239,10 +512,20 @@ function hasWebGL2() {
 class View {
   constructor(container) {
     this._container = container;
+    // Whether the distance sensor's beam is drawn.
+    this.beamShown = true;
+    // Whether the cards' ID labels are drawn.
+    this._tagIdsShown = true;
+    // Whether the robot's name tag is drawn, if its look has one.
+    this._nameTagShown = true;
     this._renderer = new THREE.WebGLRenderer({ antialias: true });
     this._renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this._renderer.shadowMap.enabled = true;
-    this._renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Not `PCFSoftShadowMap`, which this three.js no longer draws: it
+    // swaps it for this when it first draws a shadow, and doesn't
+    // rebuild materials drawn before then, whose shaders then read the
+    // shadow wrongly and draw nothing.
+    this._renderer.shadowMap.type = THREE.PCFShadowMap;
     container.append(this._renderer.domElement);
 
     this._scene = new THREE.Scene();
@@ -271,37 +554,50 @@ class View {
 
     this._followCamera = new THREE.PerspectiveCamera(50, 1, 1, 5000);
     this._followLook = new THREE.Vector3();
+
+    // The robot's camera, placed as camera.py's `_View` places it, from
+    // the `arena` event's `robot.camera`; its near plane is camera.py's
+    // `_NEAR_CM`.
+    this._robotCamera = new THREE.PerspectiveCamera(50, 4 / 3, 1, 5000);
+    this._robotCamera.rotation.order = 'YXZ';
+    this._robotCameraShape = null;
+    // Shadows are drawn only when `render` asks.
+    this._renderer.shadowMap.autoUpdate = false;
     // Whether the follow camera jumps to the robot, rather than
     // catching up.
     this._followJumps = true;
 
+    // Returns the robot for the `arena` event's `robot`, or throws, for
+    // `_newRobot` to draw the robot as robot.js does instead.
+    this.makeRobot = (shape) => new Robot(shape);
+    this._robotShape = null;
+
     this._mode = 'orbit';
+    // The camera's mode before `setEditing`, while editing.
+    this._modeBeforeEditing = null;
+    // Called after each frame is drawn, while editing.
+    this.onFrame = null;
     this.trail = new Trail(this._scene);
     this._arenaGroup = null;
     this._arenaJson = null;
     this._robot = null;
     this._lastFrameS = null;
 
-    new ResizeObserver(() => this._resize()).observe(container);
+    // The container's size, in CSS pixels, when `fit` last saw it.
+    this._size = [0, 0];
   }
 
   // Builds the arena and the robot from an `arena` event's message.
   setArena(message) {
-    if (this._arenaGroup) {
-      this._scene.remove(this._arenaGroup);
-      disposeArena(this._arenaGroup);
-    }
-    if (this._robot) {
-      this._scene.remove(this._robot.object);
-      this._robot.dispose();
-    }
     const arena = message.arena;
-    this._arena = arena;
-    this._arenaGroup = buildArena(arena, this._renderer.capabilities.getMaxAnisotropy());
-    this._scene.add(this._arenaGroup);
-    this._robot = new Robot(message.robot);
-    this._robot.object.visible = false;
-    this._scene.add(this._robot.object);
+    this.showArena(arena);
+    this._robotShape = message.robot;
+    this.dressRobot();
+    const shape = message.robot.camera;
+    this._robotCameraShape = shape;
+    this._robotCamera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(shape.height_px / 2 / shape.focal_px));
+    this._robotCamera.aspect = shape.width_px / shape.height_px;
+    this._robotCamera.updateProjectionMatrix();
 
     // A reconnection to the same arena keeps the cameras and the trail.
     const arenaJson = JSON.stringify(arena);
@@ -319,6 +615,35 @@ class View {
     this._topControls.target.set(0, 0, 0);
     this._topControls.update();
 
+    this._resize();
+  }
+
+  // Draws `arena`, as the `arena` event's message has it, in place of
+  // the one drawn, keeping the cameras where they are.
+  showArena(arena) {
+    const shown = this._arenaGroup;
+    const resized = arena.width_cm !== this._arena?.width_cm
+      || arena.depth_cm !== this._arena?.depth_cm;
+    this._arena = arena;
+    this._arenaGroup = buildArena(
+      arena,
+      this._renderer.capabilities.getMaxAnisotropy(),
+      shown,
+    );
+    this._arenaGroup.userData.tagLabels.visible = this._tagIdsShown;
+    // Before the shown arena's materials are disposed, so the new ones
+    // take their shader programs: three.js deletes a program once no
+    // material uses it, and compiling it again is slow on Windows, where
+    // the browser translates it for Direct3D. Any camera serves; it's
+    // used only to gather the lights.
+    this._renderer.compile(this._arenaGroup, this._orbitCamera, this._scene);
+    this._scene.add(this._arenaGroup);
+    if (shown) {
+      this._scene.remove(shown);
+      disposeArena(shown, this._arenaGroup);
+    }
+    if (!resized) return;
+    const size = Math.max(arena.width_cm, arena.depth_cm);
     this._sun.position.set(-0.4 * size, 1.2 * size, 0.6 * size);
     const shadow = this._sun.shadow.camera;
     shadow.left = shadow.bottom = -0.75 * size;
@@ -326,6 +651,107 @@ class View {
     shadow.far = 3 * size;
     shadow.updateProjectionMatrix();
     this._resize();
+  }
+
+  // Builds the robot again, by `makeRobot`, as after its look changes.
+  // Shown once `render` places it.
+  dressRobot() {
+    if (!this._robotShape) return;
+    if (this._robot) {
+      this._scene.remove(this._robot.object);
+      this._robot.dispose();
+    }
+    this._robot = this._newRobot(this._robotShape);
+    this._robot.object.visible = false;
+    if (this._robot.nameTag) this._robot.nameTag.visible = this._nameTagShown;
+    this._scene.add(this._robot.object);
+  }
+
+  // Returns `makeRobot`'s robot for `shape`, or, if it throws, the robot
+  // as robot.js draws it.
+  _newRobot(shape) {
+    try {
+      return this.makeRobot(shape);
+    } catch (error) {
+      console.warn('The robot\'s look could not be built, so it is drawn without one.', error);
+      return new Robot(shape);
+    }
+  }
+
+  // Shows the arena from above, without the robot or shadows, while
+  // `editing`; otherwise as before. Shadows from above lie beside each
+  // box, as grey as its top, and blur thin walls into them.
+  setEditing(editing) {
+    if (editing) {
+      this._modeBeforeEditing = this._mode;
+      this.setCamera('top');
+    } else {
+      this.setCamera(this._modeBeforeEditing);
+      this.onFrame = null;
+    }
+    this._editing = editing;
+    this._sun.castShadow = !editing;
+    if (this._robot) this._robot.object.visible = false;
+  }
+
+  get canvas() {
+    return this._renderer.domElement;
+  }
+
+  // Draws on the canvas. Drawing a scene of its own there requires the
+  // view's cameras' controls off meanwhile (`setControlsOn`).
+  get renderer() {
+    return this._renderer;
+  }
+
+  // Turns the cameras' controls off, so the canvas's pointer moves
+  // nothing of the view's, or back on for the camera's mode.
+  setControlsOn(on) {
+    if (on) {
+      this.setCamera(this._mode);
+    } else {
+      this._orbitControls.enabled = false;
+      this._topControls.enabled = false;
+    }
+  }
+
+  // Returns the arena's x and y, in cm, at the page's point (`clientX`,
+  // `clientY`), seen from above. Requires `setEditing(true)`.
+  arenaPoint(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    const point = new THREE.Vector3(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+      0,
+    ).unproject(this._topCamera);
+    return [point.x + this._arena.width_cm / 2, this._arena.depth_cm / 2 - point.z];
+  }
+
+  // Returns where the arena's point (`xCm`, `yCm`) is seen from above, in
+  // CSS pixels from the canvas's top left. Requires `setEditing(true)`.
+  screenPoint(xCm, yCm) {
+    const rect = this.canvas.getBoundingClientRect();
+    const point = new THREE.Vector3(sceneX(this._arena, xCm), 0, sceneZ(this._arena, yCm))
+      .project(this._topCamera);
+    return [((point.x + 1) / 2) * rect.width, ((1 - point.y) / 2) * rect.height];
+  }
+
+  // Returns how many CSS pixels a centimetre is seen from above.
+  pxPerCm() {
+    const camera = this._topCamera;
+    return this.canvas.clientHeight / ((camera.top - camera.bottom) / camera.zoom);
+  }
+
+  // Draws the cards' ID labels or hides them, in this arena and the next.
+  setTagIdsShown(shown) {
+    this._tagIdsShown = shown;
+    if (this._arenaGroup) this._arenaGroup.userData.tagLabels.visible = shown;
+  }
+
+  // Draws the robot's name tag or hides it, on this robot and the next.
+  setNameTagShown(shown) {
+    this._nameTagShown = shown;
+    if (this._robot?.nameTag) this._robot.nameTag.visible = shown;
   }
 
   // `mode` is 'orbit', 'top' or 'follow'.
@@ -337,19 +763,26 @@ class View {
   }
 
   // Draws a frame at the page's time `nowS`, in seconds, with the robot
-  // at `drawn` (from `drawnAt`, or `null` for no robot yet), its wheels
-  // turned on by `turns`.
-  render(drawn, turns, nowS) {
+  // at `drawn` (from `drawnAt`, or `null` for no robot yet), and what
+  // the robot's camera sees into the canvas `picture`, unless it's
+  // `null`, or there's no robot yet or the arena is being edited.
+  render(drawn, nowS, picture = null) {
+    this.fit();
     const frameS = this._lastFrameS === null ? 0 : nowS - this._lastFrameS;
     this._lastFrameS = nowS;
-    if (this._robot && drawn) {
+    if (this._robot && drawn && !this._editing) {
       const x = sceneX(this._arena, drawn.x_cm);
       const z = sceneZ(this._arena, drawn.y_cm);
       this._robot.object.visible = true;
       this._robot.setPose(x, z, THREE.MathUtils.degToRad(drawn.heading_deg));
-      this._robot.spin(turns);
+      this._robot.setWheelAngles(drawn.wheel_deg);
+      this._robot.setDistance(this.beamShown ? drawn.distance_cm : null);
       this.trail.setTip(x, z);
+      if (picture) this._drawRobotCamera(picture);
     }
+    // Shadows are drawn once a frame, here, for the main view; the robot
+    // camera's pass uses the last frame's (`shadowMap.autoUpdate`).
+    this._renderer.shadowMap.needsUpdate = true;
 
     let camera = this._orbitCamera;
     if (this._mode === 'orbit') {
@@ -362,6 +795,60 @@ class View {
       camera = this._followCamera;
     }
     this._renderer.render(this._scene, camera);
+    this.onFrame?.();
+  }
+
+  // Draws what the robot's camera sees into the canvas `picture`, the
+  // robot's picture's shape, as large as the panel shows it, up to the
+  // robot's picture's size (ADR-0022). Requires the robot to
+  // be placed for this frame, and the main view to be drawn after it:
+  // the picture is drawn into the corner of the view's canvas, the one
+  // WebGL context, and copied out, and the main view draws over it. A
+  // second context would compile every shader again, which is slow on
+  // Windows (`showArena` says why). The robot, its trail and the cards'
+  // labels aren't in the picture.
+  _drawRobotCamera(picture) {
+    const renderer = this._renderer;
+    const ratio = renderer.getPixelRatio();
+    const source = renderer.domElement;
+    // As large as the panel shows it, but no larger than the robot's.
+    const shownWidth = Math.round(picture.clientWidth * window.devicePixelRatio);
+    const shape = this._robotCameraShape;
+    const width = Math.min(shape.width_px, shownWidth, source.width);
+    const height = Math.min(
+      Math.round((width * shape.height_px) / shape.width_px),
+      source.height,
+    );
+    if (width <= 0 || height <= 0) return;
+    if (picture.width !== width || picture.height !== height) {
+      picture.width = width;
+      picture.height = height;
+    }
+
+    const robot = this._robot.object;
+    const heading = robot.rotation.y;
+    const lens = this._robotCamera;
+    lens.position.set(
+      robot.position.x - Math.sin(heading) * shape.ahead_cm,
+      shape.height_cm,
+      robot.position.z - Math.cos(heading) * shape.ahead_cm,
+    );
+    lens.rotation.set(-THREE.MathUtils.degToRad(shape.tilt_down_deg), heading, 0);
+
+    const labels = this._arenaGroup.userData.tagLabels;
+    const hidden = [robot, this.trail.mesh, labels].map((object) => [object, object.visible]);
+    for (const [object] of hidden) object.visible = false;
+    renderer.setViewport(0, 0, width / ratio, height / ratio);
+    renderer.setScissor(0, 0, width / ratio, height / ratio);
+    renderer.setScissorTest(true);
+    renderer.render(this._scene, lens);
+    renderer.setScissorTest(false);
+    const size = renderer.getSize(new THREE.Vector2());
+    renderer.setViewport(0, 0, size.x, size.y);
+    for (const [object, visible] of hidden) object.visible = visible;
+    // The viewport's origin is the canvas's bottom left.
+    picture.getContext('2d')
+      .drawImage(source, 0, source.height - height, width, height, 0, 0, width, height);
   }
 
   _follow(frameS) {
@@ -386,6 +873,18 @@ class View {
     this._followCamera.position.lerp(eye, catchUp);
     this._followLook.lerp(look, catchUp);
     this._followCamera.lookAt(this._followLook);
+  }
+
+  // Fits the canvas and the cameras to the container, if its size has
+  // changed. Requires a frame drawn straight after: resizing clears the
+  // canvas, and the page would show it blank, as on every frame while the
+  // panel slides. So each frame, the view's or a mode's, calls this
+  // first; a `ResizeObserver`'s callbacks run after the frame is drawn.
+  fit() {
+    const size = [this._container.clientWidth, this._container.clientHeight];
+    if (size[0] === this._size[0] && size[1] === this._size[1]) return;
+    this._size = size;
+    this._resize();
   }
 
   _resize() {
@@ -436,7 +935,13 @@ class Trail {
     // Its bounds change every frame.
     mesh.frustumCulled = false;
     scene.add(mesh);
+    this.mesh = mesh;
     this.clear();
+  }
+
+  // Draws the trail or hides it; hidden, it still grows.
+  setShown(shown) {
+    this.mesh.visible = shown;
   }
 
   clear() {

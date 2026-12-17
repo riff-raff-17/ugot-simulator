@@ -27,7 +27,7 @@ student program
 │  simulation: clock, robot, arena            │
 │     │ state                                 │
 │     ▼                                       │
-│  view server ──── HTTP ────▶ browser (view) │
+│  view server ◀─── HTTP ────▶ browser (view) │
 └─────────────────────────────────────────────┘
 ```
 
@@ -36,7 +36,11 @@ One process, started by one command, holds three parts:
 - **Fake robot**: a catch-all gRPC handler built from the service
   definitions in the installed SDK, so every request has a handler
   (invariant: every-request-answered). Requests the simulation models
-  go to it; the rest get a default response.
+  go to it; the rest get a default response. It also refuses the SDK's
+  picture uploads on port 7000. A program's
+  `initialize()` starts the simulation again, unless the view's Keep
+  position box is ticked
+  ([0021](docs/decisions/0021-keep-position-box-in-the-view.md)).
 - **Simulation**: steps the robot and arena on a clock that keeps to
   wall-clock time (invariant: real-time). Motion is ideal: see
   [0003](docs/decisions/0003-ideal-motion-no-physics-engine.md). One
@@ -44,14 +48,22 @@ One process, started by one command, holds three parts:
   than on a tick, and a move's request waits until the move ends
   (invariant: moves-answer-when-done); why is in `simulation.py`.
 - **View server**: serves the view on port 8050, at the fake robot's
-  address, and streams it the simulation's state as server-sent events
-  ([0008](docs/decisions/0008-view-state-by-server-sent-events.md)).
+  address or, with `--watch-from-network`, at every address, and
+  streams it the simulation's state as server-sent events
+  ([0026](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)).
   The view draws it in 3D with three.js
   ([0005](docs/decisions/0005-low-poly-3d-view-with-three-js.md)),
   copied into the package
-  ([0006](docs/decisions/0006-three-js-in-the-package-no-js-build.md)).
-  It only reads state, so it can change without changing the
-  simulation.
+  ([0006](docs/decisions/0006-three-js-in-the-package-no-js-build.md)),
+  and the robot's camera picture in its panel the same way; programs
+  get the simulator's own picture
+  ([0022](docs/decisions/0022-the-view-draws-the-robots-camera-picture.md)).
+  It changes nothing but the arena, which its editor and arena list
+  change through the view server
+  ([0026](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)),
+  and the Keep position box
+  ([0021](docs/decisions/0021-keep-position-box-in-the-view.md)), so it
+  can change without changing the rest of the simulation.
 
 Why a fake robot rather than a replacement SDK:
 [0001](docs/decisions/0001-fake-robot-behind-real-sdk.md). Why Python
@@ -77,14 +89,21 @@ and a browser view:
   wraps or replaces it.
 - **every-request-answered**: Every request the SDK can send gets a
   response the SDK accepts, and the student's program keeps running. A
-  request the simulator doesn't model gets a warning naming it the
-  first time it's sent in a run, unless the SDK sent it on its own, as
-  its cleanup does when a program ends.
+  request the simulator doesn't model gets a warning naming the SDK
+  methods that send it
+  ([0014](docs/decisions/0014-skipped-call-warnings-once-for-each-program.md)),
+  the first time those methods are named since a program started,
+  unless the SDK sent it on its own, as its cleanup does when a program
+  ends.
 - **real-time**: Simulated time runs at wall-clock speed, because the
   SDK and students' programs wait with real `time.sleep()`.
 - **moves-answer-when-done**: A timed or distance move's request is
   answered only when the move has ended, as on the real robot (see
   [Robot behaviour](docs/robot-behaviour.md)).
+- **edits-from-this-computer**: The view server lists, checks, saves,
+  uses or deletes arena files, or changes Keep position, only for a
+  request from a page it served, on the computer it runs on. From another computer or another web
+  page, the view only watches.
 
 ## Glossary
 
@@ -101,10 +120,38 @@ and a browser view:
   or an angle. One that keeps going is a continuous move.
 - **Model**: the robot's build as the SDK names it (`mecanum`,
   `balance`, ...), which the `getDeviceModel` request reports.
-- **Arena**: the simulated floor with its walls and obstacles.
+- **Arena**: the simulated floor with its walls, obstacles, props,
+  tracks and cards.
+- **Arena file**: an arena written as JSON, which `ugot-sim --arena`
+  reads and the view's editor saves
+  ([0026](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)).
+- **Arena folder**: where the view lists, uses, saves and deletes arena
+  files: the `--arena` file's folder, or the folder the simulator was
+  started in.
+- **Default arena**: the arena the simulator comes with,
+  `default_arena`, used unless an arena file is.
+- **Prop**: a ball or cube in the arena, in one of the colours colour
+  recognition names, which vision sees
+  ([0016](docs/decisions/0016-colour-recognition-measures-props-from-a-picture.md)),
+  and which blocks the robot as an obstacle does.
+- **Track**: black tape on the arena's floor, as straight pieces
+  between points, which line following follows
+  ([0017](docs/decisions/0017-line-following-measures-tracks-from-a-picture.md)).
+  Not the mat's lines, which only mark distances.
+- **Junction**: a point where tracks meet, and 3 straight pieces of
+  them (a Y or a T) or 4 (a crossroad) leave.
+- **Card**: an upright card in the arena with a picture on it, for now
+  an AprilTag, which AprilTag recognition sees
+  ([0018](docs/decisions/0018-apriltag-recognition-reports-tags-that-show-whole.md)),
+  and which blocks the robot as an obstacle does.
 - **Simulation**: the arena, the simulated robot in it and the clock
   that moves it.
 - **View**: the web page that shows the simulation.
+- **Look**: the robot's colours, parts and name as the view draws
+  them, chosen in the garage and kept in the browser; only for show
+  ([0024](docs/decisions/0024-robot-looks-kept-in-each-browser.md)).
+  Not a model, which is the robot's build.
+- **Garage**: the view's mode for choosing the robot's look.
 
 ## Decisions
 
@@ -115,5 +162,22 @@ and a browser view:
 - [0005: Low-poly 3D view with three.js](docs/decisions/0005-low-poly-3d-view-with-three-js.md)
 - [0006: three.js in the package, no JavaScript build](docs/decisions/0006-three-js-in-the-package-no-js-build.md)
 - [0007: Require Python 3.11 or later](docs/decisions/0007-require-python-3-11.md)
-- [0008: The view gets the state by server-sent events](docs/decisions/0008-view-state-by-server-sent-events.md)
+- [0008: The view gets the state by server-sent events](docs/decisions/0008-view-state-by-server-sent-events.md) (superseded by 0020)
 - [0009: Wheel readings report the simulated speed](docs/decisions/0009-wheel-readings-report-the-simulated-speed.md)
+- [0010: Skipped-call warnings name SDK methods from a table](docs/decisions/0010-skipped-call-warnings-name-sdk-methods.md) (superseded by 0014)
+- [0011: The distance sensor reads one exact ray](docs/decisions/0011-distance-sensor-reads-one-exact-ray.md)
+- [0012: The gyro and attitude read ideally, flat on the floor](docs/decisions/0012-imu-reads-ideally-flat-on-the-floor.md)
+- [0013: A program starting starts the simulation again](docs/decisions/0013-a-program-starting-starts-the-simulation-again.md) (superseded by 0021)
+- [0014: Skipped-call warnings name SDK methods, once for each program](docs/decisions/0014-skipped-call-warnings-once-for-each-program.md)
+- [0015: Camera pictures are drawn in Python](docs/decisions/0015-camera-pictures-drawn-in-python.md) (superseded by 0022)
+- [0016: Colour recognition measures props from a picture of their own](docs/decisions/0016-colour-recognition-measures-props-from-a-picture.md)
+- [0017: Line following measures tracks from a picture of their own](docs/decisions/0017-line-following-measures-tracks-from-a-picture.md)
+- [0018: AprilTag recognition reports tags that show whole](docs/decisions/0018-apriltag-recognition-reports-tags-that-show-whole.md)
+- [0019: Arenas are JSON files, read when the simulator starts](docs/decisions/0019-arenas-are-json-files-read-at-start.md) (superseded by 0020)
+- [0020: Arenas are designed in the view, and the simulator checks, saves and uses them](docs/decisions/0020-arenas-designed-in-the-view-saved-by-the-simulator.md) (superseded by 0023)
+- [0021: A program starting starts the simulation again, unless Keep position is ticked](docs/decisions/0021-keep-position-box-in-the-view.md)
+- [0022: The view draws the robot's camera picture with three.js](docs/decisions/0022-the-view-draws-the-robots-camera-picture.md)
+- [0023: Arenas are designed in the view, which other computers can watch alone](docs/decisions/0023-other-computers-can-watch-the-view-alone.md) (superseded by 0026)
+- [0024: Robot looks are only for show, and kept in each browser](docs/decisions/0024-robot-looks-kept-in-each-browser.md)
+- [0025: `scan_device()` doesn't find the simulator](docs/decisions/0025-scan-device-doesnt-find-the-simulator.md)
+- [0026: Arenas are designed in the view, which other computers can watch alone, within limits](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)

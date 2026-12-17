@@ -1,6 +1,8 @@
 """The mecanum chassis: its size, the kinematics between its body's
-velocity and its wheels' speeds, and the handlers for its requests,
-its wheel motors' included.
+velocity and its wheels' speeds, its distance sensor and camera, and
+the handlers for its requests, its wheel motors', distance sensor's,
+camera's, vision models' and controller's gyro and attitude included,
+and for the list of its devices.
 
 Sizes and directions are the robot's: docs/robot-behaviour.md ›
 Mecanum robot.
@@ -9,14 +11,25 @@ Mecanum robot.
 from __future__ import annotations
 
 import math
+import time
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from google.protobuf.message import Message
-from ugot.grpc_pb import model_pb2, servo_pb2
+from ugot.grpc_pb import device_pb2, model_pb2, sensor_pb2, servo_pb2
 
-from ugot_simulator.simulation import Motion, Simulation, Wheels, wrap_deg
+from ugot_simulator import camera, vision
+from ugot_simulator.camera import Camera
+from ugot_simulator.simulation import (
+    DistanceSensor,
+    Motion,
+    Simulation,
+    Wheels,
+    wrap_deg,
+)
 
 if TYPE_CHECKING:
+    from ugot_simulator.arena import Arena
     from ugot_simulator.fake_robot import Handler
 
 # The robot's length and width overall.
@@ -30,12 +43,35 @@ WHEELBASE_CM = 21.0
 
 # The wheel motors' IDs.
 WHEEL_IDS = Wheels(lf=11, rf=61, lb=31, rb=41)
+# The distance sensor, and the camera stacked above it: their faces are
+# 18 cm ahead of the back of the controller block, which is 14 long.
+# The camera's tilt: docs/robot-behaviour.md › Camera. It faces straight
+# ahead, though the robot's pictures showed it turned about 2.5° left:
+# seen on one robot, that may be how its camera was mounted.
+DISTANCE_SENSOR = DistanceSensor(ahead_cm=18 - 14 / 2, height_cm=3, range_cm=250)
+CAMERA = Camera(ahead_cm=DISTANCE_SENSOR.ahead_cm, height_cm=7.5, tilt_down_deg=2)
+DISTANCE_SENSOR_ID = 21
+BATTERY_ID = 71
+# The devices the robot lists, in its order: each one's type, ID and
+# firmware version (docs/robot-behaviour.md › Mecanum robot).
+_DEVICES = (
+    ("power", BATTERY_ID, "1.0.17"),
+    ("motor", WHEEL_IDS.rb, "V2.1.7_S_20230529"),
+    ("motor", WHEEL_IDS.lb, "V2.1.7_S_20230529"),
+    ("motor", WHEEL_IDS.lf, "V2.1.7_S_20230529"),
+    ("motor", WHEEL_IDS.rf, "V2.1.7_S_20230529"),
+    ("Infrared", DISTANCE_SENSOR_ID, "V1.1.8"),
+)
+
+# Standard gravity, which the controller's accelerometer reads flat and
+# still, in m/s²: ideally (ADR-0012), where the robot's read about 9.9.
+_GRAVITY_M_S2 = 9.80665
 # A wheel motor's own sign: its speed, per RPM of its wheel rolling the
 # robot forward, and likewise its angle.
 _MOTOR_SIGNS = Wheels(lf=-1, rf=1, lb=-1, rb=1)
 _WHEEL_BY_ID = {str(device_id): wheel for wheel, device_id in enumerate(WHEEL_IDS)}
 # The `dev` the SDK sends for a motor, rather than a servo.
-_MOTOR_DEV = 4
+MOTOR_DEV = 4
 # The SDK sends `turn_motor_angle`'s duration in steps of this.
 _ANGLE_DURATION_STEP_S = 0.02
 
@@ -51,6 +87,21 @@ _CONNECTED_CHECK_S = 0.1
 
 _SERVICE = "/ModelPackage.ModelServiceGrpc"
 _SERVO_SERVICE = "/ServoPackage.ServoServiceGrpc"
+_SENSOR_SERVICE = "/SensorPackage.SensorServiceGrpc"
+_DEVICE_SERVICE = "/DevicePackage.DeviceServiceGrpc"
+
+
+def simulation(arena: Arena, clock: Callable[[], float] = time.monotonic) -> Simulation:
+    """Returns a simulation of the mecanum robot in `arena`, on `clock`, as
+    `Simulation` takes it. Raises as `Simulation` does.
+    """
+    return Simulation(
+        arena,
+        OUTLINE_CM,
+        motion_from_wheels,
+        clock,
+        distance_sensor=DISTANCE_SENSOR,
+    )
 
 
 def motion(right_cm_s: float, forward_cm_s: float, left_turn_deg_s: float) -> Motion:
@@ -87,7 +138,9 @@ def motion_from_wheels(wheel_rpm: Wheels) -> Motion:
 
 def handlers(simulation: Simulation) -> dict[str, Handler]:
     """Returns the handlers for the mecanum's requests, by gRPC path.
-    Each returns `None` for a request to another model.
+    Each returns `None` for a request to another model, to a device
+    `simulation` has none of, or to a vision model `vision` doesn't
+    simulate.
     """
     mecanum = _Handlers(simulation)
     return {
@@ -100,6 +153,12 @@ def handlers(simulation: Simulation) -> dict[str, Handler]:
         f"{_SERVO_SERVICE}/stopServoRotate": mecanum.stop_motors,
         f"{_SERVO_SERVICE}/getMotionInfo": mecanum.read_motor_speed,
         f"{_SERVO_SERVICE}/getServoAngle": mecanum.read_motor_angle,
+        f"{_SENSOR_SERVICE}/getDistanceSensorValue": mecanum.read_distance,
+        f"{_SENSOR_SERVICE}/getIMUSensorValue": mecanum.read_imu,
+        f"{_SENSOR_SERVICE}/getAttitudeTilt": mecanum.read_attitude,
+        f"{_DEVICE_SERVICE}/getDeviceList": mecanum.list_devices,
+        **camera.handlers(simulation, CAMERA),
+        **vision.handlers(simulation, CAMERA),
     }
 
 
@@ -124,7 +183,7 @@ def _wheels(devices) -> list[int] | None:
     other device is left unmodelled, wheels and all.
     """
     wheels = [
-        _WHEEL_BY_ID.get(device.deviceId) if device.dev == _MOTOR_DEV else None
+        _WHEEL_BY_ID.get(device.deviceId) if device.dev == MOTOR_DEV else None
         for device in devices
     ]
     if not wheels or None in wheels:
@@ -257,4 +316,57 @@ class _Handlers:
                 )
                 for wheel, info in zip(wheels, request.angle_info, strict=True)
             ]
+        )
+
+    def read_distance(self, request: Message, context) -> Message | None:
+        distance_cm = self._simulation.snapshot().distance_cm
+        if distance_cm is None:
+            return None
+        if request.deviceId != str(DISTANCE_SENSOR_ID):
+            # The SDK reads any code but 0, for the device asked for, as
+            # no reading (-1, as the robot's); which code the robot sends
+            # isn't known.
+            return sensor_pb2.DistanceSensorResponse(
+                code=1, data=sensor_pb2.DistanceSensorInfo(deviceId=request.deviceId)
+            )
+        # In whole millimetres, as the robot reads (docs/robot-behaviour.md
+        # › Requests).
+        return sensor_pb2.DistanceSensorResponse(
+            data=sensor_pb2.DistanceSensorInfo(
+                deviceId=request.deviceId, value=round(distance_cm * 10)
+            )
+        )
+
+    # The controller lies flat on the floor, so it reads no tilt, and
+    # gravity alone: motion is ideal (ADR-0003), and its changes of speed
+    # instant. Units and signs: docs/robot-behaviour.md › Requests.
+
+    def read_imu(self, request: Message, context) -> Message:
+        snapshot = self._simulation.snapshot()
+        start_deg = self._simulation.arena.start.heading_deg
+        return sensor_pb2.IMUSensorResponse(
+            data=sensor_pb2.IMUSensorInfo(
+                # The robot's yaw starts at 0 when it's switched on, as
+                # the simulated robot's does when the simulation starts.
+                yaw=wrap_deg(snapshot.pose.heading_deg - start_deg),
+                gyro_z=math.radians(snapshot.turn_deg_s),
+                accel_z=_GRAVITY_M_S2,
+            )
+        )
+
+    def read_attitude(self, request: Message, context) -> Message:
+        # Flat and still; the robot's first reading after switch-on
+        # reports nothing, which isn't copied (ADR-0012).
+        return sensor_pb2.AttitudeTiltResponse(face_up=True)
+
+    def list_devices(self, request: Message, context) -> Message:
+        # No serial numbers: a robot's are its own. The SDK reads the
+        # devices under every key of `data`, and drops the keys and each
+        # device's `status`, so which the robot sends isn't known.
+        devices = [
+            device_pb2.DeviceInfo(deviceId=str(device_id), type=kind, firmware=firmware)
+            for kind, device_id, firmware in _DEVICES
+        ]
+        return device_pb2.DeviceListResponse(
+            data={"devices": device_pb2.DeviceListInfo(device_list=devices)}
         )

@@ -8,9 +8,8 @@ from ugot_simulator import mecanum
 from ugot_simulator.arena import Arena, Obstacle, Pose
 from ugot_simulator.simulation import WHEELS_STILL, Simulation, Wheels
 
-# Half the robot's length and width.
+# Half the robot's length.
 HALF_LENGTH_CM = mecanum.OUTLINE_CM[0] / 2
-HALF_WIDTH_CM = mecanum.OUTLINE_CM[1] / 2
 
 
 class Clock:
@@ -23,9 +22,7 @@ class Clock:
 
 def simulation_in(arena: Arena) -> tuple[Simulation, Clock]:
     clock = Clock()
-    return Simulation(
-        arena, mecanum.OUTLINE_CM, mecanum.motion_from_wheels, clock
-    ), clock
+    return mecanum.simulation(arena, clock), clock
 
 
 CENTRE = Pose(100, 100, 0)
@@ -76,6 +73,14 @@ def test_moving_while_turning_drives_an_arc():
     )
 
 
+def test_heading_counts_whole_turns():
+    simulation, clock = simulation_in(empty_arena())
+    simulation.drive(mecanum.motion(0, 0, -90))
+    clock.now_s += 5
+
+    assert_pose(simulation.snapshot().pose, 100, 100, -450)
+
+
 def test_move_ends_exactly_at_its_time_then_stops():
     simulation, clock = simulation_in(empty_arena())
     move = simulation.start_move(mecanum.motion(0, 10, 0), 1.0)
@@ -87,6 +92,17 @@ def test_move_ends_exactly_at_its_time_then_stops():
     snapshot = simulation.snapshot()
     assert_pose(snapshot.pose, 100, 110, 0)
     assert snapshot.motion.wheel_rpm == WHEELS_STILL
+
+
+def test_turn_rate_follows_a_new_motion_before_time_passes():
+    simulation, clock = simulation_in(empty_arena())
+    simulation.drive(mecanum.motion(0, 0, 45))
+    clock.now_s += 1
+    assert simulation.snapshot().turn_deg_s == pytest.approx(45)
+
+    # No time passes between these, as on a clock that ticks coarsely.
+    simulation.stop()
+    assert simulation.snapshot().turn_deg_s == 0
 
 
 def test_snapshot_shows_the_time_left_in_a_move_only():
@@ -139,6 +155,27 @@ def test_closing_ends_waits():
     move = simulation.start_move(mecanum.motion(0, 10, 0), 2)
     simulation.close()
     assert simulation.wait(move, 0)
+
+
+def test_reset_starts_again_at_the_arenas_start():
+    simulation, clock = simulation_in(empty_arena())
+    simulation.set_wheel_speeds(Wheels(20, 60, 20, 60))
+    clock.now_s += 3
+    move = simulation.start_move(mecanum.motion(0, 10, 0), 4)
+    clock.now_s += 1
+
+    simulation.reset()
+    assert simulation.wait(move, 0)
+    clock.now_s += 2
+    snapshot = simulation.snapshot()
+    assert snapshot.time_s == 2
+    assert snapshot.pose == CENTRE
+    assert snapshot.wheel_deg == WHEELS_STILL
+    assert snapshot.motion.wheel_rpm == WHEELS_STILL
+    assert snapshot.move_left_s is None
+    # The move no longer holds the wheels.
+    simulation.turn_wheels({0: 60})
+    assert simulation.snapshot().motion.wheel_rpm == (60, 0, 0, 0)
 
 
 def test_wall_stops_the_robot_touching_it():
@@ -205,25 +242,35 @@ def test_robot_flat_against_a_wall_cant_turn():
     assert snapshot.blocked
 
 
-def test_turned_robot_is_blocked_by_its_corner():
-    # Turned 45°, the robot's front left corner reaches past the box's
-    # near side, which its front edge doesn't reach unturned.
-    corner_reach_cm = (HALF_LENGTH_CM + HALF_WIDTH_CM) * math.sqrt(0.5)
-    near_side_cm = 100 + (HALF_LENGTH_CM + corner_reach_cm) / 2
-    arena = Arena(
-        width_cm=200,
-        depth_cm=200,
-        wall_height_cm=15,
-        obstacles=(Obstacle(100, near_side_cm + 5, 40, 10, 30),),
-        start=Pose(100, 100, 0),
-    )
-    assert not arena.blocks(Pose(100, 100, 0), *mecanum.OUTLINE_CM)
-    assert arena.blocks(Pose(100, 100, 45), *mecanum.OUTLINE_CM)
-
-
 def test_start_overlapping_a_wall_is_refused():
     with pytest.raises(ValueError):
         simulation_in(empty_arena(Pose(5, 100, 0)))
+
+
+def test_new_arena_starts_the_simulation_again_at_its_start():
+    simulation, clock = simulation_in(empty_arena())
+    move = simulation.start_move(mecanum.motion(0, 10, 0), 4)
+    clock.now_s += 1
+    other_start = Pose(50, 60, 90)
+
+    simulation.use_arena(empty_arena(other_start))
+    assert simulation.wait(move, 0)
+    assert simulation.arena.start == other_start
+    clock.now_s += 2
+    snapshot = simulation.snapshot()
+    assert snapshot.time_s == 2
+    assert snapshot.pose == other_start
+
+
+def test_new_arena_whose_start_is_blocked_is_refused_and_changes_nothing():
+    arena = empty_arena()
+    simulation, _ = simulation_in(arena)
+    blocked = empty_arena(Pose(5, 100, 0))
+    assert simulation.blocks_start(blocked)
+
+    with pytest.raises(ValueError):
+        simulation.use_arena(blocked)
+    assert simulation.arena is arena
 
 
 # Wheels turned one by one. The rules are the robot's:

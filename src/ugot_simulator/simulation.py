@@ -12,8 +12,8 @@ Stepping on the tick alone would end moves up to a tick late, with
 distances that depend on thread scheduling.
 
 Motion is ideal (ADR-0003): the robot moves at exactly the velocity
-commanded, and walls and obstacles cut short the part of a step that
-would go into them.
+commanded, and walls, obstacles, props and cards cut short the part of
+a step that would go into them.
 
 What wheel commands (`turn_wheels`, `turn_wheels_to`) and `stop` do
 to the wheels depends on what set them last, as on the robot
@@ -109,10 +109,25 @@ class _Chassis(Enum):
 
 
 @dataclass(frozen=True)
+class DistanceSensor:
+    """Where a distance sensor sits on the robot, facing straight ahead,
+    and the most it reads. It reads along the line straight ahead of its
+    face (docs/robot-behaviour.md › Requests), and ideally (ADR-0011).
+    """
+
+    # Its face's centre: how far ahead of the robot's centre, and how
+    # high above the floor.
+    ahead_cm: float
+    height_cm: float
+    # What it reads with nothing nearer.
+    range_cm: float
+
+
+@dataclass(frozen=True)
 class Snapshot:
     """The simulation's state at one moment, as the view reads it."""
 
-    # Since the simulation was made.
+    # Since the simulation was made, or its last `Simulation.reset`.
     time_s: float
     pose: Pose
     # What the robot is commanded to do, which it keeps doing while
@@ -121,11 +136,22 @@ class Snapshot:
     # Seconds until the move in progress ends, or `None` when the motion
     # keeps going until another command.
     move_left_s: float | None
-    # A wall or obstacle cut short the last step of motion.
+    # A wall, obstacle, prop or card cut short the last step of motion.
     blocked: bool
-    # How far each wheel has turned since the simulation was made, in
-    # degrees, positive rolling the robot forward, as `Motion.wheel_rpm`.
+    # How far each wheel has turned over `time_s`, in degrees, positive
+    # rolling the robot forward, as `Motion.wheel_rpm`.
     wheel_deg: Wheels
+    # What the distance sensor reads, or `None` for a robot without one.
+    distance_cm: float | None
+    # How fast the robot is turning, in degrees per second, positive
+    # left: `motion.left_turn_deg_s`, unless a wall, obstacle, prop or
+    # card cut the turn short over the last stretch of time simulated at
+    # `motion`.
+    turn_deg_s: float
+
+
+# What `Simulation` says of an arena when `Simulation.blocks_start`.
+START_BLOCKED = "the robot's start overlaps a wall or something in the arena"
 
 
 class Simulation:
@@ -136,9 +162,9 @@ class Simulation:
     moves-answer-when-done). Which commands end a move is the robot's
     behaviour: docs/robot-behaviour.md › Requests.
 
-    A move blocked by a wall or obstacle still ends at its time, with
-    its wheels turning. The robot's wheels turn against a wall too, but
-    when its blocked moves end follows no rule we know
+    A move blocked by a wall, obstacle, prop or card still ends at its time,
+    with its wheels turning. The robot's wheels turn against a wall
+    too, but when its blocked moves end follows no rule we know
     (docs/robot-behaviour.md › Requests), so ideal motion (ADR-0003)
     keeps the time the move would take unblocked.
     """
@@ -149,24 +175,44 @@ class Simulation:
         outline_cm: tuple[float, float],
         kinematics: Kinematics,
         clock: Callable[[], float] = time.monotonic,
+        distance_sensor: DistanceSensor | None = None,
     ) -> None:
         """`outline_cm` is the robot's length and width. `kinematics`
         gives the motion the wheels drive when they're turned one by one.
-        `clock` returns seconds and never goes back.
+        `clock` returns seconds and never goes back. `distance_sensor` is
+        the robot's, if it has one.
 
-        Raises `ValueError` when the arena's start overlaps a wall or
-        an obstacle.
+        Raises `ValueError` when the arena's start overlaps a wall, an
+        obstacle, or a prop's or card's footprint.
         """
-        self.arena = arena
         self._length_cm, self._width_cm = outline_cm
-        if arena.blocks(arena.start, self._length_cm, self._width_cm):
-            raise ValueError("the robot's start overlaps a wall or an obstacle")
+        if self.blocks_start(arena):
+            raise ValueError(START_BLOCKED)
+        # Read without the lock: `use_arena` replaces it whole.
+        self.arena = arena
         self._kinematics = kinematics
         self._clock = clock
-        self._start_s = clock()
+        self._distance_sensor = distance_sensor
+        self._next_move = 0
+        # Moves whose requests haven't been answered.
+        self._waiting: set[int] = set()
+        self._changed = threading.Condition()
+        self._closed = False
+        self._ticker: threading.Thread | None = None
+        self._start_again()
+
+    def _start_again(self) -> None:
+        """Sets the state `reset` returns to, as it is when the simulation
+        is made. Requires the lock, once another thread can reach the
+        simulation.
+        """
+        self._start_s = self._clock()
         # The clock time the state below is at.
         self._time_s = self._start_s
-        self._pose = arena.start
+        self._pose = self.arena.start
+        # The motion the robot last moved at, over a stretch of time,
+        # and how fast it turned then, in degrees per second.
+        self._turned: tuple[Motion, float] = (STOPPED, 0.0)
         self._motion = STOPPED
         self._blocked = False
         self._chassis = _Chassis.FREE
@@ -174,14 +220,8 @@ class Simulation:
         # Wheels turning to an angle, by index in `Wheels`: the clock
         # time each gets there, and its `_wheel_deg` then.
         self._wheel_turns: dict[int, tuple[float, float]] = {}
-        self._next_move = 0
-        # Moves whose requests haven't been answered.
-        self._waiting: set[int] = set()
         # The move the robot is making, and the clock time it ends.
         self._timed: tuple[int, float] | None = None
-        self._changed = threading.Condition()
-        self._closed = False
-        self._ticker: threading.Thread | None = None
 
     def start(self) -> None:
         """Starts the ticker thread."""
@@ -197,6 +237,32 @@ class Simulation:
             self._changed.notify_all()
         if self._ticker is not None:
             self._ticker.join()
+
+    def reset(self) -> None:
+        """Starts the simulation again, as it was when made: the robot
+        stopped at the arena's start, its wheels at 0°, and
+        `Snapshot.time_s` at 0. Ends the moves waiting.
+        """
+        with self._changed:
+            self._end_moves()
+            self._start_again()
+
+    def blocks_start(self, arena: Arena) -> bool:
+        """Returns whether the robot, at `arena`'s start, would overlap a
+        wall, an obstacle, or a prop's or card's footprint.
+        """
+        return arena.blocks(arena.start, self._length_cm, self._width_cm)
+
+    def use_arena(self, arena: Arena) -> None:
+        """Starts the simulation again, as `reset` does, in `arena`.
+        Raises `ValueError` when `blocks_start`, leaving it as it was.
+        """
+        if self.blocks_start(arena):
+            raise ValueError(START_BLOCKED)
+        with self._changed:
+            self._end_moves()
+            self.arena = arena
+            self._start_again()
 
     def drive(self, motion: Motion) -> None:
         """Keeps to `motion` until another command, as a chassis command.
@@ -325,6 +391,8 @@ class Simulation:
                 ),
                 blocked=self._blocked,
                 wheel_deg=Wheels(*self._wheel_deg),
+                distance_cm=self._distance_cm(),
+                turn_deg_s=self._turn_deg_s(),
             )
 
     def _tick(self) -> None:
@@ -364,10 +432,34 @@ class Simulation:
                 ]
             )
             duration_s = end_s - self._time_s
+            heading_deg = self._pose.heading_deg
             self._move_for(duration_s)
+            turned_deg = self._pose.heading_deg - heading_deg
+            self._turned = (self._motion, turned_deg / duration_s)
             for wheel, rpm in enumerate(self._motion.wheel_rpm):
                 self._wheel_deg[wheel] += rpm * _DEG_S_PER_RPM * duration_s
             self._time_s = end_s
+
+    def _distance_cm(self) -> float | None:
+        sensor = self._distance_sensor
+        if sensor is None:
+            return None
+        forward_x, forward_y = self._pose.forward()
+        face = replace(
+            self._pose,
+            x_cm=self._pose.x_cm + sensor.ahead_cm * forward_x,
+            y_cm=self._pose.y_cm + sensor.ahead_cm * forward_y,
+        )
+        distance_cm = self.arena.distance_ahead_cm(face, sensor.height_cm)
+        return min(distance_cm, sensor.range_cm)
+
+    def _turn_deg_s(self) -> float:
+        motion, turn_deg_s = self._turned
+        # A motion no time has passed at yet, as when a command and a
+        # snapshot share a tick of a coarse clock, turns as commanded.
+        if motion != self._motion:
+            return self._motion.left_turn_deg_s
+        return turn_deg_s
 
     def _end_wheel_turns(self) -> None:
         ended = [

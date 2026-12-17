@@ -1,0 +1,31 @@
+{
+  "width_cm": 200,
+  "depth_cm": 150,
+  "start": { "x_cm": 30, "y_cm": 25, "heading_deg": 0 },
+  "obstacles": [
+    { "x_cm": 100, "y_cm": 130, "width_cm": 30, "depth_cm": 20, "height_cm": 20 },
+    { "x_cm": 65, "y_cm": 30, "width_cm": 20, "depth_cm": 20, "height_cm": 15 }
+  ],
+  "props": [
+    { "shape": "ball", "colour": "red", "x_cm": 130, "y_cm": 40 },
+    { "shape": "cube", "colour": "blue", "x_cm": 150, "y_cm": 125 }
+  ],
+  "tracks": [
+    {
+      "points": [
+        [30, 10],
+        [30, 60],
+        { "centre": [60, 60], "turn_deg": -90 },
+        [100, 90],
+        [140, 90],
+        { "centre": [140, 60], "turn_deg": -90 },
+        [170, 20]
+      ]
+    },
+    { "points": [[100, 90], [100, 40]] }
+  ],
+  "cards": [
+    { "tag_id": 0, "x_cm": 50, "y_cm": 148, "facing_deg": 180 },
+    { "tag_id": 1, "x_cm": 198, "y_cm": 110, "facing_deg": 90 }
+  ]
+}

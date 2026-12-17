@@ -1,0 +1,203 @@
+"""The robot's camera: the pictures it takes of the arena, where props
+and tracks show in them, and its requests through the SDK.
+"""
+
+import io
+from dataclasses import replace
+
+import pytest
+from PIL import Image, JpegImagePlugin
+
+from ugot_simulator import camera, mecanum
+from ugot_simulator.arena import Card, Obstacle, Pose, Prop, Track
+from ugot_simulator.arena_file import default_arena
+
+
+def test_picture_is_the_robots_jpeg():
+    arena = default_arena()
+    jpeg = camera.picture(arena, arena.start, mecanum.CAMERA)
+    image = Image.open(io.BytesIO(jpeg))
+    assert image.format == "JPEG"
+    assert image.size == (camera.WIDTH_PX, camera.HEIGHT_PX)
+    assert image.mode == "RGB"
+    # 4:2:2, as the robot's.
+    assert JpegImagePlugin.get_sampling(image) == 1
+
+
+def test_picture_shows_the_mat_below_and_the_wall_ahead():
+    arena = replace(default_arena(), tracks=(), cards=())
+    # Facing the far wall, with nothing between.
+    image = camera.draw(arena, arena.start, mecanum.CAMERA)
+    above_wall, wall, mat = (image.getpixel((300, y)) for y in (20, 220, 470))
+    assert above_wall != wall != mat
+    # The mat is pale, and the wall a darker blue-grey.
+    assert min(mat) > 200
+    assert max(wall) < 200 and wall[2] > wall[0]
+
+
+def test_box_is_drawn_over_a_box_it_hides():
+    # A box whose nearest point is farther from the lens than another
+    # box's still hides part of it: drawn nearest last, the other would
+    # cover it. A long, thin, tall box, and beyond it a short wide box,
+    # whose top shows where the tall box doesn't hide it.
+    tall = Obstacle(x_cm=61, y_cm=104, width_cm=2, depth_cm=92, height_cm=30)
+    short = Obstacle(x_cm=66.25, y_cm=60, width_cm=7.5, depth_cm=20, height_cm=5)
+    # The lens at (50, 50), facing up and right, at 45°.
+    lens = mecanum.CAMERA.ahead_cm * 0.5**0.5
+    pose = Pose(50 - lens, 50 - lens, -45)
+    # Where a line of sight 5° left of the middle, past the tall box,
+    # would reach the short box's top.
+    pixel = (280, 276)
+
+    def seen(*obstacles: Obstacle):
+        arena = replace(default_arena(), obstacles=obstacles)
+        return camera.draw(arena, pose, mecanum.CAMERA).getpixel(pixel)
+
+    assert seen(tall) != seen(short)
+    assert seen(tall, short) == seen(tall)
+    assert seen(short, tall) == seen(tall)
+
+
+# A robot at the bottom of the default arena, facing up it, its camera's
+# lens at `LENS_Y_CM`, with nothing ahead but what a test puts there.
+POSE = Pose(120, 40, 0)
+LENS_Y_CM = POSE.y_cm + mecanum.CAMERA.ahead_cm
+
+
+def seen(*things: Obstacle | Prop) -> list[tuple[int, int, int, int]]:
+    """Returns the boxes of the props among `things` that show from `POSE`."""
+    arena = replace(
+        default_arena(),
+        obstacles=tuple(t for t in things if isinstance(t, Obstacle)),
+        props=tuple(t for t in things if isinstance(t, Prop)),
+    )
+    return [item.box for item in camera.seen_props(arena, POSE, mecanum.CAMERA)]
+
+
+def test_prop_is_drawn_in_its_colour():
+    ball = Prop("ball", "red", 120, LENS_Y_CM + 30, 4)
+    arena = replace(default_arena(), obstacles=(), props=(ball,))
+    [(left, top, width, height)] = seen(ball)
+    middle = (left + width // 2, top + height // 2)
+    red, green, blue = camera.draw(arena, POSE, mecanum.CAMERA).getpixel(middle)
+    assert red > 200 and green < 100 and blue < 100
+
+
+def test_prop_behind_a_box_shows_only_past_it():
+    ball = Prop("ball", "red", 120, LENS_Y_CM + 60, 4)
+    [(left, top, width, height)] = seen(ball)
+    # A box in front, covering the ball's left half.
+    box = Obstacle(117.5, LENS_Y_CM + 30, 5, 2, 10)
+    [(left_past, top_past, width_past, height_past)] = seen(ball, box)
+    assert left_past + width_past == left + width
+    assert width_past == pytest.approx(width / 2, abs=2)
+    assert top_past == top
+    assert height_past == pytest.approx(height, abs=1)
+    # Moved to cover all of it.
+    assert seen(ball, replace(box, x_cm=120)) == []
+
+
+def test_prop_partly_out_of_the_picture_shows_to_its_edge():
+    # How far left of the line ahead the picture's left edge is, 30 cm
+    # ahead of the lens.
+    edge_cm = 30 * (camera.WIDTH_PX / 2) / camera.FOCAL_PX
+    ball = Prop("ball", "red", 120 - edge_cm, LENS_Y_CM + 30, 4)
+    [(left, _, width, height)] = seen(ball)
+    assert left == 0
+    # Its right half: so far off the middle, it shows wider than half
+    # its height, and narrower than all of it.
+    assert height / 2 < width < height
+
+
+# The robot's answers in docs/robot-behaviour.md › Camera, for the props
+# it was tested with, straight ahead, by distance from the camera's face
+# to their nearest side: each a prop, the height in the picture of its
+# boxes' centre, and their least and greatest sizes, in pixels.
+ROBOT_BOXES = [
+    (Prop("ball", "red", 120, LENS_Y_CM + 30 + 2, 4), 303, (60, 71), (60, 71)),
+    (Prop("ball", "red", 120, LENS_Y_CM + 60 + 2, 4), 260, (40, 41), (37, 40)),
+    (Prop("ball", "red", 120, LENS_Y_CM + 100 + 2, 4), 247, (24, 27), (24, 26)),
+    (Prop("cube", "red", 120, LENS_Y_CM + 30 + 1.5, 3), 312, (54, 56), (57, 59)),
+]
+# How far the centres may differ, in pixels; and how much larger than
+# the simulator's the robot's boxes may be, past the object.
+CENTRE_PX = 6
+ROBOT_MARGIN_PX = 14
+
+
+@pytest.mark.parametrize(
+    ("prop", "centre_y", "widths", "heights"),
+    ROBOT_BOXES,
+    ids=["ball 30 cm", "ball 60 cm", "ball 1 m", "cube 30 cm"],
+)
+def test_prop_shows_where_the_robots_did(prop, centre_y, widths, heights):
+    """Guards the camera's place and calibration against the robot's
+    answers. Across, the robot's boxes are off by where the props were
+    placed, so only their height in the picture and their size count.
+    """
+    [(_, top, width, height)] = seen(prop)
+    assert top + height / 2 == pytest.approx(centre_y, abs=CENTRE_PX)
+    for size, robots in ((width, widths), (height, heights)):
+        assert size <= min(robots) and max(robots) <= size + ROBOT_MARGIN_PX
+
+
+def test_track_is_drawn_dark_on_the_mat():
+    # The default arena's start is on a track, facing along it.
+    arena = default_arena()
+    image = camera.draw(arena, arena.start, mecanum.CAMERA)
+    track, mat = image.getpixel((320, 470)), image.getpixel((100, 470))
+    assert max(track) < 60 and min(mat) > 200
+
+
+def test_track_shows_only_where_nothing_hides_it():
+    pose = Pose(120, 40, 0)
+    track = Track(((120, 50), (120, 150)))
+    # Low, so the track shows beyond it.
+    box = Obstacle(120, 75, 10, 4, 2)
+    arena = replace(default_arena(), obstacles=(box,), props=(), tracks=(track,))
+    shown = camera.seen_tracks(arena, pose, mecanum.CAMERA, 1)
+    # Down the middle of the picture: the track, the box, then the track.
+    column = [shown.getpixel((320, y)) for y in range(camera.HEIGHT_PX)]
+    runs = [value for i, value in enumerate(column) if i == 0 or value != column[i - 1]]
+    assert runs == [0, 255, 0, 255]
+
+
+def test_camera_is_read_once_it_is_opened(got, caplog):
+    # As on the robot (docs/robot-behaviour.md › Camera).
+    assert got.read_camera_data() is None
+
+    got.open_camera()
+    image = Image.open(io.BytesIO(got.read_camera_data()))
+    assert image.size == (camera.WIDTH_PX, camera.HEIGHT_PX)
+    assert not caplog.records
+
+
+@pytest.mark.parametrize(
+    ("pose", "card"),
+    [
+        # Facing up the arena, and a card facing back down it.
+        (Pose(100, 50, 0), Card(100, 100, 180, 3, 4)),
+        # Facing left, and a card facing right.
+        (Pose(100, 50, 90), Card(50, 50, 270, 7, 4)),
+    ],
+    ids=["facing down", "facing right"],
+)
+def test_card_shows_its_tags_cells_as_seen_from_in_front(pose, card):
+    arena = replace(default_arena(), obstacles=(), props=(), tracks=(), cards=(card,))
+    image = camera.draw(arena, pose, mecanum.CAMERA).convert("L")
+    corners = [
+        camera.where_shown(pose, mecanum.CAMERA, c) for c in camera.tag_square(card)
+    ]
+    (left, top), _, (right, bottom), _ = corners
+    cells = len(card.tag_cells())
+
+    def cell(row: int, column: int) -> str:
+        x = left + (column + 0.5) * (right - left) / cells
+        y = top + (row + 0.5) * (bottom - top) / cells
+        return "#" if image.getpixel((round(x), round(y))) < 128 else "."
+
+    shown = tuple(
+        "".join(cell(row, column) for column in range(cells)) for row in range(cells)
+    )
+    assert shown == card.tag_cells()
+    assert camera.seen_tags(arena, pose, mecanum.CAMERA) == [card]
