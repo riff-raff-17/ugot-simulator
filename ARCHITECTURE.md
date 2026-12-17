@@ -179,3 +179,4 @@ and a browser view:
 - [0022: The view draws the robot's camera picture with three.js](docs/decisions/0022-the-view-draws-the-robots-camera-picture.md)
 - [0023: Arenas are designed in the view, which other computers can watch alone](docs/decisions/0023-other-computers-can-watch-the-view-alone.md)
 - [0024: Robot looks are only for show, and kept in each browser](docs/decisions/0024-robot-looks-kept-in-each-browser.md)
+- [0025: `scan_device()` doesn't find the simulator](docs/decisions/0025-scan-device-doesnt-find-the-simulator.md)
