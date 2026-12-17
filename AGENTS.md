@@ -15,6 +15,16 @@ for, for them to run: never run code on a robot yourself. If they
 can't, ask for the test on the issue. Don't build on a guess
 meanwhile: leave that part out of the pull request, or stop.
 
+## Issues and pull requests
+
+Before starting, find the issue the work is for, or write one, as
+[Picking up work](CONTRIBUTING.md#picking-up-work) says. When it's
+done, write the pull request's title and description as
+[Git and pull requests](CONTRIBUTING.md#git-and-pull-requests) says,
+with the issue it closes and what was checked by hand, on which
+system, and give them to the person you're working for unless you
+open the pull request yourself.
+
 ## Running the simulator
 
 A simulator started in the background ignores Ctrl+C: stop it with
