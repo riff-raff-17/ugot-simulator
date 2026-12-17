@@ -3,9 +3,11 @@ skips, and what a program starting does.
 """
 
 import logging
+import re
 import socket
 import threading
 from importlib.metadata import version
+from pathlib import Path
 
 import grpc
 import pytest
@@ -90,6 +92,15 @@ def test_warns_about_an_untested_ugot(monkeypatch):
     assert f"ugot {version('ugot')} hasn't been tested" in (
         fake_robot.ugot_version_warning() or ""
     )
+
+
+def test_untested_ugot_warning_links_to_the_bug_report_form(monkeypatch):
+    monkeypatch.setattr(fake_robot, "TESTED_UGOT_VERSIONS", ("0.0.1",))
+    link = re.search(
+        r"/issues/new\?template=(\S+)$", fake_robot.ugot_version_warning() or ""
+    )
+    assert link, "the warning doesn't end with a link to a new issue"
+    assert (Path(__file__).parents[1] / ".github/ISSUE_TEMPLATE" / link[1]).is_file()
 
 
 def test_tested_ugot_gets_no_warning(monkeypatch):

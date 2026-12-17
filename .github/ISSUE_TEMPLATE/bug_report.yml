@@ -1,0 +1,75 @@
+# GitHub's issue form for bug reports, shown under New issue. Schema:
+# https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/syntax-for-githubs-form-schema
+name: Bug report
+description: The simulator does something wrong, crashes, or acts differently from the real robot.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Please search the open issues first: it may be known already.
+
+        If the simulator says it skipped a call, that call isn't simulated yet, which isn't a bug: [What it simulates](https://github.com/riff-raff-17/ugot-simulator#what-it-simulates) lists what is.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: What you did, and what the simulator did. A screenshot helps for the view.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: If the real robot does it differently, say what the robot does.
+    validations:
+      required: true
+  - type: textarea
+    id: program
+    attributes:
+      label: Your program
+      description: The shortest program that shows the bug, if it happens while a program runs.
+      render: python
+  - type: dropdown
+    id: ran-as
+    attributes:
+      label: How you ran it
+      options:
+        - A .py file
+        - A Jupyter notebook
+        - No program was running
+  - type: textarea
+    id: output
+    attributes:
+      label: What the simulator printed
+      description: Everything in the window where `ugot-sim` runs, and any error your program printed.
+      render: text
+  - type: input
+    id: simulator-version
+    attributes:
+      label: Simulator version
+      description: What `ugot-sim --version` prints.
+      placeholder: ugot-sim 0.9.0
+    validations:
+      required: true
+  - type: input
+    id: ugot-version
+    attributes:
+      label: ugot SDK version
+      description: The Version line of what `pip show ugot` prints.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Computer
+      description: Its operating system and version, and what `python --version` prints.
+      placeholder: Windows 11, Python 3.12.4
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser
+      description: If the bug is in the view.
+      placeholder: Chrome 131

@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterator
 from concurrent import futures
 from http.server import BaseHTTPRequestHandler
 from importlib import import_module
-from importlib.metadata import version
+from importlib.metadata import metadata, version
 from itertools import chain
 
 import grpc
@@ -372,8 +372,18 @@ def ugot_version_warning() -> str | None:
     return (
         f"ugot {installed} hasn't been tested with the simulator (tested: "
         f"{', '.join(TESTED_UGOT_VERSIONS)}). Most programs will still run; "
-        "if yours doesn't, tell us which ugot version you have."
+        f"if yours doesn't, report it: {_bug_report_url()}"
     )
+
+
+def _bug_report_url() -> str:
+    """Returns the address of a new issue with the bug report form,
+    `.github/ISSUE_TEMPLATE/bug_report.yml`, from pyproject.toml's
+    `Issues`.
+    """
+    urls = metadata("ugot-simulator").get_all("Project-URL")
+    issues = dict(url.split(", ", 1) for url in urls)["Issues"]
+    return f"{issues}/new?template=bug_report.yml"
 
 
 def sdk_methods() -> dict[str, descriptor.MethodDescriptor]:
