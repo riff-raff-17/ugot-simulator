@@ -1,0 +1,7 @@
+# The New issue page's settings, besides its forms. Schema:
+# https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/configuring-issue-templates-for-your-repository#configuring-the-template-chooser
+blank_issues_enabled: true
+contact_links:
+  - name: How to write an issue, and how to contribute
+    url: https://github.com/riff-raff-17/ugot-simulator/blob/main/CONTRIBUTING.md#writing-an-issue
+    about: What an issue says, and how open work is picked up.
