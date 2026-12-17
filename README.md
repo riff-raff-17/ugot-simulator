@@ -18,6 +18,10 @@ got = ugot.UGOT()
 got.initialize('127.0.0.1')  # the simulator, instead of your robot
 ```
 
+`scan_device()` doesn't find the simulator
+([decision 0025](https://github.com/riff-raff-17/ugot-simulator/blob/main/docs/decisions/0025-scan-device-doesnt-find-the-simulator.md)):
+give `initialize()` the simulator's address yourself.
+
 The simulated robot moves exactly as commanded. The real one speeds
 up, slips and slows down as its battery runs low, so tune distances and
 timings on the robot itself. Why:
