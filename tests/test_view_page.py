@@ -50,6 +50,13 @@ CHROMIUM_ARGS_VARIABLE = "VIEW_TEST_CHROMIUM_ARGS"
 # longer than a page drawing in software on a busy machine takes.
 TIMEOUT_S = 10
 
+# The size of every page a test opens, in CSS pixels: smaller than
+# Playwright's own, and the size of the notebook frame in
+# README.md › Quickstart, which students watch the view in. `frame`, in
+# view/view.js, draws every animation frame, which in software costs
+# time with each pixel drawn.
+PAGE_SIZE = {"width": 800, "height": 500}
+
 # Resolves once the page has drawn two more frames, so with every state
 # it had received.
 _TWO_FRAMES = """() => new Promise((resolve) => {
@@ -115,7 +122,7 @@ def page(browser: Browser, served):
     field the `arena` event hasn't (`_MISSING_FIELDS_LOGGED`).
     """
     server, *_ = served
-    page = browser.new_page()
+    page = browser.new_page(viewport=PAGE_SIZE)
     page.add_init_script(_MISSING_FIELDS_LOGGED)
     errors: list[str] = []
     page.on(
@@ -222,7 +229,7 @@ def test_first_frame_after_the_arena_and_state_draws_without_webgl_errors(
     fixture's frames always come first, so this test opens its own.
     """
     server, simulation, *_ = served
-    page = browser.new_page()
+    page = browser.new_page(viewport=PAGE_SIZE)
     page.add_init_script(_HOLD_FRAMES)
     messages: list[str] = []
     page.on("console", lambda message: messages.append(message.text))
