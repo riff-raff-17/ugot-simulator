@@ -1,9 +1,9 @@
 """The view server: serves the view's files, and streams the
-simulation's state to the page as server-sent events (ADR-0023).
+simulation's state to the page as server-sent events (ADR-0026).
 
 `ViewServer` reads the simulation, through `Simulation.snapshot` and
 `Simulation.arena`, and changes only its arena, when a page saves one,
-or uses or deletes an arena file (ADR-0023), and whether a program
+or uses or deletes an arena file (ADR-0026), and whether a program
 starting leaves the robot where it is (`keep_position`, ADR-0021).
 Each page holds one `/state` stream, which sends, in this order:
 
@@ -46,6 +46,7 @@ import json
 import logging
 import os
 import re
+import socket
 import socketserver
 import sys
 import threading
@@ -111,6 +112,25 @@ _CONTENT_TYPES = {
 # The largest request the view server reads, and arena file it lists,
 # in bytes: many times an arena at the limits `Arena.problems` sets.
 _MAX_REQUEST_BYTES = 2_000_000
+
+# The most connections from other computers the view server holds open
+# at once. A browser opens at most 6 to one server, and a page keeps one
+# of them, its stream. Well under the 256 files a process may have open
+# on macOS unless it asks for more, as the fake robot needs some too.
+_MOST_FROM_OTHER_COMPUTERS = 64
+
+# How long the view server waits for each part of a request to arrive,
+# in seconds, before it closes the connection. A request sent a little
+# at a time, each part within this, isn't cut off: from another
+# computer, it holds one of `_MOST_FROM_OTHER_COMPUTERS` meanwhile.
+_READ_TIMEOUT_S = 10
+
+# How long the view server waits for a page to take each thing written
+# to it, in seconds, before it closes the connection: a whole file, or
+# one event of the stream. Ends the stream of a computer that has gone
+# to sleep or off the network. Long enough for `three.core.js` over a
+# slow network.
+_WRITE_TIMEOUT_S = 60
 
 # A name for a new arena file, without `.json`: letters, digits, spaces,
 # - and _, neither starting nor ending with a space, which Windows
@@ -227,6 +247,11 @@ class ViewServer(ThreadingHTTPServer):
     """Serves the view, and the `/state` stream, on a thread of its own."""
 
     daemon_threads = True
+    # How many connections can wait to be taken, which the system caps:
+    # at 128 on macOS unless set higher. When more arrive at once than
+    # wait, macOS resets some, this computer's among them, where Linux
+    # has them try again.
+    request_queue_size = 128
     # On Windows, reusing the address would let a second simulator
     # listen on the port too, rather than failing. Elsewhere it lets a
     # restarted simulator listen at once, while the last one's closed
@@ -273,6 +298,10 @@ class ViewServer(ThreadingHTTPServer):
         self._keep_position_lock = threading.Lock()
         # Held while the arena, or a file, changes.
         self._changing = threading.Lock()
+        # The connections from other computers open now: no more than
+        # `_MOST_FROM_OTHER_COMPUTERS`.
+        self._from_other_computers: set[socket.socket] = set()
+        self._from_other_computers_lock = threading.Lock()
         self.files = _view_files()
         self.closed = threading.Event()
         self._thread: threading.Thread | None = None
@@ -292,6 +321,28 @@ class ViewServer(ThreadingHTTPServer):
         # `send_error` writes. Any other error is printed.
         if not isinstance(sys.exception(), ConnectionError):
             super().handle_error(request, client_address)
+
+    def verify_request(self, request, client_address) -> bool:
+        # Refuses a connection from another computer while
+        # `_MOST_FROM_OTHER_COMPUTERS` are open, so that many can't slow
+        # or stop the simulator. Taking the connection only to answer
+        # that would take a thread for each, so it's closed unanswered:
+        # a page's stream tries again (`_RETRY_MS`). ADR-0026.
+        if _is_loopback(client_address):
+            return True
+        with self._from_other_computers_lock:
+            if len(self._from_other_computers) >= _MOST_FROM_OTHER_COMPUTERS:
+                return False
+            self._from_other_computers.add(request)
+        return True
+
+    def shutdown_request(self, request) -> None:
+        # Called once for each connection taken, refused or not, as it
+        # closes. Forgotten before it's closed, so a page that sees it
+        # close can open another.
+        with self._from_other_computers_lock:
+            self._from_other_computers.discard(request)
+        super().shutdown_request(request)
 
     @property
     def port(self) -> int:
@@ -568,8 +619,29 @@ _ONLY_THIS_COMPUTER = "Only the computer the simulator runs on can make changes.
 _REFUSED = object()
 
 
+def _is_loopback(client_address) -> bool:
+    """Returns whether a connection's `client_address`, as
+    `socket.accept` gives it, is this computer's loopback address.
+    """
+    address = ipaddress.ip_address(client_address[0].split("%")[0])
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        address = address.ipv4_mapped
+    return address.is_loopback
+
+
 class _Handler(BaseHTTPRequestHandler):
     server: ViewServer
+
+    def setup(self) -> None:
+        super().setup()
+        # The limit for reading the request; `send_response` sets the one
+        # for writing the answer. `handle_one_request` ends a request that
+        # meets either.
+        self.connection.settimeout(_READ_TIMEOUT_S)
+
+    def send_response(self, code: int, message: str | None = None) -> None:
+        self.connection.settimeout(_WRITE_TIMEOUT_S)
+        super().send_response(code, message)
 
     def do_GET(self) -> None:
         path = urlsplit(self.path).path
@@ -662,12 +734,9 @@ class _Handler(BaseHTTPRequestHandler):
         A forwarder on this computer (`socat`, a proxy) in front of the
         view would make every request it passes on come from this
         computer, and let every viewer edit (invariant:
-        edits-from-this-computer). ADR-0023.
+        edits-from-this-computer). ADR-0026.
         """
-        address = ipaddress.ip_address(self.client_address[0].split("%")[0])
-        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
-            address = address.ipv4_mapped
-        if not address.is_loopback:
+        if not _is_loopback(self.client_address):
             return False
         hostname = urlsplit(f"//{self.headers.get('Host', '')}").hostname
         if hostname == "localhost":

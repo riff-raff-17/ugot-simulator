@@ -1,6 +1,6 @@
 # 0023: Arenas are designed in the view, which other computers can watch alone
 
-Status: Accepted
+Status: Superseded by 0026
 
 Supersedes [0020](0020-arenas-designed-in-the-view-saved-by-the-simulator.md),
 and restates the parts of it that stand.

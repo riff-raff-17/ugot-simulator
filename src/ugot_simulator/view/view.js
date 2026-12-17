@@ -308,6 +308,11 @@ function showEditable(message) {
   note.hidden = editable;
 }
 
+// Whether the page was opened at this computer's loopback address. The
+// simulator can turn another computer's connections away
+// (`ViewServer.verify_request`), and the page can't tell when it has.
+const atLoopback = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+
 function connect() {
   const source = new EventSource('state');
   source.addEventListener('open', () => {
@@ -315,8 +320,10 @@ function connect() {
     elements.connection.classList.add('connected');
   });
   source.addEventListener('error', () => {
-    elements.connection.textContent =
-      'Not connected. Is the simulator running? Trying again…';
+    elements.connection.textContent = atLoopback
+      ? 'Not connected. Is the simulator running? Trying again…'
+      : 'Not connected. Is the simulator running, or are many computers ' +
+        'watching it? Trying again…';
     elements.connection.classList.remove('connected');
   });
   source.addEventListener('arena', (event) => onArena(JSON.parse(event.data)));

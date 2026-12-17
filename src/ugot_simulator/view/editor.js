@@ -1,4 +1,4 @@
-// The arena's editor: the view's editing mode, from above (ADR-0023).
+// The arena's editor: the view's editing mode, from above (ADR-0026).
 //
 // It edits a draft of the arena in its file's form (docs/arenas.md), so
 // a curve stays a curve. Each change is sent to the view server's

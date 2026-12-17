@@ -161,7 +161,7 @@ def main() -> None:
         )
     # Only the view is opened to the network: the fake robot and the
     # picture port stay at `--host`, or anyone on the network could run
-    # programs. ADR-0023.
+    # programs. ADR-0026.
     view_host = "0.0.0.0" if args.watch_from_network else args.host
     try:
         _require_no_listener(view_host, view_server.PORT)
