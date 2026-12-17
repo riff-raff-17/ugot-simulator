@@ -32,7 +32,14 @@ if TYPE_CHECKING:
     from ugot_simulator.arena import Arena
     from ugot_simulator.fake_robot import Handler
 
-# The robot's length and width overall.
+# The builds on this chassis, as `getDeviceModel` names them: the
+# mecanum, and the engineering vehicle, a mecanum with an arm on top,
+# which drives as the mecanum does (ADR-0027). The simulator starts as
+# the first; the view chooses another.
+MODELS = ("mecanum", "engineer")
+
+# The robot's length and width overall. The engineering vehicle's arm
+# stays inside it (ADR-0027).
 OUTLINE_CM = (29.0, 21.0)
 HEIGHT_CM = 12.0
 WHEEL_DIAMETER_CM = 8.0
@@ -91,16 +98,24 @@ _SENSOR_SERVICE = "/SensorPackage.SensorServiceGrpc"
 _DEVICE_SERVICE = "/DevicePackage.DeviceServiceGrpc"
 
 
-def simulation(arena: Arena, clock: Callable[[], float] = time.monotonic) -> Simulation:
-    """Returns a simulation of the mecanum robot in `arena`, on `clock`, as
-    `Simulation` takes it. Raises as `Simulation` does.
+def simulation(
+    arena: Arena,
+    clock: Callable[[], float] = time.monotonic,
+    model: str = MODELS[0],
+) -> Simulation:
+    """Returns a simulation of the robot built on this chassis as `model`,
+    one of `MODELS`, in `arena`, on `clock`, as `Simulation` takes it.
+    Raises as `Simulation` does.
     """
+    if model not in MODELS:
+        raise ValueError(f"not a model on this chassis: {model!r}")
     return Simulation(
         arena,
         OUTLINE_CM,
         motion_from_wheels,
         clock,
         distance_sensor=DISTANCE_SENSOR,
+        model=model,
     )
 
 

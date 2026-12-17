@@ -167,6 +167,23 @@ def test_keep_position_box_sets_and_shows_the_simulators_setting(page: Page, ser
     expect(box).not_to_be_checked()
 
 
+def test_model_list_changes_and_shows_the_simulators_model(page: Page, served):
+    server, simulation, *_ = served
+    models = page.locator("#robot-model")
+    expect(models).to_be_enabled()
+    expect(models).to_have_value("mecanum")
+
+    models.select_option("engineer")
+    deadline = time.monotonic() + TIMEOUT_S
+    while simulation.model != "engineer":
+        assert time.monotonic() < deadline, "the list's change never arrived"
+        time.sleep(0.05)
+
+    # As another page choosing the mecanum.
+    server.set_model("mecanum")
+    expect(models).to_have_value("mecanum")
+
+
 # Returns whether anything is drawn in the panel's camera picture.
 _PICTURE_DRAWN = """() => {
   const picture = document.getElementById('camera-picture');
@@ -870,6 +887,15 @@ def test_garage_opens_on_the_robot_and_closes_back_to_the_view(page: Page):
     expect(page.locator("#watching")).to_be_visible()
     expect(page.locator("#open-garage")).to_be_visible()
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+
+
+@pytest.mark.parametrize("served", ["engineer"], indirect=True)
+def test_engineering_vehicle_is_drawn_in_the_view_and_the_garage(page: Page):
+    """Its arm (ADR-0027) is drawn without errors, which `page` fails on."""
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+    open_garage(page)
+    page.locator("#garage-done").click()
+    expect(page.locator("#open-garage")).to_be_visible()
 
 
 def test_panel_hides_and_shows_with_the_view_taking_its_place(page: Page):

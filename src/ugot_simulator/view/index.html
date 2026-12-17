@@ -139,7 +139,8 @@
   #garage .show { margin: 8px 0; }
   .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
   .note.failed { color: #a12622; }
-  #arena-file { font: inherit; width: 100%; padding: 3px 5px; }
+  #arena-file, #robot-model { font: inherit; width: 100%; padding: 3px 5px; }
+  #robot-model-label { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
   #editor-problems { padding: 0; margin: 0; list-style: none; }
   #editor-problems li {
     background: #fdecea; color: #a12622; padding: 6px 8px;
@@ -248,6 +249,10 @@
           width="640" height="480"></canvas>
 
   <h2>Robot</h2>
+  <!-- Its choices and choice from the simulator's `arena` event; usable
+       once that says this computer may change it. -->
+  <label id="robot-model-label">Model
+    <select id="robot-model" disabled autocomplete="off"></select></label>
   <!-- Ticked or not by the simulator's `keep-position` event; usable
        once the `arena` event says this computer may change it. -->
   <div class="show">

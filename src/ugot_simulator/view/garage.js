@@ -29,9 +29,13 @@ import { Robot } from './robot.js';
 // outline, corner to corner.
 const TURNTABLE = { radius: 24, height: 1.2 };
 // The camera: where it starts, and where it looks, in cm from the
-// turntable's centre on the floor; and how near and far it may go.
+// turntable's centre on the floor, for a robot `CAMERA_FOR_HEIGHT` high;
+// and how near and far it may go. A taller robot, such as the
+// engineering vehicle, is seen from further off, looking higher, so it
+// all shows.
 const CAMERA_START = [42, 30, 42];
 const CAMERA_LOOK = [0, 9, 0];
+const CAMERA_FOR_HEIGHT = 12;
 const CAMERA_DISTANCE = { min: 22, max: 140 };
 // How fast the robot turns until the student drags it, in turns a
 // minute: OrbitControls' `autoRotateSpeed`, given each frame's time.
@@ -113,16 +117,23 @@ export class Garage {
     this.open = true;
     this._shape = shape;
     this._lastFrameS = null;
-    this._camera.position.set(...CAMERA_START);
-    this._controls.target.set(...CAMERA_LOOK);
     this._controls.autoRotate = true;
     this._controls.autoRotateSpeed = AUTO_TURN;
     this._controls.enabled = true;
-    this._controls.update();
     this._view.setControlsOn(false);
     this._showLook();
     this._elements.garage.hidden = false;
     this._build();
+    // For each cm the robot is taller than `CAMERA_FOR_HEIGHT`, the
+    // camera looks half a cm higher and stands 1.5 cm further off.
+    const taller = Math.max(0, this._robot.height - CAMERA_FOR_HEIGHT);
+    const look = new THREE.Vector3(...CAMERA_LOOK);
+    look.y += taller / 2;
+    const away = new THREE.Vector3(...CAMERA_START).sub(new THREE.Vector3(...CAMERA_LOOK));
+    away.setLength(away.length() + taller * 1.5);
+    this._controls.target.copy(look);
+    this._camera.position.copy(look).add(away);
+    this._controls.update();
   }
 
   // Closes the garage. Safe to call while closed, or after a failure.

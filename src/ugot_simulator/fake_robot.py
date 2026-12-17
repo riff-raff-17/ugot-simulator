@@ -426,7 +426,7 @@ class FakeRobot(grpc.GenericRpcHandler):
         )
         self._on_program_start = on_program_start
         self._handlers: dict[str, Handler] = {
-            "/DevicePackage.DeviceServiceGrpc/getDeviceModel": _get_device_model,
+            "/DevicePackage.DeviceServiceGrpc/getDeviceModel": self._get_device_model,
             "/DevicePackage.DeviceServiceGrpc/getLanguage": self._get_language,
             **mecanum.handlers(simulation),
         }
@@ -488,6 +488,12 @@ class FakeRobot(grpc.GenericRpcHandler):
             self._simulation.reset()
         # The robot's answer: docs/robot-behaviour.md › Requests.
         return device_pb2.GetLangResponse(code=0, lang="Global")
+
+    def _get_device_model(self, request: Message, context) -> Message:
+        # The mecanum's answer is the robot's (docs/robot-behaviour.md ›
+        # Requests); the engineering vehicle's is the name the SDK checks
+        # for (ADR-0027).
+        return device_pb2.DeviceModelResponse(name=self._simulation.model)
 
     def _warn_once(self, path: str, request: Message) -> None:
         name = _sent_by(path, request)
@@ -648,10 +654,3 @@ def _device_kind(devices) -> str | None:
     if not devices:
         return None
     return "motor" if devices[0].dev == mecanum.MOTOR_DEV else "servo"
-
-
-# The answer below is the robot's: see docs/robot-behaviour.md.
-
-
-def _get_device_model(request: Message, context) -> Message:
-    return device_pb2.DeviceModelResponse(name="mecanum")

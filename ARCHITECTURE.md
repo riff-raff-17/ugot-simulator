@@ -61,9 +61,11 @@ One process, started by one command, holds three parts:
   It changes nothing but the arena, which its editor and arena list
   change through the view server
   ([0026](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)),
-  and the Keep position box
-  ([0021](docs/decisions/0021-keep-position-box-in-the-view.md)), so it
-  can change without changing the rest of the simulation.
+  the Keep position box
+  ([0021](docs/decisions/0021-keep-position-box-in-the-view.md)), and
+  the robot's model
+  ([0027](docs/decisions/0027-the-engineering-vehicle-is-the-mecanum-with-an-arm.md)),
+  so it can change without changing the rest of the simulation.
 
 Why a fake robot rather than a replacement SDK:
 [0001](docs/decisions/0001-fake-robot-behind-real-sdk.md). Why Python
@@ -101,9 +103,10 @@ and a browser view:
   answered only when the move has ended, as on the real robot (see
   [Robot behaviour](docs/robot-behaviour.md)).
 - **edits-from-this-computer**: The view server lists, checks, saves,
-  uses or deletes arena files, or changes Keep position, only for a
-  request from a page it served, on the computer it runs on. From another computer or another web
-  page, the view only watches.
+  uses or deletes arena files, or changes Keep position or the robot's
+  model, only for a request from a page it served, on the computer it
+  runs on. From another computer or another web page, the view only
+  watches.
 
 ## Glossary
 
@@ -119,7 +122,11 @@ and a browser view:
 - **Move**: a movement that ends on its own, after a time, a distance
   or an angle. One that keeps going is a continuous move.
 - **Model**: the robot's build as the SDK names it (`mecanum`,
-  `balance`, ...), which the `getDeviceModel` request reports.
+  `balance`, ...), which the `getDeviceModel` request reports, and
+  the view's Model list chooses among those simulated.
+- **Engineering vehicle**: the model `engineer`, the mecanum with an
+  arm and a clamp on top
+  ([0027](docs/decisions/0027-the-engineering-vehicle-is-the-mecanum-with-an-arm.md)).
 - **Arena**: the simulated floor with its walls, obstacles, props,
   tracks and cards.
 - **Arena file**: an arena written as JSON, which `ugot-sim --arena`
@@ -181,3 +188,4 @@ and a browser view:
 - [0024: Robot looks are only for show, and kept in each browser](docs/decisions/0024-robot-looks-kept-in-each-browser.md)
 - [0025: `scan_device()` doesn't find the simulator](docs/decisions/0025-scan-device-doesnt-find-the-simulator.md)
 - [0026: Arenas are designed in the view, which other computers can watch alone, within limits](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)
+- [0027: The engineering vehicle is the mecanum with an arm, chosen in the view](docs/decisions/0027-the-engineering-vehicle-is-the-mecanum-with-an-arm.md)

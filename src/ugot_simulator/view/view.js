@@ -35,6 +35,10 @@ const FOLLOW_ABOVE_CM = 75;
 const FOLLOW_AHEAD_CM = 20;
 const FOLLOW_RATE = 4;
 
+// What the Model list calls each of the `arena` event's `models`; any
+// other goes by its own name.
+const MODEL_NAMES = { mecanum: 'Mecanum', engineer: 'Engineer' };
+
 const elements = Object.fromEntries(
   ['connection', 'doing', 'move-left', 'blocked', 'time', 'position', 'heading',
     'wheels', 'distance', 'skipped-note', 'warnings', 'trail', 'clear-trail', 'beam',
@@ -42,7 +46,7 @@ const elements = Object.fromEntries(
     'edit-arena', 'edit-arena-note', 'arena-files', 'arena-file', 'use-arena',
     'delete-arena', 'delete-arena-check', 'delete-arena-question', 'delete-arena-yes',
     'delete-arena-no', 'arena-status', 'arena-folder', 'keep-position', 'open-garage', 'toggle-panel', 'panel',
-    'name-tag']
+    'name-tag', 'robot-model']
     .map((id) => [id, document.getElementById(id)]),
 );
 const cameraButtons = document.querySelectorAll('[data-camera]');
@@ -112,6 +116,7 @@ function start() {
   // Without the 3D view, the panel is all the page shows.
   elements['toggle-panel'].hidden = !view;
   elements['keep-position'].addEventListener('change', changeKeepPosition);
+  elements['robot-model'].addEventListener('change', changeModel);
   listenToArenaFiles();
   connect();
 }
@@ -294,6 +299,37 @@ async function changeKeepPosition() {
   }
 }
 
+// Has the simulator build the robot as the model the Model list now
+// says, where it is (ADR-0027). Every page's list follows the `arena`
+// event; this one's goes back if the change fails.
+async function changeModel() {
+  const list = elements['robot-model'];
+  try {
+    const response = await fetch('model', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: list.value }),
+    });
+    if (response.ok) return;
+  } catch {
+    // Put back below.
+  }
+  if (arenaMessage) list.value = arenaMessage.robot.model;
+}
+
+// Lists the `arena` event's `models` in the Model list, choosing the
+// robot's.
+function showModels(message) {
+  const list = elements['robot-model'];
+  const listed = [...list.options].map((option) => option.value);
+  if (listed.join() !== message.models.join()) {
+    list.replaceChildren(...message.models.map((model) => new Option(MODEL_NAMES[model] ?? model, model)));
+  }
+  list.value = message.robot.model;
+  // invariant: edits-from-this-computer
+  list.disabled = !message.editing.allowed;
+}
+
 // Allows editing, or says why it can't be, by the `arena` event's
 // `message`.
 function showEditable(message) {
@@ -336,9 +372,13 @@ function connect() {
 }
 
 function onArena(message) {
+  const modelChanged = arenaMessage !== null && message.robot.model !== arenaMessage.robot.model;
   arena = message.arena;
   arenaMessage = message;
   showEditable(message);
+  showModels(message);
+  // Another page may change the model while this one's garage is open.
+  if (modelChanged && garage?.open) garage.start(message.robot);
   // invariant: edits-from-this-computer
   elements['keep-position'].disabled = !message.editing.allowed;
   // While editing, drawn when the editor stops.
