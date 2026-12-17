@@ -71,17 +71,26 @@ This installs UBTECH's `ugot` SDK too, if you don't have it yet.
 
 ## What it simulates
 
-For now, the mecanum chassis: driving, turning and strafing, its
-wheel motors, its distance sensor, its camera's pictures, colour
-recognition, single-track line following, AprilTag recognition, its
-list of devices, and its controller's gyro and attitude, in an arena
-with walls, boxes, coloured balls and cubes, a track to follow, and
-cards with AprilTags, shown in 3D in your browser. You can design
-arenas of your own in your browser, and keep them as files.
+For now, the mecanum chassis:
 
-Planned: the other models (balance, transform,
-wheel-legged, spider, dog, engineer), the rest of vision,
-audio, the screen and lights.
+- **Moving:** driving, turning and strafing, and its wheel motors.
+- **Sensing:** its distance sensor, and its controller's gyro and
+  attitude.
+- **Its camera:** its pictures, colour recognition, single-track line
+  following and AprilTag recognition.
+- **Its list of devices.**
+
+It drives in an arena with walls, boxes, coloured balls and cubes, a
+track to follow, and cards with AprilTags, shown in 3D in your browser.
+There you can also:
+
+- design arenas of your own, and keep them as files;
+- give the robot a look of your own in the garage: colours, rims,
+  decals, a topper and a name. It's only for show, and kept in your
+  browser.
+
+Planned: the other models (balance, transform, wheel-legged, spider,
+dog, engineer), the rest of vision, audio, the screen and lights.
 
 Calls the simulator doesn't simulate yet still work: your program
 keeps running, and the simulator tells you which call it skipped.

@@ -147,6 +147,11 @@ and a browser view:
 - **Simulation**: the arena, the simulated robot in it and the clock
   that moves it.
 - **View**: the web page that shows the simulation.
+- **Look**: the robot's colours, parts and name as the view draws
+  them, chosen in the garage and kept in the browser; only for show
+  ([0024](docs/decisions/0024-robot-looks-kept-in-each-browser.md)).
+  Not a model, which is the robot's build.
+- **Garage**: the view's mode for choosing the robot's look.
 
 ## Decisions
 
@@ -173,3 +178,4 @@ and a browser view:
 - [0021: A program starting starts the simulation again, unless Keep position is ticked](docs/decisions/0021-keep-position-box-in-the-view.md)
 - [0022: The view draws the robot's camera picture with three.js](docs/decisions/0022-the-view-draws-the-robots-camera-picture.md)
 - [0023: Arenas are designed in the view, which other computers can watch alone](docs/decisions/0023-other-computers-can-watch-the-view-alone.md)
+- [0024: Robot looks are only for show, and kept in each browser](docs/decisions/0024-robot-looks-kept-in-each-browser.md)

@@ -15,12 +15,16 @@
     --accent: #2f80ed;
     --warn-bg: #fff4e0;
     --warn-text: #8a4b00;
+    --panel-width: 300px;
+    /* How long the panel takes to slide out or in. */
+    --panel-slide: 0.2s;
     font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
     font-size: 14px;
     color: var(--text);
   }
   html, body { margin: 0; height: 100%; }
-  body { display: flex; background: #dde3ea; }
+  /* The panel slides out past the right edge, unseen. */
+  body { display: flex; background: #dde3ea; overflow: hidden; }
   #scene { flex: 1; position: relative; min-width: 0; }
   #scene canvas { display: block; }
   #no-webgl {
@@ -28,9 +32,19 @@
     max-width: 28em; padding: 1em; text-align: center;
   }
   #panel {
-    width: 300px; flex: none; overflow-y: auto; padding: 16px;
+    width: var(--panel-width); flex: none; overflow-y: auto; padding: 16px;
     box-sizing: border-box; background: var(--panel);
     box-shadow: 0 0 12px rgba(0, 0, 0, 0.12);
+    transition: margin-right var(--panel-slide) ease;
+  }
+  /* Slid out, the 3D view widening as it goes, then hidden, so the
+     keyboard can't reach it; shown at once as it slides back in. */
+  #panel.closed {
+    margin-right: calc(-1 * var(--panel-width)); visibility: hidden;
+    transition: margin-right var(--panel-slide) ease, visibility 0s var(--panel-slide);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #panel, #panel.closed { transition: none; }
   }
   h1 { font-size: 18px; margin: 0 0 4px; }
   h2 {
@@ -93,17 +107,36 @@
     position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
   }
   #editor-overlay[hidden] { display: none; }
-  #editor[hidden], #watching[hidden] { display: none; }
-  #editor label.field[hidden] { display: none; }
+  /* Buttons over the 3D view's top right, beside the panel. */
+  #view-buttons {
+    position: absolute; top: 10px; right: 10px; z-index: 1;
+    display: flex; gap: 6px;
+  }
+  button.icon {
+    display: grid; place-items: center; width: 34px; height: 34px; padding: 0;
+    background: rgba(255, 255, 255, 0.92); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
+  }
+  button.icon[hidden], .show label[hidden] { display: none; }
+  button.icon svg {
+    width: 20px; height: 20px; fill: none; stroke: currentColor;
+    stroke-linecap: round; stroke-linejoin: round;
+  }
+  #editor[hidden], #watching[hidden], #garage[hidden] { display: none; }
+  #editor label.field[hidden], #garage label.field[hidden], #garage-custom[hidden] {
+    display: none;
+  }
   #editor .segmented { flex-wrap: wrap; }
-  #editor label.field {
+  #editor label.field, #garage label.field {
     display: grid; grid-template-columns: 7em 1fr; align-items: center;
     gap: 6px; margin: 3px 0;
   }
-  #editor input[type="number"], #editor input[type="text"], #editor select {
+  #editor input[type="number"], #editor input[type="text"], #editor select,
+  #garage input[type="number"], #garage input[type="text"], #garage select {
     font: inherit; min-width: 0; padding: 3px 5px;
     border: 1px solid #c4ccd6; border-radius: 4px;
   }
+  #garage input[type="color"] { width: 100%; height: 28px; padding: 0 2px; }
+  #garage .show { margin: 8px 0; }
   .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
   .note.failed { color: #a12622; }
   #arena-file { font: inherit; width: 100%; padding: 3px 5px; }
@@ -139,6 +172,26 @@
 <body>
 <main id="scene">
   <canvas id="editor-overlay" hidden></canvas>
+  <!-- view.js shows each when it can be used: the garage once garage.js
+       has loaded, and neither while editing. -->
+  <div id="view-buttons">
+    <button type="button" id="open-garage" class="icon" title="Garage" aria-label="Garage" hidden>
+      <!-- A wrench: its open head at the top right, its handle down to
+           the bottom left. -->
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M19.44 7.81 A4 4 0 1 1 16.19 4.56" stroke-width="2.6"/>
+        <line x1="12.7" y1="11.3" x2="5" y2="19" stroke-width="3.2"/>
+      </svg>
+    </button>
+    <button type="button" id="toggle-panel" class="icon" title="Hide the panel"
+            aria-label="Hide the panel" aria-controls="panel" aria-expanded="true" hidden>
+      <!-- A window with the panel down its right side. -->
+      <svg viewBox="0 0 24 24" aria-hidden="true" stroke-width="2">
+        <rect x="3" y="4" width="18" height="16" rx="2"/>
+        <line x1="15" y1="4" x2="15" y2="20"/>
+      </svg>
+    </button>
+  </div>
   <p id="no-webgl" hidden>
     This browser can't draw the 3D view: it needs WebGL2. Try an
     up-to-date Chrome, Edge, Firefox or Safari. The panel still shows
@@ -187,6 +240,8 @@
     </div>
     <label><input type="checkbox" id="beam" checked autocomplete="off"> Distance beam</label>
     <label><input type="checkbox" id="tag-ids" checked autocomplete="off"> Tag IDs</label>
+    <!-- view.js shows it while the robot's look has a name. -->
+    <label hidden><input type="checkbox" id="name-tag" checked autocomplete="off"> Name tag</label>
     <label><input type="checkbox" id="robot-camera" checked autocomplete="off"> Robot's camera</label>
   </div>
   <canvas id="camera-picture" role="img" aria-label="What the robot's camera sees"
@@ -277,6 +332,35 @@
         <button type="button" id="editor-leave">Leave</button>
         <button type="button" id="editor-stay">Keep editing</button>
       </div>
+    </div>
+  </section>
+
+  <!-- garage.js fills in the choices. -->
+  <section id="garage" hidden>
+    <h2>Garage</h2>
+    <p class="note">Drag to turn the robot round, and scroll to zoom. Its
+      look is only for show, and kept in this browser. To hide its name
+      above it in the arena, untick Name tag under Show.</p>
+    <label class="field">Colours <select id="garage-scheme"></select></label>
+    <div id="garage-custom">
+      <label class="field">Body <input type="color" id="garage-body"></label>
+      <label class="field">Accent <input type="color" id="garage-accent"></label>
+    </div>
+    <label class="field">Rims <select id="garage-rim"></select></label>
+    <label class="field">Decals <select id="garage-decal"></select></label>
+    <label class="field" id="garage-number-field">Number
+      <input type="number" id="garage-number" min="0" max="99" step="1"></label>
+    <label class="field">Topper <select id="garage-topper"></select></label>
+    <label class="field">Name
+      <input type="text" id="garage-name" autocomplete="off" placeholder="Rover"></label>
+    <div class="show">
+      <label><input type="checkbox" id="garage-name-on-robot" autocomplete="off">
+        Write it on the robot</label>
+    </div>
+    <div class="buttons">
+      <button type="button" id="garage-random">Random</button>
+      <button type="button" id="garage-reset">Reset to classic</button>
+      <button type="button" id="garage-done" class="primary">Done</button>
     </div>
   </section>
 </aside>

@@ -6,16 +6,22 @@
 //
 // In the robot's own frame, as in the scene (arena.js): forward is -z,
 // right is +x and up is +y, with its centre on the floor at the origin.
+//
+// A look (looks.js) recolours it and adds parts at the places `Robot`
+// names; nothing here depends on looks.js, so the view draws this robot
+// without it.
 
 import * as THREE from 'three';
 
-const COLOURS = {
+// The robot's colours, by the name its materials go by; a `Robot` made
+// with `colours` uses those in place of any of these.
+export const COLOURS = {
   body: 0x62656b,
   dark: 0x45484e,
   panel: 0x303338,
   roller: 0x36383d,
-  orange: 0xc47e5f,
-  teal: 0x6ee6e4,
+  accent: 0xc47e5f,
+  trim: 0x6ee6e4,
   mark: 0xe4e7eb,
 };
 
@@ -41,20 +47,32 @@ const BEAM = { radius: 0.3, color: 0xe5484d, opacity: 0.6 };
 
 // Rollers on each wheel, as on the robot.
 const ROLLERS = 12;
+// How far each wheel's outer face is set into the wheel, in cm, between
+// the rollers' ends: what stands on it no further out stays inside the
+// robot's outline (ADR-0024).
+const FACE_RECESS = 0.5;
 // Sides on round parts: enough to read as round, few enough to stay
 // low-poly.
-const SEGMENTS = 16;
+export const SEGMENTS = 16;
 
 export class Robot {
-  // `shape` is the `arena` event's `robot`.
-  constructor(shape) {
+  // `shape` is the `arena` event's `robot`; `colours` maps any of
+  // `COLOURS`' names to a colour three.js reads, such as 0x62656b or
+  // '#62656b'.
+  constructor(shape, colours = {}) {
     this.object = new THREE.Group();
     this._materials = Object.fromEntries(
-      Object.entries(COLOURS).map(([name, color]) => [
+      Object.entries({ ...COLOURS, ...colours }).map(([name, color]) => [
         name,
         new THREE.MeshLambertMaterial({ color }),
       ]),
     );
+    // Where a look's parts go, in cm in the robot's frame. `top`: the
+    // controller's dark top, at height `y`, `width` across and `length`
+    // long, centred at `z`; the heading arrow on it ends at `arrowBack`.
+    // `controller`: the block under it, from `bottom` to `top`, `width`
+    // across and `length` long, its upright edges rounded to `radius`.
+    this.places = {};
     this._buildBody(shape);
     this._buildFront(shape);
     // In the order of `Wheels` in simulation.py: lf, rf, lb, rb.
@@ -65,6 +83,14 @@ export class Robot {
       [1, 1],
     ];
     for (const [side, end] of corners) this._buildDrive(shape, side, end);
+    // Each wheel's outer face: `group`, which a look may hide and draw
+    // another face in place of, in the wheel's group so it turns with
+    // it; `side`, -1 for left and 1 for right; `x`, where the face is in
+    // the wheel's group; and `depth`, in cm, how far out from it a part
+    // may stand.
+    this.wheelFaces = [];
+    // A look's label above the robot, or `null` for none.
+    this.nameTag = null;
     this.wheels = corners.map(([side, end]) => this._buildWheel(shape, side, end));
   }
 
@@ -92,12 +118,21 @@ export class Robot {
     if (distanceCm !== null) this._beam.scale.z = Math.max(distanceCm, 0.01);
   }
 
+  // Frees the GPU memory of everything in `object`, a look's parts
+  // included.
   dispose() {
+    const owned = new Set();
     this.object.traverse((object) => {
-      if (object.isMesh) object.geometry.dispose();
+      // Sprites share one geometry, which stays.
+      if (object.isMesh) owned.add(object.geometry);
+      if (!object.isMesh && !object.isSprite) return;
+      for (const material of [object.material].flat()) {
+        owned.add(material);
+        if (material.map) owned.add(material.map);
+      }
     });
-    for (const material of Object.values(this._materials)) material.dispose();
-    this._beam.material.dispose();
+    for (const material of Object.values(this._materials)) owned.add(material);
+    for (const resource of owned) resource.dispose();
   }
 
   _mesh(geometry, material, x, y, z) {
@@ -124,25 +159,29 @@ export class Robot {
       roundedBlock(LOWER_BODY.width, LOWER_BODY.height, LOWER_BODY.length, 1.5),
       'body', 0, (BODY_BOTTOM + lowerTop) / 2, 0,
     ));
+    const controllerRadius = 3.5;
     this.object.add(this._mesh(
-      roundedBlock(CONTROLLER.width, BODY_TOP - lowerTop, CONTROLLER.length, 3.5),
+      roundedBlock(CONTROLLER.width, BODY_TOP - lowerTop, CONTROLLER.length, controllerRadius),
       'body', 0, (lowerTop + BODY_TOP) / 2, 0,
     ));
     // The controller's dark top, set back a little, up to the robot's
     // height.
     const top = shape.height_cm;
     const panelZ = 0.8;
+    const panel = { width: CONTROLLER.width - 2.5, length: CONTROLLER.length - 4 };
     this.object.add(this._mesh(
-      roundedBlock(CONTROLLER.width - 2.5, top - BODY_TOP, CONTROLLER.length - 4, 2.5),
+      roundedBlock(panel.width, top - BODY_TOP, panel.length, 2.5),
       'panel', 0, (BODY_TOP + top) / 2, panelZ,
     ));
 
     // An arrow on the top, pointing forward, to show the heading from
-    // above. The robot has none.
+    // above. The robot has none. Its back edge is `arrowBack` behind
+    // the panel's centre.
+    const arrowBack = 1.5;
     const arrow = new THREE.Shape();
     arrow.moveTo(0, 3);
-    arrow.lineTo(2.2, -1.5);
-    arrow.lineTo(-2.2, -1.5);
+    arrow.lineTo(2.2, -arrowBack);
+    arrow.lineTo(-2.2, -arrowBack);
     arrow.closePath();
     const arrowMesh = this._mesh(new THREE.ShapeGeometry(arrow), 'mark', 0, top + 0.02, panelZ);
     // The shape is drawn in x, y, facing +z; laid flat facing up, its +y
@@ -150,6 +189,21 @@ export class Robot {
     arrowMesh.rotation.x = -Math.PI / 2;
     arrowMesh.castShadow = false;
     this.object.add(arrowMesh);
+
+    this.places.top = {
+      y: top,
+      z: panelZ,
+      width: panel.width,
+      length: panel.length,
+      arrowBack: panelZ + arrowBack,
+    };
+    this.places.controller = {
+      bottom: lowerTop,
+      top: BODY_TOP,
+      width: CONTROLLER.width,
+      length: CONTROLLER.length,
+      radius: controllerRadius,
+    };
   }
 
   // The camera and the distance sensor on the front, and the sensor's
@@ -173,9 +227,9 @@ export class Robot {
       ));
     };
 
-    // The camera: a dark face in an orange frame. The body's front is set
-    // back inside the frame: level with the frame's, the two faces would
-    // flicker, the GPU unable to tell which is nearer.
+    // The camera: a dark face in an accent-coloured frame. The body's
+    // front is set back inside the frame: level with the frame's, the two
+    // faces would flicker, the GPU unable to tell which is nearer.
     const cameraY = shape.camera.height_cm;
     const frameDepth = 0.6;
     const setBack = frameDepth / 2;
@@ -184,15 +238,15 @@ export class Robot {
     ));
     mount(cameraY);
     this.object.add(this._mesh(
-      block(size, size, frameDepth, 0.7), 'orange', 0, cameraY, -front + frameDepth / 2,
+      block(size, size, frameDepth, 0.7), 'accent', 0, cameraY, -front + frameDepth / 2,
     ));
     this.object.add(this._mesh(
       block(size - 1, size - 1, 0.1, 0.4), 'panel', 0, cameraY, -front - 0.05,
     ));
 
-    // The distance sensor: orange, with a dark slit across its face.
+    // The distance sensor: accent-coloured, with a dark slit across its face.
     const sensorY = shape.distance_sensor.height_cm;
-    this.object.add(this._mesh(block(size, size, depth, 0.7), 'orange', 0, sensorY, z));
+    this.object.add(this._mesh(block(size, size, depth, 0.7), 'accent', 0, sensorY, z));
     this.object.add(this._mesh(
       new THREE.BoxGeometry(size * 0.65, 0.45, 0.1), 'panel', 0, sensorY, -front - 0.05,
     ));
@@ -239,7 +293,7 @@ export class Robot {
     );
     boss.rotation.z = Math.PI / 2;
     this.object.add(boss);
-    const ring = this._ring(radius * 0.5, radius * 0.7, 'orange', side, 0);
+    const ring = this._ring(radius * 0.5, radius * 0.7, 'accent', side, 0);
     ring.position.set(armX + side * (armWidth / 2 + 0.02), motorY, motorZ);
     this.object.add(ring);
 
@@ -261,7 +315,8 @@ export class Robot {
     slope.add(this._mesh(
       new THREE.BoxGeometry(armWidth, thickness, length), 'body', 0, 0, length / 2,
     ));
-    // A dark strip along its top, with an orange line down the middle.
+    // A dark strip along its top, with an accent-coloured line down the
+    // middle.
     const stripLength = length * 0.55;
     slope.add(this._mesh(
       new THREE.BoxGeometry(armWidth - 0.6, 0.2, stripLength),
@@ -269,7 +324,7 @@ export class Robot {
     ));
     slope.add(this._mesh(
       new THREE.BoxGeometry(0.3, 0.22, stripLength * 0.8),
-      'orange', 0, thickness / 2 + 0.12, stripLength / 2 + 0.5,
+      'accent', 0, thickness / 2 + 0.12, stripLength / 2 + 0.5,
     ));
     this.object.add(toward);
   }
@@ -291,34 +346,41 @@ export class Robot {
       wheel.add(mesh);
     };
 
-    // A plate at each face, between the rollers' ends, and the hub
-    // between them, its ends inside the plates: level with the plates'
-    // faces, they would flicker, the GPU unable to tell which is nearer.
+    const faceWidth = width - 2 * FACE_RECESS;
+    // A plate at each face, set in between the rollers' ends, and the
+    // hub between them, its ends inside the plates: level with the
+    // plates' faces, they would flicker, the GPU unable to tell which is
+    // nearer.
     const plateWidth = 0.4;
     axial(this._mesh(
-      new THREE.CylinderGeometry(radius * 0.6, radius * 0.6, width - plateWidth, SEGMENTS),
+      new THREE.CylinderGeometry(radius * 0.6, radius * 0.6, faceWidth - plateWidth, SEGMENTS),
       'dark', 0, 0, 0,
     ));
     for (const face of [-1, 1]) {
       axial(this._mesh(
         new THREE.CylinderGeometry(radius * 0.92, radius * 0.92, plateWidth, ROLLERS),
-        'body', face * (width / 2 - plateWidth / 2), 0, 0,
+        'body', face * (faceWidth / 2 - plateWidth / 2), 0, 0,
       ));
     }
     // On the outer face: a dark centre, rings, and a bar across it that
     // shows the wheel turning.
-    const face = side * (width / 2);
-    axial(this._mesh(
+    const face = side * (faceWidth / 2);
+    const faceGroup = new THREE.Group();
+    const centre = this._mesh(
       new THREE.CylinderGeometry(radius * 0.44, radius * 0.44, 0.1, SEGMENTS),
       'panel', face, 0, 0,
-    ));
-    wheel.add(this._ring(radius * 0.66, radius * 0.72, 'teal', side, face + side * 0.06));
-    wheel.add(this._ring(radius * 0.28, radius * 0.34, 'teal', side, face + side * 0.06));
+    );
+    centre.rotation.z = Math.PI / 2;
+    faceGroup.add(centre);
+    faceGroup.add(this._ring(radius * 0.66, radius * 0.72, 'trim', side, face + side * 0.06));
+    faceGroup.add(this._ring(radius * 0.28, radius * 0.34, 'trim', side, face + side * 0.06));
     const bar = this._mesh(
       new THREE.BoxGeometry(0.3, radius * 1.3, 0.45), 'body', face + side * 0.15, 0, 0,
     );
     bar.rotation.x = Math.PI / 4;
-    wheel.add(bar);
+    faceGroup.add(bar);
+    wheel.add(faceGroup);
+    this.wheelFaces.push({ group: faceGroup, side, x: face, depth: FACE_RECESS });
 
     // Rollers at 45°, the wheels on one diagonal mirroring the other's,
     // as mecanum wheels are. Seen from above, the top rollers of the
@@ -326,9 +388,12 @@ export class Robot {
     // right, as on the robot, and as `mecanum.motion`'s wheel speeds
     // need.
     const rollerRadius = 0.8;
-    const tilt = -side * end * (Math.PI / 4);
+    const rollerTilt = Math.PI / 4;
+    const tilt = -side * end * rollerTilt;
+    // As long as fits in the wheel's width at that tilt, ends included.
+    const rollerLength = (width - 2 * rollerRadius * Math.sin(rollerTilt)) / Math.cos(rollerTilt);
     const rollerGeometry = new THREE.CylinderGeometry(
-      rollerRadius, rollerRadius, width, 8,
+      rollerRadius, rollerRadius, rollerLength, 8,
     ).rotateZ(Math.PI / 2);
     for (let i = 0; i < ROLLERS; i++) {
       const pivot = new THREE.Group();
