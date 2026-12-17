@@ -50,7 +50,7 @@ One process, started by one command, holds three parts:
 - **View server**: serves the view on port 8050, at the fake robot's
   address or, with `--watch-from-network`, at every address, and
   streams it the simulation's state as server-sent events
-  ([0023](docs/decisions/0023-other-computers-can-watch-the-view-alone.md)).
+  ([0026](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)).
   The view draws it in 3D with three.js
   ([0005](docs/decisions/0005-low-poly-3d-view-with-three-js.md)),
   copied into the package
@@ -60,7 +60,7 @@ One process, started by one command, holds three parts:
   ([0022](docs/decisions/0022-the-view-draws-the-robots-camera-picture.md)).
   It changes nothing but the arena, which its editor and arena list
   change through the view server
-  ([0023](docs/decisions/0023-other-computers-can-watch-the-view-alone.md)),
+  ([0026](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)),
   and the Keep position box
   ([0021](docs/decisions/0021-keep-position-box-in-the-view.md)), so it
   can change without changing the rest of the simulation.
@@ -124,7 +124,7 @@ and a browser view:
   tracks and cards.
 - **Arena file**: an arena written as JSON, which `ugot-sim --arena`
   reads and the view's editor saves
-  ([0023](docs/decisions/0023-other-computers-can-watch-the-view-alone.md)).
+  ([0026](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)).
 - **Arena folder**: where the view lists, uses, saves and deletes arena
   files: the `--arena` file's folder, or the folder the simulator was
   started in.
@@ -177,6 +177,7 @@ and a browser view:
 - [0020: Arenas are designed in the view, and the simulator checks, saves and uses them](docs/decisions/0020-arenas-designed-in-the-view-saved-by-the-simulator.md) (superseded by 0023)
 - [0021: A program starting starts the simulation again, unless Keep position is ticked](docs/decisions/0021-keep-position-box-in-the-view.md)
 - [0022: The view draws the robot's camera picture with three.js](docs/decisions/0022-the-view-draws-the-robots-camera-picture.md)
-- [0023: Arenas are designed in the view, which other computers can watch alone](docs/decisions/0023-other-computers-can-watch-the-view-alone.md)
+- [0023: Arenas are designed in the view, which other computers can watch alone](docs/decisions/0023-other-computers-can-watch-the-view-alone.md) (superseded by 0026)
 - [0024: Robot looks are only for show, and kept in each browser](docs/decisions/0024-robot-looks-kept-in-each-browser.md)
 - [0025: `scan_device()` doesn't find the simulator](docs/decisions/0025-scan-device-doesnt-find-the-simulator.md)
+- [0026: Arenas are designed in the view, which other computers can watch alone, within limits](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)

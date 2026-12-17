@@ -143,6 +143,40 @@ def test_a_page_closing_mid_response_prints_nothing(served, capsys):
     assert capsys.readouterr().err == ""
 
 
+def test_a_burst_of_connections_waits_to_be_taken(served):
+    server, *_ = served
+    pages = []
+    try:
+        # Faster than the server takes them: past the queue, macOS
+        # resets some.
+        for _ in range(100):
+            pages.append(
+                socket.create_connection(("127.0.0.1", server.port), TIMEOUT_S)
+            )
+        assert get(server, "/").status == 200
+    finally:
+        for page in pages:
+            page.close()
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [b"", b"PUT /arena HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 10\r\n\r\n"],
+    ids=["nothing", "no-body"],
+)
+def test_a_request_that_stops_arriving_is_closed_and_prints_nothing(
+    served, capsys, monkeypatch, sent
+):
+    server, *_ = served
+    monkeypatch.setattr(view_server, "_READ_TIMEOUT_S", 0.1)
+    page = socket.create_connection(("127.0.0.1", server.port), TIMEOUT_S)
+    page.sendall(sent)
+    assert page.recv(1) == b""
+    page.close()
+    server.close()  # Waits for each connection's thread to end.
+    assert capsys.readouterr().err == ""
+
+
 @pytest.mark.parametrize(
     "path", ["/missing.js", "/../view_server.py", "/three/LICENSE", "/three/README.md"]
 )
@@ -477,6 +511,46 @@ def test_edit_from_another_computer_is_refused(tmp_path):
         assert status == 403
         assert list(tmp_path.iterdir()) == []
     finally:
+        server.close()
+
+
+def test_connections_from_other_computers_past_the_most_are_closed(
+    tmp_path, monkeypatch
+):
+    address = this_computers_other_address()
+    if address is None:
+        pytest.skip("this computer has no address but its loopback")
+    monkeypatch.setattr(view_server, "_MOST_FROM_OTHER_COMPUTERS", 2)
+    simulation = mecanum.simulation(default_arena())
+    server = view_server.ViewServer(
+        "0.0.0.0",
+        0,
+        simulation,
+        view_server.WarningLog(),
+        default_value(),
+        None,
+        tmp_path,
+    )
+    server.start()
+    # Connected to its other address, as other computers would.
+    held = [
+        socket.create_connection((address, server.port), TIMEOUT_S) for _ in range(2)
+    ]
+    try:
+        # The server takes connections in order, so this one after both.
+        with socket.create_connection((address, server.port), TIMEOUT_S) as refused:
+            assert refused.recv(1) == b""
+        assert get(server, "/").status == 200
+
+        held[0].sendall(b"GET / HTTP/1.0\r\n\r\n")
+        while held[0].recv(65536):
+            pass
+        connection = http.client.HTTPConnection(address, server.port, TIMEOUT_S)
+        connection.request("GET", "/")
+        assert connection.getresponse().status == 200
+    finally:
+        for page in held:
+            page.close()
         server.close()
 
 
