@@ -217,7 +217,7 @@ export function dressedRobot(shape, look) {
     const name = shownName(look);
     if (name && look.nameOnRobot) writeName(parts, name);
     if (name) {
-      robot.nameTag = nameTag(name, shape);
+      robot.nameTag = nameTag(name, shape, robot.height);
       robot.object.add(robot.nameTag);
     }
   } catch (error) {
@@ -1294,12 +1294,12 @@ function textMaterial(canvas) {
   return new THREE.MeshLambertMaterial({ map: texture, transparent: true });
 }
 
-// Returns a label showing `name` above the robot of `shape`, the same
-// size on screen however far away, and never hidden, as arena.js's
-// `buildCardLabel`'s are. Seen from straight above, it's drawn up the screen from
+// Returns a label showing `name` above the robot of `shape`, which
+// reaches `robotHeight` cm high, the same size on screen however far
+// away, and never hidden, as arena.js's `buildCardLabel`'s are. Seen from straight above, it's drawn up the screen from
 // the robot's centre, clear of the robot. A label that can't be sized
 // hides rather than stop the view drawing.
-function nameTag(name, shape) {
+function nameTag(name, shape, robotHeight) {
   const height = TAG_PX;
   const measure = document.createElement('canvas').getContext('2d');
   const font = `600 ${Math.round(height * 0.6)}px system-ui, sans-serif`;
@@ -1347,7 +1347,7 @@ function nameTag(name, shape) {
       console.warn('The name tag could not be drawn, so it is hidden.', error);
     }
   };
-  tag.position.y = shape.height_cm + TAG_ABOVE_CM;
+  tag.position.y = robotHeight + TAG_ABOVE_CM;
   // Drawn after the scene, so nothing drawn later covers it.
   tag.renderOrder = 1;
   return tag;

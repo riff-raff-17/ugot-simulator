@@ -185,6 +185,12 @@ def test_only_the_views_pages_and_modules_are_served(served, path):
     assert get(server, path).status == 404
 
 
+@pytest.mark.parametrize("model", mecanum.MODELS)
+def test_arena_message_names_the_robots_model(model):
+    simulation = mecanum.simulation(default_arena(), model=model)
+    assert view_server.arena_message(simulation)["robot"]["model"] == model
+
+
 def test_stream_sends_the_arena_then_the_state(served):
     server, simulation, clock, _ = served
     simulation.drive(mecanum.motion(0, 10, 0))
@@ -687,6 +693,40 @@ def test_keep_position_is_set_and_cleared_and_every_page_told(served):
     status, _ = edit(server, "POST", "/keep-position", {"keep": "yes"})
     assert status == 400
     assert not server.keep_position.is_set()
+
+
+def test_model_is_changed_where_the_robot_is_and_every_page_told(served):
+    server, simulation, clock, _ = served
+    simulation.drive(mecanum.motion(0, 10, 0))
+    clock.now_s += 1
+    simulation.stop()
+    pose = simulation.snapshot().pose
+    stream = get(server, "/state")
+    arena = next_event(stream, "arena")
+    assert (arena["models"], arena["robot"]["model"]) == (
+        ["mecanum", "engineer"],
+        "mecanum",
+    )
+
+    status, answer = edit(server, "POST", "/model", {"model": "engineer"})
+    assert (status, answer) == (200, {"model": "engineer"})
+    assert simulation.model == "engineer"
+    assert next_event(stream, "arena")["robot"]["model"] == "engineer"
+    assert simulation.snapshot().pose == pose
+
+    status, _ = edit(server, "POST", "/model", {"model": "balance"})
+    assert status == 400
+    assert simulation.model == "engineer"
+
+
+# invariant: edits-from-this-computer
+def test_model_from_another_web_page_is_refused(served):
+    server, simulation, *_ = served
+    status, _ = edit(
+        server, "POST", "/model", {"model": "engineer"}, origin="http://example.com"
+    )
+    assert status == 403
+    assert simulation.model == "mecanum"
 
 
 # invariant: edits-from-this-computer

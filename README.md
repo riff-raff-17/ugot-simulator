@@ -93,8 +93,9 @@ There you can also:
   decals, a topper and a name. It's only for show, and kept in your
   browser.
 
-Planned: the other models (balance, transform, wheel-legged, spider,
-dog, engineer), the rest of vision, audio, the screen and lights.
+Planned: the engineering vehicle's arm movements, the other models
+(balance, transform, wheel-legged, spider, dog), the rest of vision,
+audio, the screen and lights.
 
 Calls the simulator doesn't simulate yet still work: your program
 keeps running, and the simulator tells you which call it skipped.

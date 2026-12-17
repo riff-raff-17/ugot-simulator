@@ -109,17 +109,19 @@ def ports_free_again(request: pytest.FixtureRequest):
 @pytest.fixture
 def start_simulation(simulator_ports):
     """Returns a function that starts a simulation in `arena`, default
-    `default_arena()`, with a fake robot serving it, and returns the
-    simulation. `keep_position` is `fake_robot.serve`'s. Each is stopped
-    after the test. With no `picture_server`, the SDK's picture uploads
-    fail.
+    `default_arena()`, of the robot built as `model`, with a fake robot
+    serving it, and returns the simulation. `keep_position` is
+    `fake_robot.serve`'s. Each is stopped after the test. With no
+    `picture_server`, the SDK's picture uploads fail.
     """
     running = []
 
     def start(
-        arena: Arena | None = None, keep_position: threading.Event | None = None
+        arena: Arena | None = None,
+        keep_position: threading.Event | None = None,
+        model: str = mecanum.MODELS[0],
     ) -> Simulation:
-        simulation = mecanum.simulation(arena or default_arena())
+        simulation = mecanum.simulation(arena or default_arena(), model=model)
         simulation.start()
         server = fake_robot.serve("127.0.0.1", simulation, keep_position)
         running.append((server, simulation))
@@ -191,14 +193,16 @@ class Clock:
 
 
 @pytest.fixture
-def served(tmp_path):
+def served(request: pytest.FixtureRequest, tmp_path):
     """Returns a view server on a free port, the simulation it serves,
     the clock that simulation is on, which the test sets, and the
     server's `WarningLog`. The server is closed after the test. It has
-    no arena file, and saves a new one in `tmp_path`.
+    no arena file, and saves a new one in `tmp_path`. The robot is a
+    mecanum, or the model a test parametrizes `served` with, indirectly.
     """
     clock = Clock()
-    simulation = mecanum.simulation(default_arena(), clock)
+    model = getattr(request, "param", mecanum.MODELS[0])
+    simulation = mecanum.simulation(default_arena(), clock, model)
     warning_log = view_server.WarningLog()
     server = view_server.ViewServer(
         "127.0.0.1",

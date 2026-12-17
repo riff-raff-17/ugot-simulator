@@ -131,6 +131,14 @@ on top. Both faces are 18 ahead of the back of the controller block,
 the camera's centre 7.5 above the floor and the distance sensor's 3.
 The readings above were taken with the distance sensor on top.
 
+## Engineering vehicle
+
+The mecanum's chassis, with an arm on top of the controller, in front
+of its screen: a column it turns on, then a shoulder and an elbow that
+raise it, a wrist, and a clamp whose two fingers meet at the tip. In
+photos of one robot, it stands straight up above the camera. Its sizes
+and how it moves aren't measured yet.
+
 ## Camera
 
 On robot software V1.15.2.1.

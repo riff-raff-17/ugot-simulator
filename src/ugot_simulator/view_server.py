@@ -3,13 +3,15 @@ simulation's state to the page as server-sent events (ADR-0026).
 
 `ViewServer` reads the simulation, through `Simulation.snapshot` and
 `Simulation.arena`, and changes only its arena, when a page saves one,
-or uses or deletes an arena file (ADR-0026), and whether a program
-starting leaves the robot where it is (`keep_position`, ADR-0021).
+or uses or deletes an arena file (ADR-0026), whether a program
+starting leaves the robot where it is (`keep_position`, ADR-0021), and
+the robot's model (ADR-0027).
 Each page holds one `/state` stream, which sends, in this order:
 
 - `arena`: the arena and the robot's shape, as `arena_message` returns
   them, with the arena file's JSON and name (`file`) and what the
-  editor needs (`editing`); then again each time the arena changes.
+  editor needs (`editing`); then again each time the arena or the
+  robot's model changes.
 - `keep-position`: whether `keep_position` is set, `{"keep": true}`,
   then again each time `ViewServer.set_keep_position` is called.
 - `warning`: every warning `WarningLog` keeps, then each new one, with
@@ -22,9 +24,9 @@ Each page holds one `/state` stream, which sends, in this order:
 A browser reconnects a stream that ends, such as when the simulator
 restarts, and gets the arena, warnings and state again.
 
-The requests that read or change arena files, or `keep_position`, are
-taken only from a page this server served, on this computer (invariant:
-edits-from-this-computer):
+The requests that read or change arena files, `keep_position` or the
+robot's model are taken only from a page this server served, on this
+computer (invariant: edits-from-this-computer):
 
 - `GET /arenas`: the arena folder, the arena files in it
   (`ViewServer.arena_files`), and the one in use, `null` for the
@@ -39,6 +41,8 @@ edits-from-this-computer):
 - `POST /arena/delete`, with `{"file": "..."}`: `ViewServer.delete`.
 - `POST /keep-position`, with `{"keep": true}` or `false`:
   `ViewServer.set_keep_position`, answered with it.
+- `POST /model`, with `{"model": "engineer"}`, one of `mecanum.MODELS`:
+  `ViewServer.set_model`.
 """
 
 import ipaddress
@@ -179,13 +183,16 @@ class WarningLog(logging.Handler):
 def arena_message(simulation: Simulation) -> dict:
     """Returns the arena, as `arena_json` does, and the robot's shape, for
     the `arena` event, with its camera's picture size and focal length,
-    which the view draws its picture with (ADR-0022).
+    which the view draws its picture with (ADR-0022). The shape's `model`
+    is the robot's build, one of `models`, `mecanum.MODELS`, which a page
+    on this computer can choose.
     """
     length_cm, width_cm = mecanum.OUTLINE_CM
     return {
+        "models": list(mecanum.MODELS),
         "arena": arena_json(simulation.arena),
         "robot": {
-            "model": "mecanum",
+            "model": simulation.model,
             "length_cm": length_cm,
             "width_cm": width_cm,
             "height_cm": mecanum.HEIGHT_CM,
@@ -387,6 +394,17 @@ class ViewServer(ThreadingHTTPServer):
             else:
                 self.keep_position.clear()
             self.keep_position_changes += 1
+
+    def set_model(self, model: Any) -> tuple[int, dict]:
+        """Builds the robot as `model`, one of `mecanum.MODELS`, where it
+        is, and tells every page, with the `arena` event. Returns the
+        status and JSON to answer with: the model, or an error.
+        """
+        if not isinstance(model, str) or model not in mecanum.MODELS:
+            return 400, {"error": f"There's no robot model called {model!r}."}
+        with self._changing:
+            self.simulation.model = model
+        return 200, {"model": model}
 
     def arena_files(self) -> list[str]:
         """Returns the names of the arena files in the arena folder, in
@@ -677,6 +695,7 @@ class _Handler(BaseHTTPRequestHandler):
             "/arena/use",
             "/arena/delete",
             "/keep-position",
+            "/model",
         ):
             self.send_error(404)
             return
@@ -692,6 +711,9 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self.server.set_keep_position(keep)
             self._send_json(200, {"keep": keep})
+        elif path == "/model":
+            model = request.get("model") if isinstance(request, dict) else None
+            self._send_json(*self.server.set_model(model))
         elif path == "/arena/check":
             arena, problems = self.server.check(request)
             answer = {
@@ -805,13 +827,16 @@ class _Handler(BaseHTTPRequestHandler):
         warnings_sent = 0
         editing = {"allowed": self._from_this_computer(), **_EDITING}
         arena_sent = None
+        model_sent = None
         keep_changes_sent = None
         try:
             self.wfile.write(f"retry: {_RETRY_MS}\n\n".encode())
             while not server.closed.is_set():
-                if server.simulation.arena is not arena_sent:
-                    # Read first: a newer arena than this is sent again.
-                    arena_sent = server.simulation.arena
+                simulation = server.simulation
+                if simulation.arena is not arena_sent or simulation.model != model_sent:
+                    # Read first: a newer arena or model than this is sent
+                    # again.
+                    arena_sent, model_sent = simulation.arena, simulation.model
                     path = server.arena_path
                     self._send(
                         "arena",

@@ -176,11 +176,13 @@ class Simulation:
         kinematics: Kinematics,
         clock: Callable[[], float] = time.monotonic,
         distance_sensor: DistanceSensor | None = None,
+        model: str = "mecanum",
     ) -> None:
         """`outline_cm` is the robot's length and width. `kinematics`
         gives the motion the wheels drive when they're turned one by one.
         `clock` returns seconds and never goes back. `distance_sensor` is
-        the robot's, if it has one.
+        the robot's, if it has one. `model` is the robot's build, as
+        `getDeviceModel` names it.
 
         Raises `ValueError` when the arena's start overlaps a wall, an
         obstacle, or a prop's or card's footprint.
@@ -190,6 +192,9 @@ class Simulation:
             raise ValueError(START_BLOCKED)
         # Read without the lock: `use_arena` replaces it whole.
         self.arena = arena
+        # Read without the lock: the view server replaces it whole, and
+        # the robot stays where it is (ADR-0027).
+        self.model = model
         self._kinematics = kinematics
         self._clock = clock
         self._distance_sensor = distance_sensor
