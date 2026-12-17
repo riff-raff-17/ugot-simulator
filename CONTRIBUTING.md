@@ -26,6 +26,9 @@ Take an issue nobody is assigned to:
 gh issue list --search "no:assignee"
 ```
 
+Work without an issue of its own gets one first, written as below,
+including one part of a wider issue, such as one model of several.
+
 If you have write access, assign yourself before starting; otherwise
 comment on the issue to claim it, and a maintainer assigns you. Link
 the pull request to the issue (`Closes #N` in its description). If an
@@ -161,5 +164,7 @@ what to look for, and leave out what depends on the answer meanwhile.
   commit on `main`.
 - Pull request title: imperative, under about 70 characters, no full
   stop. Description: bullets on what changed and why, as in merged pull
-  requests, and what you checked by hand. Branch commits are squashed,
-  so their messages don't matter.
+  requests, and what you checked by hand. GitHub takes the title from
+  the branch's commit when it has only one, so write that message as
+  the title; later commits are squashed, so their messages don't
+  matter.
