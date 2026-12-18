@@ -348,6 +348,11 @@ def test_camera_picture_shows_a_face_card_where_the_simulators_camera_does(
         }
     )
     simulation.use_arena(arena)
+    # The new arena's state, which the stream sends after its arena.
+    expect(page.locator("#position")).to_have_text(
+        readings(simulation.snapshot())["#position"]
+    )
+    page.evaluate(_TWO_FRAMES)
     picture = camera.draw(arena, arena.start, mecanum.CAMERA)
     # As `_DARK_BOX` finds it.
     dark = Image.eval(picture, lambda value: 255 if value < 80 else 0)
