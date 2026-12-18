@@ -144,7 +144,8 @@ def main() -> None:
     except ArenaFileError as error:
         sys.exit(f"Can't start the simulator: {error}")
     except ValueError as error:
-        # Only an arena file's start can be blocked: `Simulation` says so.
+        # `Simulation` refuses an arena file whose start is blocked
+        # (`START_BLOCKED`).
         sys.exit(f"Can't start the simulator: {args.arena}: {error}")
     # The view's Keep position box: set, a program starting leaves the
     # robot where it is.
@@ -163,6 +164,7 @@ def main() -> None:
     # picture port stay at `--host`, or anyone on the network could run
     # programs. ADR-0026.
     view_host = "0.0.0.0" if args.watch_from_network else args.host
+    arena_folder = Path.cwd() if arena_path is None else arena_path.parent
     try:
         _require_no_listener(view_host, view_server.PORT)
         view = view_server.ViewServer(
@@ -172,9 +174,7 @@ def main() -> None:
             warning_log,
             arena_value,
             arena_path,
-            # Where a student keeps the arena they start with, or starts
-            # the simulator, and finds the files they save.
-            Path.cwd() if arena_path is None else arena_path.parent,
+            arena_folder,
             keep_position,
         )
     except OSError:

@@ -12,11 +12,10 @@
 // handles, outlines and problems, in arena centimetres turned into
 // pixels by `View.screenPoint`.
 
-import { WALL_THICKNESS_CM } from './arena.js';
+import { MAT_LINE_STEP_CM, WALL_THICKNESS_CM } from './arena.js';
 
-// The mat's grid that positions snap to, in cm: half its finest lines
-// (`matTexture` in arena.js).
-const GRID_CM = 5;
+// The mat's grid that positions snap to, in cm: half its finest lines.
+const GRID_CM = MAT_LINE_STEP_CM / 2;
 // How near, in pixels, the pointer or an edge must come to snap to
 // something, or to take hold of it.
 const SNAP_PX = 8;
@@ -1317,14 +1316,14 @@ export class Editor {
 
   _addBox(gesture, p, free) {
     const start = gesture.start;
-    let box;
+    let obstacle;
     if (gesture.dragged) {
       const x0 = this._snapGrid(Math.min(start[0], p[0]), free);
       const x1 = this._snapGrid(Math.max(start[0], p[0]), free);
       const y0 = this._snapGrid(Math.min(start[1], p[1]), free);
       const y1 = this._snapGrid(Math.max(start[1], p[1]), free);
       if (x1 - x0 < 1 || y1 - y0 < 1) return;
-      box = {
+      obstacle = {
         x_cm: rounded((x0 + x1) / 2),
         y_cm: rounded((y0 + y1) / 2),
         width_cm: rounded(x1 - x0),
@@ -1332,7 +1331,7 @@ export class Editor {
         height_cm: NEW_BOX_CM,
       };
     } else {
-      box = {
+      obstacle = {
         x_cm: this._snapAxis(p[0], NEW_BOX_CM, 0, [p[1], NEW_BOX_CM], null, free, false),
         y_cm: this._snapAxis(p[1], NEW_BOX_CM, 1, [p[0], NEW_BOX_CM], null, free, false),
         width_cm: NEW_BOX_CM,
@@ -1340,7 +1339,7 @@ export class Editor {
         height_cm: NEW_BOX_CM,
       };
     }
-    this._change(() => this._draft.obstacles.push(box));
+    this._change(() => this._draft.obstacles.push(obstacle));
     this._select({ kind: 'obstacles', index: this._draft.obstacles.length - 1 });
   }
 
@@ -1678,9 +1677,9 @@ export class Editor {
   _drawBoxes(context, at) {
     context.lineWidth = 1.5;
     context.strokeStyle = COLOURS.pointEdge;
-    for (const box of this._draft.obstacles) {
-      const [x0, y0] = at(box.x_cm - box.width_cm / 2, box.y_cm + box.depth_cm / 2);
-      const [x1, y1] = at(box.x_cm + box.width_cm / 2, box.y_cm - box.depth_cm / 2);
+    for (const obstacle of this._draft.obstacles) {
+      const [x0, y0] = at(obstacle.x_cm - obstacle.width_cm / 2, obstacle.y_cm + obstacle.depth_cm / 2);
+      const [x1, y1] = at(obstacle.x_cm + obstacle.width_cm / 2, obstacle.y_cm - obstacle.depth_cm / 2);
       context.strokeRect(x0, y0, x1 - x0, y1 - y0);
     }
   }

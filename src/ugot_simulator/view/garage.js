@@ -13,6 +13,7 @@ import {
   DECALS,
   DEFAULT_LOOK,
   MAX_NAME_LENGTH,
+  MAX_RACE_NUMBER,
   RIMS,
   SCHEMES,
   TOPPERS,
@@ -196,6 +197,7 @@ export class Garage {
     fill(this._elements['garage-decal'], DECALS);
     fill(this._elements['garage-topper'], TOPPERS);
     this._elements['garage-name'].maxLength = MAX_NAME_LENGTH;
+    this._elements['garage-number'].max = MAX_RACE_NUMBER;
   }
 
   // Shows `look` in the panel's fields.
@@ -240,7 +242,7 @@ export class Garage {
     }
     elements['garage-number'].addEventListener('change', () => {
       const number = Math.round(Number(elements['garage-number'].value));
-      const valid = Number.isFinite(number) && number >= 0 && number <= 99;
+      const valid = Number.isFinite(number) && number >= 0 && number <= MAX_RACE_NUMBER;
       this._setLook({ ...this.look, number: valid ? number : this.look.number });
     });
     elements['garage-random'].addEventListener('click', () => this._setLook(randomLook(this.look)));
