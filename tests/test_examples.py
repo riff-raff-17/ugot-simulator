@@ -1,6 +1,8 @@
 """The student programs in `examples/`, run against the simulator as a
 student runs them: each `.py` file with Python, and the notebook's cells
-one at a time in a Jupyter kernel.
+one at a time in a Jupyter kernel. Each connects to the test's
+`simulator_address` in place of `STUDENT_ADDRESS`, as
+ARCHITECTURE.md › Design goals allows.
 """
 
 import json
@@ -67,6 +69,9 @@ FINAL_POSES = {
 POSITION_TOLERANCE_CM = 5
 HEADING_TOLERANCE_DEG = 10
 
+# The address the examples connect to, as students' programs do.
+STUDENT_ADDRESS = "127.0.0.1"
+
 # Longer than any example or notebook cell takes, in seconds.
 TIMEOUT_S = 60
 
@@ -97,6 +102,33 @@ def watching_for_blocks(simulation: Simulation) -> Iterator[threading.Event]:
         watcher.join()
 
 
+def at_address(program: str, address: str) -> str:
+    """Returns `program` connecting to `address`, in place of the
+    examples' `STUDENT_ADDRESS`.
+    """
+    connect = f'got.initialize("{STUDENT_ADDRESS}")'
+    assert program.count(connect) == 1, f"the program doesn't call {connect} once"
+    return program.replace(connect, f'got.initialize("{address}")')
+
+
+def run_example(name: str, address: str, folder: Path) -> subprocess.CompletedProcess:
+    """Runs the example `name` connecting to `address`, from a copy in
+    `folder`.
+    """
+    program = folder / name
+    program.write_text(
+        at_address((EXAMPLES / name).read_text(encoding="utf-8"), address),
+        encoding="utf-8",
+    )
+    return subprocess.run(
+        [sys.executable, program],
+        capture_output=True,
+        text=True,
+        timeout=TIMEOUT_S,
+        check=False,
+    )
+
+
 def warnings(caplog) -> list[str]:
     return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
 
@@ -109,7 +141,7 @@ def test_every_example_is_tested():
 @pytest.mark.slow
 @pytest.mark.parametrize("name", FINAL_POSES)
 def test_example_ends_where_expected_and_stopped(
-    name, start_simulation, caplog, request
+    name, start_simulation, simulator_address, tmp_path, caplog, request
 ):
     # `face_recognition_add_name` uploads a photo to
     # `fake_robot.PICTURE_PORT`.
@@ -119,13 +151,7 @@ def test_example_ends_where_expected_and_stopped(
         load_arena(ARENAS[name])[0] if name in ARENAS else None
     )
     with watching_for_blocks(simulation) as blocked:
-        result = subprocess.run(
-            [sys.executable, EXAMPLES / name],
-            capture_output=True,
-            text=True,
-            timeout=TIMEOUT_S,
-            check=False,
-        )
+        result = run_example(name, simulator_address, tmp_path)
 
     assert result.returncode == 0, result.stderr
     assert not blocked.is_set()
@@ -195,7 +221,7 @@ def run_cell(kernel, source: str) -> None:
 
 
 def test_notebook_move_outlasts_its_cell_until_got_is_replaced(
-    start_simulation, kernel, caplog
+    start_simulation, simulator_address, kernel, caplog
 ):
     # Keeping position, so that running the first cell again stops the
     # robot by the SDK's stop requests alone, as it does the robot.
@@ -207,7 +233,7 @@ def test_notebook_move_outlasts_its_cell_until_got_is_replaced(
         for cell in json.loads(NOTEBOOK.read_text(encoding="utf-8"))["cells"]
     }
 
-    run_cell(kernel, cells["connect"])
+    run_cell(kernel, at_address(cells["connect"], simulator_address))
     run_cell(kernel, cells["spin"])
     heading_deg = simulation.snapshot().pose.heading_deg
     time.sleep(0.5)
@@ -215,7 +241,7 @@ def test_notebook_move_outlasts_its_cell_until_got_is_replaced(
 
     # Replacing `got` discards the old one, whose clients' `__del__`
     # send the SDK's stop requests.
-    run_cell(kernel, cells["connect"])
+    run_cell(kernel, at_address(cells["connect"], simulator_address))
     assert simulation.snapshot().motion.wheel_rpm == WHEELS_STILL
 
     run_cell(kernel, cells["spin"])
@@ -226,15 +252,11 @@ def test_notebook_move_outlasts_its_cell_until_got_is_replaced(
 
 @pytest.mark.slow
 @pytest.mark.usefixtures("picture_server")
-def test_find_faces_greets_the_face_it_registered(start_simulation, registered_faces):
+def test_find_faces_greets_the_face_it_registered(
+    start_simulation, simulator_address, tmp_path, registered_faces
+):
     start_simulation(load_arena(ARENAS["find_faces.py"])[0])
-    result = subprocess.run(
-        [sys.executable, EXAMPLES / "find_faces.py"],
-        capture_output=True,
-        text=True,
-        timeout=TIMEOUT_S,
-        check=False,
-    )
+    result = run_example("find_faces.py", simulator_address, tmp_path)
     assert result.returncode == 0, result.stderr
     greetings = [
         line for line in result.stdout.splitlines() if line.startswith("Hello")

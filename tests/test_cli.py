@@ -24,8 +24,9 @@ from ugot_simulator import fake_robot, mecanum, view_server
 from ugot_simulator.arena_file import default_arena
 
 # These tests start simulators on the simulator's ports, or listen on
-# them.
-pytestmark = pytest.mark.usefixtures("simulator_ports")
+# them, at 127.0.0.1 as students' programs connect to, or at every
+# address, which no worker's fake robot may hold meanwhile.
+pytestmark = [pytest.mark.usefixtures("simulator_ports"), pytest.mark.serial]
 
 # Both ways a student can start the simulator.
 COMMANDS = [

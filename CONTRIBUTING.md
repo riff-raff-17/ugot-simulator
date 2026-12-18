@@ -66,6 +66,12 @@ runs them, on Linux, macOS and Windows.
   running `ugot-sim` first, or most of them fail.
 - `-m "not slow"` leaves out the example programs, which run in real
   time.
+- To run the tests in parallel, as CI does, in about the time of the
+  longest: `uv run pytest -n auto`, then `uv run pytest -m serial` for
+  the tests it leaves out, which can't run beside others. On macOS,
+  each worker needs a loopback address of its own first, which the
+  tests name if it's missing: CI's `test` job, in
+  [`tests.yml`](.github/workflows/tests.yml), adds them.
 - The view's browser tests, in `tests/test_view_page.py`, skip until
   `uv run playwright install chromium` has downloaded a browser for
   them.
