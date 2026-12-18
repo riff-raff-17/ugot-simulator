@@ -374,9 +374,10 @@ def test_answers_come_as_late_as_the_robots(start_simulation, connect_sdk):
     got = connect_sdk()
 
     def took_s(call) -> float:
-        start = time.monotonic()
+        # As `camera.Pace`'s clock, which says why.
+        start = time.perf_counter()
         call()
-        return time.monotonic() - start
+        return time.perf_counter() - start
 
     got.load_models(list(vision.ANSWER_S))
     got.set_track_recognition_line(SINGLE_TRACK)

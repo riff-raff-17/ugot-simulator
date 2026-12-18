@@ -117,14 +117,16 @@ class Pace:
     time after its request came, as the robot's do, however long working
     it out took (ADR-0027). Unpaced, they go out at once.
 
-    `clock` and `sleep` are in seconds, as `time.monotonic` and
-    `time.sleep` are.
+    `clock` and `sleep` are in seconds, as `time.perf_counter` and
+    `time.sleep` are. Not `time.monotonic`, which on Windows before
+    Python 3.13 moves in 15.6 ms steps and would send answers up to that
+    much early.
     """
 
     def __init__(
         self,
         paced: bool = True,
-        clock: Callable[[], float] = time.monotonic,
+        clock: Callable[[], float] = time.perf_counter,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._paced = paced
