@@ -374,6 +374,31 @@ def test_warnings_are_listed_until_a_program_starts(page: Page, served):
         logger.removeHandler(warning_log)
 
 
+def test_warnings_stay_listed_when_the_arena_changes(page: Page, served):
+    _, simulation, _, warning_log = served
+    warnings = page.locator("#warnings li:not(.none)")
+    logger = logging.getLogger("test_view_page")
+    logger.addHandler(warning_log)
+    try:
+        logger.warning("the simulator's")
+        logger.warning("a program's", extra={"from_program": True})
+        expect(warnings).to_have_text(["the simulator's", "a program's"])
+
+        simulation.use_arena(
+            arena_from_json(
+                {"width_cm": 100, "depth_cm": 80, "start": {"x_cm": 50, "y_cm": 30}}
+            )
+        )
+        # The new arena's state, which the stream sends after its arena.
+        expect(page.locator("#position")).to_have_text(
+            readings(simulation.snapshot())["#position"]
+        )
+        expect(warnings).to_have_text(["the simulator's", "a program's"])
+        expect(page.locator("#skipped-note")).to_be_visible()
+    finally:
+        logger.removeHandler(warning_log)
+
+
 def on_page(page: Page, arena: Arena, x_cm: float, y_cm: float) -> tuple[float, float]:
     """Returns where the arena's point (`x_cm`, `y_cm`) is on the page,
     seen by the top-down camera before it's zoomed or moved: framed as
