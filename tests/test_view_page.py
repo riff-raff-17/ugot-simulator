@@ -38,6 +38,10 @@ from ugot_simulator.arena_file import (
 )
 from ugot_simulator.simulation import Snapshot
 
+# Drawing in software takes all the CPU there is, so beside other tests
+# these would gain nothing, and would delay tests that run in real time.
+pytestmark = pytest.mark.serial
+
 # Environment variables. Set to anything, a browser that can't start
 # fails the tests rather than skipping them, as in CI, where a skip
 # would pass unseen.

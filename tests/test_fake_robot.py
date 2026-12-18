@@ -41,17 +41,19 @@ def test_unmodelled_request_warns_once_naming_the_methods_that_send_it(got, capl
     assert 'deviceId: "7"' in warning
 
 
-def test_warning_is_given_again_once_a_program_starts(got, caplog):
+def test_warning_is_given_again_once_a_program_starts(got, simulator_address, caplog):
     """A program's `initialize` marks its start (ADR-0014)."""
     got.turn_servo_speed(7, 30)
-    got.initialize("127.0.0.1")
+    got.initialize(simulator_address)
     got.turn_servo_speed(7, 30)
     got.turn_servo_speed(7, 30)
 
     assert len([w for w in warnings(caplog) if "turn_servo_speed" in w]) == 2
 
 
-def test_skipped_calls_are_explained_once_for_each_program(got, caplog):
+def test_skipped_calls_are_explained_once_for_each_program(
+    got, simulator_address, caplog
+):
     caplog.set_level(logging.INFO)
 
     def explanations() -> int:
@@ -60,7 +62,7 @@ def test_skipped_calls_are_explained_once_for_each_program(got, caplog):
     got.turn_servo_speed(7, 30)
     got.turn_motor_speed(12, 30)
     assert explanations() == 1
-    got.initialize("127.0.0.1")
+    got.initialize(simulator_address)
     got.turn_servo_speed(7, 30)
     assert explanations() == 2
 
@@ -73,8 +75,10 @@ def test_methods_sharing_a_request_each_warn(got, caplog):
     assert any("turn_motor_speed or" in w for w in warnings(caplog))
 
 
-def test_request_no_sdk_method_sends_is_named_by_its_request(robot, caplog):
-    with grpc.insecure_channel(f"127.0.0.1:{fake_robot.PORT}") as channel:
+def test_request_no_sdk_method_sends_is_named_by_its_request(
+    robot, simulator_address, caplog
+):
+    with grpc.insecure_channel(f"{simulator_address}:{fake_robot.PORT}") as channel:
         device = device_pb2_grpc.DeviceServiceGrpcStub(channel)
         device.getBrightness(device_pb2.GetBrightnessRequest())
 
@@ -111,19 +115,19 @@ def test_tested_ugot_gets_no_warning(monkeypatch):
 
 
 @pytest.mark.usefixtures("simulator_ports")
-def test_picture_port_in_use_only_warns(caplog):
+def test_picture_port_in_use_only_warns(simulator_address, caplog):
     # As AirPlay Receiver holds it on a Mac.
-    with socket.create_server(("127.0.0.1", fake_robot.PICTURE_PORT)):
-        assert fake_robot.serve_pictures("127.0.0.1", RegisteredFaces()) is None
+    with socket.create_server((simulator_address, fake_robot.PICTURE_PORT)):
+        assert fake_robot.serve_pictures(simulator_address, RegisteredFaces()) is None
     [warning] = warnings(caplog)
     assert "face_recognition_add_name" in warning
 
 
 @pytest.mark.usefixtures("picture_server")
-def test_upload_with_no_file_fails():
+def test_upload_with_no_file_fails(simulator_address):
     """The SDK reads any `code` but 0 as a failed upload."""
     response = requests.post(
-        f"http://127.0.0.1:{fake_robot.PICTURE_PORT}/vision/picture",
+        f"http://{simulator_address}:{fake_robot.PICTURE_PORT}/vision/picture",
         data={"file": "not a file"},
         timeout=5,
     )
@@ -137,7 +141,9 @@ START = default_arena().start
 YAW = 2
 
 
-def test_initialize_starts_the_simulation_again(start_simulation, connect_sdk):
+def test_initialize_starts_the_simulation_again(
+    start_simulation, connect_sdk, simulator_address
+):
     """Fails too if the SDK's `initialize` stops sending `getLanguage`,
     which nothing else would show.
     """
@@ -147,7 +153,7 @@ def test_initialize_starts_the_simulation_again(start_simulation, connect_sdk):
     got.mecanum_turn_speed_times(2, 280, 28, 2)
     got.mecanum_move_xyz(0, 10, 0)
 
-    got.initialize("127.0.0.1")
+    got.initialize(simulator_address)
     snapshot = simulation.snapshot()
     assert snapshot.pose == START
     assert snapshot.motion.wheel_rpm == WHEELS_STILL
@@ -156,7 +162,7 @@ def test_initialize_starts_the_simulation_again(start_simulation, connect_sdk):
 
 
 def test_keep_position_leaves_the_robot_where_the_last_program_left_it(
-    start_simulation, connect_sdk
+    start_simulation, connect_sdk, simulator_address
 ):
     keep_position = threading.Event()
     simulation = start_simulation(keep_position=keep_position)
@@ -165,19 +171,19 @@ def test_keep_position_leaves_the_robot_where_the_last_program_left_it(
 
     # Set while the simulator runs, as the view's box is ticked.
     keep_position.set()
-    got.initialize("127.0.0.1")
+    got.initialize(simulator_address)
     pose = simulation.snapshot().pose
     assert (pose.x_cm, pose.y_cm, pose.heading_deg) == pytest.approx(
         (START.x_cm, START.y_cm + 8, START.heading_deg), abs=1e-6
     )
 
     keep_position.clear()
-    got.initialize("127.0.0.1")
+    got.initialize(simulator_address)
     assert simulation.snapshot().pose == START
 
 
 def test_keep_position_still_gives_warnings_again(
-    start_simulation, connect_sdk, caplog
+    start_simulation, connect_sdk, simulator_address, caplog
 ):
     keep_position = threading.Event()
     keep_position.set()
@@ -185,7 +191,7 @@ def test_keep_position_still_gives_warnings_again(
     got = connect_sdk()
     got.balance_move_speed(0, 10)
 
-    got.initialize("127.0.0.1")
+    got.initialize(simulator_address)
     got.balance_move_speed(0, 10)
     skipped = [
         r for r in caplog.records if "skipped: balance_move_speed," in r.getMessage()

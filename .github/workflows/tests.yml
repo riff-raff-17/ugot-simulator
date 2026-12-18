@@ -64,7 +64,20 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: ${{ matrix.python }}
-      - run: uv run --locked pytest --durations=20
+      # macOS has only 127.0.0.1 on its loopback, and each pytest-xdist
+      # worker needs an address of its own (`simulator_address` in
+      # tests/conftest.py). `-n auto` starts no more workers than
+      # `hw.ncpu`.
+      - if: runner.os == 'macOS'
+        run: |
+          for i in $(seq 2 $(( $(sysctl -n hw.ncpu) + 1 ))); do
+            sudo ifconfig lo0 alias "127.0.0.$i" up
+          done
+      - run: uv run --locked pytest -n auto --durations=20
+      # The tests that can't run beside others, which `-n` leaves out.
+      # Run even when the others fail, so the job shows every failure.
+      - if: ${{ !cancelled() }}
+        run: uv run --locked pytest -m serial --durations=20
 
   # The tests that open the view's page in a browser, which the other
   # jobs skip for want of one. On Linux alone: the page's JavaScript is

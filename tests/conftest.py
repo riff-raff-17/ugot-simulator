@@ -3,14 +3,21 @@ serving it, and the SDK connected to it; a view server serving a
 simulation on a clock the test sets; the simulator's ports, held by one
 test run at a time on a computer, and free again after each test that
 used them.
+
+Under pytest-xdist (`-n`), each worker's fake robots and picture servers
+listen on a loopback address of its own (`simulator_address`), so
+workers' tests share no ports. Tests marked `serial` are left out of
+such a run, for a second run without `-n`.
 """
 
+import os
 import socket
 import sys
 import tempfile
 import threading
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import grpc
@@ -30,15 +37,26 @@ PORT_WAIT_S = 5
 # ports, shared by every checkout and worktree on this computer.
 RUN_LOCK = Path(tempfile.gettempdir()) / "ugot-simulator-tests.lock"
 
+# The address of a run without `-n`, as students' programs connect to.
+SERIAL_ADDRESS = "127.0.0.1"
 
-@pytest.fixture(scope="session")
-def simulator_ports(pytestconfig: pytest.Config) -> Iterator[None]:
-    """Required by every test that listens on, connects to or checks the
-    simulator's ports (`fake_robot.PORT`, `fake_robot.PICTURE_PORT`,
-    `view_server.PORT`). Waits until no other test run on this computer
-    holds `RUN_LOCK`, then holds it until this run ends: two runs using
-    the ports at once would fail each other's tests. A run whose tests
-    don't require it never waits. Not on Windows, which has no `fcntl`.
+# The pytest-xdist worker this process is, as `gw0`, or `None` in a run
+# without `-n`, or in the main process of one with it.
+WORKER = os.environ.get("PYTEST_XDIST_WORKER")
+
+
+def distributes(config: pytest.Config) -> bool:
+    """Returns whether this is the main process of a run that hands its
+    tests to pytest-xdist's workers.
+    """
+    return WORKER is None and getattr(config.option, "dist", "no") != "no"
+
+
+@contextmanager
+def holding_run_lock(config: pytest.Config) -> Iterator[None]:
+    """Waits until no other test run on this computer holds `RUN_LOCK`,
+    then holds it until the `with` block ends. Not on Windows, which has
+    no `fcntl`.
     """
     try:
         import fcntl
@@ -49,7 +67,7 @@ def simulator_ports(pytestconfig: pytest.Config) -> Iterator[None]:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            reporter = pytestconfig.pluginmanager.get_plugin("terminalreporter")
+            reporter = config.pluginmanager.get_plugin("terminalreporter")
             if reporter is not None:
                 reporter.write_line(
                     "Another test run is using the simulator's ports: "
@@ -60,11 +78,106 @@ def simulator_ports(pytestconfig: pytest.Config) -> Iterator[None]:
         yield
 
 
-def can_listen(port: int) -> bool:
-    """Returns whether a program could listen on `port` now, at
-    127.0.0.1 and at every address.
+# The main process of a run with `-n` holds the lock for its workers,
+# which would otherwise wait for each other: it doesn't know which tests
+# they'll run, so it holds it throughout.
+@pytest.hookimpl(wrapper=True)
+def pytest_runtestloop(session: pytest.Session):
+    if not distributes(session.config):
+        return (yield)
+    with holding_run_lock(session.config):
+        return (yield)
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]):
+    """Under a worker, leaves out the tests marked `serial`."""
+    if WORKER is None:
+        return
+    serial = [item for item in items if item.get_closest_marker("serial")]
+    if serial:
+        config.hook.pytest_deselected(items=serial)
+        items[:] = [item for item in items if item not in serial]
+
+
+def pytest_terminal_summary(terminalreporter, config: pytest.Config):
+    if distributes(config):
+        terminalreporter.write_line(
+            "Tests marked serial don't run with -n: run them with "
+            "`uv run pytest -m serial`."
+        )
+
+
+@pytest.fixture(scope="session", autouse=True)
+def loopback_without_proxy() -> Iterator[None]:
+    """Has `no_proxy` cover every loopback address, as a worker's
+    `simulator_address` is one: behind an HTTP proxy, gRPC and
+    `requests` would otherwise send requests for it to the proxy.
+    Programs the tests start inherit it.
     """
-    for address in ("127.0.0.1", "0.0.0.0"):
+    with pytest.MonkeyPatch.context() as patch:
+        for name in ("no_proxy", "NO_PROXY"):
+            patch.setenv(
+                name, ",".join(filter(None, [os.environ.get(name), "127.0.0.0/8"]))
+            )
+        yield
+
+
+@pytest.fixture(scope="session")
+def simulator_address() -> str:
+    """Returns the loopback address this process's fake robots and
+    picture servers listen on, and its SDKs connect to: `SERIAL_ADDRESS`,
+    or under a worker one of its own, gw0's 127.0.0.2, gw1's 127.0.0.3
+    and so on. Fails when this computer hasn't that address, as macOS
+    has only 127.0.0.1 unless it's given others.
+    """
+    if WORKER is None:
+        return SERIAL_ADDRESS
+    address = f"127.0.0.{int(WORKER.removeprefix('gw')) + 2}"
+    if not has_address(address):
+        pytest.fail(
+            f"This computer has no address {address} for pytest-xdist's "
+            f"worker {WORKER}. On macOS, add it with "
+            f"`sudo ifconfig lo0 alias {address} up`, or run without -n.",
+            pytrace=False,
+        )
+    return address
+
+
+def has_address(address: str) -> bool:
+    """Returns whether this computer has `address`, to listen at."""
+    with socket.socket() as probe:
+        try:
+            probe.bind((address, 0))
+        except OSError:
+            return False
+    return True
+
+
+@pytest.fixture(scope="session")
+def simulator_ports(pytestconfig: pytest.Config) -> Iterator[None]:
+    """Required by every test that listens on, connects to or checks the
+    simulator's ports (`fake_robot.PORT`, `fake_robot.PICTURE_PORT`,
+    `view_server.PORT`). Holds the run's lock (`holding_run_lock`) from
+    the first such test until this run ends: two runs using the ports at
+    once would fail each other's tests. A run whose tests don't require
+    it never waits. Under a worker, the main process holds it instead
+    (`pytest_runtestloop`).
+    """
+    if WORKER is not None:
+        yield
+        return
+    with holding_run_lock(pytestconfig):
+        yield
+
+
+def can_listen(address: str, port: int) -> bool:
+    """Returns whether a program could listen on `port` now at
+    `address`, and at every address too when that's `SERIAL_ADDRESS`.
+    Not at every address under a worker: other workers hold the port at
+    addresses of their own.
+    """
+    probed = (address, "0.0.0.0") if address == SERIAL_ADDRESS else (address,)
+    for probed_address in probed:
         with socket.socket() as probe:
             if sys.platform != "win32":
                 # As `view_server.ViewServer.allow_reuse_address`, so
@@ -72,7 +185,7 @@ def can_listen(port: int) -> bool:
                 # as holding the port.
                 probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
-                probe.bind((address, port))
+                probe.bind((probed_address, port))
             except OSError:
                 return False
     return True
@@ -94,15 +207,16 @@ def ports_free_again(request: pytest.FixtureRequest):
         return
     # Before looking: looking binds the ports for a moment.
     request.getfixturevalue("simulator_ports")
+    address = request.getfixturevalue("simulator_address")
     ports = [
         port
         for port in (fake_robot.PORT, fake_robot.PICTURE_PORT, view_server.PORT)
-        if can_listen(port)
+        if can_listen(address, port)
     ]
     yield
     deadline = time.monotonic() + PORT_WAIT_S
     for port in ports:
-        while not can_listen(port):
+        while not can_listen(address, port):
             assert time.monotonic() < deadline, f"port {port} is still held"
             time.sleep(0.02)
 
@@ -116,9 +230,10 @@ def registered_faces() -> RegisteredFaces:
 
 
 @pytest.fixture
-def start_simulation(simulator_ports, registered_faces):
+def start_simulation(simulator_ports, simulator_address, registered_faces):
     """Returns a function that starts a simulation in `arena`, default
-    `default_arena()`, with a fake robot serving it, and returns the
+    `default_arena()`, with a fake robot serving it on
+    `simulator_address`, and returns the
     simulation. `keep_position` and `paced` are `fake_robot.serve`'s;
     unpaced by default, so tests don't wait out the robot's answer
     times. Faces are registered in `registered_faces`. Each is stopped
@@ -135,7 +250,7 @@ def start_simulation(simulator_ports, registered_faces):
         simulation = mecanum.simulation(arena or default_arena())
         simulation.start()
         server = fake_robot.serve(
-            "127.0.0.1",
+            simulator_address,
             simulation,
             keep_position,
             paced=paced,
@@ -154,11 +269,11 @@ def start_simulation(simulator_ports, registered_faces):
 # server's thread (`fake_robot._CLOSE_CHECK_S`), which a test that
 # uploads no pictures needn't wait for.
 @pytest.fixture
-def picture_server(simulator_ports, registered_faces):
-    """Starts a `fake_robot.PictureServer` taking pictures into
-    `registered_faces`, closed after the test.
+def picture_server(simulator_ports, simulator_address, registered_faces):
+    """Starts a `fake_robot.PictureServer` on `simulator_address`,
+    taking pictures into `registered_faces`, closed after the test.
     """
-    pictures = fake_robot.PictureServer("127.0.0.1", registered_faces)
+    pictures = fake_robot.PictureServer(simulator_address, registered_faces)
     pictures.start()
     yield
     pictures.close()
@@ -167,7 +282,7 @@ def picture_server(simulator_ports, registered_faces):
 # Requires `start_simulation`, so that it stops the fake robot only
 # after the SDKs' channels are closed.
 @pytest.fixture
-def connect_sdk(start_simulation):
+def connect_sdk(start_simulation, simulator_address):
     """Returns a function that returns an SDK connected to the fake
     robot, by its `initialize`, as a program starting.
     """
@@ -176,7 +291,7 @@ def connect_sdk(start_simulation):
     def connect() -> ugot.UGOT:
         got = ugot.UGOT()
         connected.append(got)
-        got.initialize("127.0.0.1")
+        got.initialize(simulator_address)
         return got
 
     yield connect

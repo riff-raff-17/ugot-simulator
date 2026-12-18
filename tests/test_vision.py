@@ -566,38 +566,41 @@ def test_faces_are_listed_largest_first():
     assert named[0]["position"][0] < named[1]["position"][0]
 
 
-def upload(file_name: str, picture: bytes) -> dict:
-    """Uploads `picture` as `file_name` to the picture port, as
-    `face_recognition_add_name` does, and returns the answer.
+def upload(address: str, file_name: str, picture: bytes) -> dict:
+    """Uploads `picture` as `file_name` to the picture port at `address`,
+    as `face_recognition_add_name` does, and returns the answer.
     """
     response = requests.post(
-        f"http://127.0.0.1:{fake_robot.PICTURE_PORT}/vision/picture",
+        f"http://{address}:{fake_robot.PICTURE_PORT}/vision/picture",
         files={"file": (file_name, picture)},
         timeout=5,
     )
     return response.json()
 
 
-def register(got, name: str) -> vision_pb2.SetModelParaResponse:
-    """Registers the face in the camera's picture now under `name`, as
+def register(got, address: str, name: str) -> vision_pb2.SetModelParaResponse:
+    """Registers the face in the camera's picture now under `name`, by
+    the picture port at `address`, as
     `face_recognition_add_name` does, without its countdown or the file
     it writes beside the SDK.
     """
     got.open_camera()
     picture = base64.b64decode(got.VISION.readCameraData().pdata)
-    assert upload(f"{name}.jpg", picture) == {"code": 0, "msg": "success."}
+    assert upload(address, f"{name}.jpg", picture) == {"code": 0, "msg": "success."}
     return got.VISION.face_recognition_insert_data(f"{name}.jpg", name)
 
 
 @pytest.mark.usefixtures("picture_server")
-def test_registered_face_is_named_until_deleted(start_simulation, connect_sdk):
+def test_registered_face_is_named_until_deleted(
+    start_simulation, connect_sdk, simulator_address
+):
     """As the robot's: docs/robot-behaviour.md › Camera (ADR-0029)."""
     simulation = start_simulation(arena_with(face_card(25, person="B")))
     got = connect_sdk()
     assert got.load_models([FACE_MODEL])
     assert got.face_recognition_get_all_names() == []
 
-    response = register(got, "Ada")
+    response = register(got, simulator_address, "Ada")
     [stranger] = json.loads(
         vision.face_answer(simulation, mecanum.CAMERA, RegisteredFaces())
     )
@@ -621,21 +624,21 @@ def test_registered_face_is_named_until_deleted(start_simulation, connect_sdk):
 
 @pytest.mark.usefixtures("picture_server")
 def test_picture_with_no_face_or_not_the_cameras_registers_none(
-    start_simulation, connect_sdk
+    start_simulation, connect_sdk, simulator_address
 ):
     """As the robot answers a picture with no face in it:
     docs/robot-behaviour.md › Camera (ADR-0029).
     """
     start_simulation(arena_with())
     got = connect_sdk()
-    response = register(got, "Ada")
+    response = register(got, simulator_address, "Ada")
     assert (response.code, response.msg, response.data) == (
         1,
         "Can not find face",
         "null",
     )
     # A photo of the student's own, say, which the camera didn't take.
-    assert upload("Bo.jpg", b"not the camera's picture")["code"] == 0
+    assert upload(simulator_address, "Bo.jpg", b"not the camera's picture")["code"] == 0
     response = got.VISION.face_recognition_insert_data("Bo.jpg", "Bo")
     assert response.code == 1
     assert got.face_recognition_get_all_names() == []
