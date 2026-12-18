@@ -7,6 +7,8 @@ here is tested on one before it's relied on.
 
 ## Requests
 
+### Moving
+
 - Every movement method whose name ends in `_times` (by time or by
   distance) doesn't return until the move has ended.
 - In the `_times` methods, `unit` 0 is seconds, 1 centimetres and 2
@@ -26,15 +28,15 @@ here is tested on one before it's relied on.
   program ends, the SDK's cleanup sends stop requests and the robot
   stops; a notebook's program doesn't end when its cells finish, so the
   robot keeps moving.
-- `turn_motor_angle` and `turn_servo_angle` return straight away when
-  `wait` is false; with `wait` true, the SDK itself sleeps for
-  `duration_ms`.
 - Linear speeds are in centimetres per second.
 - `mecanum_move_xyz`: positive `y_speed` drives forward, positive
   `x_speed` strafes right, and `z_speed` is in degrees per second,
   positive turning left.
 - `mecanum_translate_speed`'s angle is 0° straight ahead and positive
   to the right: 90° strafes right.
+
+### Distance sensor
+
 - The distance sensor reads centimetres to one decimal place, from 0
   to 250.0, and reads 250.0 with nothing in range; an ID with no
   distance sensor reads -1. It reads along the line straight ahead of
@@ -43,6 +45,9 @@ here is tested on one before it's relied on.
   an angle reads the distance along that line, to 60° at least. A 7 cm
   bottle 50 cm ahead was seen with its centre 10 cm off that line, and
   not at 15.
+
+### Gyro and attitude
+
 - `read_gyro_data`'s yaw is in degrees from -180 to 180, rising as the
   robot turns left. It starts at 0 when the robot is switched on and
   follows every turn since, by hand too; a program connecting doesn't
@@ -52,10 +57,12 @@ here is tested on one before it's relied on.
 - `get_attitude`, flat and still, reports only screen up, except its
   first reading after switch-on, which reports nothing. Turning and
   driving don't count as shaking.
-- `get_peripheral_devices_list` reports each device's type, ID,
-  firmware version and serial number.
-- A device's ID is its port number followed by its place in the chain
-  on that port: 12 is the second device on port 1.
+
+### Motors
+
+- `turn_motor_angle` and `turn_servo_angle` return straight away when
+  `wait` is false; with `wait` true, the SDK itself sleeps for
+  `duration_ms`.
 - `turn_motor_speed` and `mecanum_motor_control` speeds are in RPM.
   `read_motor_speed` reports the speed the motor measures, about 10%
   under the speed set: 17 to 18 RPM at 20.
@@ -65,10 +72,19 @@ here is tested on one before it's relied on.
   -180 to 180, wrapping with each whole turn, from wherever the motor
   was at power-on. A motor's angle rises as it turns at a positive
   speed.
+
+### Devices and model
+
+- `get_peripheral_devices_list` reports each device's type, ID,
+  firmware version and serial number.
+- A device's ID is its port number followed by its place in the chain
+  on that port: 12 is the second device on port 1.
 - A robot built as a mecanum answers `getDeviceModel` with the name
   `mecanum`, and `getLanguage` with code 0 and language `Global`.
 
 ## Mecanum robot
+
+### Wheels
 
 Wheel motors, seen from above with the front at the top:
 
@@ -87,10 +103,19 @@ Strafing right turns the front left and back right wheels forwards and
 the others backwards. Turning left turns the left wheels backwards and
 the right ones forwards.
 
+On the floor, all four wheels at 20 RPM forwards for 2 s drove the
+robot 17.5 cm; the front left alone mostly slipped, turning the robot
+slightly right.
+
+### Chassis moves
+
 During a chassis move, `read_motor_speed` reports each wheel motor in
 its own sign, below what 8 cm wheels need for the commanded speed: 18
 to 21 RPM at 10 cm/s, where they need 23.9. Distance and angle moves
 take about 0.5 s longer than distance over speed.
+
+`mecanum_turn_speed` at 45°/s turned at about 38.5°/s, by the gyro and
+by eye; angle moves still turn the whole angle.
 
 A chassis move (any `mecanum_` move but `mecanum_motor_control`)
 holds all four wheels until `mecanum_stop`, even once a timed move has
@@ -109,17 +134,14 @@ leaves wheels `turn_motor_speed` set turning. Reading a wheel's angle
 stops it, and a `turn_motor_angle` in progress on it. A chassis move
 takes over every wheel.
 
+### Devices
+
 Its devices, in the order it lists them: the battery (type `power`,
 ID 71, firmware `1.0.17`), the wheel motors (type `motor`, IDs 41, 31,
 11 and 61, firmware `V2.1.7_S_20230529`), and an infrared distance
 sensor (type `Infrared`, ID 21, firmware `V1.1.8`).
 
-`mecanum_turn_speed` at 45°/s turned at about 38.5°/s, by the gyro and
-by eye; angle moves still turn the whole angle.
-
-On the floor, all four wheels at 20 RPM forwards for 2 s drove the
-robot 17.5 cm; the front left alone mostly slipped, turning the robot
-slightly right.
+### Measurements
 
 Measurements, in centimetres: 29 long, 21 wide and 12 high overall,
 wheels 8 in diameter and 3 wide, wheel centres 18 apart side to side
@@ -135,6 +157,8 @@ The readings above were taken with the distance sensor on top.
 
 On robot software V1.15.2.1.
 
+### Pictures
+
 - Before `open_camera`, `readCameraData` answers code -1, `failed`, and
   `read_camera_data` returns `None`. `open_camera` gives a client ID,
   counting up across programs (1, later 17). Then `readCameraData`
@@ -145,12 +169,17 @@ On robot software V1.15.2.1.
   82 ms over Wi-Fi, a median of 23 ms with reads 0.05 to 1 s apart and
   about 78 ms 3 s apart; the first after opening about 0.3 s. Each read
   brings a new picture, even back to back.
+
+### Calibration
+
 - Its calibration, from the AprilTag bearings below: a focal length of
   456 pixels, centred at (320, 240), so it sees 70° across and 56° up
   and down. On top of this build it points about 2° below level, and
   sees the floor from 12.5 cm ahead of its face. Things placed
   straight ahead, from 30 cm to 1.5 m, showed at x 335 to 349, as if
   it pointed about 2.5° left.
+
+### Vision
 
 Vision, by `doModelInference`, whose `data` is JSON, with boxes as
 `[x, y, width, height]` in the picture's pixels, and `null` when
@@ -168,18 +197,29 @@ nothing is seen:
   pictures; released, loaded again and read without pictures, they
   worked.
 - An answer takes its model's time every time, not just what's left of
-  it since the last. Over Wi-Fi from a Mac, medians with reads 0.05 to
-  1 s apart: AprilTag 195 ms, colour 99, single-track line 63, face
-  127, face attributes 132, gestures 134, text 185; back to back 174,
-  79, 42, 88, 91, 93 and 176; 3 s apart 256, 154, 109, 189, 177, 202
-  and 241. Answers that run no model took the network's time alone,
-  15 to 45 ms.
+  it since the last. Answers that run no model took the network's time
+  alone, 15 to 45 ms. Over Wi-Fi from a Mac, medians in milliseconds,
+  by the time between reads:
+
+  | Model             | Back to back | 0.05 to 1 s | 3 s |
+  |-------------------|--------------|-------------|-----|
+  | AprilTag          | 174          | 195         | 256 |
+  | Colour            | 79           | 99          | 154 |
+  | Single-track line | 42           | 63          | 109 |
+  | Face              | 88           | 127         | 189 |
+  | Face attributes   | 91           | 132         | 177 |
+  | Gestures          | 93           | 134         | 202 |
+  | Text              | 176          | 185         | 241 |
+
 - Two requests for one model at once both answered code 103 after
   166 ms. After that, every inference and every model load answered
   107, `Call not found.`, in that program and the next, until the robot
   was restarted; pictures still came (seen once). With colour loaded
   and then AprilTag by a second `load_models`, colour answered code 1
   at once (seen once).
+
+### Colour recognition
+
 - Colour recognition reports every object it sees, each with its
   `color`, its `shape` (`ball` or `square`), its box (`position`) and
   `area`, without `open_camera`, in no order of size; the SDK keeps
@@ -205,6 +245,8 @@ nothing is seen:
   | Blue cube, 5 cm side| 1.5 m  | 19 to 21 | 20       | about 238    | 2 reads in 4 |
   | Blue cube, 5 cm side| 2 m    |          |          |              | never        |
 
+### AprilTag recognition
+
 - AprilTag (`apriltag_qrcode`) reads tag36h11 tags. For each, it
   reports `id`; `center`; `position`, the black square's box;
   `bearingAngle`, atan((centre − 320) / 456) across and
@@ -222,6 +264,9 @@ nothing is seen:
   the middle or the black edge) it wasn't. All of it showing, it wasn't
   within 26 pixels of the picture's right side, and was at 42; it was
   at 75 pixels from the left side, and at 22 from the bottom.
+
+### Line following
+
 - Single-track line following, on black tape 2 cm wide, reports the
   line's points on rows about 445 and 351, about 15 and 26 cm ahead of
   the camera, and an `offset` of 320 less their mean x; every x was
@@ -240,6 +285,9 @@ nothing is seen:
   junction.
 - Set to a double track, line following reports a single line as a
   double one, with `double_start` and `double_end`.
+
+### Faces
+
 - Face recognition (`face_recognition`) reports each face with its
   `name`, `confidence` and `position`. Two came in no order of size or
   place; the SDK sorts them largest first. A registered face came with
@@ -277,6 +325,9 @@ nothing is seen:
   its name at 0.87 to 0.96. `getAllFace` lists the names, which stay on
   the robot. `deleteFeature` removes one, answering code 0 also for a
   name that isn't there; the deleted face came as a stranger.
+
+### Gestures
+
 - Gesture recognition (`gesture`) reports one hand: `gesture`,
   `confidence`, `position` in fractions of a pixel, and 21
   `keypoints`. With none: `gesture` `""`, confidence 0, position
@@ -295,6 +346,9 @@ nothing is seen:
   still came, from x 0; mostly cut off, as `good`. Half hidden, it was
   still `palm`. Two hands came as one answer with one hand's gesture,
   sometimes with `keypoints_2` and a box around both.
+
+### Text recognition
+
 - Text recognition (`word_recognition`) reports `words`, one entry for
   each line, and a `score` of 0.76 to 1. With none, `{"score": 0}`,
   which the SDK returns as `''`. It reads any text in view, such as a

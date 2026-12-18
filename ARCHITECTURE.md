@@ -31,50 +31,58 @@ student program
 └─────────────────────────────────────────────┘
 ```
 
-One process, started by one command, holds three parts:
-
-- **Fake robot**: a catch-all gRPC handler built from the service
-  definitions in the installed SDK, so every request has a handler
-  (invariant: every-request-answered). Requests the simulation models
-  go to it; the rest get a default response. It also takes the SDK's
-  picture uploads on port 7000, to register faces
-  ([0029](docs/decisions/0029-faces-registered-from-the-simulators-pictures.md)).
-  A program's
-  `initialize()` starts the simulation again, unless the view's Keep
-  position box is ticked
-  ([0021](docs/decisions/0021-keep-position-box-in-the-view.md)). Its
-  camera's pictures and vision's answers come as late as the robot's
-  ([0027](docs/decisions/0027-vision-answers-as-late-as-the-robots.md)),
-  and a model just loaded is ready as late
-  ([0030](docs/decisions/0030-a-model-just-loaded-is-ready-as-late-as-the-robots.md)).
-- **Simulation**: steps the robot and arena on a clock that keeps to
-  wall-clock time (invariant: real-time). Motion is ideal: see
-  [0003](docs/decisions/0003-ideal-motion-no-physics-engine.md). One
-  lock guards its state, which commands change as they arrive rather
-  than on a tick, and a move's request waits until the move ends
-  (invariant: moves-answer-when-done); why is in `simulation.py`.
-- **View server**: serves the view on port 8050, at the fake robot's
-  address or, with `--watch-from-network`, at every address, and
-  streams it the simulation's state as server-sent events
-  ([0026](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)).
-  The view draws it in 3D with three.js
-  ([0005](docs/decisions/0005-low-poly-3d-view-with-three-js.md)),
-  copied into the package
-  ([0006](docs/decisions/0006-three-js-in-the-package-no-js-build.md)),
-  and the robot's camera picture in its panel the same way; programs
-  get the simulator's own picture
-  ([0022](docs/decisions/0022-the-view-draws-the-robots-camera-picture.md)).
-  It changes nothing but the arena, which its editor and arena list
-  change through the view server
-  ([0026](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)),
-  and the Keep position box
-  ([0021](docs/decisions/0021-keep-position-box-in-the-view.md)), so it
-  can change without changing the rest of the simulation.
-
 Why a fake robot rather than a replacement SDK:
 [0001](docs/decisions/0001-fake-robot-behind-real-sdk.md). Why Python
 and a browser view:
 [0005](docs/decisions/0005-low-poly-3d-view-with-three-js.md).
+
+One process, started by one command, holds three parts:
+
+### Fake robot
+
+A catch-all gRPC handler built from the service definitions in the
+installed SDK, so every request has a handler
+(invariant: every-request-answered). Requests the simulation models go
+to it; the rest get a default response. It also takes the SDK's
+picture uploads on port 7000, to register faces
+([0029](docs/decisions/0029-faces-registered-from-the-simulators-pictures.md)).
+
+A program's `initialize()` starts the simulation again, unless the
+view's Keep position box is ticked
+([0021](docs/decisions/0021-keep-position-box-in-the-view.md)). Its
+camera's pictures and vision's answers come as late as the robot's
+([0027](docs/decisions/0027-vision-answers-as-late-as-the-robots.md)),
+and a model just loaded is ready as late
+([0030](docs/decisions/0030-a-model-just-loaded-is-ready-as-late-as-the-robots.md)).
+
+### Simulation
+
+Steps the robot and arena on a clock that keeps to wall-clock time
+(invariant: real-time). Motion is ideal: see
+[0003](docs/decisions/0003-ideal-motion-no-physics-engine.md). One
+lock guards its state, which commands change as they arrive rather
+than on a tick, and a move's request waits until the move ends
+(invariant: moves-answer-when-done); why is in `simulation.py`.
+
+### View server
+
+Serves the view on port 8050, at the fake robot's address or, with
+`--watch-from-network`, at every address, and streams it the
+simulation's state as server-sent events
+([0026](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)).
+The view draws it in 3D with three.js
+([0005](docs/decisions/0005-low-poly-3d-view-with-three-js.md)),
+copied into the package
+([0006](docs/decisions/0006-three-js-in-the-package-no-js-build.md)),
+and the robot's camera picture in its panel the same way; programs get
+the simulator's own picture
+([0022](docs/decisions/0022-the-view-draws-the-robots-camera-picture.md)).
+It changes nothing but the arena, which its editor and arena list
+change through the view server
+([0026](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)),
+and the Keep position box
+([0021](docs/decisions/0021-keep-position-box-in-the-view.md)), so it
+can change without changing the rest of the simulation.
 
 ## Platforms and SDK versions
 
