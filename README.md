@@ -85,7 +85,8 @@ For now, the mecanum chassis:
 - **Its list of devices.**
 
 It drives in an arena with walls, boxes, coloured balls and cubes, a
-track to follow, and cards with AprilTags, shown in 3D in your browser.
+track to follow, and cards with AprilTags or drawn faces, shown in 3D
+in your browser.
 There you can also:
 
 - design arenas of your own, and keep them as files;

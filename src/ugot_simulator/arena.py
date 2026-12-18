@@ -212,12 +212,87 @@ TAG_INSIDES = (
 
 
 @dataclass(frozen=True)
+class Tag:
+    """An AprilTag printed on a card, which AprilTag recognition sees
+    (ADR-0018). Its card is the tag and its white border, `CARD_CELLS`
+    cells square.
+    """
+
+    # The tag's ID, an index into `TAG_INSIDES`, and the side of its black
+    # square, `TAG_CELLS` cells.
+    tag_id: int
+    tag_cm: float
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.tag_id < len(TAG_INSIDES):
+            raise ValueError(
+                f"a card's tag ID is from 0 to {len(TAG_INSIDES) - 1}: {self.tag_id!r}"
+            )
+
+    def card_cm(self) -> tuple[float, float]:
+        """Returns its card's width and height."""
+        side = self.tag_cm * CARD_CELLS / TAG_CELLS
+        return side, side
+
+    def cells(self) -> tuple[str, ...]:
+        """Returns its `TAG_CELLS` rows of cells, black border included, as
+        `TAG_INSIDES` gives the cells inside it.
+        """
+        border = "#" * TAG_CELLS
+        return (border, *(f"#{row}#" for row in TAG_INSIDES[self.tag_id]), border)
+
+
+# The people a face card can show, and their emotions and masks
+# (ADR-0028).
+PEOPLE = ("A", "B", "C", "D")
+EMOTIONS = ("happy", "calm", "surprised", "angry")
+MASKS = ("none", "worn", "under the nose")
+# A face's emotion and mask unless an arena file gives them, and its
+# width from ear to ear: the printed face's the robot was tried with
+# (docs/robot-behaviour.md › Camera).
+DEFAULT_EMOTION = "calm"
+DEFAULT_MASK = "none"
+DEFAULT_FACE_CM = 5.0
+# A face card's side, in faces' widths: its head, hair and shoulders.
+FACE_CARD_PER_FACE = 1.6
+
+
+@dataclass(frozen=True)
+class Face:
+    """A drawn person's head and shoulders printed on a card, which face
+    recognition and face attributes see (ADR-0028). `card_pictures`
+    draws it.
+    """
+
+    # One of `PEOPLE`, `EMOTIONS` and `MASKS`.
+    person: str
+    emotion: str
+    mask: str
+    # Its width from ear to ear.
+    face_cm: float
+
+    def __post_init__(self) -> None:
+        for name, value, allowed in (
+            ("person", self.person, PEOPLE),
+            ("emotion", self.emotion, EMOTIONS),
+            ("mask", self.mask, MASKS),
+        ):
+            if value not in allowed:
+                raise ValueError(
+                    f'a face\'s {name} is {_one_of(allowed)}, not "{value}"'
+                )
+
+    def card_cm(self) -> tuple[float, float]:
+        """Returns its card's width and height."""
+        side = self.face_cm * FACE_CARD_PER_FACE
+        return side, side
+
+
+@dataclass(frozen=True)
 class Card:
     """A white card standing upright on the floor, its face towards one
-    of the walls, with an AprilTag printed on it, which AprilTag
-    recognition sees (ADR-0018). The card is the tag and its white
-    border, `CARD_CELLS` cells square, and `CARD_THICKNESS_CM` thick. It
-    blocks the robot as an obstacle does, by its `footprint`.
+    of the walls, with `picture` printed on it, `CARD_THICKNESS_CM`
+    thick. It blocks the robot as an obstacle does, by its `footprint`.
     """
 
     # The middle of its footprint.
@@ -225,24 +300,19 @@ class Card:
     y_cm: float
     # Which way its face looks, as `Pose.heading_deg`: a multiple of 90.
     facing_deg: float
-    # The tag's ID, an index into `TAG_INSIDES`, and the side of its black
-    # square, `TAG_CELLS` cells.
-    tag_id: int
-    tag_cm: float
+    picture: Tag | Face
 
     def __post_init__(self) -> None:
         if self.facing_deg % 90 != 0:
             raise ValueError(
                 f"a card faces along a wall, at a multiple of 90°: {self.facing_deg!r}"
             )
-        if not 0 <= self.tag_id < len(TAG_INSIDES):
-            raise ValueError(
-                f"a card's tag ID is from 0 to {len(TAG_INSIDES) - 1}: {self.tag_id!r}"
-            )
 
-    def size_cm(self) -> float:
-        """Returns its width, and its height."""
-        return self.tag_cm * CARD_CELLS / TAG_CELLS
+    def width_cm(self) -> float:
+        return self.picture.card_cm()[0]
+
+    def height_cm(self) -> float:
+        return self.picture.card_cm()[1]
 
     def facing(self) -> tuple[float, float]:
         """Returns the unit vector its face looks along."""
@@ -251,14 +321,14 @@ class Card:
 
     def footprint(self) -> Obstacle:
         """Returns the box it fills, its sides along the walls."""
-        size = self.size_cm()
+        width = self.width_cm()
         along_x = round(self.facing_deg / 90) % 2 == 0
         return Obstacle(
             self.x_cm,
             self.y_cm,
-            size if along_x else CARD_THICKNESS_CM,
-            CARD_THICKNESS_CM if along_x else size,
-            size,
+            width if along_x else CARD_THICKNESS_CM,
+            CARD_THICKNESS_CM if along_x else width,
+            self.height_cm(),
         )
 
     def face_point(self, right_cm: float, up_cm: float) -> tuple[float, float, float]:
@@ -275,13 +345,6 @@ class Card:
             self.y_cm + front * facing_y + right_cm * right_y,
             up_cm,
         )
-
-    def tag_cells(self) -> tuple[str, ...]:
-        """Returns its tag's `TAG_CELLS` rows of cells, black border
-        included, as `TAG_INSIDES` gives the cells inside it.
-        """
-        border = "#" * TAG_CELLS
-        return (border, *(f"#{row}#" for row in TAG_INSIDES[self.tag_id]), border)
 
 
 @dataclass(frozen=True)

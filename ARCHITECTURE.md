@@ -144,10 +144,12 @@ and a browser view:
   Not the mat's lines, which only mark distances.
 - **Junction**: a point where tracks meet, and 3 straight pieces of
   them (a Y or a T) or 4 (a crossroad) leave.
-- **Card**: an upright card in the arena with a picture on it, for now
-  an AprilTag, which AprilTag recognition sees
+- **Card**: an upright card in the arena with a picture on it: an
+  AprilTag, which AprilTag recognition sees
   ([0018](docs/decisions/0018-apriltag-recognition-reports-tags-that-show-whole.md)),
-  and which blocks the robot as an obstacle does.
+  or a drawn face
+  ([0028](docs/decisions/0028-faces-hands-and-text-are-cards-reported-whole.md)).
+  It blocks the robot as an obstacle does.
 - **Simulation**: the arena, the simulated robot in it and the clock
   that moves it.
 - **View**: the web page that shows the simulation.

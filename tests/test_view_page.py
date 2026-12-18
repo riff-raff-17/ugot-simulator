@@ -24,6 +24,7 @@ import os
 import time
 
 import pytest
+from PIL import Image, ImageChops
 from playwright.sync_api import Browser, Page, expect, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
 
@@ -320,6 +321,56 @@ def test_camera_picture_shows_a_tag_where_the_simulators_camera_does(
     assert found is not None
     # Each edge within 2 of the picture's pixels, for its edges' smoothing.
     assert found == [pytest.approx(edge * scale, abs=2) for edge in expected]
+
+
+def test_camera_picture_shows_a_face_card_where_the_simulators_camera_does(
+    page: Page, served
+):
+    """As for a tag: the dark of person B's hair, brows and eyes, from the
+    picture the view server serves, falls in the same place in the
+    view's camera as in camera.py's (ADR-0028).
+    """
+    _, simulation, *_ = served
+    arena = arena_from_json(
+        {
+            "width_cm": 100,
+            "depth_cm": 80,
+            "start": {"x_cm": 50, "y_cm": 30},
+            "cards": [
+                {
+                    "face": "B",
+                    "x_cm": 50,
+                    "y_cm": 79.85,
+                    "facing_deg": 180,
+                    "face_cm": 10,
+                }
+            ],
+        }
+    )
+    simulation.use_arena(arena)
+    picture = camera.draw(arena, arena.start, mecanum.CAMERA)
+    # As `_DARK_BOX` finds it.
+    dark = Image.eval(picture, lambda value: 255 if value < 80 else 0)
+    red, green, blue = dark.split()
+    expected = ImageChops.multiply(ImageChops.multiply(red, green), blue).getbbox()
+    assert expected is not None
+
+    width = page.evaluate(_DARK_BOX, [0, 0, 0, 0])["width"]
+    scale = width / camera.WIDTH_PX
+    margin_px = 10
+    area = [
+        round(expected[0] * scale) - margin_px,
+        round(expected[1] * scale) - margin_px,
+        round(expected[2] * scale) + margin_px,
+        round(expected[3] * scale) + margin_px,
+    ]
+    # Once the arena and the picture have come.
+    page.wait_for_function(f"(area) => ({_DARK_BOX})(area).box !== null", arg=area)
+    page.evaluate(_TWO_FRAMES)
+    found = page.evaluate(_DARK_BOX, area)["box"]
+    # Each edge within 3 of the picture's pixels, for the picture's
+    # filtering as well as its edges' smoothing.
+    assert found == [pytest.approx(edge * scale, abs=3) for edge in expected]
 
 
 def test_panel_shows_the_state_as_the_robot_moves(page: Page, served):

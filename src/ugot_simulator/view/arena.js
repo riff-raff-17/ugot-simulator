@@ -64,7 +64,7 @@ export function sceneZ(arena, yCm) {
 
 // Returns a group holding `arena`, as the `arena` event sends one, with
 // the cards' ID labels in a group of their own, its
-// `userData.tagLabels`. `maxAnisotropy` is the renderer's, for a mat
+// `userData.cardLabels`. `maxAnisotropy` is the renderer's, for a mat
 // that stays sharp seen at a low angle. `shown`, a group this returned
 // that the new one replaces, if any, lends it its mat's picture when
 // the arena's size and tracks are the same, as drawing and uploading a
@@ -154,24 +154,26 @@ export function buildArena(arena, maxAnisotropy, shown = null) {
     labels.add(buildCardLabel(arena, card));
   }
   group.add(labels);
-  group.userData.tagLabels = labels;
+  group.userData.cardLabels = labels;
   return group;
 }
 
 // Returns a mesh for one of the `arena` event's cards, as camera.py's
-// `_draw_things` draws it: white, with its tag on its face.
+// `_draw_things` draws it: white, with its tag or picture on its face.
 function buildCard(arena, card) {
   const plain = new THREE.MeshLambertMaterial({ color: COLOURS.card });
-  const face = new THREE.MeshLambertMaterial({ map: tagTexture(card) });
+  const tag = 'cells' in card;
+  const face = new THREE.MeshLambertMaterial({ map: tag ? tagTexture(card) : blankTexture() });
+  if (!tag) showPicture(face, card);
   // BoxGeometry's sides, in order: +x, -x, +y, -y, +z and -z; +z, the
   // face, is turned to where the card faces.
   const mesh = new THREE.Mesh(
-    new THREE.BoxGeometry(card.size_cm, card.size_cm, card.thickness_cm),
+    new THREE.BoxGeometry(card.width_cm, card.height_cm, card.thickness_cm),
     [plain, plain, plain, plain, face, plain],
   );
   mesh.position.set(
     sceneX(arena, card.x_cm),
-    card.size_cm / 2,
+    card.height_cm / 2,
     sceneZ(arena, card.y_cm),
   );
   mesh.rotation.y = (card.facing_deg * Math.PI) / 180 + Math.PI;
@@ -180,7 +182,8 @@ function buildCard(arena, card) {
   return mesh;
 }
 
-// Returns a label above a card naming its tag's ID, the same size on
+// Returns a label above a card naming its tag's ID, or the person on a
+// face card, the same size on
 // screen however far away, and never hidden. The view's alone: the
 // robot's camera doesn't see it.
 function buildCardLabel(arena, card) {
@@ -200,7 +203,8 @@ function buildCardLabel(arena, card) {
   context.font = `600 ${Math.round(height * 0.6)}px system-ui, sans-serif`;
   context.textAlign = 'center';
   context.textBaseline = 'middle';
-  context.fillText(`ID ${card.tag_id}`, width / 2, height / 2);
+  const text = 'cells' in card ? `ID ${card.picture.tag_id}` : `Face ${card.picture.person}`;
+  context.fillText(text, width / 2, height / 2);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   const label = new THREE.Sprite(
@@ -218,7 +222,7 @@ function buildCardLabel(arena, card) {
   };
   label.position.set(
     sceneX(arena, card.x_cm),
-    card.size_cm + LABEL_ABOVE_CM,
+    card.height_cm + LABEL_ABOVE_CM,
     sceneZ(arena, card.y_cm),
   );
   // Drawn after the scene, so nothing drawn later covers it.
@@ -226,12 +230,13 @@ function buildCardLabel(arena, card) {
   return label;
 }
 
-// Returns a card's face: its tag's `cells` in the middle of a white
-// square `size_cm` across.
+// Returns a tag card's face: its tag's `cells` in the middle of a white
+// square `width_cm` across.
 function tagTexture(card) {
   const cells = card.cells.length;
-  const cellCm = card.tag_cm / cells;
-  const border = Math.round((card.size_cm - card.tag_cm) / 2 / cellCm);
+  const tagCm = card.picture.tag_cm;
+  const cellCm = tagCm / cells;
+  const border = Math.round((card.width_cm - tagCm) / 2 / cellCm);
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = (cells + 2 * border) * TAG_PX_PER_CELL;
   const context = canvas.getContext('2d');
@@ -253,6 +258,45 @@ function tagTexture(card) {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.magFilter = THREE.NearestFilter;
   return texture;
+}
+
+// Each card picture's image, by its URL: loaded once, as an arena is
+// built again each time the editor changes it.
+const pictures = new Map();
+
+// Returns a texture of one pixel, the colour of a card.
+function blankTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  const context = canvas.getContext('2d');
+  context.fillStyle = COLOURS.card;
+  context.fillRect(0, 0, 1, 1);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+// Has `material`, a card's face, show the picture at the card's
+// `picture_url`, as camera.py's `_paste` does, once it has loaded: a texture
+// of its own, as one keeps the size it was first drawn at. The
+// material keeps a map meanwhile, so the picture compiles no shader
+// again.
+function showPicture(material, card) {
+  let image = pictures.get(card.picture_url);
+  if (!image) {
+    image = new Image();
+    image.src = card.picture_url;
+    pictures.set(card.picture_url, image);
+  }
+  const show = () => {
+    const texture = new THREE.Texture(image);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.needsUpdate = true;
+    material.map.dispose();
+    material.map = texture;
+  };
+  if (image.complete && image.naturalWidth) show();
+  else image.addEventListener('load', show, { once: true });
 }
 
 // Frees the GPU memory of a group `buildArena` returned, except its

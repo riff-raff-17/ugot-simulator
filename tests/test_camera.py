@@ -9,7 +9,7 @@ import pytest
 from PIL import Image, JpegImagePlugin
 
 from ugot_simulator import camera, mecanum
-from ugot_simulator.arena import Card, Obstacle, Pose, Prop, Track
+from ugot_simulator.arena import Card, Face, Obstacle, Pose, Prop, Tag, Track
 from ugot_simulator.arena_file import default_arena
 
 
@@ -219,12 +219,42 @@ def test_camera_is_read_once_it_is_opened(got, caplog):
 
 
 @pytest.mark.parametrize(
+    ("pose", "facing_deg", "card_x_cm", "card_y_cm"),
+    [(Pose(100, 50, 0), 180, 100, 80), (Pose(100, 50, 90), 270, 70, 50)],
+    ids=["facing down", "facing right"],
+)
+def test_face_card_shows_its_picture_upright_where_it_stands(
+    pose, facing_deg, card_x_cm, card_y_cm
+):
+    # Person C, as `card_pictures` draws them: yellow hair above, skin in
+    # the middle, a green shirt below.
+    card = Card(card_x_cm, card_y_cm, facing_deg, Face("C", "calm", "none", 10))
+    arena = replace(default_arena(), obstacles=(), props=(), tracks=(), cards=(card,))
+    image = camera.draw(arena, pose, mecanum.CAMERA)
+
+    def colour(across: float, down: float) -> tuple[int, int, int]:
+        # `across` and `down` are shares of the card's face from its top
+        # left, as seen from in front.
+        point = card.face_point(
+            (across - 0.5) * card.width_cm(), (1 - down) * card.height_cm()
+        )
+        x, y = camera.where_shown(pose, mecanum.CAMERA, point)
+        return image.getpixel((round(x), round(y)))
+
+    hair, skin, shirt = colour(0.5, 0.17), colour(0.5, 0.5), colour(0.5, 0.97)
+    assert min(hair[:2]) > 1.6 * hair[2]
+    assert skin[0] > skin[1] > skin[2] and skin[1] < 1.6 * skin[2]
+    assert shirt[1] > 1.4 * max(shirt[0], shirt[2])
+    assert camera.seen_tags(arena, pose, mecanum.CAMERA) == []
+
+
+@pytest.mark.parametrize(
     ("pose", "card"),
     [
         # Facing up the arena, and a card facing back down it.
-        (Pose(100, 50, 0), Card(100, 100, 180, 3, 4)),
+        (Pose(100, 50, 0), Card(100, 100, 180, Tag(3, 4))),
         # Facing left, and a card facing right.
-        (Pose(100, 50, 90), Card(50, 50, 270, 7, 4)),
+        (Pose(100, 50, 90), Card(50, 50, 270, Tag(7, 4))),
     ],
     ids=["facing down", "facing right"],
 )
@@ -235,7 +265,7 @@ def test_card_shows_its_tags_cells_as_seen_from_in_front(pose, card):
         camera.where_shown(pose, mecanum.CAMERA, c) for c in camera.tag_square(card)
     ]
     (left, top), _, (right, bottom), _ = corners
-    cells = len(card.tag_cells())
+    cells = len(card.picture.cells())
 
     def cell(row: int, column: int) -> str:
         x = left + (column + 0.5) * (right - left) / cells
@@ -245,5 +275,5 @@ def test_card_shows_its_tags_cells_as_seen_from_in_front(pose, card):
     shown = tuple(
         "".join(cell(row, column) for column in range(cells)) for row in range(cells)
     )
-    assert shown == card.tag_cells()
+    assert shown == card.picture.cells()
     assert camera.seen_tags(arena, pose, mecanum.CAMERA) == [card]

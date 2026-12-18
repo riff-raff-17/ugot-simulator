@@ -3,7 +3,8 @@ where props, tracks and tags show in them, and the handlers for its
 requests.
 
 The pictures programs get are drawn in Python, by the simulator; the
-view draws its own (ADR-0022). Flat-shaded polygons, far ones first,
+view draws its own (ADR-0022). Flat-shaded polygons, and the pictures
+on cards (`card_pictures`), far ones first,
 in the robot's picture size and JPEG format, through its calibration
 (docs/robot-behaviour.md › Camera). The camera is ideal, as motion is
 (ADR-0003): no noise, blur or lens distortion. Its answers, and vision's,
@@ -26,6 +27,7 @@ from google.protobuf.message import Message
 from PIL import Image, ImageDraw
 from ugot.grpc_pb import vision_pb2
 
+from ugot_simulator import card_pictures
 from ugot_simulator.arena import (
     CARD_CELLS,
     TAG_CELLS,
@@ -35,6 +37,7 @@ from ugot_simulator.arena import (
     Obstacle,
     Pose,
     Prop,
+    Tag,
 )
 
 if TYPE_CHECKING:
@@ -198,6 +201,9 @@ def draw(arena: Arena, pose: Pose, camera: Camera) -> Image.Image:
     canvas = ImageDraw.Draw(image)
 
     def fill(corners: list[tuple[float, float, float]], colour) -> None:
+        if isinstance(colour, Image.Image):
+            _paste(image, view, corners, colour)
+            return
         points = view.polygon(corners)
         if len(points) >= 3:
             canvas.polygon(points, fill=colour)
@@ -226,9 +232,18 @@ def draw(arena: Arena, pose: Pose, camera: Camera) -> Image.Image:
         return _lit(_CARD if isinstance(thing, Card) else _BOX, normal)
 
     def face(card: Card):
-        black = _lit(_TAG, (*card.facing(), 0))
-        for corners in _tag_shapes(card):
-            yield corners, black
+        normal = (*card.facing(), 0)
+        if isinstance(card.picture, Tag):
+            black = _lit(_TAG, normal)
+            for corners in _tag_shapes(card):
+                yield corners, black
+        else:
+            # Its white lit as a plain card's is.
+            share = _lit(_CARD, normal)[0] / 255
+            shown = card_pictures.picture(card.picture).point(
+                lambda value: round(value * share)
+            )
+            yield picture_corners(card), shown
 
     _draw_things(fill, view, arena, colour, face)
     return image.reduce(_SUPERSAMPLE)
@@ -295,7 +310,7 @@ def seen_tracks(arena: Arena, pose: Pose, camera: Camera, scale: float) -> Image
 
 
 def seen_tags(arena: Arena, pose: Pose, camera: Camera) -> list[Card]:
-    """Returns each card of `arena` whose tag's black square shows whole
+    """Returns each tag card of `arena` whose tag's black square shows whole
     in the picture `camera` takes on a robot at `pose`: its face towards
     the lens, all of it in the picture, and nothing in front of any of
     it. In the order of `arena.cards`. Requires what `draw` requires,
@@ -307,7 +322,7 @@ def seen_tags(arena: Arena, pose: Pose, camera: Camera) -> list[Card]:
     # pixels it fills drawn alone.
     whole: dict[int, tuple[Card, int]] = {}
     for card in arena.cards:
-        if not _faces(card, view.eye):
+        if not (isinstance(card.picture, Tag) and _faces(card, view.eye)):
             continue
         points = [view.point(corner) for corner in tag_square(card)]
         if not all(
@@ -331,7 +346,8 @@ def seen_tags(arena: Arena, pose: Pose, camera: Camera) -> list[Card]:
             canvas.polygon(points, fill=number)
 
     def face(card: Card):
-        yield tag_square(card), numbers[id(card)]
+        if isinstance(card.picture, Tag):
+            yield tag_square(card), numbers[id(card)]
 
     _draw_things(fill, view, arena, lambda thing, normal: 0, face)
     shown = ids.histogram()
@@ -394,10 +410,12 @@ def _track_shapes(arena: Arena):
 def tag_square(card: Card) -> list[tuple[float, float, float]]:
     """Returns the corners of `card`'s tag's black square, in the arena's
     x and y and the height above the floor, in cm: top left, top right,
-    bottom right and bottom left, as seen from in front.
+    bottom right and bottom left, as seen from in front. Requires a tag
+    card.
     """
-    half = card.tag_cm / 2
-    middle = card.size_cm() / 2
+    assert isinstance(card.picture, Tag)
+    half = card.picture.tag_cm / 2
+    middle = card.height_cm() / 2
     return [
         card.face_point(-half, middle + half),
         card.face_point(half, middle + half),
@@ -408,14 +426,15 @@ def tag_square(card: Card) -> list[tuple[float, float, float]]:
 
 def _tag_shapes(card: Card):
     """Yields the corners of each rectangle `card`'s tag's black cells
-    are drawn with, a run of them along a row.
+    are drawn with, a run of them along a row. Requires a tag card.
     """
-    cell = card.tag_cm / TAG_CELLS
-    size = card.size_cm()
+    tag = card.picture
+    assert isinstance(tag, Tag)
+    cell = tag.tag_cm / TAG_CELLS
     # The black square's left edge, from the face's middle, and its top.
-    left = -card.tag_cm / 2
-    top = size - (CARD_CELLS - TAG_CELLS) / 2 * cell
-    for row, cells in enumerate(card.tag_cells()):
+    left = -tag.tag_cm / 2
+    top = card.height_cm() - (CARD_CELLS - TAG_CELLS) / 2 * cell
+    for row, cells in enumerate(tag.cells()):
         upper, lower = top - row * cell, top - (row + 1) * cell
         column = 0
         for colour, run in itertools.groupby(cells):
@@ -429,6 +448,82 @@ def _tag_shapes(card: Card):
                     card.face_point(x0, lower),
                 ]
             column += length
+
+
+def picture_corners(card: Card) -> list[tuple[float, float, float]]:
+    """Returns the corners of `card`'s face, all of which its picture
+    fills, in the arena's x and y and the height above the floor, in cm:
+    top left, top right, bottom right and bottom left, as seen from in
+    front.
+    """
+    half = card.width_cm() / 2
+    top = card.height_cm()
+    return [
+        card.face_point(-half, top),
+        card.face_point(half, top),
+        card.face_point(half, 0),
+        card.face_point(-half, 0),
+    ]
+
+
+def _paste(
+    image: Image.Image,
+    view: _View,
+    corners: list[tuple[float, float, float]],
+    picture: Image.Image,
+) -> None:
+    """Pastes `picture` into `image`, which `view` projects to, warped to
+    fill the flat rectangle with `corners`, ordered as `picture_corners`
+    orders them. Pastes nothing if a corner is less than `_NEAR_CM` ahead
+    of the lens: what's drawn under it shows instead.
+    """
+    points = [view.point(corner) for corner in corners]
+    if any(point is None for point in points):
+        return
+    xs = [x for x, _ in points]
+    ys = [y for _, y in points]
+    left, top = max(0, math.floor(min(xs))), max(0, math.floor(min(ys)))
+    right = min(image.width, math.ceil(max(xs)))
+    bottom = min(image.height, math.ceil(max(ys)))
+    if right <= left or bottom <= top:
+        return
+    placed = [(x - left, y - top) for x, y in points]
+    width, height = picture.size
+    warped = picture.transform(
+        (right - left, bottom - top),
+        Image.Transform.PERSPECTIVE,
+        _perspective(placed, [(0, 0), (width, 0), (width, height), (0, height)]),
+        Image.Resampling.BILINEAR,
+    )
+    mask = Image.new("L", warped.size, 0)
+    ImageDraw.Draw(mask).polygon(placed, fill=255)
+    image.paste(warped, (left, top), mask)
+
+
+def _perspective(
+    to: list[tuple[float, float]], source: list[tuple[float, float]]
+) -> tuple[float, ...]:
+    """Returns the 8 coefficients `Image.Transform.PERSPECTIVE` takes to
+    map each of the 4 points in `to` to the one in `source` at its index.
+    """
+    # Each pair of points gives two rows of x' (g x + h y + 1) = a x + b y
+    # + c, and the same for y', solved by Gauss-Jordan elimination.
+    rows = []
+    for (x, y), (u, v) in zip(to, source, strict=True):
+        rows.append([x, y, 1, 0, 0, 0, -u * x, -u * y, u])
+        rows.append([0, 0, 0, x, y, 1, -v * x, -v * y, v])
+    for column in range(8):
+        pivot = max(range(column, 8), key=lambda row: abs(rows[row][column]))
+        rows[column], rows[pivot] = rows[pivot], rows[column]
+        divisor = rows[column][column]
+        rows[column] = [value / divisor for value in rows[column]]
+        for row in range(8):
+            if row != column:
+                factor = rows[row][column]
+                rows[row] = [
+                    a - factor * b for a, b in zip(rows[row], rows[column], strict=True)
+                ]
+    return tuple(row[8] for row in rows)
 
 
 def _faces(card: Card, eye: tuple[float, float, float]) -> bool:

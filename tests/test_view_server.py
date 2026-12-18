@@ -8,10 +8,12 @@ import re
 import socket
 import struct
 import sys
+from dataclasses import replace
 
 import pytest
 
-from ugot_simulator import mecanum, view_server
+from ugot_simulator import card_pictures, mecanum, view_server
+from ugot_simulator.arena import Card, Face
 from ugot_simulator.arena_file import (
     arena_to_json,
     default_arena,
@@ -185,6 +187,18 @@ def test_only_the_views_pages_and_modules_are_served(served, path):
     assert get(server, path).status == 404
 
 
+def test_face_cards_picture_is_served_at_the_url_the_arena_gives(served):
+    server, *_ = served
+    face = Face("D", "happy", "under the nose", 5)
+    arena = replace(default_arena(), cards=(Card(50, 2, 0, face),))
+    [sent] = view_server.arena_json(arena)["cards"]
+    answer = get(server, f"/{sent['picture_url']}")
+    assert answer.status == 200
+    assert answer.getheader("Content-Type") == "image/png"
+    assert answer.read() == card_pictures.png(face)
+    assert get(server, "/card-picture?face=E&emotion=calm&mask=none").status == 404
+
+
 def test_stream_sends_the_arena_then_the_state(served):
     server, simulation, clock, _ = served
     simulation.drive(mecanum.motion(0, 10, 0))
@@ -196,8 +210,8 @@ def test_stream_sends_the_arena_then_the_state(served):
     assert arena["arena"]["wall_height_cm"] == default_arena().wall_height_cm
     assert arena["arena"]["obstacles"][0]["height_cm"] == 30
     card = default_arena().cards[0]
-    assert arena["arena"]["cards"][0]["cells"] == list(card.tag_cells())
-    assert arena["arena"]["cards"][0]["size_cm"] == card.size_cm()
+    assert arena["arena"]["cards"][0]["cells"] == list(card.picture.cells())
+    assert arena["arena"]["cards"][0]["width_cm"] == card.width_cm()
     assert arena["robot"]["height_cm"] == mecanum.HEIGHT_CM
     assert arena["robot"]["distance_sensor"]["ahead_cm"] == (
         mecanum.DISTANCE_SENSOR.ahead_cm

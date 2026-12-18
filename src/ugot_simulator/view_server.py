@@ -40,6 +40,10 @@ edits-from-this-computer):
 - `POST /arena/delete`, with `{"file": "..."}`: `ViewServer.delete`.
 - `POST /keep-position`, with `{"keep": true}` or `false`:
   `ViewServer.set_keep_position`, answered with it.
+
+Any page may also `GET /card-picture`, with a face card's `face`,
+`emotion` and `mask`: its picture, as `card_pictures.png` draws it
+(ADR-0028), at the URL `arena_json` gives.
 """
 
 import ipaddress
@@ -57,23 +61,32 @@ from importlib import resources
 from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
-from ugot_simulator import camera, mecanum
+from ugot_simulator import camera, card_pictures, mecanum
 from ugot_simulator.arena import (
     BALL_CM,
     CARD_CELLS,
     CARD_THICKNESS_CM,
     CUBE_CM,
+    DEFAULT_EMOTION,
+    DEFAULT_FACE_CM,
+    DEFAULT_MASK,
     DEFAULT_TAG_CM,
     DEFAULT_WALL_HEIGHT_CM,
+    EMOTIONS,
+    FACE_CARD_PER_FACE,
+    MASKS,
     MAX_SIDE_CM,
+    PEOPLE,
     PROP_COLOURS,
     PROP_SHAPES,
     TAG_CELLS,
     TAG_INSIDES,
     Arena,
+    Face,
     Problem,
+    Tag,
 )
 from ugot_simulator.arena_file import (
     ArenaFileError,
@@ -207,16 +220,24 @@ def arena_message(simulation: Simulation) -> dict:
 
 
 def arena_json(arena: Arena) -> dict:
-    """Returns `arena` for the view. Each card also has its `size_cm` and
-    `thickness_cm`, and its tag's cells, as `Card.tag_cells` gives them.
+    """Returns `arena` for the view. Each card also has its `width_cm`,
+    `height_cm` and `thickness_cm`; a tag card its tag's cells, as
+    `Tag.cells` gives them, and another its picture's URL, from the
+    page's, as `picture_url`.
     """
     sent = asdict(arena)
     for card, sent_card in zip(arena.cards, sent["cards"], strict=True):
         sent_card.update(
-            size_cm=card.size_cm(),
+            width_cm=card.width_cm(),
+            height_cm=card.height_cm(),
             thickness_cm=CARD_THICKNESS_CM,
-            cells=card.tag_cells(),
         )
+        if isinstance(card.picture, Tag):
+            sent_card["cells"] = card.picture.cells()
+        else:
+            face = card.picture
+            query = {"face": face.person, "emotion": face.emotion, "mask": face.mask}
+            sent_card["picture_url"] = f"card-picture?{urlencode(query)}"
     return sent
 
 
@@ -228,12 +249,19 @@ _EDITING = {
         "ball_cm": BALL_CM,
         "cube_cm": CUBE_CM,
         "tag_cm": DEFAULT_TAG_CM,
+        "face_cm": DEFAULT_FACE_CM,
+        "emotion": DEFAULT_EMOTION,
+        "mask": DEFAULT_MASK,
     },
     "card_cm_per_tag_cm": CARD_CELLS / TAG_CELLS,
+    "card_cm_per_face_cm": FACE_CARD_PER_FACE,
     "card_thickness_cm": CARD_THICKNESS_CM,
     "prop_shapes": PROP_SHAPES,
     "prop_colours": PROP_COLOURS,
     "tag_ids": len(TAG_INSIDES),
+    "people": PEOPLE,
+    "emotions": EMOTIONS,
+    "masks": MASKS,
     "max_side_cm": MAX_SIDE_CM,
 }
 
@@ -665,6 +693,9 @@ class _Handler(BaseHTTPRequestHandler):
                 },
             )
             return
+        if path == "/card-picture":
+            self._send_card_picture()
+            return
         file = self.server.files.get("/index.html" if path == "/" else path)
         if file is None:
             self.send_error(404)
@@ -785,6 +816,18 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         self.wfile.write(body)
+
+    def _send_card_picture(self) -> None:
+        query = parse_qs(urlsplit(self.path).query)
+        try:
+            face = Face(
+                *(query.get(key, [""])[0] for key in ("face", "emotion", "mask")),
+                DEFAULT_FACE_CM,
+            )
+        except ValueError:
+            self.send_error(404)
+            return
+        self._send_body(card_pictures.png(face), "image/png")
 
     def _send_body(self, body: bytes, content_type: str) -> None:
         self.send_response(200)
