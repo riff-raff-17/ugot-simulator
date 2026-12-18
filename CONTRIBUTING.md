@@ -106,22 +106,16 @@ and nothing is built on a guess: anything else is tested on a robot
 first.
 
 Anyone with a UGOT can run a test, for a `needs-robot` issue or a pull
-request that needs one. Some robots are shared, so keep it safe:
-
-- short durations and low speeds, ending with a stop; lift the robot
-  off the table for a test that turns its wheels;
-- nothing that changes its settings (language, Wi-Fi, volume), its
-  firmware, or the files and models stored on it;
-- leave it as you found it: stopped, lights off, nothing playing.
-
-Post on the issue or pull request the exact code you ran, its output,
+request that needs one. Post on it the exact code you ran, its output,
 and which robot it ran on: its model, its firmware version and the
 `ugot` version (`pip show ugot`). A pull request that rests on new
 readings adds them to [Robot behaviour](docs/robot-behaviour.md), and a
 maintainer confirms them on their own robot before it merges.
 
 Without a robot, comment on the issue with the exact code to run and
-what to look for, and leave out what depends on the answer meanwhile.
+what to look for: short and slow, ending with a stop, and nothing that
+changes the robot's settings, firmware or stored files. Leave out what
+depends on the answer meanwhile.
 
 ## Dependencies
 
