@@ -50,6 +50,12 @@ SINGLE_TRACK = 0
 # the nearest 10 ms (docs/robot-behaviour.md › Camera). Answers that run
 # no model come at once.
 ANSWER_S = {COLOUR_MODEL: 0.1, LINE_MODEL: 0.06, APRILTAG_MODEL: 0.2}
+# How long after its request a model just loaded answers as not loaded,
+# in seconds, for a program's first load and for the others: the
+# robot's longest over Wi-Fi (docs/robot-behaviour.md › Camera,
+# ADR-0030).
+FIRST_LOAD_S = 1.6
+LOAD_S = 0.25
 
 # Line following measures a picture this many times the robot's size
 # (ADR-0017).
@@ -310,32 +316,40 @@ def _junctions_seen(
 class _Handlers:
     """The models' requests. A model stays loaded until it's released,
     when a program starts too: what ends a program's models is the SDK's
-    cleanup, which releases them all. Releasing the line model forgets
-    its line type, as the robot's does.
+    cleanup, which releases them all. A model just loaded answers as not
+    loaded until it's ready (`Pace.ready_s`). Releasing the line model
+    forgets its line type, as the robot's does.
     """
 
     def __init__(self, simulation: Simulation, camera_: Camera, pace: Pace) -> None:
         self._simulation = simulation
         self._camera = camera_
         self._pace = pace
-        self._loaded: set[str] = set()
+        # The loaded models, and when each is ready, a time from
+        # `Pace.now`.
+        self._ready_s: dict[str, float] = {}
         # The line model's line type, `None` until it's set.
         self._line_type: int | None = None
         self._lock = threading.Lock()
 
     def load_model(self, request: Message, context) -> Message:
+        ready_s = self._pace.ready_s(self._pace.now(), FIRST_LOAD_S, LOAD_S)
         with self._lock:
-            self._loaded.update(info.model for info in request.models)
+            for info in request.models:
+                # Whether loading a model already loaded makes the robot's
+                # wait again isn't known: here it doesn't.
+                self._ready_s.setdefault(info.model, ready_s)
         return vision_pb2.LoadModelResponse()
 
     def release_model(self, request: Message, context) -> Message:
         with self._lock:
             # `release_models()` with no names sends none, for every model.
             if request.models:
-                self._loaded.difference_update(request.models)
+                for model in request.models:
+                    self._ready_s.pop(model, None)
             else:
-                self._loaded.clear()
-            if LINE_MODEL not in self._loaded:
+                self._ready_s.clear()
+            if LINE_MODEL not in self._ready_s:
                 self._line_type = None
         return vision_pb2.ReleaseModelResponse()
 
@@ -343,7 +357,10 @@ class _Handlers:
         came_s = self._pace.now()
         models = [info.model for info in request.models]
         with self._lock:
-            loaded = all(model in self._loaded for model in models)
+            loaded = all(
+                model in self._ready_s and self._ready_s[model] <= came_s
+                for model in models
+            )
             line_type = self._line_type
         if not loaded:
             code, msg = _NOT_LOADED

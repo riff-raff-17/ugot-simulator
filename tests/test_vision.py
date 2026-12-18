@@ -87,6 +87,27 @@ def test_released_model_answers_as_not_loaded(got):
     assert infer(got, "gesture").code == 1006
 
 
+def test_model_just_loaded_answers_as_not_loaded_until_ready(
+    start_simulation, connect_sdk
+):
+    # Paced, as students' programs get it (ADR-0030).
+    start_simulation(paced=True)
+    got = connect_sdk()
+    got.load_models([COLOUR_MODEL])
+    assert infer(got, COLOUR_MODEL).code == 1006
+    # A later load in the program is ready sooner.
+    got.release_models()
+    got.load_models([COLOUR_MODEL])
+    time.sleep(vision.LOAD_S)
+    assert infer(got, COLOUR_MODEL).code == 0
+    # A program starting makes its first load wait again.
+    got.release_models()
+    got = connect_sdk()
+    got.load_models([COLOUR_MODEL])
+    time.sleep(vision.LOAD_S)
+    assert infer(got, COLOUR_MODEL).code == 1006
+
+
 def test_loaded_model_not_simulated_is_skipped(got, caplog):
     got.load_models(["gesture"])
     got.get_gesture_result()
@@ -380,6 +401,7 @@ def test_answers_come_as_late_as_the_robots(start_simulation, connect_sdk):
         return time.perf_counter() - start
 
     got.load_models(list(vision.ANSWER_S))
+    time.sleep(vision.FIRST_LOAD_S)
     got.set_track_recognition_line(SINGLE_TRACK)
     for model, answer_s in vision.ANSWER_S.items():
         assert took_s(lambda model=model: infer(got, model)) >= answer_s

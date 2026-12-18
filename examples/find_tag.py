@@ -24,7 +24,7 @@ STOP_M = 0.25
 got = ugot.UGOT()
 got.initialize("127.0.0.1")
 got.load_models(["apriltag_qrcode"])
-time.sleep(1)  # The robot needs a moment before a model answers.
+time.sleep(2)  # The robot needs a moment before a model answers.
 
 
 def find_tag():
