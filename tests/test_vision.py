@@ -5,6 +5,7 @@ AprilTag recognition.
 
 import json
 import math
+import time
 from dataclasses import replace
 
 import pytest
@@ -365,3 +366,22 @@ def test_apriltag_reports_tags_largest_first(got, caplog):
     assert got.get_qrcode_total_info() == []
     assert got.get_qrcode_apriltag_total_info()[:2] == ["", 0]
     assert not caplog.records
+
+
+def test_answers_come_as_late_as_the_robots(start_simulation, connect_sdk):
+    # Paced, as students' programs get it (ADR-0027).
+    start_simulation(paced=True)
+    got = connect_sdk()
+
+    def took_s(call) -> float:
+        # As `camera.Pace`'s clock, which says why.
+        start = time.perf_counter()
+        call()
+        return time.perf_counter() - start
+
+    got.load_models(list(vision.ANSWER_S))
+    got.set_track_recognition_line(SINGLE_TRACK)
+    for model, answer_s in vision.ANSWER_S.items():
+        assert took_s(lambda model=model: infer(got, model)) >= answer_s
+    got.open_camera()
+    assert took_s(got.read_camera_data) >= camera.PICTURE_S

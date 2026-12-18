@@ -110,18 +110,21 @@ def ports_free_again(request: pytest.FixtureRequest):
 def start_simulation(simulator_ports):
     """Returns a function that starts a simulation in `arena`, default
     `default_arena()`, with a fake robot serving it, and returns the
-    simulation. `keep_position` is `fake_robot.serve`'s. Each is stopped
-    after the test. With no `picture_server`, the SDK's picture uploads
-    fail.
+    simulation. `keep_position` and `paced` are `fake_robot.serve`'s;
+    unpaced by default, so tests don't wait out the robot's answer
+    times. Each is stopped after the test. With no `picture_server`, the
+    SDK's picture uploads fail.
     """
     running = []
 
     def start(
-        arena: Arena | None = None, keep_position: threading.Event | None = None
+        arena: Arena | None = None,
+        keep_position: threading.Event | None = None,
+        paced: bool = False,
     ) -> Simulation:
         simulation = mecanum.simulation(arena or default_arena())
         simulation.start()
-        server = fake_robot.serve("127.0.0.1", simulation, keep_position)
+        server = fake_robot.serve("127.0.0.1", simulation, keep_position, paced=paced)
         running.append((server, simulation))
         return simulation
 

@@ -8,9 +8,9 @@ enough of, measured from where the prop shows in the picture
 arena's tracks show on two rows of the picture, and the junctions near
 enough ahead (ADR-0017). So is AprilTag recognition: it reports each
 card's tag that shows whole, measured from where the tag is (ADR-0018).
-Other models, and double-track line following, are tracked as loaded or
-not, and a loaded one still gets the fake robot's default answer and
-warning.
+Their answers come as late as the robot's (`camera.Pace`). Other models,
+and double-track line following, are tracked as loaded or not, and a
+loaded one still gets the fake robot's default answer and warning.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from ugot.grpc_pb import vision_pb2
 
 from ugot_simulator import camera
 from ugot_simulator.arena import Arena, Pose
-from ugot_simulator.camera import Camera
+from ugot_simulator.camera import Camera, Pace
 
 if TYPE_CHECKING:
     from ugot_simulator.fake_robot import Handler
@@ -44,6 +44,12 @@ _NO_LINE_TYPE = (1, "failed")
 # the type for a single track, as `set_track_recognition_line` sends.
 _SET_LINE_TYPE = "setTrackingColorAndLineType"
 SINGLE_TRACK = 0
+
+# How long after its request each simulated model's answer comes, in
+# seconds: the robot's median over Wi-Fi, for reads 0.05 to 1 s apart, to
+# the nearest 10 ms (docs/robot-behaviour.md › Camera). Answers that run
+# no model come at once.
+ANSWER_S = {COLOUR_MODEL: 0.1, LINE_MODEL: 0.06, APRILTAG_MODEL: 0.2}
 
 # Line following measures a picture this many times the robot's size
 # (ADR-0017). Its rows, in the robot's picture: first the near one
@@ -94,11 +100,12 @@ TAG_SIDE_PX = 34
 _SERVICE = "/AIVisionPackage.AIVisionServiceGrpc"
 
 
-def handlers(simulation: Simulation, camera_: Camera) -> dict[str, Handler]:
+def handlers(simulation: Simulation, camera_: Camera, pace: Pace) -> dict[str, Handler]:
     """Returns the handlers for the vision models' requests, by gRPC
-    path, for `camera_` on the robot `simulation` moves.
+    path, for `camera_` on the robot `simulation` moves, answering
+    inferences at `pace`.
     """
-    requests = _Handlers(simulation, camera_)
+    requests = _Handlers(simulation, camera_, pace)
     return {
         f"{_SERVICE}/loadModel": requests.load_model,
         f"{_SERVICE}/releaseModel": requests.release_model,
@@ -307,9 +314,10 @@ class _Handlers:
     its line type, as the robot's does.
     """
 
-    def __init__(self, simulation: Simulation, camera_: Camera) -> None:
+    def __init__(self, simulation: Simulation, camera_: Camera, pace: Pace) -> None:
         self._simulation = simulation
         self._camera = camera_
+        self._pace = pace
         self._loaded: set[str] = set()
         # The line model's line type, `None` until it's set.
         self._line_type: int | None = None
@@ -332,6 +340,7 @@ class _Handlers:
         return vision_pb2.ReleaseModelResponse()
 
     def do_model_inference(self, request: Message, context) -> Message | None:
+        came_s = self._pace.now()
         models = [info.model for info in request.models]
         with self._lock:
             loaded = all(model in self._loaded for model in models)
@@ -354,6 +363,7 @@ class _Handlers:
             return None
         response = vision_pb2.InferenceResponse(code=0, msg="success")
         response.data.inference.add(model=models[0], data=data)
+        self._pace.answer(came_s, ANSWER_S[models[0]])
         return response
 
     def set_model_para(self, request: Message, context) -> Message | None:

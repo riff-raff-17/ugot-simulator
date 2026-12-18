@@ -26,7 +26,7 @@ from google.protobuf import descriptor, message_factory, text_format
 from google.protobuf.message import Message
 from ugot.grpc_pb import device_pb2
 
-from ugot_simulator import mecanum
+from ugot_simulator import camera, mecanum
 from ugot_simulator.simulation import Simulation
 
 # The SDK always connects to this port.
@@ -411,6 +411,9 @@ class FakeRobot(grpc.GenericRpcHandler):
     A `getLanguage` request is taken as a program starting: it starts
     the simulation again, unless `keep_position` is set when it comes
     (ADR-0021), and calls `on_program_start`.
+
+    Unless `paced` is false, the camera's and vision's answers come as
+    late as the robot's (`camera.Pace`).
     """
 
     def __init__(
@@ -418,6 +421,7 @@ class FakeRobot(grpc.GenericRpcHandler):
         simulation: Simulation,
         keep_position: threading.Event | None = None,
         on_program_start: Callable[[], None] | None = None,
+        paced: bool = True,
     ) -> None:
         self._methods = sdk_methods()
         self._simulation = simulation
@@ -428,7 +432,7 @@ class FakeRobot(grpc.GenericRpcHandler):
         self._handlers: dict[str, Handler] = {
             "/DevicePackage.DeviceServiceGrpc/getDeviceModel": _get_device_model,
             "/DevicePackage.DeviceServiceGrpc/getLanguage": self._get_language,
-            **mecanum.handlers(simulation),
+            **mecanum.handlers(simulation, camera.Pace(paced)),
         }
         self._cleanup_requests = {
             path: text_format.Parse(
@@ -519,10 +523,11 @@ def serve(
     simulation: Simulation,
     keep_position: threading.Event | None = None,
     on_program_start: Callable[[], None] | None = None,
+    paced: bool = True,
 ) -> grpc.Server:
     """Starts a `FakeRobot` server on `host` and `PORT`, commanding
-    `simulation`, with `keep_position` and `on_program_start` as
-    `FakeRobot` takes them.
+    `simulation`, with `keep_position`, `on_program_start` and `paced`
+    as `FakeRobot` takes them.
 
     Raises `OSError` when the port can't be opened, such as when another
     program already listens on it.
@@ -534,7 +539,7 @@ def serve(
         options=[("grpc.so_reuseport", 0)],
     )
     server.add_generic_rpc_handlers(
-        (FakeRobot(simulation, keep_position, on_program_start),)
+        (FakeRobot(simulation, keep_position, on_program_start, paced),)
     )
     try:
         server.add_insecure_port(f"{host}:{PORT}")

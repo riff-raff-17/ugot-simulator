@@ -162,6 +162,41 @@ def test_track_shows_only_where_nothing_hides_it():
     assert runs == [0, 255, 0, 255]
 
 
+class FakeTime:
+    """A clock and a sleep for `camera.Pace`, which take no real time."""
+
+    def __init__(self) -> None:
+        self.now_s = 100.0
+        self.slept_s: list[float] = []
+
+    def clock(self) -> float:
+        return self.now_s
+
+    def sleep(self, seconds: float) -> None:
+        self.slept_s.append(seconds)
+        self.now_s += seconds
+
+
+@pytest.mark.parametrize(
+    ("paced", "took_s", "slept_s"),
+    [
+        # What's left of its time once the answer was worked out.
+        (True, 0.03, [pytest.approx(0.07)]),
+        # Worked out after its time had passed: at once.
+        (True, 0.15, []),
+        (False, 0.03, []),
+    ],
+    ids=["paced", "late", "unpaced"],
+)
+def test_answer_goes_out_its_time_after_its_request(paced, took_s, slept_s):
+    fake = FakeTime()
+    pace = camera.Pace(paced, fake.clock, fake.sleep)
+    came_s = pace.now()
+    fake.now_s += took_s
+    pace.answer(came_s, 0.1)
+    assert fake.slept_s == slept_s
+
+
 def test_camera_is_read_once_it_is_opened(got, caplog):
     # As on the robot (docs/robot-behaviour.md › Camera).
     assert got.read_camera_data() is None
