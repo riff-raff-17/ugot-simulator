@@ -142,7 +142,9 @@ On robot software V1.15.2.1.
   Right after `open_camera`, a read sometimes brings nothing.
 - Pictures are 640 by 480 colour JPEGs, 4:2:2, with quality 20's
   quantization tables rounded down, 12 to 14 KB. A read takes 11 to
-  50 ms, the first after opening about 0.3 s, and brings a new picture.
+  82 ms over Wi-Fi, a median of 23 ms with reads 0.05 to 1 s apart and
+  about 78 ms 3 s apart; the first after opening about 0.3 s. Each read
+  brings a new picture, even back to back.
 - Its calibration, from the AprilTag bearings below: a focal length of
   456 pixels, centred at (320, 240), so it sees 70° across and 56° up
   and down. On top of this build it points about 2° below level, and
@@ -155,14 +157,25 @@ Vision, by `doModelInference`, whose `data` is JSON, with boxes as
 nothing is seen:
 
 - A model that isn't loaded answers code 1006, `get pic failed!`, and
-  the SDK returns its empty result; so does one just loaded, for up to
-  about 1 s. The line model answers code 1, `failed`, with data
+  the SDK returns its empty result; so does one just loaded, for 0.1 to
+  1.6 s. The line model answers code 1, `failed`, with data
   `null`, until `set_track_recognition_line` sets its line type, and
   again once it's released, by name or with every model, and loaded
   again. Twice, line and text
   recognition answered 1006 for minutes while the program also read
   pictures; released, loaded again and read without pictures, they
   worked.
+- An answer takes its model's time every time, not just what's left of
+  it since the last. Over Wi-Fi from a Mac, medians with reads 0.05 to
+  1 s apart: AprilTag 195 ms, colour 99, single-track line 63; back to
+  back 174, 79 and 42; 3 s apart 256, 154 and 109. Answers that run no
+  model took the network's time alone, about 20 ms.
+- Two requests for one model at once both answered code 103 after
+  166 ms. After that, every inference and every model load answered
+  107, `Call not found.`, in that program and the next, until the robot
+  was restarted; pictures still came (seen once). With colour loaded
+  and then AprilTag by a second `load_models`, colour answered code 1
+  at once (seen once).
 - Colour recognition reports every object it sees, each with its
   `color`, its `shape` (`ball` or `square`), its box (`position`) and
   `area`, without `open_camera`, in no order of size; the SDK keeps

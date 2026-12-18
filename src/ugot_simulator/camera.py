@@ -6,7 +6,8 @@ The pictures programs get are drawn in Python, by the simulator; the
 view draws its own (ADR-0022). Flat-shaded polygons, far ones first,
 in the robot's picture size and JPEG format, through its calibration
 (docs/robot-behaviour.md › Camera). The camera is ideal, as motion is
-(ADR-0003): no noise, blur or lens distortion.
+(ADR-0003): no noise, blur or lens distortion. Its answers, and vision's,
+come as late as the robot's (`Pace`).
 """
 
 from __future__ import annotations
@@ -16,6 +17,8 @@ import io
 import itertools
 import math
 import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -107,6 +110,44 @@ class Camera:
     height_cm: float
     # How far below level it points, in degrees.
     tilt_down_deg: float
+
+
+class Pace:
+    """Holds back the camera's and vision's answers so each goes out its
+    time after its request came, as the robot's do, however long working
+    it out took (ADR-0027). Unpaced, they go out at once.
+
+    `clock` and `sleep` are in seconds, as `time.monotonic` and
+    `time.sleep` are.
+    """
+
+    def __init__(
+        self,
+        paced: bool = True,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._paced = paced
+        self._clock = clock
+        self._sleep = sleep
+
+    def now(self) -> float:
+        """Returns when a request comes, for `answer`."""
+        return self._clock()
+
+    def answer(self, came_s: float, answer_s: float) -> None:
+        """Returns `answer_s` after `came_s`, a time from `now`, or at
+        once if that's past or this is unpaced.
+        """
+        left_s = came_s + answer_s - self._clock()
+        if self._paced and left_s > 0:
+            self._sleep(left_s)
+
+
+# How long after its request the camera's picture comes, in seconds: the
+# robot's median over Wi-Fi, for reads 0.05 to 1 s apart, to the nearest
+# 10 ms (docs/robot-behaviour.md › Camera).
+PICTURE_S = 0.02
 
 
 def picture(arena: Arena, pose: Pose, camera: Camera) -> bytes:
@@ -639,11 +680,11 @@ def _far_to_near(things: list[tuple], eye_x: float, eye_y: float) -> list[tuple]
     return ordered
 
 
-def handlers(simulation: Simulation, camera: Camera) -> dict[str, Handler]:
+def handlers(simulation: Simulation, camera: Camera, pace: Pace) -> dict[str, Handler]:
     """Returns the handlers for the camera's requests, by gRPC path, for
-    `camera` on the robot `simulation` moves.
+    `camera` on the robot `simulation` moves, answering pictures at `pace`.
     """
-    requests = _Handlers(simulation, camera)
+    requests = _Handlers(simulation, camera, pace)
     return {
         f"{_SERVICE}/openCamera": requests.open_camera,
         f"{_SERVICE}/closeCamera": requests.close_camera,
@@ -658,9 +699,10 @@ class _Handlers:
     any opening isn't closed.
     """
 
-    def __init__(self, simulation: Simulation, camera: Camera) -> None:
+    def __init__(self, simulation: Simulation, camera: Camera, pace: Pace) -> None:
         self._simulation = simulation
         self._camera = camera
+        self._pace = pace
         # The robot numbers each opening, from 1.
         self._client_ids = itertools.count(1)
         # The openings not yet closed.
@@ -679,6 +721,7 @@ class _Handlers:
         return vision_pb2.CommonResponse()
 
     def read_camera_data(self, request: Message, context) -> Message:
+        came_s = self._pace.now()
         with self._lock:
             is_open = bool(self._open)
         if not is_open:
@@ -686,6 +729,7 @@ class _Handlers:
         jpeg = picture(
             self._simulation.arena, self._simulation.snapshot().pose, self._camera
         )
+        self._pace.answer(came_s, PICTURE_S)
         return vision_pb2.ReadCameraDataResponse(
             code=0,
             msg="success",
