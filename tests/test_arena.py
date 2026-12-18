@@ -139,7 +139,7 @@ def test_card_not_along_a_wall_or_with_a_tag_not_known_is_refused(facing_deg, ta
 
 @pytest.mark.parametrize("facing_deg", [0, 90, 180, 270])
 def test_card_blocks_the_robot_and_the_distance_sensor_sees_it(facing_deg):
-    # A 6.25 cm card, its face 50 cm ahead of a robot's centre.
+    # A card for a 5 cm tag, its middle 50 cm ahead of a robot's centre.
     card = Card(100, 150, facing_deg, 0, 5)
     with_card = Arena(200, 200, 15, (), Pose(100, 100, 0), cards=(card,))
     half_thick = card.footprint().depth_cm / 2

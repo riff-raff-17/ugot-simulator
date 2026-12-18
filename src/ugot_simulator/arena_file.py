@@ -46,10 +46,9 @@ class _NotAsDescribed(ValueError):
     """
 
 
-# Python's messages for the mistakes JSON is most often written with, in
-# a student's terms, by how each starts. Python 3.13 and later name a
-# comma after the last thing; earlier ones expect a name or a value
-# after it.
+# Python's messages for some mistakes in JSON, in a student's terms, by
+# how each starts. Python 3.13 and later name a comma after the last
+# thing; earlier ones expect a name or a value after it.
 _JSON_MISTAKES = {
     "Illegal trailing comma before end of object": "there's a comma after "
     "the last thing in { }",

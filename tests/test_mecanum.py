@@ -349,7 +349,8 @@ def test_devices_are_listed_with_the_robots_types_and_ids(simulator):
 # The distance sensor through the SDK: docs/robot-behaviour.md › Requests.
 
 # The robot's, written out so that the simulator's are checked against
-# them: docs/robot-behaviour.md › Mecanum robot.
+# them: docs/robot-behaviour.md › Mecanum robot, and its range
+# docs/robot-behaviour.md › Requests.
 SENSOR_ID = 21
 SENSOR_RANGE_CM = 250
 # From the robot's centre to the sensor's face.

@@ -86,7 +86,7 @@ export const MAX_NAME_LENGTH = 12;
 // The largest race number, for the `number` decal.
 export const MAX_RACE_NUMBER = 99;
 
-// The robot as robot.js draws it, with no name.
+// A plain `Robot`'s look, with no name.
 export const DEFAULT_LOOK = Object.freeze({
   scheme: 'classic',
   // `custom`'s colours, kept while another scheme is chosen.

@@ -11,15 +11,14 @@ keeps the state fresh and bounds how much catching up one call does.
 Stepping on the tick alone would end moves up to a tick late, with
 distances that depend on thread scheduling.
 
-Motion is ideal (ADR-0003): the robot moves at exactly the velocity
-commanded, and walls, obstacles, props and cards cut short the part of
-a step that would go into them.
+Motion is ideal (ADR-0003): walls, obstacles, props and cards cut
+short the part of a step that would go into them.
 
 What wheel commands (`turn_wheels`, `turn_wheels_to`) and `stop` do
 to the wheels depends on what set them last, as on the robot
 (docs/robot-behaviour.md › Mecanum robot): see `_Chassis`. Wheels
 turned one by one move the robot at the motion their speeds drive,
-which the simulation's kinematics give.
+which the simulation's `Kinematics` gives.
 """
 
 import math
@@ -40,7 +39,6 @@ TICK_S = 0.02
 MAX_STEP_CM = 1.0
 MAX_STEP_DEG = 2.0
 
-# Degrees a wheel turns in a second, per RPM.
 _DEG_S_PER_RPM = 360 / 60
 
 # Halvings that find how far a blocked step can go; each halves the gap
@@ -64,8 +62,8 @@ WHEELS_STILL = Wheels(0.0, 0.0, 0.0, 0.0)
 
 @dataclass(frozen=True)
 class Motion:
-    """A velocity in the robot's own frame, which it keeps until another
-    replaces it.
+    """A velocity in the robot's own frame, and the wheel speeds that go
+    with it.
     """
 
     right_cm_s: float = 0.0
@@ -125,9 +123,10 @@ class DistanceSensor:
 
 @dataclass(frozen=True)
 class Snapshot:
-    """The simulation's state at one moment, as the view reads it."""
+    """The simulation's state at one moment."""
 
-    # Since the simulation was made, or its last `Simulation.reset`.
+    # Since the simulation was made, or last started again by
+    # `Simulation.reset` or `Simulation.use_arena`.
     time_s: float
     pose: Pose
     # What the robot is commanded to do, which it keeps doing while

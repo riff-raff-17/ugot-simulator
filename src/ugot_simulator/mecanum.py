@@ -63,8 +63,8 @@ _DEVICES = (
     ("Infrared", DISTANCE_SENSOR_ID, "V1.1.8"),
 )
 
-# Standard gravity, which the controller's accelerometer reads flat and
-# still, in m/s²: ideally (ADR-0012), where the robot's read about 9.9.
+# Standard gravity, in m/s², which the controller's accelerometer reads
+# flat and still (ADR-0012).
 _GRAVITY_M_S2 = 9.80665
 # A wheel motor's own sign: its speed, per RPM of its wheel rolling the
 # robot forward, and likewise its angle.
@@ -245,7 +245,8 @@ class _Handlers:
         return model_pb2.ModelCommonResponse()
 
     # The wheel motors' requests, which say nothing about the model:
-    # each returns `None` unless it names wheel motors alone.
+    # each returns `None` unless it names wheel motors alone, or every
+    # motor (`is_all`).
 
     def turn_motor_speed(self, request: Message, context) -> Message | None:
         wheels = _wheels(request.servo_rotate)
@@ -286,8 +287,7 @@ class _Handlers:
         wheels = _wheels(request.motion_info)
         if wheels is None:
             return None
-        # The speed simulated, where the robot reports the one it
-        # measures, which falls short of it (ADR-0009).
+        # The speed simulated (ADR-0009).
         wheel_rpm = self._simulation.snapshot().motion.wheel_rpm
         return servo_pb2.GetMotionInfoResponse(
             motion_list=[
@@ -339,17 +339,15 @@ class _Handlers:
             )
         )
 
-    # The controller lies flat on the floor, so it reads no tilt, and
-    # gravity alone: motion is ideal (ADR-0003), and its changes of speed
-    # instant. Units and signs: docs/robot-behaviour.md › Requests.
+    # Read ideally, flat on the floor (ADR-0012). Units and signs:
+    # docs/robot-behaviour.md › Requests.
 
     def read_imu(self, request: Message, context) -> Message:
         snapshot = self._simulation.snapshot()
         start_deg = self._simulation.arena.start.heading_deg
         return sensor_pb2.IMUSensorResponse(
             data=sensor_pb2.IMUSensorInfo(
-                # The robot's yaw starts at 0 when it's switched on, as
-                # the simulated robot's does when the simulation starts.
+                # From the simulation's start (ADR-0012).
                 yaw=wrap_deg(snapshot.pose.heading_deg - start_deg),
                 gyro_z=math.radians(snapshot.turn_deg_s),
                 accel_z=_GRAVITY_M_S2,
@@ -357,8 +355,7 @@ class _Handlers:
         )
 
     def read_attitude(self, request: Message, context) -> Message:
-        # Flat and still; the robot's first reading after switch-on
-        # reports nothing, which isn't copied (ADR-0012).
+        # Flat and still (ADR-0012).
         return sensor_pb2.AttitudeTiltResponse(face_up=True)
 
     def list_devices(self, request: Message, context) -> Message:

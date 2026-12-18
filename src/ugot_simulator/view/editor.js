@@ -111,8 +111,7 @@ function nearestOnSegment(p, a, b) {
   return { point, distance: Math.hypot(p[0] - point[0], p[1] - point[1]) };
 }
 
-// The editing mode. `onStop` is called once it has stopped, for the page
-// to show the simulation again.
+// The editing mode. Calls `onStop` once it has stopped.
 export class Editor {
   constructor(view, onStop) {
     this._view = view;
@@ -134,8 +133,9 @@ export class Editor {
     // longer holds it (`ViewServer.save`).
     this._base = message.file.value;
     this._draft = copy(message.file.value);
-    // A file can leave out any of these lists (docs/arenas.md); the
-    // editor adds to them, and isn't changed by filling them in.
+    // A file can leave out any of these lists (docs/arenas.md › The
+    // file); the editor adds to them, and isn't changed by filling them
+    // in.
     for (const key of ['obstacles', 'props', 'tracks', 'cards']) this._draft[key] ??= [];
     this._savedJson = JSON.stringify(this._draft);
     // The file the draft saves to, kept while editing, though another
@@ -326,9 +326,9 @@ export class Editor {
     this._buildSelected();
   }
 
-  // Builds the fields of what's chosen, for `_showSelected`. Each field
-  // finds what it's about as it's read or changed, as undoing and redoing
-  // replace the draft whole.
+  // Builds the fields of what's chosen. Requires `_selectedUpdates`
+  // emptied first. Each field finds what it's about as it's read or
+  // changed, as undoing and redoing replace the draft whole.
   _buildSelected() {
     const container = this._elements['editor-selected'];
     const title = this._elements['editor-selected-title'];

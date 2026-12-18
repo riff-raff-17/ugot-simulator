@@ -147,8 +147,7 @@ def main() -> None:
         # `Simulation` refuses an arena file whose start is blocked
         # (`START_BLOCKED`).
         sys.exit(f"Can't start the simulator: {args.arena}: {error}")
-    # The view's Keep position box: set, a program starting leaves the
-    # robot where it is.
+    # The view's Keep position box (ADR-0021).
     keep_position = threading.Event()
     try:
         _require_no_listener(args.host, fake_robot.PORT)

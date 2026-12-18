@@ -47,8 +47,7 @@ const ids = [
   'garage-reset', 'garage-done',
 ];
 
-// The garage mode. `onStop` is called once it has closed, for the page
-// to show the simulation again.
+// The garage mode. Calls `onStop` once it has closed.
 export class Garage {
   constructor(view, onStop) {
     this._view = view;
@@ -158,8 +157,7 @@ export class Garage {
     renderer.render(this._scene, this._camera);
   }
 
-  // Builds the robot in the look, or the robot as robot.js draws it if
-  // the look fails.
+  // Builds the robot in the look, or a plain `Robot` if the look fails.
   _build() {
     this._dropRobot();
     try {

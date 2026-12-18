@@ -63,7 +63,7 @@ LINE_FAR_ROW_PX = 351
 JUNCTION_SEEN_CM = 22.5
 # The box around a junction, in pixels, and its label by how many
 # straight pieces of track leave it (`arena.Junction`): a Y or a T, and
-# a crossroad. A corner, 2, is no junction.
+# a crossroad.
 _JUNCTION_BOX_PX = (120, 84)
 _JUNCTION_LABELS = {3: 1, 4: 0}
 
@@ -81,21 +81,19 @@ _SHAPE_NAMES = {"ball": "ball", "cube": "square"}
 # (docs/robot-behaviour.md › Camera).
 _TAG_SIZES_CM = (5, 7, 10)
 # How wide and high, in pixels, a tag's black square must show for
-# AprilTag recognition to report it: the robot reported a tag 16 pixels
-# across, 1.25 m away, every time, and one about 13, at 1.5 m, never
-# (docs/robot-behaviour.md › Camera). 15, as `camera` draws them, sees
-# it at the first and not the second.
+# AprilTag recognition to report it: as `camera` draws them, enough for
+# the nearer tag the robot reported, and not for the farther one it
+# didn't (docs/robot-behaviour.md › Camera).
 LEAST_TAG_PX = 15
-# How far from facing the lens a tag may turn, in degrees: the robot
-# reported one turned about 75°, 68° by its own reading; past that
-# isn't known.
+# How far from facing the lens a tag may turn, in degrees: about the
+# most the robot was seen to report one at (docs/robot-behaviour.md ›
+# Camera); past that isn't known.
 MOST_TAG_TURN_DEG = 70
 # How near, in pixels, a tag's box may come to the picture's left and
-# right sides: the robot didn't report a tag whose box came within 26
-# pixels of its right side, all of it showing, and did report one 42
-# pixels from it, and one 75 from its left side. At its bottom, it
-# reported one 22 pixels from it, so there a tag needs only to show
-# whole (docs/robot-behaviour.md › Camera).
+# right sides: between where the robot didn't report one near its
+# right side and where it did. Near its bottom, the robot reported one
+# nearer than this, so there a tag needs only to show whole
+# (docs/robot-behaviour.md › Camera).
 TAG_SIDE_PX = 34
 
 _SERVICE = "/AIVisionPackage.AIVisionServiceGrpc"

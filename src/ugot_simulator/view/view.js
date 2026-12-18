@@ -374,7 +374,8 @@ function onWarning({ message, from_program: fromProgram }) {
 function onState(state) {
   const last = states[states.length - 1];
   if (last && state.time_s < last.time_s) {
-    // The simulator restarted, or a program started (`Simulation.reset`).
+    // The simulator restarted, or the simulation started again
+    // (`Simulation.reset`, `Simulation.use_arena`).
     states = [];
     arrivalOffsetS = null;
     view?.trail.clear();
@@ -522,7 +523,7 @@ class View {
     this._renderer = new THREE.WebGLRenderer({ antialias: true });
     this._renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this._renderer.shadowMap.enabled = true;
-    // Not `PCFSoftShadowMap`, which this three.js no longer draws: it
+    // Not `PCFSoftShadowMap`, which this three.js doesn't draw: it
     // swaps it for this when it first draws a shadow, and doesn't
     // rebuild materials drawn before then, whose shaders then read the
     // shadow wrongly and draw nothing.
@@ -568,8 +569,8 @@ class View {
     // catching up.
     this._followJumps = true;
 
-    // Returns the robot for the `arena` event's `robot`, or throws, for
-    // `_newRobot` to draw the robot as robot.js does instead.
+    // Returns the robot for the `arena` event's `robot`. May throw: see
+    // `_newRobot`.
     this.makeRobot = (shape) => new Robot(shape);
     this._robotShape = null;
 
@@ -668,8 +669,8 @@ class View {
     this._scene.add(this._robot.object);
   }
 
-  // Returns `makeRobot`'s robot for `shape`, or, if it throws, the robot
-  // as robot.js draws it.
+  // Returns `makeRobot`'s robot for `shape`, or, if it throws, a plain
+  // `Robot`.
   _newRobot(shape) {
     try {
       return this.makeRobot(shape);
@@ -879,8 +880,8 @@ class View {
   // Fits the canvas and the cameras to the container, if its size has
   // changed. Requires a frame drawn straight after: resizing clears the
   // canvas, and the page would show it blank, as on every frame while the
-  // panel slides. So each frame, the view's or a mode's, calls this
-  // first; a `ResizeObserver`'s callbacks run after the frame is drawn.
+  // panel slides. Not a `ResizeObserver`, whose callbacks run after the
+  // frame is drawn.
   fit() {
     const size = [this._container.clientWidth, this._container.clientHeight];
     if (size[0] === this._size[0] && size[1] === this._size[1]) return;
