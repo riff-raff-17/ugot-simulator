@@ -83,6 +83,8 @@ export const TOPPERS = {
 
 // The most characters a name can have.
 export const MAX_NAME_LENGTH = 12;
+// The largest race number, for the `number` decal.
+export const MAX_RACE_NUMBER = 99;
 
 // The robot as robot.js draws it, with no name.
 export const DEFAULT_LOOK = Object.freeze({
@@ -92,7 +94,7 @@ export const DEFAULT_LOOK = Object.freeze({
   accent: '#c47e5f',
   rim: 'classic',
   decal: 'none',
-  // The race number, from 0 to 99, for the `number` decal.
+  // The race number, from 0 to `MAX_RACE_NUMBER`.
   number: 7,
   topper: 'none',
   // Floats above the robot, the same size on screen in every view, as
@@ -140,7 +142,7 @@ export function checkedLook(value) {
   pick('accent', (colour) => typeof colour === 'string' && HEX_COLOUR.test(colour));
   pick('rim', oneOf(RIMS));
   pick('decal', oneOf(DECALS));
-  pick('number', (number) => Number.isInteger(number) && number >= 0 && number <= 99);
+  pick('number', (number) => Number.isInteger(number) && number >= 0 && number <= MAX_RACE_NUMBER);
   pick('topper', oneOf(TOPPERS));
   if (typeof value.name === 'string') look.name = cleanName(value.name);
   pick('nameOnRobot', (shown) => typeof shown === 'boolean');
@@ -190,7 +192,7 @@ export function randomLook(look) {
     scheme: any(SCHEMES),
     rim: any(RIMS),
     decal: any(DECALS),
-    number: Math.floor(Math.random() * 100),
+    number: Math.floor(Math.random() * (MAX_RACE_NUMBER + 1)),
     topper: any(TOPPERS),
   };
 }
@@ -464,7 +466,7 @@ const DECAL_BUILDERS = {
   flash({ robot, colours }) {
     // Each bolt's points, in shares of the space it's painted on from
     // its front and bottom, and its width in cm.
-    const side = [
+    const sideBolts = [
       {
         // Level across the middle of the front, where the two sides'
         // bolts meet as one.
@@ -478,7 +480,7 @@ const DECAL_BUILDERS = {
       { points: [[0.26, 0.72], [0.36, 0.92], [0.35, 0.84], [0.45, 0.96]], width: 0.28 },
       { points: [[0.58, 0.62], [0.68, 0.86], [0.665, 0.78], [0.78, 0.94]], width: 0.26 },
     ];
-    const arm = [
+    const armBolts = [
       { points: [[0.02, 0.7], [0.42, 0.38], [0.36, 0.62], [0.98, 0.26]], width: 0.5 },
     ];
     const paint = (bolts) => (context, { length, height }) => {
@@ -496,8 +498,8 @@ const DECAL_BUILDERS = {
         }
       }
     };
-    paintSides(robot, paint(side));
-    paintArms(robot, paint(arm));
+    paintSides(robot, paint(sideBolts));
+    paintArms(robot, paint(armBolts));
   },
 
   // A chequered flag's squares round the front, breaking up into squares
@@ -626,7 +628,7 @@ function flameGeometry(tongues, place, size, out) {
   for (const tongue of tongues) {
     const lengthCm = (tongue.to - tongue.from) * size.length;
     const halfCm = (tongue.height * size.height) / 2;
-    const steps = Math.ceil(lengthCm / FLAME_STEP_CM);
+    const steps = Math.ceil(lengthCm / CORNER_STEP_CM);
     let previous = null;
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
@@ -652,10 +654,9 @@ function flameGeometry(tongues, place, size, out) {
   return geometry;
 }
 
-// How far apart, in cm, `flameGeometry` places the rows of a tongue,
-// and `paintedSkin` its columns: near enough to follow the
-// controller's rounded corners.
-const FLAME_STEP_CM = 0.25;
+// How far apart, in cm, rows or columns laid round the controller are:
+// near enough to follow its rounded corners.
+const CORNER_STEP_CM = 0.25;
 
 // Returns `{ place, length, back, across }`: a `place` for
 // `flameGeometry` around `controller`'s side `side` (-1 left, 1 right),
@@ -738,7 +739,7 @@ function paintedSkin(place, size, paint) {
   const positions = [];
   const normals = [];
   const uvs = [];
-  const columns = Math.max(1, Math.ceil(size.length / FLAME_STEP_CM));
+  const columns = Math.max(1, Math.ceil(size.length / CORNER_STEP_CM));
   for (let i = 0; i <= columns; i++) {
     const s = (i / columns) * size.length;
     for (const y of [0, size.height]) {
@@ -1043,14 +1044,14 @@ const TOPPER_BUILDERS = {
     const bottom = controller.bottom + 0.1;
     const frontTop = controller.top;
     const backTop = frontTop - SUPERCAR.drop;
-    const side = new THREE.Shape();
-    side.moveTo(front, bottom);
-    side.lineTo(back, bottom);
-    side.lineTo(back, backTop);
-    side.lineTo(front, frontTop);
-    side.closePath();
-    robot.object.add(mesh(alongX(side, width - 2 * bevel, bevel), materials.body));
-    // The bevel stands the tail's faces `bevel` off its side's shape.
+    const profile = new THREE.Shape();
+    profile.moveTo(front, bottom);
+    profile.lineTo(back, bottom);
+    profile.lineTo(back, backTop);
+    profile.lineTo(front, frontTop);
+    profile.closePath();
+    robot.object.add(mesh(alongX(profile, width - 2 * bevel, bevel), materials.body));
+    // The bevel stands the tail's faces `bevel` off `profile`.
     const backFace = back + bevel;
 
     // Louvres across the engine cover.

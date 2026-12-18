@@ -208,7 +208,7 @@ def test_row_across_a_ys_branches_reads_between_them():
     # The Y 20 cm ahead: the far row, about 26 cm ahead, crosses both its
     # branches, and none of the track shows on it in between.
     answer = line_answer(Pose(150, 109, 0))
-    assert answer["single_end"] == [320, vision.LINE_ROWS_PX[1]]
+    assert answer["single_end"] == [320, vision.LINE_FAR_ROW_PX]
 
 
 def test_row_past_a_tracks_end_takes_the_others_x():
@@ -217,7 +217,7 @@ def test_row_past_a_tracks_end_takes_the_others_x():
     answer = line_answer(Pose(152, 50, 180))
     near, far = answer["single_start"], answer["single_end"]
     assert near[0] != 320
-    assert far == [near[0], vision.LINE_ROWS_PX[1]]
+    assert far == [near[0], vision.LINE_FAR_ROW_PX]
     assert answer["offset"] == 320 - near[0]
 
 

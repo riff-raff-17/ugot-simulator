@@ -14,6 +14,12 @@ export const WALL_THICKNESS_CM = 2;
 const MAT_PX_PER_CM = 4;
 // How wide a track's tape is: arena.py's `TRACK_CM`.
 const TRACK_CM = 2;
+// The mat's lines: one every `MAT_LINE_STEP_CM`, and every
+// `MAT_MAJOR_EVERY`th heavier, as camera.py's `_LINE_STEP_CM` and
+// `_MAJOR_EVERY`.
+export const MAT_LINE_STEP_CM = 10;
+const MAT_MAJOR_EVERY = 5;
+const MAT_MAJOR_STEP_CM = MAT_LINE_STEP_CM * MAT_MAJOR_EVERY;
 
 const COLOURS = {
   mat: '#f4f1e8',
@@ -270,9 +276,9 @@ export function disposeArena(group, successor = null) {
   });
 }
 
-// A mat like a competition one: a line every 10 cm, a heavier one every
-// 50 cm, labelled in centimetres from the arena's origin, its bottom
-// left corner seen from above; and the arena's tracks on it, as
+// A mat like a competition one: lines as `MAT_LINE_STEP_CM` says, the
+// heavier ones labelled in centimetres from the arena's origin, its
+// bottom left corner seen from above; and the arena's tracks on it, as
 // camera.py's `_track_shapes` draws them.
 function matTexture(arena, maxAnisotropy) {
   const canvas = document.createElement('canvas');
@@ -290,13 +296,13 @@ function matTexture(arena, maxAnisotropy) {
     context.strokeStyle = major ? COLOURS.majorLine : COLOURS.minorLine;
     context.lineWidth = major ? 3 : 1.5;
     context.beginPath();
-    for (let x = 10; x < arena.width_cm; x += 10) {
-      if ((x % 50 === 0) !== major) continue;
+    for (let x = MAT_LINE_STEP_CM; x < arena.width_cm; x += MAT_LINE_STEP_CM) {
+      if ((x % MAT_MAJOR_STEP_CM === 0) !== major) continue;
       context.moveTo(px(x), 0);
       context.lineTo(px(x), canvas.height);
     }
-    for (let y = 10; y < arena.depth_cm; y += 10) {
-      if ((y % 50 === 0) !== major) continue;
+    for (let y = MAT_LINE_STEP_CM; y < arena.depth_cm; y += MAT_LINE_STEP_CM) {
+      if ((y % MAT_MAJOR_STEP_CM === 0) !== major) continue;
       context.moveTo(0, row(y));
       context.lineTo(canvas.width, row(y));
     }
@@ -311,12 +317,12 @@ function matTexture(arena, maxAnisotropy) {
   context.textAlign = 'left';
   context.fillText('0 cm', px(1), row(0) - px(1));
   context.textAlign = 'center';
-  for (let x = 50; x < arena.width_cm; x += 50) {
+  for (let x = MAT_MAJOR_STEP_CM; x < arena.width_cm; x += MAT_MAJOR_STEP_CM) {
     context.fillText(String(x), px(x), row(0) - px(1));
   }
   context.textAlign = 'left';
   context.textBaseline = 'middle';
-  for (let y = 50; y < arena.depth_cm; y += 50) {
+  for (let y = MAT_MAJOR_STEP_CM; y < arena.depth_cm; y += MAT_MAJOR_STEP_CM) {
     context.fillText(String(y), px(1), row(y) - px(2.5));
   }
 

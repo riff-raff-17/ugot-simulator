@@ -48,12 +48,11 @@ HEIGHT_PX = 480
 FOCAL_PX = 456
 
 # The robot's JPEG (docs/robot-behaviour.md › Camera), as near as
-# Pillow's settings come: 4:2:2 chroma subsampling is Pillow's 1, and
-# Pillow's quality 20 rounds the tables to the nearest rather than
-# down. Copying the robot's tables instead would change nothing a
-# program sees.
+# Pillow's settings come: its quality 20 rounds the tables to the
+# nearest rather than down. Copying the robot's tables instead would
+# change nothing a program sees.
 _JPEG_QUALITY = 20
-_JPEG_SUBSAMPLING = 1
+_JPEG_SUBSAMPLING = "4:2:2"
 
 # Pictures are drawn this many times larger, then scaled down, which
 # smooths the edges Pillow leaves jagged.
@@ -94,7 +93,7 @@ _MAJOR_LINE_CM = 0.75
 
 # Light falling on the arena, from above, towards +x and -y, as a unit
 # vector; and the share of a colour lit whichever way a side faces.
-_LIGHT = (0.35, -0.5, 0.79)
+_LIGHT = (0.3506, -0.5009, 0.7913)
 _AMBIENT = 0.7
 
 _SERVICE = "/AIVisionPackage.AIVisionServiceGrpc"
