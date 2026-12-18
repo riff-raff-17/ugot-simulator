@@ -594,10 +594,10 @@ class View {
     this.showArena(arena);
     this._robotShape = message.robot;
     this.dressRobot();
-    const shape = message.robot.camera;
-    this._robotCameraShape = shape;
-    this._robotCamera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(shape.height_px / 2 / shape.focal_px));
-    this._robotCamera.aspect = shape.width_px / shape.height_px;
+    const cameraShape = message.robot.camera;
+    this._robotCameraShape = cameraShape;
+    this._robotCamera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(cameraShape.height_px / 2 / cameraShape.focal_px));
+    this._robotCamera.aspect = cameraShape.width_px / cameraShape.height_px;
     this._robotCamera.updateProjectionMatrix();
 
     // A reconnection to the same arena keeps the cameras and the trail.
@@ -814,10 +814,10 @@ class View {
     const source = renderer.domElement;
     // As large as the panel shows it, but no larger than the robot's.
     const shownWidth = Math.round(picture.clientWidth * window.devicePixelRatio);
-    const shape = this._robotCameraShape;
-    const width = Math.min(shape.width_px, shownWidth, source.width);
+    const cameraShape = this._robotCameraShape;
+    const width = Math.min(cameraShape.width_px, shownWidth, source.width);
     const height = Math.min(
-      Math.round((width * shape.height_px) / shape.width_px),
+      Math.round((width * cameraShape.height_px) / cameraShape.width_px),
       source.height,
     );
     if (width <= 0 || height <= 0) return;
@@ -830,11 +830,11 @@ class View {
     const heading = robot.rotation.y;
     const lens = this._robotCamera;
     lens.position.set(
-      robot.position.x - Math.sin(heading) * shape.ahead_cm,
-      shape.height_cm,
-      robot.position.z - Math.cos(heading) * shape.ahead_cm,
+      robot.position.x - Math.sin(heading) * cameraShape.ahead_cm,
+      cameraShape.height_cm,
+      robot.position.z - Math.cos(heading) * cameraShape.ahead_cm,
     );
-    lens.rotation.set(-THREE.MathUtils.degToRad(shape.tilt_down_deg), heading, 0);
+    lens.rotation.set(-THREE.MathUtils.degToRad(cameraShape.tilt_down_deg), heading, 0);
 
     const labels = this._arenaGroup.userData.tagLabels;
     const hidden = [robot, this.trail.mesh, labels].map((object) => [object, object.visible]);

@@ -309,12 +309,12 @@ def test_camera_picture_shows_a_tag_where_the_simulators_camera_does(
 
     width = page.evaluate(_DARK_BOX, [0, 0, 0, 0])["width"]
     scale = width / camera.WIDTH_PX
-    margin = 10  # Pixels around the square that it's looked for in.
+    margin_px = 10  # Around the square, where it's looked for.
     area = [
-        round(expected[0] * scale) - margin,
-        round(expected[1] * scale) - margin,
-        round(expected[2] * scale) + margin,
-        round(expected[3] * scale) + margin,
+        round(expected[0] * scale) - margin_px,
+        round(expected[1] * scale) - margin_px,
+        round(expected[2] * scale) + margin_px,
+        round(expected[3] * scale) + margin_px,
     ]
     found = page.evaluate(_DARK_BOX, area)["box"]
     assert found is not None

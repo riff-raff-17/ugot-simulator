@@ -52,10 +52,11 @@ SINGLE_TRACK = 0
 ANSWER_S = {COLOUR_MODEL: 0.1, LINE_MODEL: 0.06, APRILTAG_MODEL: 0.2}
 
 # Line following measures a picture this many times the robot's size
-# (ADR-0017). Its rows, in the robot's picture: first the near one
-# (`single_start`), then the far one (`single_end`).
+# (ADR-0017).
 _LINE_SCALE = 0.5
-LINE_ROWS_PX = (445, 351)
+# The rows line following reads, in the robot's picture.
+LINE_NEAR_ROW_PX = 445
+LINE_FAR_ROW_PX = 351
 # How far ahead of the camera a junction's centre is seen, in cm:
 # between the farthest the robot saw one and the nearest it didn't
 # (docs/robot-behaviour.md › Camera).
@@ -148,7 +149,8 @@ def line_answer(simulation: Simulation, camera_: Camera) -> str:
     arena = simulation.arena
     pose = simulation.snapshot().pose
     shown = camera.seen_tracks(arena, pose, camera_, _LINE_SCALE)
-    near, far = (_track_x(shown, row) for row in LINE_ROWS_PX)
+    near = _track_x(shown, LINE_NEAR_ROW_PX)
+    far = _track_x(shown, LINE_FAR_ROW_PX)
     near = far if near is None else near
     far = near if far is None else far
     if near is None:
@@ -156,8 +158,8 @@ def line_answer(simulation: Simulation, camera_: Camera) -> str:
     else:
         answer = {
             "offset": camera.WIDTH_PX // 2 - (near + far) // 2,
-            "single_end": [far, LINE_ROWS_PX[1]],
-            "single_start": [near, LINE_ROWS_PX[0]],
+            "single_end": [far, LINE_FAR_ROW_PX],
+            "single_start": [near, LINE_NEAR_ROW_PX],
         }
     signs = _junctions_seen(arena, pose, camera_, shown)
     if signs:

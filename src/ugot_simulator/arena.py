@@ -98,8 +98,9 @@ TRACK_CM = 2.0
 class Track:
     """Black tape on the floor, `TRACK_CM` wide, along straight pieces
     from each of `points` to the next, which line following sees. Tracks
-    meet only at points they share, exactly: `Arena.junctions`. A track
-    whose last point is its first goes round a loop.
+    may meet only at points they share, exactly, as `Arena.problems`
+    checks; `Arena.junctions` finds them. A track whose last point is
+    its first goes round a loop.
     """
 
     # Each point's x and y.
@@ -140,10 +141,10 @@ class Problem:
 
 # What a card's tag is printed in: the tag36h11 AprilTag family, which the
 # robot reads (docs/robot-behaviour.md › Camera). A tag's black square is
-# 8 cells across: a black border round 6 by 6 cells, and a card is the
-# tag printed with a white border a cell wide, so 10 cells across.
+# `TAG_CELLS` cells across, a black border a cell wide round its inside,
+# and a card is the tag printed with a white border a cell wide.
 TAG_CELLS = 8
-CARD_CELLS = 10
+CARD_CELLS = TAG_CELLS + 2
 # How thick a card is.
 CARD_THICKNESS_CM = 0.3
 # The side of the default arena's tags' black squares: the largest the
@@ -649,17 +650,15 @@ def _to_ball_cm(
     the ray misses it, and 0 from inside it.
     """
     radius = ball.size_cm / 2
-    # The ball's circle at that height.
-    squared = radius**2 - (height_cm - radius) ** 2
-    if squared <= 0:
+    circle_radius_sq = radius**2 - (height_cm - radius) ** 2
+    if circle_radius_sq <= 0:
         return math.inf
     to_x, to_y = ball.x_cm - pose.x_cm, ball.y_cm - pose.y_cm
     along = to_x * dx + to_y * dy
-    # Squared, how far the ray passes from the circle's centre.
-    off = to_x**2 + to_y**2 - along**2
-    if off >= squared:
+    off_ray_sq = to_x**2 + to_y**2 - along**2
+    if off_ray_sq >= circle_radius_sq:
         return math.inf
-    half_chord = math.sqrt(squared - off)
+    half_chord = math.sqrt(circle_radius_sq - off_ray_sq)
     if along + half_chord < 0:
         return math.inf
     return max(0.0, along - half_chord)
@@ -667,6 +666,8 @@ def _to_ball_cm(
 
 # How many straight pieces a quarter circle of track is drawn with.
 _QUARTER_PIECES = 8
+# The decimal places of a centimetre a curve's points are rounded to.
+POINT_DECIMALS = 2
 
 
 def arc_points(
@@ -676,9 +677,9 @@ def arc_points(
     `centre`, turning `turn_deg`: anticlockwise when positive, as
     `Pose.heading_deg` turns. `start` isn't among them; the last is
     where the curve ends. They're as many as a quarter circle's
-    `_QUARTER_PIECES` straight pieces take, or more, rounded to 0.01 cm,
-    so another track can share the end by listing it to two decimal
-    places. A whole turn ends at `start` exactly.
+    `_QUARTER_PIECES` straight pieces take, or more, rounded to
+    `POINT_DECIMALS` places, so another track can share the end by
+    listing it to as many. A whole turn ends at `start` exactly.
 
     Raises `ValueError` when `centre` is `start`, or `turn_deg` is 0 or
     more than a whole turn either way.
@@ -698,12 +699,12 @@ def arc_points(
             round(
                 x
                 + radius_cm * math.cos(from_rad + math.radians(turn_deg) * i / pieces),
-                2,
+                POINT_DECIMALS,
             ),
             round(
                 y
                 + radius_cm * math.sin(from_rad + math.radians(turn_deg) * i / pieces),
-                2,
+                POINT_DECIMALS,
             ),
         )
         for i in range(1, pieces + 1)

@@ -21,6 +21,7 @@ from ugot_simulator.arena import (
     CUBE_CM,
     DEFAULT_TAG_CM,
     DEFAULT_WALL_HEIGHT_CM,
+    POINT_DECIMALS,
     Arena,
     Card,
     Obstacle,
@@ -357,8 +358,7 @@ def default_arena_json() -> dict:
     clear of a robot following any track.
     """
     width, depth = 300, 240
-    # How far a card's middle is from the wall it stands against.
-    off_wall = CARD_THICKNESS_CM / 2
+    card_off_wall_cm = CARD_THICKNESS_CM / 2
     return {
         "width_cm": width,
         "depth_cm": depth,
@@ -400,17 +400,22 @@ def default_arena_json() -> dict:
             {
                 "tag_id": 0,
                 "x_cm": width / 2,
-                "y_cm": depth - off_wall,
+                "y_cm": depth - card_off_wall_cm,
                 "facing_deg": 180,
             },
             {
                 "tag_id": 1,
-                "x_cm": width - off_wall,
+                "x_cm": width - card_off_wall_cm,
                 "y_cm": depth / 2,
                 "facing_deg": 90,
             },
-            {"tag_id": 2, "x_cm": width / 2, "y_cm": off_wall, "facing_deg": 0},
-            {"tag_id": 3, "x_cm": off_wall, "y_cm": depth / 2, "facing_deg": 270},
+            {"tag_id": 2, "x_cm": width / 2, "y_cm": card_off_wall_cm, "facing_deg": 0},
+            {
+                "tag_id": 3,
+                "x_cm": card_off_wall_cm,
+                "y_cm": depth / 2,
+                "facing_deg": 270,
+            },
         ],
     }
 
@@ -418,8 +423,9 @@ def default_arena_json() -> dict:
 def arena_to_json(arena: Arena) -> dict:
     """Returns `arena` as an arena file's JSON, which `arena_from_json`
     reads, leaving out values that take their default. Each number is
-    rounded to 0.01, as a curve's points are (`arc_points`), so a track's
-    points are, and it may differ from `arena`'s by that much.
+    rounded to `POINT_DECIMALS` places, as `arc_points` rounds a curve's
+    points, which come back unchanged; any other may differ from
+    `arena`'s by that much.
     """
     value: dict[str, Any] = {
         "width_cm": _tidy(arena.width_cm),
@@ -468,8 +474,10 @@ def arena_to_json(arena: Arena) -> dict:
 
 
 def _tidy(number: float) -> float:
-    """Returns `number` rounded to 0.01, as an `int` when it's whole."""
-    rounded = round(number, 2)
+    """Returns `number` rounded to `POINT_DECIMALS` places, as an `int`
+    when it's whole.
+    """
+    rounded = round(number, POINT_DECIMALS)
     return int(rounded) if rounded == int(rounded) else rounded
 
 
