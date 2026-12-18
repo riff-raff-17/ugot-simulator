@@ -494,6 +494,9 @@ def _paste(
         Image.Transform.PERSPECTIVE,
         _perspective(placed, [(0, 0), (width, 0), (width, height), (0, height)]),
         Image.Resampling.BILINEAR,
+        # Edge pixels blend in what's past the picture's edge: its own
+        # border's colour, not the default black, which would line it.
+        fillcolor=picture.getpixel((0, 0)),
     )
     mask = Image.new("L", warped.size, 0)
     ImageDraw.Draw(mask).polygon(placed, fill=255)
