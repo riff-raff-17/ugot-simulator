@@ -13,7 +13,7 @@ from functools import cache
 
 from PIL import Image, ImageDraw
 
-from ugot_simulator.arena import FACE_CARD_PER_FACE, Face
+from ugot_simulator.arena import DEFAULT_FACE_CM, FACE_CARD_PER_FACE, Face
 
 # How many pixels a side of a card's picture has. A face card's face then
 # has more pixels than the camera shows it with from as near as the robot
@@ -44,6 +44,12 @@ _MASK = (205, 226, 242)
 _MASK_LINE = (150, 180, 205)
 # The head's middle and its half width and half height, in face units.
 _HEAD = (80, 88, 42, 52)
+# The box face recognition and face attributes report around a face, in
+# cm, on a face `DEFAULT_FACE_CM` from ear to ear
+# (docs/robot-behaviour.md › Camera). Where the box sat on that face
+# wasn't measured: `face_box` centres it across the head, its bottom at
+# the chin.
+_FACE_BOX_CM = (3.8, 4.7)
 
 
 def picture(face: Face) -> Image.Image:
@@ -56,6 +62,23 @@ def picture(face: Face) -> Image.Image:
 def png(face: Face) -> bytes:
     """Returns `picture` of `face` as a PNG file."""
     return _png(face.person, face.emotion, face.mask)
+
+
+def face_box() -> tuple[float, float, float, float]:
+    """Returns the box around the face on a face card's picture, as face
+    recognition and face attributes report it seen square on: its left,
+    top, right and bottom, as shares of the picture's side, from its top
+    left corner.
+    """
+    x, y, _, half_height = _HEAD
+    width, height = (cm / DEFAULT_FACE_CM * 100 for cm in _FACE_BOX_CM)
+    chin = y + half_height
+    return (
+        (x - width / 2) / _CARD_UNITS,
+        (chin - height) / _CARD_UNITS,
+        (x + width / 2) / _CARD_UNITS,
+        chin / _CARD_UNITS,
+    )
 
 
 @cache

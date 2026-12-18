@@ -1,5 +1,5 @@
 """The robot's camera: where it sits, the pictures it takes of the arena,
-where props, tracks and tags show in them, and the handlers for its
+where props, tracks, tags and faces show in them, and the handlers for its
 requests.
 
 The pictures programs get are drawn in Python, by the simulator; the
@@ -34,6 +34,7 @@ from ugot_simulator.arena import (
     TRACK_CM,
     Arena,
     Card,
+    Face,
     Obstacle,
     Pose,
     Prop,
@@ -42,6 +43,7 @@ from ugot_simulator.arena import (
 
 if TYPE_CHECKING:
     from ugot_simulator.fake_robot import Handler
+    from ugot_simulator.registered_faces import RegisteredFaces
     from ugot_simulator.simulation import Simulation
 
 # The robot's picture, in pixels, and its focal length, in pixels, with
@@ -310,21 +312,46 @@ def seen_tracks(arena: Arena, pose: Pose, camera: Camera, scale: float) -> Image
 
 
 def seen_tags(arena: Arena, pose: Pose, camera: Camera) -> list[Card]:
-    """Returns each tag card of `arena` whose tag's black square shows whole
-    in the picture `camera` takes on a robot at `pose`: its face towards
-    the lens, all of it in the picture, and nothing in front of any of
-    it. In the order of `arena.cards`. Requires what `draw` requires,
-    and at most `arena.MAX_PROPS_OR_CARDS` cards.
+    """Returns each tag card of `arena` whose tag's black square
+    (`tag_square`) shows whole in the picture `camera` takes on a robot
+    at `pose`, as `_seen_whole` takes it, in the order of `arena.cards`.
+    Requires what `_seen_whole` requires.
+    """
+    return _seen_whole(arena, pose, camera, Tag, tag_square)
+
+
+def seen_faces(arena: Arena, pose: Pose, camera: Camera) -> list[Card]:
+    """Returns each face card of `arena` whose face's box (`face_box`)
+    shows whole in the picture `camera` takes on a robot at `pose`, as
+    `_seen_whole` takes it, in the order of `arena.cards`. Requires what
+    `_seen_whole` requires.
+    """
+    return _seen_whole(arena, pose, camera, Face, face_box)
+
+
+def _seen_whole(
+    arena: Arena,
+    pose: Pose,
+    camera: Camera,
+    kind: type[Tag | Face],
+    box: Callable[[Card], list[tuple[float, float, float]]],
+) -> list[Card]:
+    """Returns each card of `arena` showing a `kind` whose `box`, a
+    rectangle on its face, shows whole in the picture `camera` takes on
+    a robot at `pose`: its face towards the lens, all of it in the
+    picture, and nothing in front of any of it. In the order of
+    `arena.cards`. Requires what `draw` requires, and at most
+    `arena.MAX_PROPS_OR_CARDS` cards.
     """
     view = _View(pose, camera, 1)
     numbers = {id(card): number for number, card in enumerate(arena.cards, 1)}
-    # Each card whose black square is all in the picture, with how many
-    # pixels it fills drawn alone.
+    # Each card whose box is all in the picture, with how many pixels it
+    # fills drawn alone.
     whole: dict[int, tuple[Card, int]] = {}
     for card in arena.cards:
-        if not (isinstance(card.picture, Tag) and _faces(card, view.eye)):
+        if not (isinstance(card.picture, kind) and _faces(card, view.eye)):
             continue
-        points = [view.point(corner) for corner in tag_square(card)]
+        points = [view.point(corner) for corner in box(card)]
         if not all(
             point is not None
             and 0 <= point[0] <= WIDTH_PX
@@ -346,8 +373,8 @@ def seen_tags(arena: Arena, pose: Pose, camera: Camera) -> list[Card]:
             canvas.polygon(points, fill=number)
 
     def face(card: Card):
-        if isinstance(card.picture, Tag):
-            yield tag_square(card), numbers[id(card)]
+        if isinstance(card.picture, kind):
+            yield box(card), numbers[id(card)]
 
     _draw_things(fill, view, arena, lambda thing, normal: 0, face)
     shown = ids.histogram()
@@ -422,6 +449,21 @@ def tag_square(card: Card) -> list[tuple[float, float, float]]:
         card.face_point(half, middle - half),
         card.face_point(-half, middle - half),
     ]
+
+
+def face_box(card: Card) -> list[tuple[float, float, float]]:
+    """Returns the corners of the box around `card`'s face, on its face
+    (`card_pictures.face_box`), ordered as `tag_square`'s. Requires a
+    face card.
+    """
+    assert isinstance(card.picture, Face)
+    left, top, right, bottom = card_pictures.face_box()
+    width, height = card.width_cm(), card.height_cm()
+
+    def at(across: float, down: float) -> tuple[float, float, float]:
+        return card.face_point((across - 0.5) * width, (1 - down) * height)
+
+    return [at(left, top), at(right, top), at(right, bottom), at(left, bottom)]
 
 
 def _tag_shapes(card: Card):
@@ -803,11 +845,14 @@ def _far_to_near(things: list[tuple], eye_x: float, eye_y: float) -> list[tuple]
     return ordered
 
 
-def handlers(simulation: Simulation, camera: Camera, pace: Pace) -> dict[str, Handler]:
+def handlers(
+    simulation: Simulation, camera: Camera, pace: Pace, faces: RegisteredFaces
+) -> dict[str, Handler]:
     """Returns the handlers for the camera's requests, by gRPC path, for
-    `camera` on the robot `simulation` moves, answering pictures at `pace`.
+    `camera` on the robot `simulation` moves, answering pictures at `pace`,
+    each kept in `faces` (`RegisteredFaces.sent`).
     """
-    requests = _Handlers(simulation, camera, pace)
+    requests = _Handlers(simulation, camera, pace, faces)
     return {
         f"{_SERVICE}/openCamera": requests.open_camera,
         f"{_SERVICE}/closeCamera": requests.close_camera,
@@ -822,10 +867,17 @@ class _Handlers:
     any opening isn't closed.
     """
 
-    def __init__(self, simulation: Simulation, camera: Camera, pace: Pace) -> None:
+    def __init__(
+        self,
+        simulation: Simulation,
+        camera: Camera,
+        pace: Pace,
+        faces: RegisteredFaces,
+    ) -> None:
         self._simulation = simulation
         self._camera = camera
         self._pace = pace
+        self._faces = faces
         # The robot numbers each opening, from 1.
         self._client_ids = itertools.count(1)
         # The openings not yet closed.
@@ -849,9 +901,10 @@ class _Handlers:
             is_open = bool(self._open)
         if not is_open:
             return vision_pb2.ReadCameraDataResponse(code=-1, msg="failed")
-        jpeg = picture(
-            self._simulation.arena, self._simulation.snapshot().pose, self._camera
-        )
+        arena = self._simulation.arena
+        pose = self._simulation.snapshot().pose
+        jpeg = picture(arena, pose, self._camera)
+        self._faces.sent(jpeg, arena, pose)
         self._pace.answer(came_s, PICTURE_S)
         return vision_pb2.ReadCameraDataResponse(
             code=0,

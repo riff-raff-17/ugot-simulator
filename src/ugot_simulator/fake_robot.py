@@ -7,6 +7,8 @@ the SDK's `ugot.grpc_pb` modules rather than a copy of them, so
 requests a newer SDK adds are answered too (ADR-0004).
 """
 
+import email.parser
+import email.policy
 import json
 import logging
 import pkgutil
@@ -27,6 +29,7 @@ from google.protobuf.message import Message
 from ugot.grpc_pb import device_pb2
 
 from ugot_simulator import camera, mecanum
+from ugot_simulator.registered_faces import RegisteredFaces
 from ugot_simulator.simulation import Simulation
 
 # The SDK always connects to this port.
@@ -416,6 +419,8 @@ class FakeRobot(grpc.GenericRpcHandler):
     Unless `paced` is false, the camera's and vision's answers come as
     late as the robot's, and models just loaded are ready as late
     (`camera.Pace`).
+
+    Faces are registered in `faces`, which a `PictureServer` shares.
     """
 
     def __init__(
@@ -424,6 +429,7 @@ class FakeRobot(grpc.GenericRpcHandler):
         keep_position: threading.Event | None = None,
         on_program_start: Callable[[], None] | None = None,
         paced: bool = True,
+        faces: RegisteredFaces | None = None,
     ) -> None:
         self._methods = sdk_methods()
         self._simulation = simulation
@@ -435,7 +441,9 @@ class FakeRobot(grpc.GenericRpcHandler):
         self._handlers: dict[str, Handler] = {
             "/DevicePackage.DeviceServiceGrpc/getDeviceModel": _get_device_model,
             "/DevicePackage.DeviceServiceGrpc/getLanguage": self._get_language,
-            **mecanum.handlers(simulation, self._pace),
+            **mecanum.handlers(
+                simulation, self._pace, RegisteredFaces() if faces is None else faces
+            ),
         }
         self._cleanup_requests = {
             path: text_format.Parse(
@@ -528,10 +536,11 @@ def serve(
     keep_position: threading.Event | None = None,
     on_program_start: Callable[[], None] | None = None,
     paced: bool = True,
+    faces: RegisteredFaces | None = None,
 ) -> grpc.Server:
     """Starts a `FakeRobot` server on `host` and `PORT`, commanding
-    `simulation`, with `keep_position`, `on_program_start` and `paced`
-    as `FakeRobot` takes them.
+    `simulation`, with `keep_position`, `on_program_start`, `paced` and
+    `faces` as `FakeRobot` takes them.
 
     Raises `OSError` when the port can't be opened, such as when another
     program already listens on it.
@@ -543,7 +552,7 @@ def serve(
         options=[("grpc.so_reuseport", 0)],
     )
     server.add_generic_rpc_handlers(
-        (FakeRobot(simulation, keep_position, on_program_start, paced),)
+        (FakeRobot(simulation, keep_position, on_program_start, paced, faces),)
     )
     try:
         server.add_insecure_port(f"{host}:{PORT}")
@@ -554,22 +563,24 @@ def serve(
 
 
 class PictureServer(socketserver.ThreadingTCPServer):
-    """Refuses every picture the SDK uploads, on a thread of its own.
-
-    Face recognition isn't simulated. Refused, the SDK says the upload
-    failed and `face_recognition_add_name` returns; with nothing
-    listening, it raises (invariant: every-request-answered).
+    """Takes the pictures the SDK uploads, on a thread of its own, into
+    `faces` (`RegisteredFaces.uploaded`), and answers as the robot does
+    (ADR-0029). With nothing listening, `face_recognition_add_name`
+    raises (invariant: every-request-answered).
     """
 
     daemon_threads = True
     # As `view_server.ViewServer`'s, for the same reasons.
     allow_reuse_address = sys.platform != "win32"
 
-    def __init__(self, host: str, port: int = PICTURE_PORT) -> None:
+    def __init__(
+        self, host: str, faces: RegisteredFaces, port: int = PICTURE_PORT
+    ) -> None:
         """Raises `OSError` when the port can't be opened, such as when
         another program already listens on it.
         """
         super().__init__((host, port), _PictureHandler)
+        self.faces = faces
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
@@ -588,12 +599,13 @@ class PictureServer(socketserver.ThreadingTCPServer):
         self.server_close()
 
 
-def serve_pictures(host: str) -> PictureServer | None:
-    """Starts a `PictureServer` on `host` and `PICTURE_PORT`, or returns
-    `None`, with a warning, when the port can't be opened.
+def serve_pictures(host: str, faces: RegisteredFaces) -> PictureServer | None:
+    """Starts a `PictureServer` on `host` and `PICTURE_PORT`, taking
+    pictures into `faces`, or returns `None`, with a warning, when the
+    port can't be opened.
     """
     try:
-        server = PictureServer(host)
+        server = PictureServer(host, faces)
     except OSError:
         log.warning(
             "Port %d is in use, so face_recognition_add_name will stop your "
@@ -607,13 +619,20 @@ def serve_pictures(host: str) -> PictureServer | None:
 
 
 class _PictureHandler(BaseHTTPRequestHandler):
+    server: PictureServer
+
     def do_POST(self) -> None:
         # Read whole, so the SDK has sent it all before the answer.
-        self.rfile.read(int(self.headers.get("Content-Length", 0)))
-        # The SDK reads any `code` but 0 as a failed upload.
-        body = json.dumps(
-            {"code": 1, "msg": "face recognition isn't simulated"}
-        ).encode()
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        upload = _uploaded_file(self.headers.get("Content-Type", ""), body)
+        if upload is None:
+            # The SDK reads any `code` but 0 as a failed upload.
+            answer = {"code": 1, "msg": "no file in the upload"}
+        else:
+            self.server.faces.uploaded(*upload)
+            # The robot's answer: docs/robot-behaviour.md › Camera.
+            answer = {"code": 0, "msg": "success."}
+        body = json.dumps(answer).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -622,6 +641,23 @@ class _PictureHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args) -> None:
         pass  # The terminal is for what students need to see.
+
+
+def _uploaded_file(content_type: str, body: bytes) -> tuple[str, bytes] | None:
+    """Returns the first file's name and bytes in an upload whose
+    `Content-Type` header is `content_type`, as the SDK sends it:
+    `multipart/form-data`. `None` if it has no file.
+    """
+    message = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(
+        b"Content-Type: " + content_type.encode("latin-1") + b"\r\n\r\n" + body
+    )
+    if not message.is_multipart():
+        return None
+    for part in message.iter_parts():
+        file_name = part.get_filename()
+        if file_name is not None:
+            return file_name, part.get_payload(decode=True)
+    return None
 
 
 def _message_class(message_descriptor: descriptor.Descriptor) -> type[Message]:

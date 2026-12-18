@@ -21,6 +21,7 @@ from ugot_simulator.arena_file import (
     default_arena_json,
     load_arena,
 )
+from ugot_simulator.registered_faces import RegisteredFaces
 
 log = logging.getLogger("ugot_simulator")
 
@@ -149,10 +150,17 @@ def main() -> None:
         sys.exit(f"Can't start the simulator: {args.arena}: {error}")
     # The view's Keep position box (ADR-0021).
     keep_position = threading.Event()
+    # Shared by the fake robot and the picture port, until the simulator
+    # stops (ADR-0029).
+    faces = RegisteredFaces()
     try:
         _require_no_listener(args.host, fake_robot.PORT)
         server = fake_robot.serve(
-            args.host, simulation, keep_position, warning_log.program_started
+            args.host,
+            simulation,
+            keep_position,
+            warning_log.program_started,
+            faces=faces,
         )
     except OSError:
         sys.exit(
@@ -188,7 +196,7 @@ def main() -> None:
     # checked with `_require_no_listener`: on a Mac, AirPlay Receiver
     # listens on it at every address, and a server at 127.0.0.1 still
     # opens it and gets the connections made to 127.0.0.1.
-    pictures = fake_robot.serve_pictures(args.host)
+    pictures = fake_robot.serve_pictures(args.host, faces)
     simulation.start()
     view.start()
     watching = (

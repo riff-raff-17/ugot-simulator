@@ -1,0 +1,11 @@
+{
+  "width_cm": 120,
+  "depth_cm": 120,
+  "start": { "x_cm": 60, "y_cm": 60, "heading_deg": 0 },
+  "cards": [
+    { "face": "A", "x_cm": 60, "y_cm": 96, "facing_deg": 180 },
+    { "face": "B", "x_cm": 24, "y_cm": 60, "facing_deg": 270, "emotion": "happy" },
+    { "face": "A", "x_cm": 60, "y_cm": 24, "facing_deg": 0, "emotion": "surprised" },
+    { "face": "C", "x_cm": 96, "y_cm": 60, "facing_deg": 90, "mask": "worn" }
+  ]
+}

@@ -254,11 +254,13 @@ nothing is seen:
   at 40 cm, 64 by 74 at 60 and 51 by 60 at 75; none at 80. The least
   found alone was 50 pixels across, and 43 beside a larger face. One
   with its box at x 43 was found, but not 3 cm farther left, past the
-  picture's side. Turned 30° it was found; turned 45° or more, or with
+  picture's side. Turned 30° it was found, its box as wide as square on
+  (58 to 61 pixels at 30 cm); turned 45° or more, or with
   its lower half, its left half or its eyes hidden, it wasn't.
 - Face attributes (`face_attribute`) report each face's `gender`,
   `mask`, `emotion` and `position`. Faces were found as far away as
-  face recognition finds them, and still turned 45°.
+  face recognition finds them, and still turned 45°, the printed face's
+  box then 50 to 52 pixels across at 30 cm.
   - `mask`: 0 with a mask over nose and mouth; 1 without one, with
     glasses, or with a hand over the mouth; with it under the nose or
     on the chin, 1 or 2, each the other way round in another run. The

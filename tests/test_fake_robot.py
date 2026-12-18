@@ -11,10 +11,12 @@ from pathlib import Path
 
 import grpc
 import pytest
+import requests
 from ugot.grpc_pb import device_pb2, device_pb2_grpc
 
 from ugot_simulator import fake_robot
 from ugot_simulator.arena_file import default_arena
+from ugot_simulator.registered_faces import RegisteredFaces
 from ugot_simulator.simulation import WHEELS_STILL
 
 
@@ -112,9 +114,20 @@ def test_tested_ugot_gets_no_warning(monkeypatch):
 def test_picture_port_in_use_only_warns(caplog):
     # As AirPlay Receiver holds it on a Mac.
     with socket.create_server(("127.0.0.1", fake_robot.PICTURE_PORT)):
-        assert fake_robot.serve_pictures("127.0.0.1") is None
+        assert fake_robot.serve_pictures("127.0.0.1", RegisteredFaces()) is None
     [warning] = warnings(caplog)
     assert "face_recognition_add_name" in warning
+
+
+@pytest.mark.usefixtures("picture_server")
+def test_upload_with_no_file_fails():
+    """The SDK reads any `code` but 0 as a failed upload."""
+    response = requests.post(
+        f"http://127.0.0.1:{fake_robot.PICTURE_PORT}/vision/picture",
+        data={"file": "not a file"},
+        timeout=5,
+    )
+    assert response.json()["code"] != 0
 
 
 # A program starting, which its `initialize` marks (ADR-0021).
