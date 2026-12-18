@@ -169,9 +169,11 @@ nothing is seen:
   worked.
 - An answer takes its model's time every time, not just what's left of
   it since the last. Over Wi-Fi from a Mac, medians with reads 0.05 to
-  1 s apart: AprilTag 195 ms, colour 99, single-track line 63; back to
-  back 174, 79 and 42; 3 s apart 256, 154 and 109. Answers that run no
-  model took the network's time alone, about 20 ms.
+  1 s apart: AprilTag 195 ms, colour 99, single-track line 63, face
+  127, face attributes 132, gestures 134, text 185; back to back 174,
+  79, 42, 88, 91, 93 and 176; 3 s apart 256, 154, 109, 189, 177, 202
+  and 241. Answers that run no model took the network's time alone,
+  15 to 45 ms.
 - Two requests for one model at once both answered code 103 after
   166 ms. After that, every inference and every model load answered
   107, `Call not found.`, in that program and the next, until the robot
@@ -238,5 +240,76 @@ nothing is seen:
   junction.
 - Set to a double track, line following reports a single line as a
   double one, with `double_start` and `double_end`.
-- Text recognition reports the words, bottom line first, with a
-  score.
+- Face recognition (`face_recognition`) reports each face with its
+  `name`, `confidence` and `position`. Two came in no order of size or
+  place; the SDK sorts them largest first. A registered face came with
+  its name at 0.81 to 0.96; another came with `""` and 0, which the SDK
+  calls a stranger. A different face came as a registered one at 0.75
+  to 0.80, up close, and as a stranger from farther.
+- On a printed face 5 cm from ear to ear and 6 cm from chin to the top
+  of its hair, the box was about 3.8 cm across and 4.7 high: 54 to 61
+  by 64 to 75 pixels at 30 cm, 82 to 90 by 101 to 116 at 20, and 105
+  to 118 by 139 to 148 at 15; none was found at 35 cm or farther. On a
+  print 10 cm by 14 cm, it was about 8.5 cm across: 95 by 118 pixels
+  at 40 cm, 64 by 74 at 60 and 51 by 60 at 75; none at 80. The least
+  found alone was 50 pixels across, and 43 beside a larger face. One
+  with its box at x 43 was found, but not 3 cm farther left, past the
+  picture's side. Turned 30° it was found; turned 45° or more, or with
+  its lower half, its left half or its eyes hidden, it wasn't.
+- Face attributes (`face_attribute`) report each face's `gender`,
+  `mask`, `emotion` and `position`. Faces were found as far away as
+  face recognition finds them, and still turned 45°.
+  - `mask`: 0 with a mask over nose and mouth; 1 without one, with
+    glasses, or with a hand over the mouth; with it under the nose or
+    on the chin, 1 or 2, each the other way round in another run. The
+    SDK names 1 "not worn properly" and 2 "no mask".
+  - `emotion`: 1 for smiling faces, 2 for calm, 3 for surprised.
+  - `gender`: 0 or 1, which stayed the same for one face, but not
+    always.
+- `face_recognition_add_name` uploads its picture to `vision/picture`
+  on port 7000, answered `{"code": 0, "msg": "success."}`. It then
+  sends `setModelPara`, invoke `extractionFeatureAndSave`, with
+  `{"img", "name"}`: code 0 and the face's box as
+  `{"position": [...]}`, or with no face in the picture code 1,
+  `Can not find face`, data `null`. Just registered, the face came by
+  its name at 0.87 to 0.96. `getAllFace` lists the names, which stay on
+  the robot. `deleteFeature` removes one, answering code 0 also for a
+  name that isn't there; the deleted face came as a stranger.
+- Gesture recognition (`gesture`) reports one hand: `gesture`,
+  `confidence`, `position` in fractions of a pixel, and 21
+  `keypoints`. With none: `gesture` `""`, confidence 0, position
+  zeros, and no key points.
+  - Labels: `stone`, `scissor`, `palm`, `ok`, `good` (thumbs up),
+    `chaping` (thumbs down), `1`, `3` and `4`, plus `" "` and `8` for
+    hands it wasn't sure of. The SDK names the first five and returns
+    `''` for the rest.
+  - An open hand came as `palm` from the front, from the back and
+    turned 30°; turned 60°, as `" "`. Pointing down, or making the
+    phone sign, nothing.
+- An open hand's box was about 18 cm across and 15 high: 265 by 219
+  pixels at 30 cm, 134 by 119 at 60 and 82 by 73 at 1 m, every read.
+  At 1.5 m, 51 to 57 pixels across, it came as `palm` or `ok` in one
+  run, and not at all in another. Cut off at the picture's side, it
+  still came, from x 0; mostly cut off, as `good`. Half hidden, it was
+  still `palm`. Two hands came as one answer with one hand's gesture,
+  sometimes with `keypoints_2` and a box around both.
+- Text recognition (`word_recognition`) reports `words`, one entry for
+  each line, and a `score` of 0.76 to 1. With none, `{"score": 0}`,
+  which the SDK returns as `''`. It reads any text in view, such as a
+  sign in the background.
+- Lines came bottom line first: on one card; on two cards one above
+  another, either way round, touching or 3 cm apart; on two side by
+  side at different heights, either way round; and on three one above
+  another in two orders. "Left" over "Right" over "Start" came as
+  "Start", "Left", "Right" (seen once). Words on two cards side by side
+  at one height came as one entry, joined by a space; on two cards
+  8.7 cm wide, as two, the right one first (each seen once).
+- "Start", in capitals 1.3 cm high and 3.7 cm wide in all, was read
+  from 15 to 50 cm. At 55 cm it was read partly (`Star`, `Stan`), in
+  another run not even at 50 cm, and never at 60 or farther. In
+  capitals 2.3 cm high and 7 cm wide, it was read every time at 80 and
+  90 cm, and in 5 reads of 9 from 1 to 1.2 m, some as `Star` or
+  `start`. It was read 21 cm to the left at 30 cm, near the picture's
+  side, and turned 45°; not turned 60°, upside down or on its side.
+  With its last two letters hidden, it read `Sta`; with their lower
+  half hidden, nothing.
