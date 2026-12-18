@@ -197,6 +197,17 @@ def test_answer_goes_out_its_time_after_its_request(paced, took_s, slept_s):
     assert fake.slept_s == slept_s
 
 
+def test_model_is_ready_later_on_a_programs_first_load():
+    # ADR-0030. The simulator's first load counts as a program's first.
+    fake = FakeTime()
+    pace = camera.Pace(True, fake.clock, fake.sleep)
+    assert pace.ready_s(100, 2, 1) == 102
+    assert pace.ready_s(100, 2, 1) == 101
+    pace.start_program()
+    assert pace.ready_s(100, 2, 1) == 102
+    assert camera.Pace(False, fake.clock, fake.sleep).ready_s(100, 2, 1) == 100
+
+
 def test_camera_is_read_once_it_is_opened(got, caplog):
     # As on the robot (docs/robot-behaviour.md › Camera).
     assert got.read_camera_data() is None

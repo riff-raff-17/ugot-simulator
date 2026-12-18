@@ -157,8 +157,10 @@ Vision, by `doModelInference`, whose `data` is JSON, with boxes as
 nothing is seen:
 
 - A model that isn't loaded answers code 1006, `get pic failed!`, and
-  the SDK returns its empty result; so does one just loaded, for 0.1 to
-  1.6 s. The line model answers code 1, `failed`, with data
+  the SDK returns its empty result; so does one just loaded, whichever
+  model it is. A program's first load did for 0.58 to 1.62 s in 9 runs
+  of 13, and for 0.11 to 0.19 s in the others; every later load, for
+  0.09 to 0.25 s. The line model answers code 1, `failed`, with data
   `null`, until `set_track_recognition_line` sets its line type, and
   again once it's released, by name or with every model, and loaded
   again. Twice, line and text

@@ -410,10 +410,12 @@ class FakeRobot(grpc.GenericRpcHandler):
 
     A `getLanguage` request is taken as a program starting: it starts
     the simulation again, unless `keep_position` is set when it comes
-    (ADR-0021), and calls `on_program_start`.
+    (ADR-0021), calls `on_program_start`, and makes the next model load
+    a program's first (`camera.Pace.start_program`).
 
     Unless `paced` is false, the camera's and vision's answers come as
-    late as the robot's (`camera.Pace`).
+    late as the robot's, and models just loaded are ready as late
+    (`camera.Pace`).
     """
 
     def __init__(
@@ -429,10 +431,11 @@ class FakeRobot(grpc.GenericRpcHandler):
             threading.Event() if keep_position is None else keep_position
         )
         self._on_program_start = on_program_start
+        self._pace = camera.Pace(paced)
         self._handlers: dict[str, Handler] = {
             "/DevicePackage.DeviceServiceGrpc/getDeviceModel": _get_device_model,
             "/DevicePackage.DeviceServiceGrpc/getLanguage": self._get_language,
-            **mecanum.handlers(simulation, camera.Pace(paced)),
+            **mecanum.handlers(simulation, self._pace),
         }
         self._cleanup_requests = {
             path: text_format.Parse(
@@ -486,6 +489,7 @@ class FakeRobot(grpc.GenericRpcHandler):
         # records, so it marks a program starting.
         with self._warned_lock:
             self._warned.clear()
+        self._pace.start_program()
         if self._on_program_start is not None:
             self._on_program_start()
         if not self._keep_position.is_set():

@@ -32,7 +32,7 @@ got = ugot.UGOT()
 got.initialize("127.0.0.1")
 got.load_models(["line_recognition"])
 got.set_track_recognition_line(0)  # A single track.
-time.sleep(1)  # The robot needs a moment before a model answers.
+time.sleep(2)  # The robot needs a moment before a model answers.
 
 
 def follow_until(junction):

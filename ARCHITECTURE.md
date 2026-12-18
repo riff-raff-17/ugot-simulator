@@ -42,7 +42,9 @@ One process, started by one command, holds three parts:
   position box is ticked
   ([0021](docs/decisions/0021-keep-position-box-in-the-view.md)). Its
   camera's pictures and vision's answers come as late as the robot's
-  ([0027](docs/decisions/0027-vision-answers-as-late-as-the-robots.md)).
+  ([0027](docs/decisions/0027-vision-answers-as-late-as-the-robots.md)),
+  and a model just loaded is ready as late
+  ([0030](docs/decisions/0030-a-model-just-loaded-is-ready-as-late-as-the-robots.md)).
 - **Simulation**: steps the robot and arena on a clock that keeps to
   wall-clock time (invariant: real-time). Motion is ideal: see
   [0003](docs/decisions/0003-ideal-motion-no-physics-engine.md). One
@@ -184,3 +186,4 @@ and a browser view:
 - [0025: `scan_device()` doesn't find the simulator](docs/decisions/0025-scan-device-doesnt-find-the-simulator.md)
 - [0026: Arenas are designed in the view, which other computers can watch alone, within limits](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)
 - [0027: Vision answers and pictures come as late as the robot's](docs/decisions/0027-vision-answers-as-late-as-the-robots.md)
+- [0030: A model just loaded is ready as late as the robot's](docs/decisions/0030-a-model-just-loaded-is-ready-as-late-as-the-robots.md)
