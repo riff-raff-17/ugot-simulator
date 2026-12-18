@@ -318,6 +318,9 @@ function connect() {
   source.addEventListener('open', () => {
     elements.connection.textContent = 'Connected to the simulator.';
     elements.connection.classList.add('connected');
+    // Each stream starts with every warning kept (view_server.py's
+    // `_stream`).
+    clearWarnings();
   });
   source.addEventListener('error', () => {
     elements.connection.textContent = atLoopback
@@ -347,8 +350,6 @@ function onArena(message) {
   // is back.
   editor?.checkAgainIfFailed();
   refreshArenaFiles();
-  // The server sends every warning again after this.
-  clearWarnings();
 }
 
 function onProgram() {
