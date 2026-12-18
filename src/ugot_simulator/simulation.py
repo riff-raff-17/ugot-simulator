@@ -174,13 +174,14 @@ class Simulation:
         arena: Arena,
         outline_cm: tuple[float, float],
         kinematics: Kinematics,
-        clock: Callable[[], float] = time.monotonic,
+        clock: Callable[[], float] = time.perf_counter,
         distance_sensor: DistanceSensor | None = None,
     ) -> None:
         """`outline_cm` is the robot's length and width. `kinematics`
         gives the motion the wheels drive when they're turned one by one.
-        `clock` returns seconds and never goes back. `distance_sensor` is
-        the robot's, if it has one.
+        `clock` returns seconds and never goes back; by default
+        `time.perf_counter`, as `camera.Pace`'s, which says why.
+        `distance_sensor` is the robot's, if it has one.
 
         Raises `ValueError` when the arena's start overlaps a wall, an
         obstacle, or a prop's or card's footprint.

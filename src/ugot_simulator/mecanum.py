@@ -91,7 +91,9 @@ _SENSOR_SERVICE = "/SensorPackage.SensorServiceGrpc"
 _DEVICE_SERVICE = "/DevicePackage.DeviceServiceGrpc"
 
 
-def simulation(arena: Arena, clock: Callable[[], float] = time.monotonic) -> Simulation:
+def simulation(
+    arena: Arena, clock: Callable[[], float] = time.perf_counter
+) -> Simulation:
     """Returns a simulation of the mecanum robot in `arena`, on `clock`, as
     `Simulation` takes it. Raises as `Simulation` does.
     """

@@ -1,10 +1,12 @@
 """The simulation on a clock the tests set, with no SDK and no waiting."""
 
+import inspect
 import math
+import time
 
 import pytest
 
-from ugot_simulator import mecanum
+from ugot_simulator import camera, mecanum
 from ugot_simulator.arena import Arena, Obstacle, Pose
 from ugot_simulator.simulation import WHEELS_STILL, Simulation, Wheels
 
@@ -342,3 +344,11 @@ def test_stop_leaves_wheels_only_wheel_commands_turned():
     simulation.turn_wheels({1: 30})
     simulation.stop()
     assert simulation.snapshot().motion.wheel_rpm == WHEELS_STILL
+
+
+@pytest.mark.parametrize("takes_a_clock", [Simulation, mecanum.simulation, camera.Pace])
+def test_clock_is_precise_on_every_system(takes_a_clock):
+    # Not `time.monotonic`, as `camera.Pace` says, which other tests would
+    # catch on one system alone, now and then.
+    clock = inspect.signature(takes_a_clock).parameters["clock"]
+    assert clock.default is time.perf_counter
