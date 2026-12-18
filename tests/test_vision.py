@@ -18,6 +18,7 @@ from ugot_simulator.arena import (
     Obstacle,
     Pose,
     Prop,
+    Tag,
 )
 from ugot_simulator.arena_file import default_arena
 from ugot_simulator.vision import (
@@ -263,8 +264,7 @@ def card_ahead(ahead_cm: float, right_cm: float = 0, tag_id: int = 3) -> Card:
         POSE.x_cm + right_cm,
         LENS_Y_CM + ahead_cm + CARD_THICKNESS_CM / 2,
         180,
-        tag_id,
-        ROBOTS_TAG_CM,
+        Tag(tag_id, ROBOTS_TAG_CM),
     )
 
 

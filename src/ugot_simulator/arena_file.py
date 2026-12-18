@@ -19,14 +19,19 @@ from ugot_simulator.arena import (
     BALL_CM,
     CARD_THICKNESS_CM,
     CUBE_CM,
+    DEFAULT_EMOTION,
+    DEFAULT_FACE_CM,
+    DEFAULT_MASK,
     DEFAULT_TAG_CM,
     DEFAULT_WALL_HEIGHT_CM,
     POINT_DECIMALS,
     Arena,
     Card,
+    Face,
     Obstacle,
     Pose,
     Prop,
+    Tag,
     Track,
     arc_points,
     nth,
@@ -318,25 +323,45 @@ def _point(value: Any, name: str) -> tuple[float, float]:
     return x, y
 
 
+# What a card can have printed on it, by the name that says so in an
+# arena file.
+_PICTURES = ("tag_id", "face")
+
+
 def _card(value: Any, name: str) -> Card:
-    fields = _fields(
-        value,
-        name,
-        required={
-            "tag_id": _whole_number,
-            "x_cm": _number,
-            "y_cm": _number,
-            "facing_deg": _number,
-        },
-        optional={"tag_cm": _number},
-    )
-    return Card(
-        fields["x_cm"],
-        fields["y_cm"],
-        fields["facing_deg"],
-        fields["tag_id"],
-        fields.get("tag_cm", DEFAULT_TAG_CM),
-    )
+    place = {"x_cm": _number, "y_cm": _number, "facing_deg": _number}
+    pictures = [key for key in _PICTURES if key in _object(value, name)]
+    if len(pictures) != 1:
+        named = " or ".join(json.dumps(key) for key in _PICTURES)
+        raise _NotAsDescribed(
+            f"{name} needs one of {named}, for what's printed on it"
+            if not pictures
+            else f"{name} has {' and '.join(json.dumps(key) for key in pictures)}; "
+            f"it can have only one of {named}"
+        )
+    picture: Tag | Face
+    if pictures == ["tag_id"]:
+        fields = _fields(
+            value,
+            name,
+            required={"tag_id": _whole_number, **place},
+            optional={"tag_cm": _number},
+        )
+        picture = Tag(fields["tag_id"], fields.get("tag_cm", DEFAULT_TAG_CM))
+    else:
+        fields = _fields(
+            value,
+            name,
+            required={"face": _string, **place},
+            optional={"emotion": _string, "mask": _string, "face_cm": _number},
+        )
+        picture = Face(
+            fields["face"],
+            fields.get("emotion", DEFAULT_EMOTION),
+            fields.get("mask", DEFAULT_MASK),
+            fields.get("face_cm", DEFAULT_FACE_CM),
+        )
+    return Card(fields["x_cm"], fields["y_cm"], fields["facing_deg"], picture)
 
 
 def default_arena() -> Arena:
@@ -461,14 +486,27 @@ def arena_to_json(arena: Arena) -> dict:
     ]
     value["cards"] = []
     for card in arena.cards:
-        written = {
-            "tag_id": card.tag_id,
+        picture = card.picture
+        written: dict[str, Any] = (
+            {"tag_id": picture.tag_id}
+            if isinstance(picture, Tag)
+            else {"face": picture.person}
+        )
+        written |= {
             "x_cm": _tidy(card.x_cm),
             "y_cm": _tidy(card.y_cm),
             "facing_deg": _tidy(card.facing_deg),
         }
-        if card.tag_cm != DEFAULT_TAG_CM:
-            written["tag_cm"] = _tidy(card.tag_cm)
+        if isinstance(picture, Tag):
+            if picture.tag_cm != DEFAULT_TAG_CM:
+                written["tag_cm"] = _tidy(picture.tag_cm)
+        else:
+            if picture.emotion != DEFAULT_EMOTION:
+                written["emotion"] = picture.emotion
+            if picture.mask != DEFAULT_MASK:
+                written["mask"] = picture.mask
+            if picture.face_cm != DEFAULT_FACE_CM:
+                written["face_cm"] = _tidy(picture.face_cm)
         value["cards"].append(written)
     return value
 

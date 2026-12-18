@@ -6,6 +6,7 @@ import json
 import re
 import stat
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -14,12 +15,17 @@ from ugot_simulator import mecanum
 from ugot_simulator.arena import (
     BALL_CM,
     CUBE_CM,
+    DEFAULT_EMOTION,
+    DEFAULT_FACE_CM,
+    DEFAULT_MASK,
     DEFAULT_TAG_CM,
     DEFAULT_WALL_HEIGHT_CM,
     Card,
+    Face,
     Obstacle,
     Pose,
     Prop,
+    Tag,
     arc_points,
 )
 from ugot_simulator.arena_file import (
@@ -117,6 +123,16 @@ def test_file_describes_each_kind_of_thing(tmp_path):
                         "facing_deg": 90,
                         "tag_cm": 5,
                     },
+                    {"face": "B", "x_cm": 2, "y_cm": 50, "facing_deg": 270},
+                    {
+                        "face": "C",
+                        "x_cm": 100,
+                        "y_cm": 2,
+                        "facing_deg": 0,
+                        "emotion": "surprised",
+                        "mask": "under the nose",
+                        "face_cm": 10,
+                    },
                 ],
             },
         )
@@ -136,8 +152,10 @@ def test_file_describes_each_kind_of_thing(tmp_path):
         (100, 90),
     )
     assert arena.cards == (
-        Card(50, 148, 180, 3, DEFAULT_TAG_CM),
-        Card(198, 50, 90, 4, 5),
+        Card(50, 148, 180, Tag(3, DEFAULT_TAG_CM)),
+        Card(198, 50, 90, Tag(4, 5)),
+        Card(2, 50, 270, Face("B", DEFAULT_EMOTION, DEFAULT_MASK, DEFAULT_FACE_CM)),
+        Card(100, 2, 0, Face("C", "surprised", "under the nose", 10)),
     )
 
 
@@ -258,6 +276,32 @@ def test_comma_after_the_last_thing_is_said_in_a_students_terms(
             ": the 1st card: a card's tag ID is from 0 to 9: 12",
         ),
         (
+            {"cards": [{"x_cm": 50, "y_cm": 148, "facing_deg": 180}]},
+            ': the 1st card needs one of "tag_id" or "face", for what\'s printed on it',
+        ),
+        (
+            {
+                "cards": [
+                    {"tag_id": 1, "face": "A", "x_cm": 5, "y_cm": 5, "facing_deg": 0}
+                ]
+            },
+            (
+                ': the 1st card has "tag_id" and "face"; it can have only one of '
+                '"tag_id" or "face"'
+            ),
+        ),
+        (
+            {
+                "cards": [
+                    {"face": "A", "mask": "on", "x_cm": 5, "y_cm": 5, "facing_deg": 0}
+                ]
+            },
+            (
+                ': the 1st card: a face\'s mask is "none", "worn" or "under the nose", '
+                'not "on"'
+            ),
+        ),
+        (
             {"tracks": [{"points": [[10, 10], [20, 20, 30]]}]},
             (
                 ": the 1st track's 2nd point is [20, 20, 30]; it must be [x, y], or a "
@@ -329,6 +373,16 @@ def test_default_arena_as_a_file_is_the_same_arena_to_0_01_cm():
     assert "wall_height_cm" not in value
     assert "size_cm" not in value["props"][0]
     assert "tag_cm" not in value["cards"][0]
+
+
+def test_face_card_is_written_as_read_with_its_defaults_left_out():
+    cards = (
+        Card(2, 50, 270, Face("B", DEFAULT_EMOTION, DEFAULT_MASK, DEFAULT_FACE_CM)),
+        Card(100, 2, 0, Face("C", "surprised", "under the nose", 10)),
+    )
+    value = arena_to_json(replace(default_arena(), cards=cards))
+    assert value["cards"][0] == {"face": "B", "x_cm": 2, "y_cm": 50, "facing_deg": 270}
+    assert arena_from_json(value).cards == cards
 
 
 def test_track_ends_say_where_each_of_a_files_points_ends():

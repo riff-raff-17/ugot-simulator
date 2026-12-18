@@ -17,6 +17,7 @@ from ugot_simulator.arena import (
     Obstacle,
     Pose,
     Prop,
+    Tag,
     Track,
     arc_points,
     nth,
@@ -134,13 +135,13 @@ def test_prop_of_a_colour_or_shape_not_recognised_is_refused(shape, colour):
 )
 def test_card_not_along_a_wall_or_with_a_tag_not_known_is_refused(facing_deg, tag_id):
     with pytest.raises(ValueError):
-        Card(100, 150, facing_deg, tag_id, 5)
+        Card(100, 150, facing_deg, Tag(tag_id, 5))
 
 
 @pytest.mark.parametrize("facing_deg", [0, 90, 180, 270])
 def test_card_blocks_the_robot_and_the_distance_sensor_sees_it(facing_deg):
     # A card for a 5 cm tag, its middle 50 cm ahead of a robot's centre.
-    card = Card(100, 150, facing_deg, 0, 5)
+    card = Card(100, 150, facing_deg, Tag(0, 5))
     with_card = Arena(200, 200, 15, (), Pose(100, 100, 0), cards=(card,))
     half_thick = card.footprint().depth_cm / 2
     assert with_card.distance_ahead_cm(Pose(100, 100, 0), 3) == pytest.approx(
@@ -229,7 +230,7 @@ def with_things(**things) -> Arena:
             "the 1st prop isn't inside the walls",
         ),
         (
-            with_things(obstacles=(box(50, 50),), cards=(Card(55, 55, 0, 0, 5),)),
+            with_things(obstacles=(box(50, 50),), cards=(Card(55, 55, 0, Tag(0, 5)),)),
             "the 1st obstacle overlaps the 1st card",
         ),
         (
@@ -284,7 +285,7 @@ def test_problem_is_found(arena, problem):
     [
         (Arena(0, 200, 15, (), Pose(100, 100, 0)), (), None),
         (
-            with_things(obstacles=(box(50, 50),), cards=(Card(55, 55, 0, 0, 5),)),
+            with_things(obstacles=(box(50, 50),), cards=(Card(55, 55, 0, Tag(0, 5)),)),
             (("obstacles", 0), ("cards", 0)),
             None,
         ),
@@ -337,7 +338,7 @@ def test_things_touching_each_other_or_the_walls_arent_problems():
         # Against the left wall, and each other.
         obstacles=(box(10, 50), box(30, 50)),
         # A card's footprint against the top wall, as the default arena's.
-        cards=(Card(100, 200 - CARD_THICKNESS_CM / 2, 180, 0, 5),),
+        cards=(Card(100, 200 - CARD_THICKNESS_CM / 2, 180, Tag(0, 5)),),
         # Meeting at points they share: a corner, and a crossroad.
         tracks=(
             Track(((60, 100), (100, 100), (100, 140))),

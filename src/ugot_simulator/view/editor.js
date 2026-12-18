@@ -52,6 +52,17 @@ const COLOURS = {
 // Which way a card faces, `facing_deg`, in a student's words.
 const FACINGS = [[0, 'Up (0°)'], [90, 'Left (90°)'], [180, 'Down (180°)'], [270, 'Right (270°)']];
 
+// What a card can show, by the name `cardPicture` gives it, in a
+// student's words; and every key an arena file gives one of them with,
+// as arena_file.py's `_card` reads them.
+const CARD_PICTURES = [['tag', 'AprilTag'], ['face', 'Face']];
+const CARD_PICTURE_KEYS = ['tag_id', 'tag_cm', 'face', 'emotion', 'mask', 'face_cm'];
+
+// Returns what a card in an arena file shows: 'face' or 'tag'.
+function cardPicture(card) {
+  return 'face' in card ? 'face' : 'tag';
+}
+
 const HINTS = {
   select: 'Click a thing to choose it; drag to move it. Drag a chosen box\'s '
     + 'edge to size it. Drag across empty floor to choose the boxes, props and '
@@ -170,7 +181,7 @@ export class Editor {
     this._overlay.hidden = false;
     this._view.setEditing(true);
     // From above, a card's label would cover it: `_drawCards` labels it.
-    this._view.setTagIdsShown(false);
+    this._view.setCardLabelsShown(false);
     this._view.onFrame = () => this._drawOverlay();
     this._changed();
   }
@@ -381,10 +392,10 @@ export class Editor {
       }));
       container.append(field(label, input));
     };
-    const choice = (label, key, options, parse = (value) => value) => {
+    const choice = (label, key, options, parse = (value) => value, fallback = undefined) => {
       const select = document.createElement('select');
       for (const [value, text] of options) select.append(new Option(text, value));
-      shown(select, () => item()[key]);
+      shown(select, () => item()[key] ?? fallback);
       select.addEventListener('change', () => this._change(() => {
         item()[key] = parse(select.value);
       }));
@@ -420,12 +431,37 @@ export class Editor {
       });
     } else if (selected.kind === 'cards') {
       title.textContent = `Card ${selected.index + 1}`;
-      const tags = Array.from({ length: this._rules.tag_ids }, (_, id) => [id, String(id)]);
-      choice('Tag ID', 'tag_id', tags, Number);
+      const shows = document.createElement('select');
+      for (const [value, text] of CARD_PICTURES) shows.append(new Option(text, value));
+      shown(shows, () => cardPicture(item()));
+      shows.addEventListener('change', () => {
+        this._change(() => {
+          const card = item();
+          for (const key of CARD_PICTURE_KEYS) delete card[key];
+          if (shows.value === 'face') card.face = this._rules.people[0];
+          else card.tag_id = this._nextTagId();
+        });
+        // Each picture has fields of its own.
+        this._buildSelected();
+      });
+      container.append(field('Shows', shows));
+      const named = (values) => values.map((value) => [value, value]);
+      if (cardPicture(item()) === 'face') {
+        choice('Person', 'face', named(this._rules.people));
+        choice('Emotion', 'emotion', named(this._rules.emotions), undefined, defaults.emotion);
+        choice('Mask', 'mask', named(this._rules.masks), undefined, defaults.mask);
+      } else {
+        const tags = Array.from({ length: this._rules.tag_ids }, (_, id) => [id, String(id)]);
+        choice('Tag ID', 'tag_id', tags, Number);
+      }
       number('x, cm', 'x_cm');
       number('y, cm', 'y_cm');
       choice('Facing', 'facing_deg', FACINGS, Number);
-      number('Tag size, cm', 'tag_cm', { optional: true, placeholder: defaults.tag_cm });
+      if (cardPicture(item()) === 'face') {
+        number('Face width, cm', 'face_cm', { optional: true, placeholder: defaults.face_cm });
+      } else {
+        number('Tag size, cm', 'tag_cm', { optional: true, placeholder: defaults.tag_cm });
+      }
     } else if (selected.kind === 'tracks') {
       title.textContent = `Track ${selected.index + 1}`;
       const count = document.createElement('p');
@@ -789,7 +825,9 @@ export class Editor {
       const size = item.size_cm ?? (item.shape === 'cube' ? defaults.cube_cm : defaults.ball_cm);
       return { x: item.x_cm, y: item.y_cm, w: size, d: size };
     }
-    const size = (item.tag_cm ?? defaults.tag_cm) * this._rules.card_cm_per_tag_cm;
+    const size = cardPicture(item) === 'face'
+      ? (item.face_cm ?? defaults.face_cm) * this._rules.card_cm_per_face_cm
+      : (item.tag_cm ?? defaults.tag_cm) * this._rules.card_cm_per_tag_cm;
     const thickness = this._rules.card_thickness_cm;
     const alongX = Math.round(item.facing_deg / 90) % 2 === 0;
     return {
@@ -1685,7 +1723,7 @@ export class Editor {
   }
 
   // Outlines each card, which is thin from above, with an arrow the way
-  // its face looks and its tag's ID in front of it.
+  // its face looks and its tag's ID, or its person, in front of it.
   _drawCards(context, at) {
     context.font = '600 11px system-ui, sans-serif';
     context.textAlign = 'center';
@@ -1702,7 +1740,7 @@ export class Editor {
       // Screen y grows down, where the arena's y grows up.
       const [dx, dy] = [fx, -fy];
       arrow(context, [cx, cy], [cx + dx * 14, cy + dy * 14]);
-      const text = `ID ${card.tag_id}`;
+      const text = cardPicture(card) === 'face' ? `Face ${card.face}` : `ID ${card.tag_id}`;
       const width = context.measureText(text).width + 6;
       const [lx, ly] = [cx + dx * 26, cy + dy * 26];
       context.fillStyle = 'rgba(255, 255, 255, 0.9)';

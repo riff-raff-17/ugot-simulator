@@ -114,19 +114,29 @@ whose last point is its first goes round a loop.
 
 ### Cards
 
-A card standing on the floor with an AprilTag printed on it, which
-AprilTag recognition sees:
+A card standing on the floor, with an AprilTag or a drawn face printed
+on it:
 
 ```json
 { "tag_id": 0, "x_cm": 50, "y_cm": 148, "facing_deg": 180 }
+{ "face": "A", "x_cm": 150, "y_cm": 148, "facing_deg": 180, "emotion": "happy" }
 ```
 
-`tag_id` is the tag's ID, from 0 to 9. `x_cm` and `y_cm` are the card's
-middle, on the floor. `facing_deg` is the direction its face looks, one
-of 0, 90, 180 or 270: a card against the top wall looks down, 180. The
-card is 0.3 cm thick, so against a wall its middle is 0.15 cm from it.
-`tag_cm`, the side of the tag's black square, can be left out: it's
-10 cm. The card is a quarter wider than that, for its white border.
+`x_cm` and `y_cm` are the card's middle, on the floor. `facing_deg` is
+the direction its face looks, one of 0, 90, 180 or 270: a card against
+the top wall looks down, 180. The card is 0.3 cm thick, so against a
+wall its middle is 0.15 cm from it. A card has one of `tag_id` or
+`face`:
+
+- `tag_id` is an AprilTag's ID, from 0 to 9, which AprilTag recognition
+  sees. `tag_cm`, the side of the tag's black square, can be left out:
+  it's 10 cm. The card is a quarter wider than that, for its white
+  border.
+- `face` is one of four drawn people, `"A"` to `"D"`. `emotion` is
+  `"happy"`, `"calm"`, `"surprised"` or `"angry"`, and `mask` is
+  `"none"`, `"worn"` or `"under the nose"`; left out, they're `"calm"`
+  and `"none"`. `face_cm`, the face's width from ear to ear, can be left
+  out: it's 5 cm. The card is square, 1.6 times that.
 
 ## What the simulator checks
 

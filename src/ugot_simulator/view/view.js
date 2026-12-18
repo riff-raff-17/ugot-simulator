@@ -38,7 +38,7 @@ const FOLLOW_RATE = 4;
 const elements = Object.fromEntries(
   ['connection', 'doing', 'move-left', 'blocked', 'time', 'position', 'heading',
     'wheels', 'distance', 'skipped-note', 'warnings', 'trail', 'clear-trail', 'beam',
-    'tag-ids', 'robot-camera', 'camera-picture', 'no-webgl', 'scene', 'watching',
+    'card-labels', 'robot-camera', 'camera-picture', 'no-webgl', 'scene', 'watching',
     'edit-arena', 'edit-arena-note', 'arena-files', 'arena-file', 'use-arena',
     'delete-arena', 'delete-arena-check', 'delete-arena-question', 'delete-arena-yes',
     'delete-arena-no', 'arena-status', 'arena-folder', 'keep-position', 'open-garage', 'toggle-panel', 'panel',
@@ -85,7 +85,7 @@ function start() {
       view.setCamera(button.dataset.camera);
     });
   }
-  for (const id of ['trail', 'clear-trail', 'beam', 'tag-ids', 'robot-camera', 'name-tag']) {
+  for (const id of ['trail', 'clear-trail', 'beam', 'card-labels', 'robot-camera', 'name-tag']) {
     elements[id].disabled = !view;
   }
   elements.trail.addEventListener('change', () => view.trail.setShown(elements.trail.checked));
@@ -93,8 +93,8 @@ function start() {
   elements.beam.addEventListener('change', () => {
     view.beamShown = elements.beam.checked;
   });
-  elements['tag-ids'].addEventListener('change', () => {
-    view.setTagIdsShown(elements['tag-ids'].checked);
+  elements['card-labels'].addEventListener('change', () => {
+    view.setCardLabelsShown(elements['card-labels'].checked);
   });
   elements['name-tag'].addEventListener('change', () => {
     view.setNameTagShown(elements['name-tag'].checked);
@@ -130,7 +130,7 @@ function leaveEditing() {
   elements.watching.hidden = false;
   showViewButtons();
   view.trail.setShown(elements.trail.checked);
-  view.setTagIdsShown(elements['tag-ids'].checked);
+  view.setCardLabelsShown(elements['card-labels'].checked);
   view.setArena(arenaMessage);
 }
 
@@ -517,7 +517,7 @@ class View {
     // Whether the distance sensor's beam is drawn.
     this.beamShown = true;
     // Whether the cards' ID labels are drawn.
-    this._tagIdsShown = true;
+    this._cardLabelsShown = true;
     // Whether the robot's name tag is drawn, if its look has one.
     this._nameTagShown = true;
     this._renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -632,7 +632,7 @@ class View {
       this._renderer.capabilities.getMaxAnisotropy(),
       shown,
     );
-    this._arenaGroup.userData.tagLabels.visible = this._tagIdsShown;
+    this._arenaGroup.userData.cardLabels.visible = this._cardLabelsShown;
     // Before the shown arena's materials are disposed, so the new ones
     // take their shader programs: three.js deletes a program once no
     // material uses it, and compiling it again is slow on Windows, where
@@ -745,9 +745,9 @@ class View {
   }
 
   // Draws the cards' ID labels or hides them, in this arena and the next.
-  setTagIdsShown(shown) {
-    this._tagIdsShown = shown;
-    if (this._arenaGroup) this._arenaGroup.userData.tagLabels.visible = shown;
+  setCardLabelsShown(shown) {
+    this._cardLabelsShown = shown;
+    if (this._arenaGroup) this._arenaGroup.userData.cardLabels.visible = shown;
   }
 
   // Draws the robot's name tag or hides it, on this robot and the next.
@@ -837,7 +837,7 @@ class View {
     );
     lens.rotation.set(-THREE.MathUtils.degToRad(cameraShape.tilt_down_deg), heading, 0);
 
-    const labels = this._arenaGroup.userData.tagLabels;
+    const labels = this._arenaGroup.userData.cardLabels;
     const hidden = [robot, this.trail.mesh, labels].map((object) => [object, object.visible]);
     for (const [object] of hidden) object.visible = false;
     renderer.setViewport(0, 0, width / ratio, height / ratio);

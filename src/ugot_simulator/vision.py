@@ -25,7 +25,7 @@ from PIL import Image
 from ugot.grpc_pb import vision_pb2
 
 from ugot_simulator import camera
-from ugot_simulator.arena import Arena, Pose
+from ugot_simulator.arena import Arena, Pose, Tag
 from ugot_simulator.camera import Camera, Pace
 
 if TYPE_CHECKING:
@@ -182,7 +182,9 @@ def apriltag_answer(simulation: Simulation, camera_: Camera) -> str:
     eye, right, up, ahead = camera.lens(pose, camera_)
     tags = []
     for card in camera.seen_tags(simulation.arena, pose, camera_):
-        middle = card.face_point(0, card.size_cm() / 2)
+        tag = card.picture
+        assert isinstance(tag, Tag)
+        middle = card.face_point(0, card.height_cm() / 2)
         to_eye = [e - m for e, m in zip(eye, middle, strict=True)]
         distance_cm = math.sqrt(sum(v * v for v in to_eye))
         facing_x, facing_y = card.facing()
@@ -211,9 +213,9 @@ def apriltag_answer(simulation: Simulation, camera_: Camera) -> str:
                     math.atan((y - camera.HEIGHT_PX / 2) / camera.FOCAL_PX),
                 ],
                 "center": [x, y],
-                "id": card.tag_id,
+                "id": tag.tag_id,
                 "instance": [
-                    distance_cm / 100 * size / card.tag_cm for size in _TAG_SIZES_CM
+                    distance_cm / 100 * size / tag.tag_cm for size in _TAG_SIZES_CM
                 ],
                 "pose_ypr": _tag_angles(card, right, up, ahead),
                 "position": [left, top, width, height],
