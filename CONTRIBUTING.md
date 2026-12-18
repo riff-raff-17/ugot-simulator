@@ -144,10 +144,49 @@ what to look for, and leave out what depends on the answer meanwhile.
   holds.
 - To disagree with a record, cite it and say which Revisit if condition
   or new fact applies.
-- In code comments, point to a record as `ADR-NNNN` and to an
-  invariant as `invariant: <name>`, rather than restating them.
 - A pull request that changes what the README, ARCHITECTURE.md or
   [Robot behaviour](docs/robot-behaviour.md) says updates them itself.
+
+## Comments
+
+A comment goes wrong when the code it talks about changes, most often
+code in another file, which that change's diff doesn't show. So a
+comment says what's true of the code it sits on, and names or points to
+anything else rather than restating it.
+
+- Write a comment only for what the code can't say: its contract
+  (units, what `None` or an exception means, which thread may call it),
+  why it's done this way, and limits that aren't obvious. Where a name,
+  a type, a named constant or an assertion could say it, change the
+  code instead. Not what the code does step by step, and not what
+  changed: that goes in the pull request's description.
+- Each file's main type gets a doc comment saying what it's for; other
+  declarations only when their name and type leave out a unit, what a
+  failure does or a rule for calling them.
+- Name other code in backticks, as it's spelled, rather than describing
+  it or what it does, so `git grep -w` finds the comment when that code
+  changes. Name another function's contract; don't restate it.
+- Say what a declaration requires, not who calls it: "for an unlocked
+  vault" goes wrong at the next caller, "requires an unlocked vault"
+  doesn't.
+- Point to where a fact is recorded rather than repeating it: a
+  [decision record](#decisions) as `ADR-NNNN`, an
+  [invariant](ARCHITECTURE.md#invariants) as `invariant: <name>`, and,
+  only when neither fits, a doc's section as `<file>.md › <heading>`,
+  with the path from the repo root and the heading written whole
+  (`docs/robot-behaviour.md › Camera`). Don't paraphrase what's at the
+  other end.
+- Don't restate a value defined elsewhere or worked out from others (a
+  size, a timeout, how long a run takes): name the constant, or have
+  the code compute it.
+- A claim the code could check ("only", "always", "never", "off the
+  main thread") is a precondition or a test, and the comment names it,
+  as `invariant: <name>` above the assertion that checks it. Leave out
+  how often something happens ("often", "rarely"): it changes with
+  callers and nothing checks it.
+- One meaning per word: [Glossary](ARCHITECTURE.md#glossary) terms as
+  ARCHITECTURE.md defines them, and not one name for both a parameter
+  and a local.
 
 ## Git and pull requests
 
