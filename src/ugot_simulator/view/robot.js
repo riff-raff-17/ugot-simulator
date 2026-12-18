@@ -81,7 +81,7 @@ export class Robot {
     this.places = { arms: [] };
     this._buildBody(shape);
     this._buildFront(shape);
-    // In the order of `Wheels` in simulation.py: lf, rf, lb, rb.
+    // In the order of `Wheels` in simulation.py.
     const corners = [
       [-1, -1],
       [1, -1],

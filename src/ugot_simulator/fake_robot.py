@@ -505,7 +505,7 @@ class FakeRobot(grpc.GenericRpcHandler):
             "Not simulated yet, so skipped: %s%s.",
             name,
             f" ({fields})" if fields else "",
-            # `view_server.WarningLog` forgets these when a program starts.
+            # `from_program`, as `view_server.WarningLog` reads it.
             extra={"from_program": True},
         )
         if first:
@@ -655,8 +655,6 @@ def _device_kind(devices) -> str | None:
     return "motor" if devices[0].dev == mecanum.MOTOR_DEV else "servo"
 
 
-# The answer below is the robot's: see docs/robot-behaviour.md.
-
-
 def _get_device_model(request: Message, context) -> Message:
+    # The robot's answer: docs/robot-behaviour.md › Requests.
     return device_pb2.DeviceModelResponse(name="mecanum")

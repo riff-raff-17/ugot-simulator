@@ -62,8 +62,8 @@ export function sceneZ(arena, yCm) {
 // that stays sharp seen at a low angle. `shown`, a group this returned
 // that the new one replaces, if any, lends it its mat's picture when
 // the arena's size and tracks are the same, as drawing and uploading a
-// new one is slow for some computers' GPUs, at each change in the
-// editor. Pass the new group to `disposeArena` with `shown`.
+// new one is slow for some computers' GPUs. Pass the new group to
+// `disposeArena` with `shown`.
 export function buildArena(arena, maxAnisotropy, shown = null) {
   const group = new THREE.Group();
 

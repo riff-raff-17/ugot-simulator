@@ -348,7 +348,7 @@ def test_stop_leaves_wheels_only_wheel_commands_turned():
 
 @pytest.mark.parametrize("takes_a_clock", [Simulation, mecanum.simulation, camera.Pace])
 def test_clock_is_precise_on_every_system(takes_a_clock):
-    # Not `time.monotonic`, as `camera.Pace` says, which other tests would
-    # catch on one system alone, now and then.
+    # Not `time.monotonic`, as `camera.Pace` says: other tests catch that
+    # on one system alone.
     clock = inspect.signature(takes_a_clock).parameters["clock"]
     assert clock.default is time.perf_counter

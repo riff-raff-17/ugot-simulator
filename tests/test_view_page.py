@@ -225,8 +225,8 @@ def test_first_frame_after_the_arena_and_state_draws_without_webgl_errors(
 ):
     """The page's first frame can come after the arena and the robot are
     there, as when it loads slowly: the robot camera's pass then draws
-    before anything else has, which once left the mat undrawn. The page
-    fixture's frames always come first, so this test opens its own.
+    before anything else has. The page fixture's frames always come
+    first, so this test opens its own.
     """
     server, simulation, *_ = served
     page = browser.new_page(viewport=PAGE_SIZE)
@@ -837,7 +837,8 @@ def test_arena_files_are_used_saved_as_and_deleted_from_the_page(
     assert simulation.arena == default_arena()
 
 
-# Where looks.js keeps the robot's look, in `localStorage`.
+# looks.js's `STORAGE_KEY`: where it keeps the robot's look, in
+# `localStorage`.
 LOOK_KEY = "ugot-simulator.robot-look"
 
 # The garage's choices, by its fields' selectors, as `DEFAULT_LOOK` in

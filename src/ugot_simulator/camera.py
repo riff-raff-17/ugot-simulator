@@ -92,8 +92,9 @@ _MAJOR_EVERY = 5
 _MINOR_LINE_CM = 0.375
 _MAJOR_LINE_CM = 0.75
 
-# Light falling on the arena, from above, towards +x and -y, as a unit
-# vector; and the share of a colour lit whichever way a side faces.
+# The direction towards the light on the arena: from above, on the +x
+# and -y side, as a unit vector; and the share of a colour lit
+# whichever way a side faces.
 _LIGHT = (0.35, -0.5, 0.79)
 _AMBIENT = 0.7
 
@@ -224,9 +225,9 @@ class Seen:
 
 def seen_props(arena: Arena, pose: Pose, camera: Camera) -> list[Seen]:
     """Returns each prop of `arena` that shows in the picture `camera`
-    takes on a robot at `pose`, past the boxes, props and cards that hide
-    parts of it, in the order of `arena.props` (ADR-0016). Requires what
-    `draw` requires, and at most 255 props.
+    takes on a robot at `pose`, past the obstacles, props and cards that
+    hide parts of it, in the order of `arena.props` (ADR-0016). Requires what
+    `draw` requires, and at most `arena.MAX_PROPS_OR_CARDS` props.
     """
     view = _View(pose, camera, 1)
     # Each pixel is the number of the prop it shows, from 1, or 0.
@@ -251,8 +252,8 @@ def seen_props(arena: Arena, pose: Pose, camera: Camera) -> list[Seen]:
 
 
 def seen_tracks(arena: Arena, pose: Pose, camera: Camera, scale: float) -> Image.Image:
-    """Returns where `arena`'s tracks show, past the boxes, props and
-    cards that hide parts of them, in the picture `camera` takes on a robot at
+    """Returns where `arena`'s tracks show, past the obstacles, props
+    and cards that hide parts of them, in the picture `camera` takes on a robot at
     `pose`, `scale` times the robot's size: an image, each pixel 255
     where a track shows and 0 elsewhere. Requires what `draw` requires.
     """
@@ -276,7 +277,7 @@ def seen_tags(arena: Arena, pose: Pose, camera: Camera) -> list[Card]:
     in the picture `camera` takes on a robot at `pose`: its face towards
     the lens, all of it in the picture, and nothing in front of any of
     it. In the order of `arena.cards`. Requires what `draw` requires,
-    and at most 255 cards.
+    and at most `arena.MAX_PROPS_OR_CARDS` cards.
     """
     view = _View(pose, camera, 1)
     numbers = {id(card): number for number, card in enumerate(arena.cards, 1)}
@@ -416,7 +417,7 @@ def _faces(card: Card, eye: tuple[float, float, float]) -> bool:
 
 
 def _draw_things(fill, view: _View, arena: Arena, colour, face=None) -> None:
-    """Draws `arena`'s boxes, props and cards, far ones first, with
+    """Draws `arena`'s obstacles, props and cards, far ones first, with
     `fill(corners, value)`, which `_View.polygon` projects. Each side's
     value is `colour(thing, normal)`, for the thing and the unit vector
     its side faces along. When a card's face is towards the lens, `face`,

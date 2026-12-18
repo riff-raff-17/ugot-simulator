@@ -20,7 +20,8 @@ Each page holds one `/state` stream, which sends, in this order:
   `SEND_INTERVAL_S`.
 
 A browser reconnects a stream that ends, such as when the simulator
-restarts, and gets the arena, warnings and state again.
+restarts, and is sent the arena, `keep-position`, the warnings and the
+state again.
 
 The requests that read or change arena files, or `keep_position`, are
 taken only from a page this server served, on this computer (invariant:
@@ -28,7 +29,7 @@ edits-from-this-computer):
 
 - `GET /arenas`: the arena folder, the arena files in it
   (`ViewServer.arena_files`), and the one in use, `null` for the
-  simulator's own.
+  default arena.
 - `POST /arena/check`, with an arena file's JSON: answers with its
   problems, as `ViewServer.check` finds them, and the arena as the
   `arena` event sends it, with each track's `track_ends`. Changes
@@ -110,7 +111,8 @@ _CONTENT_TYPES = {
 }
 
 # The largest request the view server reads, and arena file it lists,
-# in bytes: many times an arena at the limits `Arena.problems` sets.
+# in bytes: many times an arena with `MAX_PROPS_OR_CARDS` props and
+# cards. `Arena.problems` sets no limit on tracks or obstacles.
 _MAX_REQUEST_BYTES = 2_000_000
 
 # The most connections from other computers the view server holds open
@@ -727,9 +729,9 @@ class _Handler(BaseHTTPRequestHandler):
         )
 
     def _from_this_computer(self) -> bool:
-        """Returns whether the request comes from this computer, to an
-        address rather than a name, which a web page could have pointed
-        here.
+        """Returns whether the request comes from this computer, to
+        `localhost` or an address rather than another name, which a web
+        page could have pointed here.
 
         A forwarder on this computer (`socat`, a proxy) in front of the
         view would make every request it passes on come from this
@@ -749,8 +751,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _read_edit(self) -> Any:
         """Returns the JSON in the body of an editor's request, or
-        `_REFUSED`, having answered it, when it isn't from a page this
-        server served, on this computer, or isn't JSON.
+        `_REFUSED`, having answered it, when it's larger than
+        `_MAX_REQUEST_BYTES`, isn't from a page this server served, on this
+        computer, or isn't JSON.
         """
         try:
             length = int(self.headers.get("Content-Length", ""))
@@ -840,7 +843,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send("state", state_message(server.simulation.snapshot()))
                 server.closed.wait(SEND_INTERVAL_S)
         except OSError:
-            pass  # The page has closed.
+            pass  # The page has closed, or took nothing for `_WRITE_TIMEOUT_S`.
 
     def _send(self, event: str, data: dict) -> None:
         self.wfile.write(f"event: {event}\ndata: {json.dumps(data)}\n\n".encode())

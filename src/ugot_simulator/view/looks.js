@@ -84,7 +84,7 @@ export const TOPPERS = {
 // The most characters a name can have.
 export const MAX_NAME_LENGTH = 12;
 
-// The robot as robot.js draws it, with no name.
+// A plain `Robot`'s look, with no name.
 export const DEFAULT_LOOK = Object.freeze({
   scheme: 'classic',
   // `custom`'s colours, kept while another scheme is chosen.

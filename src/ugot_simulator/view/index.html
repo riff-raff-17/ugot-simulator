@@ -172,8 +172,7 @@
 <body>
 <main id="scene">
   <canvas id="editor-overlay" hidden></canvas>
-  <!-- view.js shows each when it can be used: the garage once garage.js
-       has loaded, and neither while editing. -->
+  <!-- view.js's `showViewButtons` shows each when it can be used. -->
   <div id="view-buttons">
     <button type="button" id="open-garage" class="icon" title="Garage" aria-label="Garage" hidden>
       <!-- A wrench: its open head at the top right, its handle down to
@@ -240,7 +239,7 @@
     </div>
     <label><input type="checkbox" id="beam" checked autocomplete="off"> Distance beam</label>
     <label><input type="checkbox" id="tag-ids" checked autocomplete="off"> Tag IDs</label>
-    <!-- view.js shows it while the robot's look has a name. -->
+    <!-- view.js's `showLookChoices` shows it. -->
     <label hidden><input type="checkbox" id="name-tag" checked autocomplete="off"> Name tag</label>
     <label><input type="checkbox" id="robot-camera" checked autocomplete="off"> Robot's camera</label>
   </div>

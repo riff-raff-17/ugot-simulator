@@ -113,7 +113,8 @@ class Track:
 @dataclass(frozen=True)
 class Junction:
     """A point where tracks meet, and how many straight pieces of them
-    leave it: 3 for a Y or a T, 4 for a crossroad.
+    leave it: 3 for a Y or a T, 4 for a crossroad, and more in an arena
+    that `Arena.problems` refuses.
     """
 
     x_cm: float
@@ -149,11 +150,11 @@ CARD_THICKNESS_CM = 0.3
 # robot gives a distance for (docs/robot-behaviour.md › Camera), so
 # they're seen across the arena.
 DEFAULT_TAG_CM = 10.0
-# The longest an arena's side may be, in cm. Longer, the camera's
-# pictures take a CPU core at the rate the view shows them, drawing the
-# mat's lines (`camera.picture`), and the view's mat, a canvas
-# `MAT_PX_PER_CM` times as long in view/arena.js, nears the largest
-# texture some graphics cards take.
+# The longest an arena's side may be, in cm. Longer, the view's mat, a
+# canvas `MAT_PX_PER_CM` times as long in view/arena.js, nears the
+# largest texture some graphics cards take, and each picture
+# `camera.picture` draws for a program takes longer, drawing the mat's
+# lines.
 MAX_SIDE_CM = 1000.0
 # The most props an arena may have, and the most cards: as many as
 # `camera.seen_props` and `camera.seen_tags` can number in an 8-bit
@@ -221,7 +222,7 @@ class Card:
     # The middle of its footprint.
     x_cm: float
     y_cm: float
-    # Which way its face looks, as `Pose.heading_deg`: 0, 90, 180 or 270.
+    # Which way its face looks, as `Pose.heading_deg`: a multiple of 90.
     facing_deg: float
     # The tag's ID, an index into `TAG_INSIDES`, and the side of its black
     # square, `TAG_CELLS` cells.
