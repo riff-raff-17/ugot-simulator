@@ -132,7 +132,8 @@ wall its middle is 0.15 cm from it. A card has one of `tag_id` or
   sees. `tag_cm`, the side of the tag's black square, can be left out:
   it's 10 cm. The card is a quarter wider than that, for its white
   border.
-- `face` is one of four drawn people, `"A"` to `"D"`. `emotion` is
+- `face` is one of four drawn people, `"A"` to `"D"`, which face
+  recognition and face attributes see. `emotion` is
   `"happy"`, `"calm"`, `"surprised"` or `"angry"`, and `mask` is
   `"none"`, `"worn"` or `"under the nose"`; left out, they're `"calm"`
   and `"none"`. `face_cm`, the face's width from ear to ear, can be left

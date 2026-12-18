@@ -1,29 +1,37 @@
-"""The vision models through the SDK: loading and releasing them, and
-the answers of colour recognition, single-track line following and
-AprilTag recognition.
+"""The vision models through the SDK: loading and releasing them, the
+answers of colour recognition, single-track line following, AprilTag
+recognition, face recognition and face attributes, and registering
+faces.
 """
 
+import base64
 import json
 import math
 import time
 from dataclasses import replace
 
 import pytest
+import requests
 from ugot.grpc_pb import vision_pb2
 
-from ugot_simulator import camera, mecanum, vision
+from ugot_simulator import camera, fake_robot, mecanum, vision
 from ugot_simulator.arena import (
     CARD_THICKNESS_CM,
+    DEFAULT_FACE_CM,
+    Arena,
     Card,
+    Face,
     Obstacle,
     Pose,
     Prop,
     Tag,
 )
 from ugot_simulator.arena_file import default_arena
+from ugot_simulator.registered_faces import RegisteredFaces
 from ugot_simulator.vision import (
     APRILTAG_MODEL,
     COLOUR_MODEL,
+    FACE_MODEL,
     LINE_MODEL,
     SINGLE_TRACK,
 )
@@ -407,3 +415,227 @@ def test_answers_come_as_late_as_the_robots(start_simulation, connect_sdk):
         assert took_s(lambda model=model: infer(got, model)) >= answer_s
     got.open_camera()
     assert took_s(got.read_camera_data) >= camera.PICTURE_S
+
+
+def face_card(
+    ahead_cm: float,
+    right_cm: float = 0,
+    person: str = "A",
+    emotion: str = "calm",
+    mask: str = "none",
+) -> Card:
+    """Returns a card with `person`'s face, as big as the robot was tested
+    with, `ahead_cm` ahead of `POSE`'s lens, face to face, and
+    `right_cm` to its right, facing it.
+    """
+    return Card(
+        POSE.x_cm + right_cm,
+        LENS_Y_CM + ahead_cm + CARD_THICKNESS_CM / 2,
+        180,
+        Face(person, emotion, mask, DEFAULT_FACE_CM),
+    )
+
+
+def arena_with(*things, pose: Pose = POSE) -> Arena:
+    """Returns the default arena with `things` alone in it, and the robot
+    starting at `pose`.
+    """
+    return replace(
+        default_arena(),
+        start=pose,
+        obstacles=tuple(t for t in things if isinstance(t, Obstacle)),
+        props=tuple(t for t in things if isinstance(t, Prop)),
+        cards=tuple(t for t in things if isinstance(t, Card)),
+        tracks=(),
+    )
+
+
+def face_answers(
+    *things, pose: Pose = POSE, faces: RegisteredFaces | None = None
+) -> tuple[list[dict], list[dict]]:
+    """Returns face recognition's and face attributes' faces from `pose`,
+    with `things` alone in the default arena and the people registered
+    in `faces`, each [] for its `null`.
+    """
+    simulation = mecanum.simulation(arena_with(*things, pose=pose))
+    named = json.loads(
+        vision.face_answer(simulation, mecanum.CAMERA, faces or RegisteredFaces())
+    )
+    attributes = json.loads(vision.face_attribute_answer(simulation, mecanum.CAMERA))
+    return named or [], attributes or []
+
+
+def facing_turned(card: Card, turn_deg: float, ahead_cm: float = 30) -> Pose:
+    """Returns where a robot looks straight at `card` from `ahead_cm`
+    ahead of its lens, with the card's face turned `turn_deg` from facing
+    it, as the robot's prints were turned on the spot.
+    """
+    heading = math.radians(turn_deg)
+    forward_x, forward_y = -math.sin(heading), math.cos(heading)
+    back_cm = mecanum.CAMERA.ahead_cm + ahead_cm
+    face_x, face_y, _ = card.face_point(0, 0)
+    return Pose(face_x - back_cm * forward_x, face_y - back_cm * forward_y, turn_deg)
+
+
+@pytest.mark.parametrize(
+    ("ahead_cm", "robots_width", "robots_height"),
+    [
+        (15, (105, 118), (139, 148)),
+        (20, (82, 90), (101, 116)),
+        (30, (54, 61), (64, 75)),
+    ],
+    ids=["15 cm", "20 cm", "30 cm"],
+)
+def test_face_ahead_is_reported_as_the_robot_did(ahead_cm, robots_width, robots_height):
+    """The robot's boxes: docs/robot-behaviour.md › Camera. An
+    unregistered face is a stranger's, named "" with no confidence.
+    """
+    [named], [attributes] = face_answers(face_card(ahead_cm))
+    left, _, width, height = named["position"]
+    assert robots_width[0] <= width <= robots_width[1]
+    assert robots_height[0] <= height <= robots_height[1]
+    assert left + width / 2 == pytest.approx(camera.WIDTH_PX / 2, abs=1)
+    assert named["name"] == ""
+    assert named["confidence"] == 0
+    assert attributes["position"] == named["position"]
+
+
+@pytest.mark.parametrize(
+    ("card", "pose", "named", "attributes"),
+    [
+        (face_card(33), POSE, True, True),
+        (face_card(35), POSE, False, False),
+        # All of it in the picture, near its right side.
+        (face_card(30, right_cm=19), POSE, True, True),
+        # Its box's right edge past the picture's.
+        (face_card(30, right_cm=20), POSE, False, False),
+        (face_card(30), facing_turned(face_card(30), 30), True, True),
+        (face_card(30), facing_turned(face_card(30), 45), False, True),
+        (face_card(30), facing_turned(face_card(30), 60), False, False),
+        (replace(face_card(30), facing_deg=0), POSE, False, False),
+    ],
+    ids=[
+        "33 cm ahead",
+        "35 cm ahead",
+        "near the side",
+        "cut off",
+        "turned 30°",
+        "turned 45°",
+        "turned 60°",
+        "from behind",
+    ],
+)
+def test_face_is_reported_only_if_whole_large_and_facing_enough(
+    card, pose, named, attributes
+):
+    """As the robot's: docs/robot-behaviour.md › Camera. Face attributes
+    find faces turned farther than face recognition does.
+    """
+    answers = face_answers(card, pose=pose)
+    assert [answer != [] for answer in answers] == [named, attributes]
+
+
+def test_face_with_its_lower_half_hidden_isnt_reported():
+    """As the robot's: docs/robot-behaviour.md › Camera."""
+    low_box = Obstacle(POSE.x_cm, LENS_Y_CM + 25, 10, 1, 3)
+    assert face_answers(face_card(30), low_box) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("face", "codes"),
+    [
+        (("A", "happy", "none"), (0, 1, 1)),
+        (("B", "calm", "worn"), (0, 2, 0)),
+        (("C", "surprised", "under the nose"), (1, 3, 2)),
+        (("D", "angry", "none"), (1, 0, 1)),
+    ],
+)
+def test_face_attributes_are_the_robots_codes(face, codes):
+    """Gender, emotion and mask, as `vision`'s tables give them."""
+    person, emotion, mask = face
+    _, [attributes] = face_answers(face_card(25, 0, person, emotion, mask))
+    assert (attributes["gender"], attributes["emotion"], attributes["mask"]) == codes
+
+
+def test_faces_are_listed_largest_first():
+    nearer = face_card(20, right_cm=-6, person="A")
+    farther = face_card(30, right_cm=6, person="B")
+    named, attributes = face_answers(farther, nearer)
+    assert [answer["position"][2] for answer in named] == [86, 58]
+    assert [answer["gender"] for answer in attributes] == [0, 0]
+    assert named[0]["position"][0] < named[1]["position"][0]
+
+
+def upload(file_name: str, picture: bytes) -> dict:
+    """Uploads `picture` as `file_name` to the picture port, as
+    `face_recognition_add_name` does, and returns the answer.
+    """
+    response = requests.post(
+        f"http://127.0.0.1:{fake_robot.PICTURE_PORT}/vision/picture",
+        files={"file": (file_name, picture)},
+        timeout=5,
+    )
+    return response.json()
+
+
+def register(got, name: str) -> vision_pb2.SetModelParaResponse:
+    """Registers the face in the camera's picture now under `name`, as
+    `face_recognition_add_name` does, without its countdown or the file
+    it writes beside the SDK.
+    """
+    got.open_camera()
+    picture = base64.b64decode(got.VISION.readCameraData().pdata)
+    assert upload(f"{name}.jpg", picture) == {"code": 0, "msg": "success."}
+    return got.VISION.face_recognition_insert_data(f"{name}.jpg", name)
+
+
+@pytest.mark.usefixtures("picture_server")
+def test_registered_face_is_named_until_deleted(start_simulation, connect_sdk):
+    """As the robot's: docs/robot-behaviour.md › Camera (ADR-0029)."""
+    simulation = start_simulation(arena_with(face_card(25, person="B")))
+    got = connect_sdk()
+    assert got.load_models([FACE_MODEL])
+    assert got.face_recognition_get_all_names() == []
+
+    response = register(got, "Ada")
+    [stranger] = json.loads(
+        vision.face_answer(simulation, mecanum.CAMERA, RegisteredFaces())
+    )
+    assert (response.code, response.msg) == (0, "success")
+    assert json.loads(response.data) == {"position": stranger["position"]}
+    assert got.face_recognition_get_all_names() == ["Ada"]
+    [[name, *_]] = got.get_face_recognition_total_info()
+    assert name == "Ada"
+    # Another program starting keeps the names.
+    got = connect_sdk()
+    assert got.face_recognition_get_all_names() == ["Ada"]
+    assert got.load_models([FACE_MODEL])
+    [named] = json.loads(infer(got, FACE_MODEL).data.inference[0].data)
+    assert named["confidence"] == vision.FACE_CONFIDENCE
+
+    got.face_recognition_delete_name("Ada")
+    assert got.face_recognition_get_all_names() == []
+    [[name, *_]] = got.get_face_recognition_total_info()
+    assert name != "Ada"
+
+
+@pytest.mark.usefixtures("picture_server")
+def test_picture_with_no_face_or_not_the_cameras_registers_none(
+    start_simulation, connect_sdk
+):
+    """As the robot answers a picture with no face in it:
+    docs/robot-behaviour.md › Camera (ADR-0029).
+    """
+    start_simulation(arena_with())
+    got = connect_sdk()
+    response = register(got, "Ada")
+    assert (response.code, response.msg, response.data) == (
+        1,
+        "Can not find face",
+        "null",
+    )
+    # A photo of the student's own, say, which the camera didn't take.
+    assert upload("Bo.jpg", b"not the camera's picture")["code"] == 0
+    response = got.VISION.face_recognition_insert_data("Bo.jpg", "Bo")
+    assert response.code == 1
+    assert got.face_recognition_get_all_names() == []

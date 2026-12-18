@@ -158,8 +158,8 @@ DEFAULT_TAG_CM = 10.0
 # lines.
 MAX_SIDE_CM = 1000.0
 # The most props an arena may have, and the most cards: as many as
-# `camera.seen_props` and `camera.seen_tags` can number in an 8-bit
-# picture.
+# `camera.seen_props`, `camera.seen_tags` and `camera.seen_faces` can
+# number in an 8-bit picture.
 MAX_PROPS_OR_CARDS = 255
 # The default arena's walls' height, and an arena file's unless it
 # gives one.

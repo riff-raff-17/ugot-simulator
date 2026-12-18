@@ -36,8 +36,10 @@ One process, started by one command, holds three parts:
 - **Fake robot**: a catch-all gRPC handler built from the service
   definitions in the installed SDK, so every request has a handler
   (invariant: every-request-answered). Requests the simulation models
-  go to it; the rest get a default response. It also refuses the SDK's
-  picture uploads on port 7000. A program's
+  go to it; the rest get a default response. It also takes the SDK's
+  picture uploads on port 7000, to register faces
+  ([0029](docs/decisions/0029-faces-registered-from-the-simulators-pictures.md)).
+  A program's
   `initialize()` starts the simulation again, unless the view's Keep
   position box is ticked
   ([0021](docs/decisions/0021-keep-position-box-in-the-view.md)). Its

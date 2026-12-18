@@ -20,6 +20,7 @@ from ugot import ugot
 from ugot_simulator import fake_robot, mecanum, view_server
 from ugot_simulator.arena import Arena
 from ugot_simulator.arena_file import default_arena, default_arena_json
+from ugot_simulator.registered_faces import RegisteredFaces
 from ugot_simulator.simulation import Simulation
 
 # The most `ports_free_again` waits after a test, in seconds.
@@ -107,13 +108,22 @@ def ports_free_again(request: pytest.FixtureRequest):
 
 
 @pytest.fixture
-def start_simulation(simulator_ports):
+def registered_faces() -> RegisteredFaces:
+    """Returns the faces registered by the test's fake robots and
+    picture server, none at first.
+    """
+    return RegisteredFaces()
+
+
+@pytest.fixture
+def start_simulation(simulator_ports, registered_faces):
     """Returns a function that starts a simulation in `arena`, default
     `default_arena()`, with a fake robot serving it, and returns the
     simulation. `keep_position` and `paced` are `fake_robot.serve`'s;
     unpaced by default, so tests don't wait out the robot's answer
-    times. Each is stopped after the test. With no `picture_server`, the
-    SDK's picture uploads fail.
+    times. Faces are registered in `registered_faces`. Each is stopped
+    after the test. With no `picture_server`, the SDK's picture uploads
+    fail.
     """
     running = []
 
@@ -124,7 +134,13 @@ def start_simulation(simulator_ports):
     ) -> Simulation:
         simulation = mecanum.simulation(arena or default_arena())
         simulation.start()
-        server = fake_robot.serve("127.0.0.1", simulation, keep_position, paced=paced)
+        server = fake_robot.serve(
+            "127.0.0.1",
+            simulation,
+            keep_position,
+            paced=paced,
+            faces=registered_faces,
+        )
         running.append((server, simulation))
         return simulation
 
@@ -138,9 +154,11 @@ def start_simulation(simulator_ports):
 # server's thread (`fake_robot._CLOSE_CHECK_S`), which a test that
 # uploads no pictures needn't wait for.
 @pytest.fixture
-def picture_server(simulator_ports):
-    """Starts a `fake_robot.PictureServer`, closed after the test."""
-    pictures = fake_robot.PictureServer("127.0.0.1")
+def picture_server(simulator_ports, registered_faces):
+    """Starts a `fake_robot.PictureServer` taking pictures into
+    `registered_faces`, closed after the test.
+    """
+    pictures = fake_robot.PictureServer("127.0.0.1", registered_faces)
     pictures.start()
     yield
     pictures.close()

@@ -17,7 +17,7 @@ import pytest
 from jupyter_client import KernelManager
 from jupyter_client.kernelspec import KernelSpecManager
 
-from ugot_simulator.arena_file import default_arena
+from ugot_simulator.arena_file import default_arena, load_arena
 from ugot_simulator.simulation import WHEELS_STILL, Simulation
 
 EXAMPLES = Path(__file__).parent.parent / "examples"
@@ -41,14 +41,19 @@ def from_start(
     )
 
 
-# Where each `.py` example leaves the robot, started in the default
-# arena: x and y in centimetres, and the heading in degrees, which
+# The arena each `.py` example is started in, by its docstring, unless
+# it's the default arena.
+ARENAS = {"find_faces.py": EXAMPLES / "arenas" / "faces.json"}
+
+# Where each `.py` example leaves the robot, started in its arena: x
+# and y in centimetres, and the heading in degrees, which
 # counts whole turns, as `Pose.heading_deg` does. Examples that make
 # fixed moves are given `from_start`, so they hold wherever the arena
 # starts the robot; those that steer by what the camera sees depend on
 # the arena's layout.
 FINAL_POSES = {
     "drive_square.py": from_start(0, 0, -360),
+    "find_faces.py": (60, 60, 360),
     "find_colour.py": (131.6, 173.3, 12.9),
     "find_tag.py": (264.0, 116.0, -83.3),
     "follow_line.py": (117.5, 57.9, 249.8),
@@ -103,8 +108,16 @@ def test_every_example_is_tested():
 
 @pytest.mark.slow
 @pytest.mark.parametrize("name", FINAL_POSES)
-def test_example_ends_where_expected_and_stopped(name, start_simulation, caplog):
-    simulation = start_simulation()
+def test_example_ends_where_expected_and_stopped(
+    name, start_simulation, caplog, request
+):
+    # `face_recognition_add_name` uploads a photo to
+    # `fake_robot.PICTURE_PORT`.
+    if name == "find_faces.py":
+        request.getfixturevalue("picture_server")
+    simulation = start_simulation(
+        load_arena(ARENAS[name])[0] if name in ARENAS else None
+    )
     with watching_for_blocks(simulation) as blocked:
         result = subprocess.run(
             [sys.executable, EXAMPLES / name],
@@ -209,3 +222,29 @@ def test_notebook_move_outlasts_its_cell_until_got_is_replaced(
     run_cell(kernel, cells["stop"])
     assert simulation.snapshot().motion.wheel_rpm == WHEELS_STILL
     assert warnings(caplog) == []
+
+
+@pytest.mark.slow
+@pytest.mark.usefixtures("picture_server")
+def test_find_faces_greets_the_face_it_registered(start_simulation, registered_faces):
+    start_simulation(load_arena(ARENAS["find_faces.py"])[0])
+    result = subprocess.run(
+        [sys.executable, EXAMPLES / "find_faces.py"],
+        capture_output=True,
+        text=True,
+        timeout=TIMEOUT_S,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    greetings = [
+        line for line in result.stdout.splitlines() if line.startswith("Hello")
+    ]
+    # Turned left from Ada: a stranger, Ada again, a stranger, and Ada.
+    assert greetings == [
+        "Hello, stranger!",
+        "Hello, Ada!",
+        "Hello, stranger!",
+        "Hello, Ada!",
+    ]
+    # It deletes the name it registered.
+    assert registered_faces.names() == []

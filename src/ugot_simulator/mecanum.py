@@ -31,6 +31,7 @@ from ugot_simulator.simulation import (
 if TYPE_CHECKING:
     from ugot_simulator.arena import Arena
     from ugot_simulator.fake_robot import Handler
+    from ugot_simulator.registered_faces import RegisteredFaces
 
 # The robot's length and width overall.
 OUTLINE_CM = (29.0, 21.0)
@@ -138,9 +139,12 @@ def motion_from_wheels(wheel_rpm: Wheels) -> Motion:
     )
 
 
-def handlers(simulation: Simulation, pace: camera.Pace) -> dict[str, Handler]:
+def handlers(
+    simulation: Simulation, pace: camera.Pace, faces: RegisteredFaces
+) -> dict[str, Handler]:
     """Returns the handlers for the mecanum's requests, by gRPC path, with
-    its camera's and vision models' answers at `pace`. Each returns `None`
+    its camera's and vision models' answers at `pace`, and faces
+    registered in `faces`. Each returns `None`
     for a request to another model, to a device `simulation` has none
     of, or to a vision model `vision` doesn't simulate.
     """
@@ -159,8 +163,8 @@ def handlers(simulation: Simulation, pace: camera.Pace) -> dict[str, Handler]:
         f"{_SENSOR_SERVICE}/getIMUSensorValue": mecanum.read_imu,
         f"{_SENSOR_SERVICE}/getAttitudeTilt": mecanum.read_attitude,
         f"{_DEVICE_SERVICE}/getDeviceList": mecanum.list_devices,
-        **camera.handlers(simulation, CAMERA, pace),
-        **vision.handlers(simulation, CAMERA, pace),
+        **camera.handlers(simulation, CAMERA, pace, faces),
+        **vision.handlers(simulation, CAMERA, pace, faces),
     }
 
 

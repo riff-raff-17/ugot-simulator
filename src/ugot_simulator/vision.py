@@ -8,9 +8,12 @@ enough of, measured from where the prop shows in the picture
 arena's tracks show on two rows of the picture, and the junctions near
 enough ahead (ADR-0017). So is AprilTag recognition: it reports each
 card's tag that shows whole, measured from where the tag is (ADR-0018).
-Their answers come as late as the robot's (`camera.Pace`). Other models,
-and double-track line following, are tracked as loaded or not, and a
-loaded one still gets the fake robot's default answer and warning.
+So are face recognition and face attributes: they report each face card's
+face that shows whole, from the card (ADR-0028), and face recognition
+names the people registered in `RegisteredFaces` (ADR-0029). Their
+answers come as late as the robot's (`camera.Pace`). Other models, and
+double-track line following, are tracked as loaded or not, and a loaded
+one still gets the fake robot's default answer and warning.
 """
 
 from __future__ import annotations
@@ -25,16 +28,19 @@ from PIL import Image
 from ugot.grpc_pb import vision_pb2
 
 from ugot_simulator import camera
-from ugot_simulator.arena import Arena, Pose, Tag
+from ugot_simulator.arena import Arena, Card, Face, Pose, Tag
 from ugot_simulator.camera import Camera, Pace
 
 if TYPE_CHECKING:
     from ugot_simulator.fake_robot import Handler
+    from ugot_simulator.registered_faces import RegisteredFaces
     from ugot_simulator.simulation import Simulation
 
 COLOUR_MODEL = "color_recognition"
 LINE_MODEL = "line_recognition"
 APRILTAG_MODEL = "apriltag_qrcode"
+FACE_MODEL = "face_recognition"
+FACE_ATTRIBUTE_MODEL = "face_attribute"
 
 # What the robot answers an inference by a model that isn't loaded, and
 # by the line model until its line type is set.
@@ -44,12 +50,27 @@ _NO_LINE_TYPE = (1, "failed")
 # the type for a single track, as `set_track_recognition_line` sends.
 _SET_LINE_TYPE = "setTrackingColorAndLineType"
 SINGLE_TRACK = 0
+# The `setModelPara` requests that register a face from a picture
+# uploaded, list the names registered and delete one, as
+# `face_recognition_add_name`, `face_recognition_get_all_names` and
+# `face_recognition_delete_name` send them, and what the robot answers
+# registering a picture with no face in it.
+_REGISTER = "extractionFeatureAndSave"
+_ALL_NAMES = "getAllFace"
+_DELETE_NAME = "deleteFeature"
+_NO_FACE = (1, "Can not find face")
 
 # How long after its request each simulated model's answer comes, in
 # seconds: the robot's median over Wi-Fi, for reads 0.05 to 1 s apart, to
 # the nearest 10 ms (docs/robot-behaviour.md › Camera). Answers that run
 # no model come at once.
-ANSWER_S = {COLOUR_MODEL: 0.1, LINE_MODEL: 0.06, APRILTAG_MODEL: 0.2}
+ANSWER_S = {
+    COLOUR_MODEL: 0.1,
+    LINE_MODEL: 0.06,
+    APRILTAG_MODEL: 0.2,
+    FACE_MODEL: 0.13,
+    FACE_ATTRIBUTE_MODEL: 0.13,
+}
 # How long after its request a model just loaded answers as not loaded,
 # in seconds, for a program's first load and for the others: the
 # robot's longest over Wi-Fi (docs/robot-behaviour.md › Camera,
@@ -102,15 +123,48 @@ MOST_TAG_TURN_DEG = 70
 # (docs/robot-behaviour.md › Camera).
 TAG_SIDE_PX = 34
 
+# How wide, in pixels, a face's box must be for face recognition and face
+# attributes to report it: as `camera` draws them, enough for the face
+# the robot was tried with 30 cm ahead, where it found it, and not 35 cm,
+# where it didn't; about the least it found alone
+# (docs/robot-behaviour.md › Camera). The robot found a smaller one
+# beside a larger face; here it doesn't. Near the picture's sides a face
+# needs only to show whole: the robot found one whose box was nearer its
+# side than `TAG_SIDE_PX`.
+LEAST_FACE_PX = 51
+# How far from facing the lens a face may turn, in degrees, as
+# `_turned_deg` measures it, for face recognition: between where the
+# robot found one and where it didn't; and for face attributes: a little
+# past the most the robot was seen to find one at, as a lens above a face
+# turned on the spot adds to its turn (docs/robot-behaviour.md › Camera).
+# Past that isn't known.
+MOST_FACE_TURN_DEG = 37
+MOST_FACE_ATTRIBUTE_TURN_DEG = 50
+# Face recognition's confidence for a registered person's face: within
+# the robot's for a registered face, and for one just registered
+# (docs/robot-behaviour.md › Camera). A stranger's is 0.
+FACE_CONFIDENCE = 0.9
+# Face attributes' codes for each of `arena.PEOPLE`'s genders, and for
+# each of `arena.EMOTIONS` and `arena.MASKS` (docs/robot-behaviour.md ›
+# Camera). Which person is which gender is the simulator's choice: the
+# SDK names 0 a man and 1 a woman. The robot wasn't seen to answer
+# angry: 0 is what the SDK names angry. It answered a mask under the
+# nose 1 or 2: 2 is what the SDK's own comment gives.
+_GENDERS = {"A": 0, "B": 0, "C": 1, "D": 1}
+_EMOTIONS = {"angry": 0, "happy": 1, "calm": 2, "surprised": 3}
+_MASKS = {"worn": 0, "none": 1, "under the nose": 2}
+
 _SERVICE = "/AIVisionPackage.AIVisionServiceGrpc"
 
 
-def handlers(simulation: Simulation, camera_: Camera, pace: Pace) -> dict[str, Handler]:
+def handlers(
+    simulation: Simulation, camera_: Camera, pace: Pace, faces: RegisteredFaces
+) -> dict[str, Handler]:
     """Returns the handlers for the vision models' requests, by gRPC
     path, for `camera_` on the robot `simulation` moves, answering
-    inferences at `pace`.
+    inferences at `pace`, and registering faces in `faces`.
     """
-    requests = _Handlers(simulation, camera_, pace)
+    requests = _Handlers(simulation, camera_, pace, faces)
     return {
         f"{_SERVICE}/loadModel": requests.load_model,
         f"{_SERVICE}/releaseModel": requests.release_model,
@@ -185,12 +239,7 @@ def apriltag_answer(simulation: Simulation, camera_: Camera) -> str:
         tag = card.picture
         assert isinstance(tag, Tag)
         middle = card.face_point(0, card.height_cm() / 2)
-        to_eye = [e - m for e, m in zip(eye, middle, strict=True)]
-        distance_cm = math.sqrt(sum(v * v for v in to_eye))
-        facing_x, facing_y = card.facing()
-        turned_deg = math.degrees(
-            math.acos((to_eye[0] * facing_x + to_eye[1] * facing_y) / distance_cm)
-        )
+        distance_cm = math.dist(eye, middle)
         corners = [
             camera.where_shown(pose, camera_, c) for c in camera.tag_square(card)
         ]
@@ -200,7 +249,7 @@ def apriltag_answer(simulation: Simulation, camera_: Camera) -> str:
         height = math.ceil(max(y for _, y in corners)) - top
         if (
             min(width, height) < LEAST_TAG_PX
-            or turned_deg > MOST_TAG_TURN_DEG
+            or _turned_deg(card, eye, middle) > MOST_TAG_TURN_DEG
             or left < TAG_SIDE_PX
             or left + width > camera.WIDTH_PX - TAG_SIDE_PX
         ):
@@ -225,6 +274,103 @@ def apriltag_answer(simulation: Simulation, camera_: Camera) -> str:
         return "null"
     tags.sort(key=lambda tag: -tag["position"][2] * tag["position"][3])
     return json.dumps({"apriltag": tags})
+
+
+def face_answer(simulation: Simulation, camera_: Camera, faces: RegisteredFaces) -> str:
+    """Returns what face recognition answers for `camera_` on the robot
+    `simulation` moves now, naming the people registered in `faces`: the
+    `data` of its inference, as JSON (ADR-0028).
+    """
+    shown = _faces_shown(
+        simulation.arena, simulation.snapshot().pose, camera_, MOST_FACE_TURN_DEG
+    )
+    if not shown:
+        return "null"
+    answer = []
+    for face, box in shown:
+        name = faces.name_of(face.person)
+        answer.append(
+            {
+                "confidence": FACE_CONFIDENCE if name else 0,
+                "name": name,
+                "position": box,
+            }
+        )
+    return json.dumps(answer)
+
+
+def face_attribute_answer(simulation: Simulation, camera_: Camera) -> str:
+    """Returns what face attributes answer for `camera_` on the robot
+    `simulation` moves now: the `data` of its inference, as JSON
+    (ADR-0028).
+    """
+    shown = _faces_shown(
+        simulation.arena,
+        simulation.snapshot().pose,
+        camera_,
+        MOST_FACE_ATTRIBUTE_TURN_DEG,
+    )
+    if not shown:
+        return "null"
+    return json.dumps(
+        [
+            {
+                "emotion": _EMOTIONS[face.emotion],
+                "gender": _GENDERS[face.person],
+                "mask": _MASKS[face.mask],
+                "position": box,
+            }
+            for face, box in shown
+        ]
+    )
+
+
+def _faces_shown(
+    arena: Arena, pose: Pose, camera_: Camera, most_turn_deg: float
+) -> list[tuple[Face, list[int]]]:
+    """Returns each face of `arena`'s face cards that a face model
+    reports in the picture `camera_` takes on a robot at `pose`, with its
+    box, largest first: its box shows whole (`camera.seen_faces`), is at
+    least `LEAST_FACE_PX` wide, and is turned at most `most_turn_deg`
+    from facing the lens.
+
+    The box is centred where the middle of `camera.face_box` shows, and
+    sized as if it faced the lens: the robot's box for a turned face
+    narrowed far less than a flat card's does
+    (docs/robot-behaviour.md › Camera).
+    """
+    eye, _, _, ahead = camera.lens(pose, camera_)
+    shown = []
+    for card in camera.seen_faces(arena, pose, camera_):
+        face = card.picture
+        assert isinstance(face, Face)
+        corners = camera.face_box(card)
+        middle = tuple(sum(axis) / len(corners) for axis in zip(*corners, strict=True))
+        x, y = camera.where_shown(pose, camera_, middle)
+        depth_cm = sum((m - e) * a for m, e, a in zip(middle, eye, ahead, strict=True))
+        px_per_cm = camera.FOCAL_PX / depth_cm
+        width = round(math.dist(corners[0], corners[1]) * px_per_cm)
+        height = round(math.dist(corners[1], corners[2]) * px_per_cm)
+        if width < LEAST_FACE_PX or _turned_deg(card, eye, middle) > most_turn_deg:
+            continue
+        shown.append(
+            (face, [round(x - width / 2), round(y - height / 2), width, height])
+        )
+    shown.sort(key=lambda face_and_box: -face_and_box[1][2] * face_and_box[1][3])
+    return shown
+
+
+def _turned_deg(
+    card: Card, eye: tuple[float, float, float], point: tuple[float, float, float]
+) -> float:
+    """Returns how far `card`'s face is turned from facing a lens at
+    `eye`, seen from `point` on it, in degrees.
+    """
+    to_eye = [e - p for e, p in zip(eye, point, strict=True)]
+    facing_x, facing_y = card.facing()
+    return math.degrees(
+        math.acos((to_eye[0] * facing_x + to_eye[1] * facing_y) / math.dist(eye, point))
+    )
 
 
 def _tag_angles(card, right, up, ahead) -> list[float]:
@@ -323,10 +469,17 @@ class _Handlers:
     forgets its line type, as the robot's does.
     """
 
-    def __init__(self, simulation: Simulation, camera_: Camera, pace: Pace) -> None:
+    def __init__(
+        self,
+        simulation: Simulation,
+        camera_: Camera,
+        pace: Pace,
+        faces: RegisteredFaces,
+    ) -> None:
         self._simulation = simulation
         self._camera = camera_
         self._pace = pace
+        self._faces = faces
         # The loaded models, and when each is ready, a time from
         # `Pace.now`.
         self._ready_s: dict[str, float] = {}
@@ -378,6 +531,10 @@ class _Handlers:
             data = line_answer(self._simulation, self._camera)
         elif models == [APRILTAG_MODEL]:
             data = apriltag_answer(self._simulation, self._camera)
+        elif models == [FACE_MODEL]:
+            data = face_answer(self._simulation, self._camera, self._faces)
+        elif models == [FACE_ATTRIBUTE_MODEL]:
+            data = face_attribute_answer(self._simulation, self._camera)
         else:
             return None
         response = vision_pb2.InferenceResponse(code=0, msg="success")
@@ -386,6 +543,17 @@ class _Handlers:
         return response
 
     def set_model_para(self, request: Message, context) -> Message | None:
+        # Registering faces answers whether face recognition is loaded or
+        # not: the SDK lists the names before loading it.
+        if request.invoke == _REGISTER:
+            return self._register(json.loads(request.para))
+        if request.invoke == _ALL_NAMES:
+            return vision_pb2.SetModelParaResponse(
+                code=0, msg="success", data=json.dumps(self._faces.names())
+            )
+        if request.invoke == _DELETE_NAME:
+            self._faces.delete(json.loads(request.para).get("name"))
+            return vision_pb2.SetModelParaResponse(code=0, msg="success", data="null")
         if request.invoke != _SET_LINE_TYPE:
             return None
         # What the robot does with a line type other than the SDK's 0 or
@@ -394,3 +562,25 @@ class _Handlers:
         with self._lock:
             self._line_type = line_type
         return vision_pb2.SetModelParaResponse(code=0, msg="success!", data="null")
+
+    def _register(self, para: dict) -> Message:
+        """Registers the largest face face recognition reports in the
+        picture uploaded as `para`'s `img` under its `name`, as the
+        robot does; with none, or for a picture the camera didn't send,
+        answers as the robot does with no face (ADR-0029).
+        """
+        name = para.get("name")
+        drawn = self._faces.drawn_from(para.get("img"))
+        shown = (
+            []
+            if drawn is None or not isinstance(name, str)
+            else _faces_shown(*drawn, self._camera, MOST_FACE_TURN_DEG)
+        )
+        if not shown:
+            code, msg = _NO_FACE
+            return vision_pb2.SetModelParaResponse(code=code, msg=msg, data="null")
+        face, box = shown[0]
+        self._faces.register(name, face.person)
+        return vision_pb2.SetModelParaResponse(
+            code=0, msg="success", data=json.dumps({"position": box})
+        )
