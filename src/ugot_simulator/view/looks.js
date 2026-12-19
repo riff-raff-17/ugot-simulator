@@ -130,7 +130,7 @@ const STAND_OFF = 0.03;
 
 // Returns `value`, as read from storage or anywhere else, as a look:
 // each field that isn't one a look can have is `DEFAULT_LOOK`'s.
-export function checkedLook(value) {
+function checkedLook(value) {
   const look = { ...DEFAULT_LOOK };
   if (!value || typeof value !== 'object') return look;
   const pick = (key, valid) => {

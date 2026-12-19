@@ -17,7 +17,6 @@ import pytest
 from ugot_simulator import card_pictures, mecanum, view_server
 from ugot_simulator.arena import Card, Face
 from ugot_simulator.arena_file import (
-    arena_to_json,
     default_arena,
     default_arena_json,
     load_arena,
@@ -61,7 +60,7 @@ def edit(
 
 
 def default_value() -> dict:
-    return arena_to_json(default_arena())
+    return default_arena_json()
 
 
 def next_event(stream: http.client.HTTPResponse, name: str) -> dict:
