@@ -333,12 +333,29 @@ nothing is seen:
   `keypoints`. With none: `gesture` `""`, confidence 0, position
   zeros, and no key points.
   - Labels: `stone`, `scissor`, `palm`, `ok`, `good` (thumbs up),
-    `chaping` (thumbs down), `1`, `3` and `4`, plus `" "` and `8` for
-    hands it wasn't sure of. The SDK names the first five and returns
-    `''` for the rest.
+    `chaping` (thumbs down), `1`, `3`, `4`, and the UGOT app's
+    gesture chart's `6`, `7`, `8` and heart, as `heart_two`; plus
+    `" "` for hands it wasn't sure of. The SDK names the first five and
+    returns `''` for the rest. The chart's 9, the index finger up and
+    hooked, came as nothing, once as `1`. A scissors hand once came as
+    `8`.
   - An open hand came as `palm` from the front, from the back and
     turned 30°; turned 60°, as `" "`. Pointing down, or making the
     phone sign, nothing.
+  - The chart's 6 (thumb and little finger out), upright or tipped as
+    the chart shows it, came as `6` at 30 cm; at 60 cm as `6` at 0.5
+    to 0.72 or `" "`, and at 1 m mostly `" "`, once `8`. 7 (thumb,
+    index and middle fingertips pinched, seen from the side) came as
+    `7` at 30 cm and at 1 m every read, and at 60 cm in 1 read of 3.
+    8 (index pointing sideways, either way, thumb up) came as `8` at
+    30 cm, 60 cm and 1 m every read, its box 124 by 112 pixels at
+    60 cm and 72 by 65 at 1 m. Turned about 30°, still in view, none
+    of 6, 7 and 8 was found at all (each seen once).
+  - Both hands making a heart, fingers touching at the top and thumbs
+    at the bottom, came as one answer, `heart_two` at 1.0, with
+    `keypoints_2` and a box around both: about 355 by 170 pixels at
+    30 cm, 170 by 91 at 60 cm and 105 by 64 at 1 m, every read, and
+    still turned 30°. One hand's half of it came as `chaping`.
 - An open hand's box was about 18 cm across and 15 high: 265 by 219
   pixels at 30 cm, 134 by 119 at 60 and 82 by 73 at 1 m, every read.
   At 1.5 m, 51 to 57 pixels across, it came as `palm` or `ok` in one
