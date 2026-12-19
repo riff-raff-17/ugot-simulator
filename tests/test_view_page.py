@@ -26,7 +26,7 @@ from dataclasses import replace
 
 import pytest
 from PIL import Image, ImageChops
-from playwright.sync_api import Browser, Page, expect, sync_playwright
+from playwright.sync_api import Browser, Locator, Page, expect, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
 
 from ugot_simulator import camera, mecanum
@@ -1143,14 +1143,18 @@ def test_arena_files_are_used_saved_as_and_deleted_from_the_page(
 # `localStorage`.
 LOOK_KEY = "ugot-simulator.robot-look"
 
-# The garage's choices, by its fields' selectors, as `DEFAULT_LOOK` in
-# looks.js has them.
+# The parts the garage has pictures of, by a look's field, as its tabs'
+# `data-part` names them.
+PARTS = ("scheme", "rim", "decal", "topper")
+
+# The garage's choices, by a look's field, as `DEFAULT_LOOK` in looks.js
+# has them.
 CLASSIC_LOOK = {
-    "#garage-scheme": "classic",
-    "#garage-rim": "classic",
-    "#garage-decal": "none",
-    "#garage-topper": "none",
-    "#garage-name": "",
+    "scheme": "classic",
+    "rim": "classic",
+    "decal": "none",
+    "topper": "none",
+    "name": "",
 }
 
 
@@ -1158,6 +1162,33 @@ def open_garage(page: Page) -> None:
     page.locator("#open-garage").click()
     expect(page.locator("#garage")).to_be_visible()
     expect(page.locator("#watching")).to_be_hidden()
+
+
+def show_part(page: Page, part: str) -> None:
+    """Shows the garage's pictures of `part`, one of `PARTS`."""
+    page.locator(f'#garage-parts [data-part="{part}"]').click()
+
+
+def tile(page: Page, part: str, value: str) -> Locator:
+    """Returns the garage's picture of `value` for `part`."""
+    return page.locator(f'#garage-tiles [data-part="{part}"] [data-value="{value}"]')
+
+
+def choose(page: Page, part: str, value: str) -> None:
+    show_part(page, part)
+    tile(page, part, value).click()
+
+
+def expect_look_shown(page: Page, look: dict[str, str]) -> None:
+    """Expects the garage's panel to show `look`, as `CLASSIC_LOOK` gives
+    one: one chosen picture of each part, and the name.
+    """
+    for part in PARTS:
+        chosen = page.locator(
+            f'#garage-tiles [data-part="{part}"] [aria-pressed="true"]'
+        )
+        expect(chosen).to_have_attribute("data-value", look[part])
+    expect(page.locator("#garage-name")).to_have_value(look["name"])
 
 
 def warnings_logged(page: Page) -> list[str]:
@@ -1328,17 +1359,17 @@ def test_every_look_is_built_without_giving_way(page: Page):
     warnings = warnings_logged(page)
     open_garage(page)
     page.locator("#garage-name").fill("Rover 7")
-    for field in ("#garage-scheme", "#garage-rim", "#garage-decal", "#garage-topper"):
-        select = page.locator(field)
-        for value in select.locator("option").evaluate_all(
-            "options => options.map((option) => option.value)"
-        ):
-            select.select_option(value)
+    for part in PARTS:
+        show_part(page, part)
+        for value in page.locator(
+            f'#garage-tiles [data-part="{part}"] [data-value]'
+        ).evaluate_all("tiles => tiles.map((tile) => tile.dataset.value)"):
+            tile(page, part, value).click()
             page.evaluate(_TWO_FRAMES)
-    page.locator("#garage-scheme").select_option("custom")
+    choose(page, "scheme", "custom")
     page.locator("#garage-body").fill("#ffffff")
     page.locator("#garage-accent").fill("#123456")
-    page.locator("#garage-topper").select_option("spoiler")
+    choose(page, "topper", "spoiler")
     page.evaluate(_TWO_FRAMES)
     page.locator("#garage-done").click()
     page.evaluate(_TWO_FRAMES)
@@ -1347,8 +1378,8 @@ def test_every_look_is_built_without_giving_way(page: Page):
 
 def test_robot_look_is_kept_after_a_reload(page: Page):
     open_garage(page)
-    page.locator("#garage-scheme").select_option("lava")
-    page.locator("#garage-decal").select_option("number")
+    choose(page, "scheme", "lava")
+    choose(page, "decal", "number")
     page.locator("#garage-number").fill("42")
     page.locator("#garage-number").dispatch_event("change")
     page.locator("#garage-name").fill("Zippy")
@@ -1356,10 +1387,11 @@ def test_robot_look_is_kept_after_a_reload(page: Page):
 
     page.reload()
     open_garage(page)
-    expect(page.locator("#garage-scheme")).to_have_value("lava")
-    expect(page.locator("#garage-decal")).to_have_value("number")
+    expect_look_shown(
+        page, CLASSIC_LOOK | {"scheme": "lava", "decal": "number", "name": "Zippy"}
+    )
+    show_part(page, "decal")
     expect(page.locator("#garage-number")).to_have_value("42")
-    expect(page.locator("#garage-name")).to_have_value("Zippy")
 
 
 @pytest.mark.parametrize(
@@ -1370,7 +1402,7 @@ def test_robot_look_is_kept_after_a_reload(page: Page):
             json.dumps(
                 {"scheme": "lava", "rim": "square", "topper": 3, "name": "Z" * 20}
             ),
-            CLASSIC_LOOK | {"#garage-scheme": "lava", "#garage-name": "Z" * 12},
+            CLASSIC_LOOK | {"scheme": "lava", "name": "Z" * 12},
         ),
     ],
     ids=["unreadable", "some-fields-wrong"],
@@ -1383,8 +1415,59 @@ def test_kept_look_takes_the_classic_choice_for_what_it_gets_wrong(
     )
     page.reload()
     open_garage(page)
-    for selector, value in shown.items():
-        expect(page.locator(selector)).to_have_value(value)
+    expect_look_shown(page, shown)
+
+
+# Returns, for each of the garage's pictures of `part`, whether it's
+# drawn: more than one colour.
+_PICTURES_DRAWN = """(part) => [...document.querySelectorAll(
+  `#garage-tiles [data-part="${part}"] canvas`)].map((canvas) => {
+  const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+  for (let i = 4; i < data.length; i += 4) {
+    if (data[i] !== data[0] || data[i + 1] !== data[1] || data[i + 2] !== data[2]) return true;
+  }
+  return false;
+})"""
+
+
+def test_garage_draws_a_picture_of_each_choice_of_the_part_shown(page: Page):
+    """Each picture is drawn into a corner of the view's canvas and copied
+    out (`Garage._drawPictures`): copied from anywhere else, it would be
+    one colour.
+    """
+    open_garage(page)
+    for part in PARTS:
+        show_part(page, part)
+        page.evaluate(_TWO_FRAMES)
+        drawn = page.evaluate(_PICTURES_DRAWN, part)
+        assert drawn and all(drawn), f"{part}: {drawn}"
+
+
+def test_pointing_at_a_picture_tries_it_on_and_only_a_click_keeps_it(page: Page):
+    open_garage(page)
+    show_part(page, "rim")
+    note = page.locator("#garage-trying")
+    tile(page, "rim", "hypno").hover()
+    expect(note).to_have_text("Trying on Hypno rims · click to keep it")
+    page.locator("#garage-name").hover()
+    expect(note).to_be_hidden()
+    assert page.evaluate(f"localStorage.getItem({json.dumps(LOOK_KEY)})") is None
+
+    tile(page, "rim", "hypno").click()
+    expect(note).to_be_hidden()
+    expect_look_shown(page, CLASSIC_LOOK | {"rim": "hypno"})
+    kept = page.evaluate(f"localStorage.getItem({json.dumps(LOOK_KEY)})")
+    assert json.loads(kept)["rim"] == "hypno"
+
+
+def test_garage_buttons_stay_in_view_while_the_panel_scrolls(page: Page):
+    open_garage(page)
+    panel = page.locator("#panel")
+    assert panel.evaluate("(panel) => panel.scrollHeight > panel.clientHeight")
+    for end in ("0", "panel.scrollHeight"):
+        panel.evaluate(f"(panel) => panel.scrollTo(0, {end})")
+        for button in ("#garage-random", "#garage-reset", "#garage-done"):
+            expect(page.locator(button)).to_be_in_viewport(ratio=1)
 
 
 def test_look_that_fails_to_build_gives_way_to_the_robot_without_one(page: Page):
