@@ -2,6 +2,8 @@
 skips, and what a program starting does.
 """
 
+import http.client
+import json
 import logging
 import re
 import socket
@@ -132,6 +134,28 @@ def test_upload_with_no_file_fails(simulator_address):
         timeout=5,
     )
     assert response.json()["code"] != 0
+
+
+@pytest.mark.usefixtures("picture_server")
+@pytest.mark.parametrize("length", ["abc", "-1", str(10**12)])
+def test_upload_of_no_length_it_can_read_fails_unread(simulator_address, length):
+    upload = http.client.HTTPConnection(
+        simulator_address, fake_robot.PICTURE_PORT, timeout=5
+    )
+    upload.putrequest("POST", "/vision/picture")
+    upload.putheader("Content-Length", length)
+    upload.endheaders()
+    assert json.loads(upload.getresponse().read())["code"] != 0
+    upload.close()
+
+
+@pytest.mark.usefixtures("picture_server")
+def test_upload_that_stops_arriving_is_closed(simulator_address, monkeypatch):
+    monkeypatch.setattr(fake_robot, "_UPLOAD_TIMEOUT_S", 0.1)
+    upload = socket.create_connection((simulator_address, fake_robot.PICTURE_PORT), 5)
+    upload.sendall(b"POST /vision/picture HTTP/1.1\r\nContent-Length: 10\r\n\r\n")
+    assert upload.recv(1) == b""
+    upload.close()
 
 
 # A program starting, which its `initialize` marks (ADR-0021).

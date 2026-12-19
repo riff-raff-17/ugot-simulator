@@ -506,7 +506,7 @@ class _Handlers:
                     self._ready_s.pop(model, None)
             else:
                 self._ready_s.clear()
-            if LINE_MODEL not in self._ready_s:
+            if not request.models or LINE_MODEL in request.models:
                 self._line_type = None
         return vision_pb2.ReleaseModelResponse()
 

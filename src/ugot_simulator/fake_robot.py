@@ -40,6 +40,13 @@ PICTURE_PORT = 7000
 # How often `PictureServer`'s thread looks for `PictureServer.close`,
 # which waits for it, in seconds.
 _CLOSE_CHECK_S = 0.05
+# The largest upload `PictureServer` reads, in bytes: many times one of
+# the camera's pictures, which is all the SDK uploads.
+_MAX_UPLOAD_BYTES = 2_000_000
+# How long `PictureServer` waits for each part of an upload to arrive,
+# and for its answer to be taken, in seconds, before it closes the
+# connection.
+_UPLOAD_TIMEOUT_S = 10
 
 # `ugot` releases the simulator has been tested with; any other gets a
 # warning at start (ADR-0004).
@@ -621,10 +628,24 @@ def serve_pictures(host: str, faces: RegisteredFaces) -> PictureServer | None:
 class _PictureHandler(BaseHTTPRequestHandler):
     server: PictureServer
 
+    def setup(self) -> None:
+        super().setup()
+        # `handle_one_request` ends a request that meets it.
+        self.connection.settimeout(_UPLOAD_TIMEOUT_S)
+
     def do_POST(self) -> None:
-        # Read whole, so the SDK has sent it all before the answer.
-        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
-        upload = _uploaded_file(self.headers.get("Content-Type", ""), body)
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            length = -1
+        if 0 <= length <= _MAX_UPLOAD_BYTES:
+            # Read whole, so the SDK has sent it all before the answer.
+            body = self.rfile.read(length)
+            upload = _uploaded_file(self.headers.get("Content-Type", ""), body)
+        else:
+            # Left unread, so nothing more can be read from the connection.
+            upload = None
+            self.close_connection = True
         if upload is None:
             # The SDK reads any `code` but 0 as a failed upload.
             answer = {"code": 1, "msg": "no file in the upload"}
