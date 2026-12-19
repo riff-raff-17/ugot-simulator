@@ -164,6 +164,10 @@ On robot software V1.15.2.1.
   counting up across programs (1, later 17). Then `readCameraData`
   answers code 0, `success`, with `nDataLen` the JPEG's size in bytes.
   Right after `open_camera`, a read sometimes brings nothing.
+- A program that ends closes the camera, through the SDK's cleanup.
+  One killed first leaves it open: the next program's reads bring
+  pictures without `open_camera`, until `closeCamera` with the killed
+  program's client ID closes it (seen once).
 - Pictures are 640 by 480 colour JPEGs, 4:2:2, with quality 20's
   quantization tables rounded down, 12 to 14 KB. A read takes 11 to
   82 ms over Wi-Fi, a median of 23 ms with reads 0.05 to 1 s apart and

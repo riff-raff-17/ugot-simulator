@@ -256,6 +256,18 @@ def test_camera_is_read_once_it_is_opened(got, caplog):
     assert not caplog.records
 
 
+def test_camera_left_open_is_read_until_closed(robot, connect_sdk):
+    # As on the robot (docs/robot-behaviour.md › Pictures): a program
+    # killed before the SDK's cleanup leaves the camera open.
+    killed = connect_sdk()
+    killed.open_camera()
+    got = connect_sdk()
+    assert got.read_camera_data() is not None
+
+    got.VISION.closeCamera(killed.VISION.camera_client_id)
+    assert got.read_camera_data() is None
+
+
 def test_face_card_reaching_behind_the_lens_is_drawn_without_its_picture():
     # Along the robot's right side, facing it, from behind the lens at
     # (100, 100) to where the picture's right side takes it in: its
