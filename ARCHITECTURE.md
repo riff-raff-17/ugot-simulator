@@ -150,7 +150,7 @@ can change without changing the rest of the simulation.
   and which blocks the robot as an obstacle does.
 - **Track**: black tape on the arena's floor, as straight pieces
   between points, which line following follows
-  ([0017](docs/decisions/0017-line-following-measures-tracks-from-a-picture.md)).
+  ([0031](docs/decisions/0031-line-following-sees-tracks-from-the-near-row.md)).
   Not the mat's lines, which only mark distances.
 - **Junction**: a point where tracks meet, and 3 straight pieces of
   them (a Y or a T) or 4 (a crossroad) leave.
@@ -187,7 +187,7 @@ can change without changing the rest of the simulation.
 - [0014: Skipped-call warnings name SDK methods, once for each program](docs/decisions/0014-skipped-call-warnings-once-for-each-program.md)
 - [0015: Camera pictures are drawn in Python](docs/decisions/0015-camera-pictures-drawn-in-python.md) (superseded by 0022)
 - [0016: Colour recognition measures props from a picture of their own](docs/decisions/0016-colour-recognition-measures-props-from-a-picture.md)
-- [0017: Line following measures tracks from a picture of their own](docs/decisions/0017-line-following-measures-tracks-from-a-picture.md)
+- [0017: Line following measures tracks from a picture of their own](docs/decisions/0017-line-following-measures-tracks-from-a-picture.md) (superseded by 0031)
 - [0018: AprilTag recognition reports tags that show whole](docs/decisions/0018-apriltag-recognition-reports-tags-that-show-whole.md)
 - [0019: Arenas are JSON files, read when the simulator starts](docs/decisions/0019-arenas-are-json-files-read-at-start.md) (superseded by 0020)
 - [0020: Arenas are designed in the view, and the simulator checks, saves and uses them](docs/decisions/0020-arenas-designed-in-the-view-saved-by-the-simulator.md) (superseded by 0023)
@@ -201,3 +201,4 @@ can change without changing the rest of the simulation.
 - [0028: Faces, hands and text are cards, reported when they show whole](docs/decisions/0028-faces-hands-and-text-are-cards-reported-whole.md)
 - [0029: Faces are registered from the simulator's pictures, until it stops](docs/decisions/0029-faces-registered-from-the-simulators-pictures.md)
 - [0030: A model just loaded is ready as late as the robot's](docs/decisions/0030-a-model-just-loaded-is-ready-as-late-as-the-robots.md)
+- [0031: Line following measures tracks from a picture of their own, from the near row](docs/decisions/0031-line-following-sees-tracks-from-the-near-row.md)
