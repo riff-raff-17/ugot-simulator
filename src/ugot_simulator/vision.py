@@ -159,9 +159,8 @@ FACE_CONFIDENCE = 0.9
 # Face attributes' codes for each of `arena.PEOPLE`'s genders, and for
 # each of `arena.EMOTIONS` and `arena.MASKS` (docs/robot-behaviour.md ›
 # Faces). Which person is which gender is the simulator's choice: the
-# SDK names 0 a man and 1 a woman. The robot wasn't seen to answer
-# angry: 0 is what the SDK names angry. It answered a mask under the
-# nose 1 or 2: 2 is what the SDK's own comment gives.
+# SDK names 0 a man and 1 a woman. A mask under the nose takes the
+# robot's answer in two runs of three.
 _GENDERS = {"A": 0, "B": 0, "C": 1, "D": 1}
 _EMOTIONS = {"angry": 0, "happy": 1, "calm": 2, "surprised": 3}
 _MASKS = {"worn": 0, "none": 1, "under the nose": 2}
