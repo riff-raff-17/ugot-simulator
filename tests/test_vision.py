@@ -1,7 +1,7 @@
 """The vision models through the SDK: loading and releasing them, the
 answers of colour recognition, single-track line following, AprilTag
-recognition, face recognition and face attributes, and registering
-faces.
+recognition, face recognition and face attributes, gesture and text
+recognition, and registering faces.
 """
 
 import base64
@@ -26,6 +26,7 @@ from ugot_simulator.arena import (
     Pose,
     Prop,
     Tag,
+    Text,
     Track,
 )
 from ugot_simulator.arena_file import default_arena
@@ -38,6 +39,7 @@ from ugot_simulator.vision import (
     GESTURE_MODEL,
     LINE_MODEL,
     SINGLE_TRACK,
+    TEXT_MODEL,
 )
 
 
@@ -122,10 +124,10 @@ def test_model_just_loaded_answers_as_not_loaded_until_ready(
 
 
 def test_loaded_model_not_simulated_is_skipped(got, caplog):
-    got.load_models(["word_recognition"])
-    got.get_words_result()
+    got.load_models(["traffic_sign"])
+    got.get_traffic_total_info()
     [record] = caplog.records
-    assert "get_words_result" in record.getMessage()
+    assert "get_traffic_total_info" in record.getMessage()
 
 
 # A robot facing up the default arena, its camera's lens at `LENS_Y_CM`.
@@ -911,3 +913,119 @@ def test_largest_hand_card_alone_is_reported(start_simulation, connect_sdk):
     got = connect_sdk()
     assert got.load_models([GESTURE_MODEL])
     assert got.get_gesture_result() == "Stone"
+
+
+def text_card(
+    ahead_cm: float,
+    right_cm: float = 0,
+    lines: tuple[str, ...] = ("Start",),
+    text_cm: float = 1.3,
+) -> Card:
+    """Returns a card with `lines`, its capitals `text_cm` high, as the
+    robot's "Start" card's were by default, `ahead_cm` ahead of `POSE`'s
+    lens, face to face, and `right_cm` to its right, facing it.
+    """
+    return Card(
+        POSE.x_cm + right_cm,
+        LENS_Y_CM + ahead_cm + CARD_THICKNESS_CM / 2,
+        180,
+        Text(lines, text_cm),
+    )
+
+
+def text_answer(*things, pose: Pose = POSE) -> dict:
+    """Returns text recognition's answer from `pose`, with `things` alone
+    in the default arena.
+    """
+    simulation = mecanum.simulation(arena_with(*things, pose=pose))
+    return json.loads(vision.text_answer(simulation, mecanum.CAMERA))
+
+
+def words(*things, pose: Pose = POSE) -> list[str]:
+    """Returns text recognition's `words` from `pose`, with `things` alone
+    in the default arena, [] for none.
+    """
+    answer = text_answer(*things, pose=pose)
+    return answer.get("words", [])
+
+
+def test_no_text_is_answered_as_the_robot_did():
+    """docs/robot-behaviour.md › Text recognition."""
+    assert text_answer() == {"score": 0}
+
+
+def test_text_is_reported_with_its_score():
+    assert text_answer(text_card(30)) == {
+        "score": vision.TEXT_SCORE,
+        "words": ["Start"],
+    }
+
+
+@pytest.mark.parametrize(
+    ("card", "pose", "reported"),
+    [
+        (text_card(15), POSE, True),
+        (text_card(50), POSE, True),
+        (text_card(55), POSE, False),
+        (text_card(90, text_cm=2.3), POSE, True),
+        (text_card(100, text_cm=2.3), POSE, False),
+        (text_card(30, right_cm=-18), POSE, True),
+        # Partly past the picture's left side.
+        (text_card(30, right_cm=-21), POSE, False),
+        (text_card(30), facing_turned(text_card(30), 45), True),
+        (text_card(30), facing_turned(text_card(30), 60), False),
+        (replace(text_card(30), facing_deg=0), POSE, False),
+    ],
+    ids=[
+        "15 cm",
+        "50 cm",
+        "55 cm",
+        "2.3 cm at 90 cm",
+        "2.3 cm at 1 m",
+        "18 cm left",
+        "21 cm left",
+        "turned 45°",
+        "turned 60°",
+        "from behind",
+    ],
+)
+def test_text_is_reported_only_if_whole_and_within_its_limits(card, pose, reported):
+    """`LEAST_TEXT_PX` and `MOST_TEXT_TURN_DEG`: docs/robot-behaviour.md ›
+    Text recognition.
+    """
+    assert words(card, pose=pose) == (["Start"] if reported else [])
+
+
+def test_text_partly_hidden_isnt_reported():
+    """ADR-0032: whole or nothing, where the robot read what showed."""
+    card = text_card(40)
+    # A box just in front, about as high as the letters' middle.
+    box = Obstacle(card.x_cm, LENS_Y_CM + 38, 10, 2, 2)
+    assert words(card) == ["Start"]
+    assert words(card, box) == []
+
+
+def test_lines_come_bottom_first_and_at_one_height_right_first():
+    """As the robot's: docs/robot-behaviour.md › Text recognition."""
+    assert words(text_card(40, lines=("Turn left", "at the", "GATE 3"))) == [
+        "GATE 3",
+        "at the",
+        "Turn left",
+    ]
+    left, right = (
+        text_card(30, right_cm=-5, lines=("Left",)),
+        text_card(30, right_cm=5, lines=("Right",)),
+    )
+    assert words(left, right) == ["Right", "Left"]
+    # Farther, so higher in the picture.
+    assert words(left, replace(right, y_cm=right.y_cm + 15)) == ["Left", "Right"]
+    assert words(replace(left, y_cm=left.y_cm + 15), right) == ["Right", "Left"]
+
+
+def test_text_comes_through_the_sdk_as_the_robots_does(start_simulation, connect_sdk):
+    start_simulation(arena_with(text_card(40, lines=("Left", "Right"))))
+    got = connect_sdk()
+    assert got.load_models([TEXT_MODEL])
+    time.sleep(vision.FIRST_LOAD_S)
+    # Joined by the SDK, bottom line first.
+    assert got.get_words_result() == "Right,Left"

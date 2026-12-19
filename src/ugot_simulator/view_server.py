@@ -42,7 +42,8 @@ edits-from-this-computer):
   `ViewServer.set_keep_position`, answered with it.
 
 Any page may also `GET /card-picture`, with a face card's `face`,
-`emotion` and `mask`, or a hand card's `hand`: its picture, as
+`emotion` and `mask`, a hand card's `hand`, or a text card's lines, top
+first, each as a `text`: its picture, as
 `card_pictures.png` draws it (ADR-0032), at the URL `arena_json` gives.
 """
 
@@ -73,6 +74,7 @@ from ugot_simulator.arena import (
     DEFAULT_FACE_CM,
     DEFAULT_MASK,
     DEFAULT_TAG_CM,
+    DEFAULT_TEXT_CM,
     DEFAULT_WALL_HEIGHT_CM,
     EMOTIONS,
     FACE_CARD_PER_FACE,
@@ -80,6 +82,8 @@ from ugot_simulator.arena import (
     HAND_CARD_CM,
     MASKS,
     MAX_SIDE_CM,
+    MOST_LINE_CHARACTERS,
+    MOST_TEXT_LINES,
     PEOPLE,
     PROP_COLOURS,
     PROP_SHAPES,
@@ -90,6 +94,7 @@ from ugot_simulator.arena import (
     Hand,
     Problem,
     Tag,
+    Text,
 )
 from ugot_simulator.arena_file import (
     ArenaFileError,
@@ -239,7 +244,9 @@ def arena_json(arena: Arena) -> dict:
         if isinstance(printed, Tag):
             sent_card["cells"] = printed.cells()
             continue
-        if isinstance(printed, Hand):
+        if isinstance(printed, Text):
+            query = {"text": printed.lines}
+        elif isinstance(printed, Hand):
             query = {"hand": printed.gesture}
         else:
             query = {
@@ -247,7 +254,7 @@ def arena_json(arena: Arena) -> dict:
                 "emotion": printed.emotion,
                 "mask": printed.mask,
             }
-        sent_card["picture_url"] = f"card-picture?{urlencode(query)}"
+        sent_card["picture_url"] = f"card-picture?{urlencode(query, doseq=True)}"
     return sent
 
 
@@ -262,10 +269,17 @@ _EDITING = {
         "face_cm": DEFAULT_FACE_CM,
         "emotion": DEFAULT_EMOTION,
         "mask": DEFAULT_MASK,
+        "text_cm": DEFAULT_TEXT_CM,
     },
     "card_cm_per_tag_cm": CARD_CELLS / TAG_CELLS,
     "card_cm_per_face_cm": FACE_CARD_PER_FACE,
     "hand_card_cm": HAND_CARD_CM,
+    "most_text_lines": MOST_TEXT_LINES,
+    "most_line_characters": MOST_LINE_CHARACTERS,
+    # What a text card's width is worked out from, in its capitals'
+    # heights, as `card_pictures.text_card_capitals` works it out.
+    "text_advances": card_pictures.text_advances(),
+    "text_margin": card_pictures.TEXT_MARGIN,
     "card_thickness_cm": CARD_THICKNESS_CM,
     "prop_shapes": PROP_SHAPES,
     "prop_colours": PROP_COLOURS,
@@ -831,9 +845,11 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _send_card_picture(self) -> None:
         query = parse_qs(urlsplit(self.path).query)
-        printed: Face | Hand
+        printed: Face | Hand | Text
         try:
-            if "hand" in query:
+            if "text" in query:
+                printed = Text(tuple(query["text"]), DEFAULT_TEXT_CM)
+            elif "hand" in query:
                 printed = Hand(query["hand"][0])
             else:
                 printed = Face(

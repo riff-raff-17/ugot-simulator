@@ -15,7 +15,7 @@ from dataclasses import replace
 import pytest
 
 from ugot_simulator import card_pictures, mecanum, view_server
-from ugot_simulator.arena import Card, Face, Hand
+from ugot_simulator.arena import Card, Face, Hand, Text
 from ugot_simulator.arena_file import (
     default_arena,
     default_arena_json,
@@ -220,6 +220,27 @@ def test_hand_cards_picture_is_served_at_the_url_the_arena_gives(served):
     assert answer.status == 200
     assert answer.read() == card_pictures.png(hand)
     assert get(server, "/card-picture?hand=wave").status == 404
+
+
+def test_text_cards_picture_is_served_at_the_url_the_arena_gives(served):
+    server, *_ = served
+    text = Text(("Turn left", "at 3"), 2)
+    arena = replace(default_arena(), cards=(Card(50, 2, 0, text),))
+    [sent] = view_server.arena_json(arena)["cards"]
+    answer = get(server, f"/{sent['picture_url']}")
+    assert answer.status == 200
+    assert answer.read() == card_pictures.png(text)
+    assert get(server, "/card-picture?text=Caf%C3%A9").status == 404
+
+
+def test_editor_works_out_a_text_cards_width_as_the_simulator_does(served):
+    """As editor.js's `_footprint` does, from what the stream sends it."""
+    server, *_ = served
+    editing = next_event(get(server, "/state"), "arena")["editing"]
+    text = Text(("Turn left", "at the", "GATE 3"), 2)
+    longest = max(sum(editing["text_advances"][c] for c in line) for line in text.lines)
+    width = (longest + 2 * editing["text_margin"]) * text.text_cm
+    assert width == pytest.approx(text.card_cm()[0])
 
 
 def test_stream_sends_the_arena_then_the_state(served):

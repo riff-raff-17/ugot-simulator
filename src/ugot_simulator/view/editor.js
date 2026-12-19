@@ -12,7 +12,7 @@
 // handles, outlines and problems, in arena centimetres turned into
 // pixels by `View.screenPoint`.
 
-import { MAT_LINE_STEP_CM, WALL_THICKNESS_CM, gestureName } from './arena.js';
+import { MAT_LINE_STEP_CM, WALL_THICKNESS_CM, gestureName, textName } from './arena.js';
 
 // The mat's grid that positions snap to, in cm: half its finest lines.
 const GRID_CM = MAT_LINE_STEP_CM / 2;
@@ -55,12 +55,18 @@ const FACINGS = [[0, 'Up (0°)'], [90, 'Left (90°)'], [180, 'Down (180°)'], [2
 // What a card can show, by the name `cardPicture` gives it, in a
 // student's words; and every key an arena file gives one of them with,
 // as arena_file.py's `_card` reads them.
-const CARD_PICTURES = [['tag', 'AprilTag'], ['face', 'Face'], ['hand', 'Hand']];
-const CARD_PICTURE_KEYS = ['tag_id', 'tag_cm', 'face', 'emotion', 'mask', 'face_cm', 'hand'];
+const CARD_PICTURES = [['tag', 'AprilTag'], ['face', 'Face'], ['hand', 'Hand'], ['text', 'Text']];
+const CARD_PICTURE_KEYS = [
+  'tag_id', 'tag_cm', 'face', 'emotion', 'mask', 'face_cm', 'hand', 'text', 'text_cm',
+];
+// What a new text card says.
+const NEW_TEXT = ['Start'];
 
-// Returns what a card in an arena file shows: 'face', 'hand' or 'tag'.
+// Returns what a card in an arena file shows: 'face', 'hand', 'text' or
+// 'tag'.
 function cardPicture(card) {
   if ('face' in card) return 'face';
+  if ('text' in card) return 'text';
   return 'hand' in card ? 'hand' : 'tag';
 }
 
@@ -68,7 +74,20 @@ function cardPicture(card) {
 function cardLabel(card) {
   const shows = cardPicture(card);
   if (shows === 'face') return `Face ${card.face}`;
+  if (shows === 'text') return `Text ${textName(card.text)}`;
   return shows === 'hand' ? `Hand ${gestureName(card.hand)}` : `ID ${card.tag_id}`;
+}
+
+// Returns what's typed in a text card's box, `typed`, as lines a text
+// card can have (arena.py's `Text`), by `rules`: characters it has no
+// advance for dropped, each line cut to the most characters and
+// trimmed, empty lines left out, and lines past the most left out too.
+function textLines(typed, rules) {
+  return typed.split('\n')
+    .map((line) => [...line].filter((c) => c in rules.text_advances).join('')
+      .slice(0, rules.most_line_characters).trim())
+    .filter((line) => line !== '')
+    .slice(0, rules.most_text_lines);
 }
 
 const HINTS = {
@@ -451,6 +470,7 @@ export class Editor {
         for (const key of CARD_PICTURE_KEYS) delete card[key];
         if (shows.value === 'face') card.face = this._rules.people[0];
         else if (shows.value === 'hand') card.hand = this._rules.gestures[0];
+        else if (shows.value === 'text') card.text = [...NEW_TEXT];
         else card.tag_id = this._nextTagId();
       }));
       container.append(field('Shows', shows));
@@ -461,6 +481,19 @@ export class Editor {
         choice('Mask', 'mask', named(this._rules.masks), undefined, defaults.mask);
       } else if (cardPicture(item()) === 'hand') {
         choice('Gesture', 'hand', this._rules.gestures.map((g) => [g, gestureName(g)]));
+      } else if (cardPicture(item()) === 'text') {
+        const text = document.createElement('textarea');
+        text.rows = this._rules.most_text_lines;
+        shown(text, () => item().text.join('\n'));
+        text.addEventListener('change', () => {
+          this._change(() => {
+            const lines = textLines(text.value, this._rules);
+            if (lines.length) item().text = lines;
+          });
+          // What's kept, though the box may still have the focus.
+          text.value = item().text.join('\n');
+        });
+        container.append(field('Lines', text));
       } else {
         const tags = Array.from({ length: this._rules.tag_ids }, (_, id) => [id, String(id)]);
         choice('Tag ID', 'tag_id', tags, Number);
@@ -474,6 +507,8 @@ export class Editor {
         number('Face width, cm', 'face_cm', { optional: true, placeholder: defaults.face_cm });
       } else if (cardPicture(item()) === 'tag') {
         number('Tag size, cm', 'tag_cm', { optional: true, placeholder: defaults.tag_cm });
+      } else if (cardPicture(item()) === 'text') {
+        number('Capitals, cm', 'text_cm', { optional: true, placeholder: defaults.text_cm });
       }
     } else if (selected.kind === 'tracks') {
       title.textContent = `Track ${selected.index + 1}`;
@@ -841,6 +876,13 @@ export class Editor {
     const sizes = {
       face: () => (item.face_cm ?? defaults.face_cm) * this._rules.card_cm_per_face_cm,
       hand: () => this._rules.hand_card_cm,
+      text: () => {
+        const { text_advances: advances, text_margin: margin } = this._rules;
+        const longest = Math.max(...item.text.map(
+          (line) => [...line].reduce((length, c) => length + (advances[c] ?? 0), 0),
+        ));
+        return (longest + 2 * margin) * (item.text_cm ?? defaults.text_cm);
+      },
       tag: () => (item.tag_cm ?? defaults.tag_cm) * this._rules.card_cm_per_tag_cm,
     };
     const size = sizes[cardPicture(item)]();

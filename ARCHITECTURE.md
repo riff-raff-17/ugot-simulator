@@ -157,7 +157,7 @@ can change without changing the rest of the simulation.
 - **Card**: an upright card in the arena with a picture on it: an
   AprilTag, which AprilTag recognition sees
   ([0018](docs/decisions/0018-apriltag-recognition-reports-tags-that-show-whole.md)),
-  or a drawn face or hand
+  or a drawn face, a drawn hand or text
   ([0032](docs/decisions/0032-hands-make-the-robots-gestures-with-limits-by-gesture.md)).
   It blocks the robot as an obstacle does.
 - **Simulation**: the arena, the simulated robot in it and the clock
