@@ -204,11 +204,16 @@ def test_file_saved_with_a_byte_order_mark_loads(tmp_path):
             '"start": {"x_cm": 30, "y_cm": 25}}',
             ": the arena's width_cm is too large a number",
         ),
-        ("[" * 100_000, " has more brackets inside each other than an arena has"),
     ],
 )
 def test_json_mistake_is_said_in_a_students_terms(tmp_path, text, said):
     assert problem(tmp_path, text) == said
+
+
+def test_brackets_nested_too_deep_to_read_are_refused(tmp_path):
+    # How deep that is goes by the Python and the system's stack; where
+    # all of these are read, the file is refused for what it lacks.
+    assert problem(tmp_path, "[" * 100_000)
 
 
 # Python 3.13 and later name a comma after the last thing, where it is;
