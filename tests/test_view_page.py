@@ -22,6 +22,7 @@ import json
 import logging
 import os
 import time
+from dataclasses import replace
 
 import pytest
 from PIL import Image, ImageChops
@@ -213,6 +214,16 @@ def test_panel_shows_the_robots_camera_until_unticked(page: Page):
     assert picture_stays_blank(page)
 
 
+def test_camera_picture_isnt_drawn_with_the_panel_closed(page: Page):
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+    toggle = page.locator("#toggle-panel")
+    toggle.click()
+    expect(page.locator("#panel")).to_be_hidden()
+    assert picture_stays_blank(page)
+    toggle.click()
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+
+
 # Run in the page before its own scripts: holds back every animation
 # frame until `window.framesHeld` is set to false, as a page loading
 # slowly may not draw until the arena and states have arrived.
@@ -381,6 +392,81 @@ def test_camera_picture_shows_a_face_card_where_the_simulators_camera_does(
     # Each edge within 3 of the picture's pixels, for the picture's
     # filtering as well as its edges' smoothing.
     assert found == [pytest.approx(edge * scale, abs=3) for edge in expected]
+
+
+def test_card_picture_that_failed_to_load_is_asked_for_again(page: Page, served):
+    _, simulation, *_ = served
+    asked = []
+
+    def answer(route) -> None:
+        asked.append(route.request.url)
+        if len(asked) == 1:
+            # No picture, as from a simulator stopped partway.
+            route.fulfill(status=200, content_type="image/png", body=b"")
+        else:
+            route.continue_()
+
+    page.route("**/card-picture*", answer)
+    arena = arena_from_json(
+        {
+            "width_cm": 100,
+            "depth_cm": 80,
+            "start": {"x_cm": 50, "y_cm": 30},
+            "cards": [{"face": "B", "x_cm": 50, "y_cm": 79.85, "facing_deg": 180}],
+        }
+    )
+    simulation.use_arena(arena)
+    page.wait_for_function(
+        "performance.getEntriesByType('resource').some((e) => e.name.includes('card-picture'))",
+        timeout=TIMEOUT_S * 1000,
+    )
+    assert len(asked) == 1
+    # The same arena again, as when it's saved.
+    simulation.use_arena(replace(arena))
+    page.wait_for_function(
+        "performance.getEntriesByType('resource').filter((e) => e.name.includes('card-picture')).length === 2",
+        timeout=TIMEOUT_S * 1000,
+    )
+    assert asked == [asked[0]] * 2
+
+
+# Run in the page before its own scripts: adds up the bytes WebGL takes
+# into its buffers, in `window.bufferBytes`.
+_COUNT_BUFFER_BYTES = """(() => {
+  window.bufferBytes = 0;
+  const gl = WebGL2RenderingContext.prototype;
+  const part = gl.bufferSubData;
+  gl.bufferSubData = function (target, offset, data, from, length) {
+    window.bufferBytes += length ? length * data.BYTES_PER_ELEMENT : data.byteLength;
+    return part.apply(this, arguments);
+  };
+  const whole = gl.bufferData;
+  gl.bufferData = function (target, data) {
+    if (data?.byteLength) window.bufferBytes += data.byteLength;
+    return whole.apply(this, arguments);
+  };
+})();"""
+
+
+def test_trail_is_sent_to_the_graphics_card_only_as_it_grows(page: Page, served):
+    _, simulation, clock, _ = served
+    page.add_init_script(_COUNT_BUFFER_BYTES)
+    page.reload()
+    position = page.locator("#position")
+    expect(position).to_have_text(readings(simulation.snapshot())["#position"])
+    page.evaluate(_TWO_FRAMES)
+
+    # Still, at its start: nothing of the trail has changed.
+    page.evaluate("window.bufferBytes = 0")
+    page.evaluate(_TWO_FRAMES)
+    assert page.evaluate("window.bufferBytes") == 0
+
+    simulation.start_move(mecanum.motion(0, 10, 0), 5)
+    clock.now_s += 2
+    expect(position).to_have_text(readings(simulation.snapshot())["#position"])
+    page.evaluate(_TWO_FRAMES)
+    # What it grew by, and not the whole of what it can hold.
+    assert 0 < page.evaluate("window.bufferBytes") < 100_000
 
 
 def test_panel_shows_the_state_as_the_robot_moves(page: Page, served):
