@@ -477,6 +477,40 @@ def test_save_that_cant_be_written_leaves_no_file_it_made(tmp_path, monkeypatch,
         assert load_arena(path)[1] == LEAST
 
 
+def test_save_refused_over_a_read_only_file_leaves_no_file_it_made(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "arena.json"
+    save_arena(path, LEAST, new=True)
+    path.chmod(stat.S_IREAD)
+    os_replace, os_unlink = os.replace, os.unlink
+
+    def refused(name) -> bool:
+        return not os.stat(name).st_mode & stat.S_IWRITE
+
+    # As on Windows, which neither replaces nor deletes a read-only file.
+    def windows_replace(source, target) -> None:
+        if refused(target):
+            raise PermissionError(errno.EACCES, "Access is denied")
+        os_replace(source, target)
+
+    def windows_unlink(name) -> None:
+        if refused(name):
+            raise PermissionError(errno.EACCES, "Access is denied")
+        os_unlink(name)
+
+    try:
+        with monkeypatch.context() as patched:
+            patched.setattr(os, "replace", windows_replace)
+            patched.setattr(os, "unlink", windows_unlink)
+            with pytest.raises(PermissionError):
+                save_arena(path, LEAST | {"width_cm": 300}, new=False)
+        assert [file.name for file in tmp_path.iterdir()] == ["arena.json"]
+        assert load_arena(path)[1] == LEAST
+    finally:
+        path.chmod(stat.S_IREAD | stat.S_IWRITE)
+
+
 def test_new_file_isnt_written_over_one_already_there(tmp_path):
     path = written(tmp_path, "not an arena")
     with pytest.raises(FileExistsError):
