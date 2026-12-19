@@ -10,8 +10,12 @@ import * as THREE from 'three';
 
 // How thick the walls are, outside the arena's floor.
 export const WALL_THICKNESS_CM = 2;
-// Pixels per centimetre in the mat's texture.
+// Pixels per centimetre in the mat's texture, and the longest the
+// texture's side may be, in pixels: longer, some graphics cards draw
+// it black. A mat that would be longer gets fewer pixels per
+// centimetre.
 const MAT_PX_PER_CM = 4;
+const MAT_MOST_PX = 4096;
 // How wide a track's tape is: arena.py's `TRACK_CM`.
 const TRACK_CM = 2;
 // The mat's lines: one every `MAT_LINE_STEP_CM`, and every
@@ -326,10 +330,12 @@ export function disposeArena(group, successor = null) {
 // camera.py's `_track_shapes` draws them.
 function matTexture(arena, maxAnisotropy) {
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(arena.width_cm * MAT_PX_PER_CM);
-  canvas.height = Math.round(arena.depth_cm * MAT_PX_PER_CM);
+  const longestCm = Math.max(arena.width_cm, arena.depth_cm);
+  const pxPerCm = Math.min(MAT_PX_PER_CM, MAT_MOST_PX / Math.max(longestCm, 1));
+  canvas.width = Math.round(arena.width_cm * pxPerCm);
+  canvas.height = Math.round(arena.depth_cm * pxPerCm);
   const context = canvas.getContext('2d');
-  const px = (cm) => cm * MAT_PX_PER_CM;
+  const px = (cm) => cm * pxPerCm;
   // Canvas rows go down from the arena's far side, y = depth.
   const row = (yCm) => px(arena.depth_cm - yCm);
 

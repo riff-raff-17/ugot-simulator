@@ -327,6 +327,7 @@ export class Editor {
       selected,
       selected?.point === undefined ? null : Array.isArray(item.points[selected.point]),
       selected?.kind === 'props' ? item.shape : null,
+      selected?.kind === 'cards' ? cardPicture(item) : null,
     ]);
     if (layout === this._selectedLayout) {
       for (const update of this._selectedUpdates) update();
@@ -392,10 +393,13 @@ export class Editor {
       }));
       container.append(field(label, input));
     };
-    const choice = (label, key, options, parse = (value) => value, fallback = undefined) => {
+    const choice = (
+      label, key, options, parse = (value) => value, fallback = undefined,
+      listed = (value) => value,
+    ) => {
       const select = document.createElement('select');
       for (const [value, text] of options) select.append(new Option(text, value));
-      shown(select, () => item()[key] ?? fallback);
+      shown(select, () => listed(item()[key] ?? fallback));
       select.addEventListener('change', () => this._change(() => {
         item()[key] = parse(select.value);
       }));
@@ -434,16 +438,12 @@ export class Editor {
       const shows = document.createElement('select');
       for (const [value, text] of CARD_PICTURES) shows.append(new Option(text, value));
       shown(shows, () => cardPicture(item()));
-      shows.addEventListener('change', () => {
-        this._change(() => {
-          const card = item();
-          for (const key of CARD_PICTURE_KEYS) delete card[key];
-          if (shows.value === 'face') card.face = this._rules.people[0];
-          else card.tag_id = this._nextTagId();
-        });
-        // Each picture has fields of its own.
-        this._buildSelected();
-      });
+      shows.addEventListener('change', () => this._change(() => {
+        const card = item();
+        for (const key of CARD_PICTURE_KEYS) delete card[key];
+        if (shows.value === 'face') card.face = this._rules.people[0];
+        else card.tag_id = this._nextTagId();
+      }));
       container.append(field('Shows', shows));
       const named = (values) => values.map((value) => [value, value]);
       if (cardPicture(item()) === 'face') {
@@ -456,7 +456,9 @@ export class Editor {
       }
       number('x, cm', 'x_cm');
       number('y, cm', 'y_cm');
-      choice('Facing', 'facing_deg', FACINGS, Number);
+      // A file may give one of `FACINGS` a whole turn or more off, as -90.
+      choice('Facing', 'facing_deg', FACINGS, Number, undefined,
+        (deg) => ((deg % 360) + 360) % 360);
       if (cardPicture(item()) === 'face') {
         number('Face width, cm', 'face_cm', { optional: true, placeholder: defaults.face_cm });
       } else {
