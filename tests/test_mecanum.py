@@ -67,7 +67,7 @@ def test_forward_turns_every_wheel_at_the_speed_over_its_circumference():
 
 
 def test_wheel_directions_match_the_robot():
-    """docs/robot-behaviour.md › Mecanum robot."""
+    """docs/robot-behaviour.md › Wheels."""
     assert signs(mecanum.motion(10, 0, 0).wheel_rpm) == (1, -1, -1, 1)
     assert signs(mecanum.motion(0, 0, 45).wheel_rpm) == (-1, 1, -1, 1)
 
@@ -164,7 +164,7 @@ def test_continuous_move_keeps_going_until_stopped(simulator, drive, stop, wheel
 
 
 def test_motor_control_drives_at_the_wheels_speed(simulator):
-    """The robot's speed at 60 RPM: docs/robot-behaviour.md › Mecanum robot."""
+    """The robot's speed at 60 RPM: docs/robot-behaviour.md › Wheels."""
     simulation, got = simulator()
     got.mecanum_motor_control(60, 60, 60, 60)
 
@@ -185,7 +185,7 @@ def test_motor_control_drives_at_the_wheels_speed(simulator):
     ids=["stop", "distance move", "motor control"],
 )
 def test_command_ends_a_timed_move_in_progress(simulator, command):
-    """These answer the move's request at once: docs/robot-behaviour.md › Requests."""
+    """These answer the move's request at once: docs/robot-behaviour.md › Moving."""
     simulation, got = simulator()
     timed = in_thread(lambda: got.mecanum_move_speed_times(0, 10, 10, 0))
     wait_for_move(simulation)
@@ -197,7 +197,7 @@ def test_command_ends_a_timed_move_in_progress(simulator, command):
 
 
 def test_continuous_move_keeps_a_timed_move_waiting(simulator):
-    """The move's request waits past its time: docs/robot-behaviour.md › Requests."""
+    """The move's request waits past its time: docs/robot-behaviour.md › Moving."""
     simulation, got = simulator()
     timed = in_thread(lambda: got.mecanum_move_speed_times(0, 10, 1, 0))
     wait_for_move(simulation)
@@ -331,7 +331,7 @@ def test_motor_request_naming_another_device_is_skipped_with_a_warning(
 
 
 def test_devices_are_listed_with_the_robots_types_and_ids(simulator):
-    """docs/robot-behaviour.md › Mecanum robot."""
+    """docs/robot-behaviour.md › Devices."""
     _, got = simulator()
     devices = got.get_peripheral_devices_list()
 
@@ -346,11 +346,12 @@ def test_devices_are_listed_with_the_robots_types_and_ids(simulator):
     assert all(device["firmware"] and not device["serial"] for device in devices)
 
 
-# The distance sensor through the SDK: docs/robot-behaviour.md › Requests.
+# The distance sensor through the SDK:
+# docs/robot-behaviour.md › Distance sensor.
 
 # The robot's, written out so that the simulator's are checked against
-# them: docs/robot-behaviour.md › Mecanum robot, and its range
-# docs/robot-behaviour.md › Requests.
+# them: docs/robot-behaviour.md › Devices, and its range
+# docs/robot-behaviour.md › Distance sensor.
 SENSOR_ID = 21
 SENSOR_RANGE_CM = 250
 # From the robot's centre to the sensor's face.
@@ -389,8 +390,8 @@ def test_distance_sensor_with_another_id_reads_minus_1(simulator):
     assert got.read_distance_data(SENSOR_ID + 1) == -1
 
 
-# The gyro and attitude through the SDK: docs/robot-behaviour.md ›
-# Requests.
+# The gyro and attitude through the SDK:
+# docs/robot-behaviour.md › Gyro and attitude.
 
 # In `read_gyro_data`'s list.
 YAW, GYRO_Z = 2, 5

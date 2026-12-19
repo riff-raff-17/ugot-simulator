@@ -16,7 +16,7 @@ short the part of a step that would go into them.
 
 What wheel commands (`turn_wheels`, `turn_wheels_to`) and `stop` do
 to the wheels depends on what set them last, as on the robot
-(docs/robot-behaviour.md › Mecanum robot): see `_Chassis`. Wheels
+(docs/robot-behaviour.md › Chassis moves): see `_Chassis`. Wheels
 turned one by one move the robot at the motion their speeds drive,
 which the simulation's `Kinematics` gives.
 """
@@ -72,7 +72,7 @@ class Motion:
     # Turns the wheels; the velocity above moves the robot, whichever
     # gave the other (`Kinematics`). Positive rolls the robot forward, on
     # every wheel. The wheel motors' own sign isn't this on every wheel
-    # (docs/robot-behaviour.md › Mecanum robot), so whatever reports a
+    # (docs/robot-behaviour.md › Wheels), so whatever reports a
     # motor's speed, such as an answer to `getMotionInfo`, converts.
     wheel_rpm: Wheels = WHEELS_STILL
 
@@ -110,7 +110,7 @@ class _Chassis(Enum):
 class DistanceSensor:
     """Where a distance sensor sits on the robot, facing straight ahead,
     and the most it reads. It reads along the line straight ahead of its
-    face (docs/robot-behaviour.md › Requests), and ideally (ADR-0011).
+    face (docs/robot-behaviour.md › Distance sensor), and ideally (ADR-0011).
     """
 
     # Its face's centre: how far ahead of the robot's centre, and how
@@ -159,12 +159,12 @@ class Simulation:
     A move is a motion that ends on its own after a time; its request
     waits with `wait` until the move is over (invariant:
     moves-answer-when-done). Which commands end a move is the robot's
-    behaviour: docs/robot-behaviour.md › Requests.
+    behaviour: docs/robot-behaviour.md › Moving.
 
     A move blocked by a wall, obstacle, prop or card still ends at its time,
     with its wheels turning. The robot's wheels turn against a wall
     too, but when its blocked moves end follows no rule we know
-    (docs/robot-behaviour.md › Requests), so ideal motion (ADR-0003)
+    (docs/robot-behaviour.md › Moving), so ideal motion (ADR-0003)
     keeps the time the move would take unblocked.
     """
 

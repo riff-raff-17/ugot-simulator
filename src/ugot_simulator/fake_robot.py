@@ -502,7 +502,7 @@ class FakeRobot(grpc.GenericRpcHandler):
             self._on_program_start()
         if not self._keep_position.is_set():
             self._simulation.reset()
-        # The robot's answer: docs/robot-behaviour.md › Requests.
+        # The robot's answer: docs/robot-behaviour.md › Devices and model.
         return device_pb2.GetLangResponse(code=0, lang="Global")
 
     def _warn_once(self, path: str, request: Message) -> None:
@@ -630,7 +630,7 @@ class _PictureHandler(BaseHTTPRequestHandler):
             answer = {"code": 1, "msg": "no file in the upload"}
         else:
             self.server.faces.uploaded(*upload)
-            # The robot's answer: docs/robot-behaviour.md › Camera.
+            # The robot's answer: docs/robot-behaviour.md › Faces.
             answer = {"code": 0, "msg": "success."}
         body = json.dumps(answer).encode()
         self.send_response(200)
@@ -696,5 +696,5 @@ def _device_kind(devices) -> str | None:
 
 
 def _get_device_model(request: Message, context) -> Message:
-    # The robot's answer: docs/robot-behaviour.md › Requests.
+    # The robot's answer: docs/robot-behaviour.md › Devices and model.
     return device_pb2.DeviceModelResponse(name="mecanum")

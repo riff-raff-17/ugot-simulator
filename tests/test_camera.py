@@ -109,10 +109,11 @@ def test_prop_partly_out_of_the_picture_shows_to_its_edge():
     assert height / 2 < width < height
 
 
-# The robot's answers in docs/robot-behaviour.md › Camera, for the props
-# it was tested with, straight ahead, by distance from the camera's face
-# to their nearest side: each a prop, the height in the picture of its
-# boxes' centre, and their least and greatest sizes, in pixels.
+# The robot's answers in docs/robot-behaviour.md › Colour recognition,
+# for the props it was tested with, straight ahead, by distance from the
+# camera's face to their nearest side: each a prop, the height in the
+# picture of its boxes' centre, and their least and greatest sizes, in
+# pixels.
 ROBOT_BOXES = [
     (Prop("ball", "red", 120, LENS_Y_CM + 30 + 2, 4), 303, (60, 71), (60, 71)),
     (Prop("ball", "red", 120, LENS_Y_CM + 60 + 2, 4), 260, (40, 41), (37, 40)),
@@ -209,7 +210,7 @@ def test_model_is_ready_later_on_a_programs_first_load():
 
 
 def test_camera_is_read_once_it_is_opened(got, caplog):
-    # As on the robot (docs/robot-behaviour.md › Camera).
+    # As on the robot (docs/robot-behaviour.md › Pictures).
     assert got.read_camera_data() is None
 
     got.open_camera()

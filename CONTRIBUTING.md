@@ -112,10 +112,10 @@ and which robot it ran on: its model, its firmware version and the
 readings adds them to [Robot behaviour](docs/robot-behaviour.md), and a
 maintainer confirms them on their own robot before it merges.
 
-Without a robot, comment on the issue with the exact code to run and
-what to look for: short and slow, ending with a stop, and nothing that
-changes the robot's settings, firmware or stored files. Leave out what
-depends on the answer meanwhile.
+Code written for someone else to run on their robot is short and slow,
+ends with a stop, and changes nothing stored on it. Without a robot,
+comment on the issue with the exact code to run and what to look for,
+and leave out what depends on the answer meanwhile.
 
 ## Dependencies
 

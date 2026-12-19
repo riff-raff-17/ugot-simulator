@@ -46,7 +46,7 @@ WHEELBASE_CM = 21.0
 WHEEL_IDS = Wheels(lf=11, rf=61, lb=31, rb=41)
 # The distance sensor, and the camera stacked above it: their faces are
 # 18 cm ahead of the back of the controller block, which is 14 long.
-# The camera's tilt: docs/robot-behaviour.md › Camera. It faces straight
+# The camera's tilt: docs/robot-behaviour.md › Calibration. It faces straight
 # ahead, though the robot's pictures showed it turned about 2.5° left:
 # seen on one robot, that may be how its camera was mounted.
 DISTANCE_SENSOR = DistanceSensor(ahead_cm=18 - 14 / 2, height_cm=3, range_cm=250)
@@ -54,7 +54,7 @@ CAMERA = Camera(ahead_cm=DISTANCE_SENSOR.ahead_cm, height_cm=7.5, tilt_down_deg=
 DISTANCE_SENSOR_ID = 21
 BATTERY_ID = 71
 # The devices the robot lists, in its order: each one's type, ID and
-# firmware version (docs/robot-behaviour.md › Mecanum robot).
+# firmware version (docs/robot-behaviour.md › Devices).
 _DEVICES = (
     ("power", BATTERY_ID, "1.0.17"),
     ("motor", WHEEL_IDS.rb, "V2.1.7_S_20230529"),
@@ -109,7 +109,7 @@ def simulation(
 
 def motion(right_cm_s: float, forward_cm_s: float, left_turn_deg_s: float) -> Motion:
     """Returns the motion at a velocity, with the wheel speeds that drive
-    it, in the directions docs/robot-behaviour.md › Mecanum robot gives.
+    it, in the directions docs/robot-behaviour.md › Wheels gives.
     """
     turn = math.radians(left_turn_deg_s) * _TURN_LEVER_CM
     speeds_cm_s = Wheels(
@@ -171,7 +171,7 @@ def handlers(
 def _duration_s(params: Message) -> float | None:
     """Returns how long a `modelCommonControl` move lasts, or `None` for
     one that keeps going. A move by distance or angle at speed 0 ends at
-    once, as the robot's does (docs/robot-behaviour.md › Requests).
+    once, as the robot's does (docs/robot-behaviour.md › Moving).
     """
     if params.time > 0:
         return params.time
@@ -309,8 +309,7 @@ class _Handlers:
             return None
         wheel_deg = self._simulation.snapshot().wheel_deg
         # Reading a wheel motor's angle stops it, unless a chassis
-        # command holds the wheels (docs/robot-behaviour.md › Mecanum
-        # robot).
+        # command holds the wheels (docs/robot-behaviour.md › Chassis moves).
         self._simulation.turn_wheels(dict.fromkeys(wheels, 0.0))
         return servo_pb2.ServoGetAngleResponse(
             angle_list=[
@@ -336,7 +335,7 @@ class _Handlers:
                 code=1, data=sensor_pb2.DistanceSensorInfo(deviceId=request.deviceId)
             )
         # In whole millimetres, as the robot reads (docs/robot-behaviour.md
-        # › Requests).
+        # › Distance sensor).
         return sensor_pb2.DistanceSensorResponse(
             data=sensor_pb2.DistanceSensorInfo(
                 deviceId=request.deviceId, value=round(distance_cm * 10)
@@ -344,7 +343,7 @@ class _Handlers:
         )
 
     # Read ideally, flat on the floor (ADR-0012). Units and signs:
-    # docs/robot-behaviour.md › Requests.
+    # docs/robot-behaviour.md › Gyro and attitude.
 
     def read_imu(self, request: Message, context) -> Message:
         snapshot = self._simulation.snapshot()
