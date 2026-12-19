@@ -546,5 +546,8 @@ def save_arena(path: Path, value: Any, new: bool) -> None:
         os.replace(saving, path)
     except OSError:
         if saving is not None:
+            # Windows won't delete a read-only file, as `saving` is once
+            # it has a read-only `path`'s mode.
+            os.chmod(saving, stat.S_IREAD | stat.S_IWRITE)
             os.unlink(saving)
         raise
