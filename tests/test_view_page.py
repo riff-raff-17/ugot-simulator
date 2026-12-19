@@ -29,11 +29,12 @@ from playwright.sync_api import Browser, Page, expect, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
 
 from ugot_simulator import camera, mecanum
-from ugot_simulator.arena import Arena, Junction
+from ugot_simulator.arena import Arena, Face, Junction
 from ugot_simulator.arena_file import (
     arena_from_json,
     arena_to_json,
     default_arena,
+    default_arena_json,
     load_arena,
 )
 from ugot_simulator.simulation import Snapshot
@@ -577,6 +578,22 @@ def test_mat_is_drawn_again_only_when_its_size_or_tracks_change(page: Page):
     )
 
 
+def test_mat_of_an_arena_over_the_size_limit_is_drawn_no_larger(page: Page):
+    page.add_init_script(_LIST_CANVAS_UPLOADS)
+    page.reload()
+    start_editing(page)
+    width = page.locator("#editor-width")
+    width.fill("3000")
+    width.dispatch_event("change")
+    expect(page.locator("#editor-problems")).to_contain_text("at most")
+    # arena.js's `MAT_MOST_PX`, which the mat's width is drawn at.
+    page.wait_for_function(
+        "window.canvasesUploaded.includes(4096)", timeout=TIMEOUT_S * 1000
+    )
+    page.evaluate(_TWO_FRAMES)
+    assert max(page.evaluate("window.canvasesUploaded")) == 4096
+
+
 def test_editor_shows_the_simulators_problems_and_saves_only_without_them(
     page: Page, served, tmp_path
 ):
@@ -782,6 +799,78 @@ def test_chosen_things_fields_keep_the_focus_and_what_is_typed(page: Page, serve
     expect(page.locator("#editor-save-status")).to_contain_text("Saved")
     box = simulation.arena.obstacles[0]
     assert (box.x_cm, box.y_cm, box.height_cm) == (40, 200, 50)
+
+
+def card_field(page: Page, label: str):
+    """Returns the chosen card's field whose label has `label`."""
+    field = page.locator("#editor-selected label.field", has_text=label)
+    return field.locator("select, input")
+
+
+def test_card_is_placed_and_what_it_shows_set_in_its_fields(page: Page, served):
+    _, simulation, *_ = served
+    start_editing(page)
+    page.locator("[data-tool=card]").click()
+    page.mouse.click(*on_page(page, simulation.arena, 60, 120))
+    expect(page.locator("#editor-selected-title")).to_have_text("Card 5")
+    expect(card_field(page, "Tag ID")).to_have_value("4")
+
+    card_field(page, "Shows").select_option("face")
+    card_field(page, "Person").select_option("B")
+    card_field(page, "Emotion").select_option("happy")
+    card_field(page, "Mask").select_option("worn")
+    card_field(page, "Facing").select_option("90")
+    face_width = card_field(page, "Face width")
+    face_width.fill("8")
+    face_width.dispatch_event("change")
+
+    page.locator("#editor-name").fill("faces")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    card = simulation.arena.cards[4]
+    assert (card.x_cm, card.y_cm, card.facing_deg) == (60, 120, 90)
+    assert card.picture == Face("B", "happy", "worn", 8)
+
+
+def test_undo_and_redo_of_what_a_card_shows_bring_its_own_fields(page: Page, served):
+    _, simulation, *_ = served
+    start_editing(page)
+    # The 1st card, against the far wall.
+    page.mouse.click(*on_page(page, simulation.arena, 150, 238))
+    expect(page.locator("#editor-selected-title")).to_have_text("Card 1")
+    card_field(page, "Shows").select_option("face")
+    expect(card_field(page, "Person")).to_have_value("A")
+
+    page.locator("#editor-undo").click()
+    expect(card_field(page, "Shows")).to_have_value("tag")
+    expect(card_field(page, "Tag ID")).to_have_value("0")
+    expect(card_field(page, "Person")).to_have_count(0)
+
+    page.locator("#editor-redo").click()
+    expect(card_field(page, "Shows")).to_have_value("face")
+    expect(card_field(page, "Person")).to_have_value("A")
+    expect(card_field(page, "Tag ID")).to_have_count(0)
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+
+
+def test_card_facing_a_whole_turn_from_the_menus_is_shown_in_it(
+    page: Page, served, tmp_path
+):
+    _, simulation, *_ = served
+    value = default_arena_json()
+    # The 4th card, against the left wall: -90 for the menu's 270.
+    value["cards"][3]["facing_deg"] = -90
+    (tmp_path / "turned.json").write_text(json.dumps(value), encoding="utf-8")
+    choice = page.locator("#arena-file")
+    choice.focus()
+    choice.select_option("turned.json")
+    page.locator("#use-arena").click()
+    expect(page.locator("#arena-status")).to_contain_text("Using turned.json")
+
+    start_editing(page)
+    page.mouse.click(*on_page(page, simulation.arena, 2, 120))
+    expect(page.locator("#editor-selected-title")).to_have_text("Card 4")
+    expect(card_field(page, "Facing")).to_have_value("270")
 
 
 def test_chosen_wall_moves_when_dragged(page: Page, served):
