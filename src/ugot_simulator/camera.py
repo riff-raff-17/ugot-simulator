@@ -579,19 +579,24 @@ def _faces(card: Card, eye: tuple[float, float, float]) -> bool:
 
 
 def _draw_things(fill, view: _View, arena: Arena, colour, face=None) -> None:
-    """Draws `arena`'s obstacles, props and cards, far ones first, with
-    `fill(corners, value)`, which `_View.polygon` projects. Each side's
+    """Draws those of `arena`'s obstacles, props and cards that
+    `_may_show`, far ones first, with `fill(corners, value)`, which
+    `_View.polygon` projects. Each side's
     value is `colour(thing, normal)`, for the thing and the unit vector
     its side faces along. When a card's face is towards the lens, `face`,
     if given, yields what's drawn over it: corners on the face and their
     value.
     """
     eye_x, eye_y, eye_z = view.eye
-    things = (
-        [(box, box) for box in arena.obstacles]
-        + [(prop, prop.footprint()) for prop in arena.props]
-        + [(card, card.footprint()) for card in arena.cards]
-    )
+    things = [
+        (thing, box)
+        for thing, box in (
+            [(box, box) for box in arena.obstacles]
+            + [(prop, prop.footprint()) for prop in arena.props]
+            + [(card, card.footprint()) for card in arena.cards]
+        )
+        if _may_show(view, box)
+    ]
     for thing, box in _far_to_near(things, eye_x, eye_y):
         if isinstance(thing, Prop) and thing.shape == "ball":
             fill(_ball_outline(thing, view.eye), colour(thing, (0, 0, 1)))
@@ -708,6 +713,23 @@ class _View:
                 )
         return [self._projected(seen) for seen in kept]
 
+    def reaches(self, points: list[tuple[float, float]]) -> bool:
+        """Returns whether the least rectangle round `points`, as
+        `polygon` returns them, reaches into the picture, or to within
+        a pixel of it: a polygon's edge is drawn in the pixels it
+        rounds to.
+        """
+        if not points:
+            return False
+        xs, ys = zip(*points, strict=True)
+        width_px, height_px = (2 * centre for centre in self._centre_px)
+        return (
+            max(xs) >= -1
+            and min(xs) <= width_px + 1
+            and max(ys) >= -1
+            and min(ys) <= height_px + 1
+        )
+
     def point(self, point: tuple[float, float, float]) -> tuple[float, float] | None:
         """Returns where `point` falls in the picture, as `polygon` does,
         or `None` if it's less than `_NEAR_CM` ahead of the lens.
@@ -785,6 +807,28 @@ def _bounds(box: Obstacle) -> tuple[float, float, float, float]:
     )
 
 
+def _may_show(view: _View, box: Obstacle) -> bool:
+    """Returns whether any of `box`, or of what's inside it, may fall in
+    `view`'s picture: whether its sides, as `_View.polygon` places them,
+    do as `_View.reaches` says. It errs towards `True`: a box that
+    doesn't show may pass.
+    """
+    x0, x1, y0, y1 = _bounds(box)
+    h = box.height_cm
+    return view.reaches(
+        [
+            point
+            for corners in (
+                _side(x0, y1, x0, y0, h),
+                _side(x1, y0, x1, y1, h),
+                _side(x0, y0, x1, y0, h),
+                _side(x1, y1, x0, y1, h),
+            )
+            for point in view.polygon(corners)
+        ]
+    )
+
+
 def _hides(a: Obstacle, b: Obstacle, eye_x: float, eye_y: float) -> bool:
     """Returns whether box `a` can hide part of box `b` from a lens at
     (`eye_x`, `eye_y`). Boxes that overlap are taken by which is nearer.
@@ -821,13 +865,15 @@ def _far_to_near(things: list[tuple], eye_x: float, eye_y: float) -> list[tuple]
     """Returns `things`, each a thing and the box that holds it, in an
     order to draw them in, so none is drawn before one whose box can
     hide its box (`_hides`). What's inside a box can hide only what its
-    box can, so this holds for balls in their footprints too.
+    box can, so this holds for balls in their footprints too. Requires
+    `things` that `_may_show`: boxes ringed round the lens each hide the
+    next, and no order suits them all.
     """
     left = sorted(things, key=lambda thing: -_distance(thing[1], eye_x, eye_y))
     ordered = []
     while left:
-        # The farthest box that hides none of those left; boxes that
-        # overlap could leave none, and then the farthest goes first.
+        # The farthest box that hides none of those left, or the
+        # farthest, should each hide another.
         thing = next(
             (
                 thing

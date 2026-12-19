@@ -6,10 +6,10 @@ import io
 from dataclasses import replace
 
 import pytest
-from PIL import Image, JpegImagePlugin
+from PIL import Image, ImageChops, JpegImagePlugin
 
 from ugot_simulator import camera, mecanum
-from ugot_simulator.arena import Card, Face, Obstacle, Pose, Prop, Tag, Track
+from ugot_simulator.arena import Arena, Card, Face, Obstacle, Pose, Prop, Tag, Track
 from ugot_simulator.arena_file import default_arena
 
 
@@ -56,6 +56,43 @@ def test_box_is_drawn_over_a_box_it_hides():
     assert seen(tall) != seen(short)
     assert seen(tall, short) == seen(tall)
     assert seen(short, tall) == seen(tall)
+
+
+def test_box_out_of_the_picture_doesnt_change_it():
+    # Four boxes round the lens, each able to hide the next, so no order
+    # suits them all: a low kerb ahead, a wall behind the card the lens
+    # looks at, a wall beside the robot and one behind it.
+    kerb = Obstacle(x_cm=84, y_cm=119.5, width_cm=88, depth_cm=3, height_cm=1)
+    beyond = Obstacle(x_cm=136.5, y_cm=135, width_cm=3, depth_cm=130, height_cm=30)
+    beside = Obstacle(x_cm=116, y_cm=63.5, width_cm=88, depth_cm=3, height_cm=30)
+    behind = Obstacle(x_cm=67.5, y_cm=77.5, width_cm=3, depth_cm=75, height_cm=30)
+    card = Card(130.15, 140, 90, Tag(3, 20))
+    # The lens at (100, 100), looking at the card's middle.
+    pose = Pose(93.4, 91.2, -36.87)
+    arena = Arena(240, 240, 15, (kerb, beyond, beside, behind), pose, cards=(card,))
+    assert arena.problems() == []
+
+    whole = camera.draw(arena, pose, mecanum.CAMERA)
+    in_view = replace(arena, obstacles=(kerb, beyond, beside))
+    without = camera.draw(in_view, pose, mecanum.CAMERA)
+    assert ImageChops.difference(whole, without).getbbox() is None
+    # The tag's middle, black, rather than the wall beyond drawn over it.
+    middle = camera.where_shown(
+        pose, mecanum.CAMERA, card.face_point(0, card.height_cm() / 2)
+    )
+    assert max(whole.getpixel(tuple(round(c) for c in middle))) < 50
+
+
+def test_box_that_ends_a_pixels_part_past_the_pictures_edge_is_drawn_there():
+    # Its side falls a fifth of a pixel left of the picture, and is
+    # drawn in the pixels it rounds to: the picture's first column.
+    box = Obstacle(x_cm=80, y_cm=95, width_cm=3, depth_cm=60, height_cm=1)
+    pose = Pose(140.42886, 75.8125, 19.70614)
+    empty = Arena(240, 240, 15, (), pose)
+    without = camera.draw(empty, pose, mecanum.CAMERA)
+    with_box = camera.draw(replace(empty, obstacles=(box,)), pose, mecanum.CAMERA)
+    assert with_box.getpixel((0, 281)) != without.getpixel((0, 281))
+    assert with_box.getpixel((1, 281)) == without.getpixel((1, 281))
 
 
 # A robot at the bottom of the default arena, facing up it, its camera's
