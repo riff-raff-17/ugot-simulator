@@ -1,6 +1,6 @@
 # 0017: Line following measures tracks from a picture of their own
 
-Status: Accepted
+Status: Superseded by 0031
 
 ## Context
 

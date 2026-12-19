@@ -6,7 +6,7 @@ Colour recognition is simulated: it reports each prop the camera sees
 enough of, measured from where the prop shows in the picture
 (ADR-0016). So is single-track line following: it reports where the
 arena's tracks show on two rows of the picture, and the junctions near
-enough ahead (ADR-0017). So is AprilTag recognition: it reports each
+enough ahead (ADR-0031). So is AprilTag recognition: it reports each
 card's tag that shows whole, measured from where the tag is (ADR-0018).
 So are face recognition and face attributes: they report each face card's
 face that shows whole, from the card (ADR-0028), and face recognition
@@ -79,7 +79,7 @@ FIRST_LOAD_S = 1.6
 LOAD_S = 0.25
 
 # Line following measures a picture this many times the robot's size
-# (ADR-0017).
+# (ADR-0031).
 _LINE_SCALE = 0.5
 # The rows line following reads, in the robot's picture.
 LINE_NEAR_ROW_PX = 445
@@ -205,14 +205,13 @@ def colour_answer(simulation: Simulation, camera_: Camera) -> str:
 def line_answer(simulation: Simulation, camera_: Camera) -> str:
     """Returns what single-track line following answers for `camera_`
     on the robot `simulation` moves now: the `data` of its inference, as
-    JSON (ADR-0017).
+    JSON (ADR-0031).
     """
     arena = simulation.arena
     pose = simulation.snapshot().pose
     shown = camera.seen_tracks(arena, pose, camera_, _LINE_SCALE)
     near = _track_x(shown, LINE_NEAR_ROW_PX)
     far = _track_x(shown, LINE_FAR_ROW_PX)
-    near = far if near is None else near
     far = near if far is None else far
     if near is None:
         answer = {"offset": -1, "single_end": [-1, -1], "single_start": [-1, -1]}

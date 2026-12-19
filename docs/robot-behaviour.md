@@ -272,7 +272,11 @@ nothing is seen:
   the camera, and an `offset` of 320 less their mean x; every x was
   even. On a row across a Y's two branches, the point is between them.
   With the line ending before the far row, or turning a right angle,
-  the far point took the near one's x. Now and then both rows were
+  the far point took the near one's x. With the line starting past the
+  near row, 20 cm ahead, across the far row alone, no line was
+  reported at all, straight or turned 20°, in every read of two runs.
+  On a grey concrete floor, a line from 10 cm ahead, across both rows,
+  was found in 5 reads of 9. Now and then both rows were
   about 15 pixels lower. With no line, the points are `[-1, -1]` and
   the offset -1. Slid 2 cm to its left, the offset fell by 42; 2 cm to
   its right, it rose by 49.

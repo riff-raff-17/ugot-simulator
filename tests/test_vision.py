@@ -25,6 +25,7 @@ from ugot_simulator.arena import (
     Pose,
     Prop,
     Tag,
+    Track,
 )
 from ugot_simulator.arena_file import default_arena
 from ugot_simulator.registered_faces import RegisteredFaces
@@ -257,6 +258,25 @@ def test_row_past_a_tracks_end_takes_the_others_x():
     assert near[0] != 320
     assert far == [near[0], vision.LINE_FAR_ROW_PX]
     assert answer["offset"] == 320 - near[0]
+
+
+def test_track_starting_past_the_near_row_isnt_seen():
+    # As on the robot (ADR-0031): a track whose end is 20 cm ahead of the
+    # camera crosses the far row alone.
+    def answer(ahead_cm: float) -> dict:
+        start = Pose(150, 100, 0)
+        end_y_cm = start.y_cm + mecanum.CAMERA.ahead_cm + ahead_cm
+        track = Track(((150, end_y_cm), (150, end_y_cm + 60)))
+        arena = replace(default_arena(), tracks=(track,), start=start)
+        simulation = mecanum.simulation(arena)
+        return json.loads(vision.line_answer(simulation, mecanum.CAMERA))
+
+    assert answer(10)["single_start"] == [320, vision.LINE_NEAR_ROW_PX]
+    assert answer(20) == {
+        "offset": -1,
+        "single_end": [-1, -1],
+        "single_start": [-1, -1],
+    }
 
 
 def test_junction_hidden_behind_a_box_isnt_reported():
