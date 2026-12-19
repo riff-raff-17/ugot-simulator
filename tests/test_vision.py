@@ -194,6 +194,14 @@ def test_line_model_answers_failed_until_its_line_type_is_set(got, caplog):
     assert not caplog.records
 
 
+def test_line_type_set_before_loading_outlasts_another_models_release(got):
+    got.set_track_recognition_line(SINGLE_TRACK)
+    got.load_models([COLOUR_MODEL])
+    got.release_models([COLOUR_MODEL])
+    got.load_models([LINE_MODEL])
+    assert infer(got, LINE_MODEL).code == 0
+
+
 @pytest.mark.parametrize(
     ("pose", "expected"),
     [
