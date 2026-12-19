@@ -226,6 +226,20 @@ def test_load_puts_models_loaded_before_out_of_use(got):
     got.release_models([COLOUR_MODEL])
     assert infer(got, FACE_MODEL).code == 1006
     assert infer(got, FACE_ATTRIBUTE_MODEL).code == 1006
+    # Loaded again, a model put out of use answers.
+    got.load_models([FACE_ATTRIBUTE_MODEL])
+    assert infer(got, FACE_ATTRIBUTE_MODEL).code == 0
+
+
+def test_line_model_put_out_of_use_forgets_its_line_type(got):
+    """As the robot's: docs/robot-behaviour.md › Vision."""
+    got.load_models([LINE_MODEL])
+    got.set_track_recognition_line(SINGLE_TRACK)
+    got.load_models([COLOUR_MODEL])
+    got.load_models([LINE_MODEL])
+    assert infer(got, LINE_MODEL).code == 1
+    got.set_track_recognition_line(SINGLE_TRACK)
+    assert infer(got, LINE_MODEL).code == 0
 
 
 @pytest.mark.parametrize(
