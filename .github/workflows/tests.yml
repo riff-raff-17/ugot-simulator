@@ -60,6 +60,19 @@ jobs:
             python: "3.15"
     runs-on: ${{ matrix.os }}
     steps:
+      # 50051, the fake robot's port, is inside the range each system
+      # gives an outgoing connection its own port from: a connection
+      # given it keeps the tests from listening on it until it's closed
+      # (issue #79). First, so no connection made after can be given it;
+      # a port the tests listen on themselves isn't affected.
+      - if: runner.os == 'Windows'
+        run: |
+          netsh int ipv4 set dynamicport tcp start=50052 num=15484
+          netsh int ipv6 set dynamicport tcp start=50052 num=15484
+      - if: runner.os == 'macOS'
+        run: sudo sysctl -w net.inet.ip.portrange.first=50052 net.inet.ip.portrange.hifirst=50052
+      - if: runner.os == 'Linux'
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=50051
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -78,6 +91,14 @@ jobs:
       # Run even when the others fail, so the job shows every failure.
       - if: ${{ !cancelled() }}
         run: uv run --locked pytest -m serial --durations=20
+      # What holds 50051 now, for issue #79 if a test couldn't listen on it.
+      - if: failure() && runner.os == 'Windows'
+        run: |
+          Get-NetTCPConnection -LocalPort 50051 -ErrorAction SilentlyContinue |
+            Format-Table LocalAddress, RemoteAddress, RemotePort, State, OwningProcess,
+              @{ n = 'Process'; e = { (Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).ProcessName } }
+      - if: failure() && runner.os != 'Windows'
+        run: sudo lsof -nP -iTCP:50051 || true
 
   # The tests that open the view's page in a browser, which the other
   # jobs skip for want of one. On Linux alone: the page's JavaScript is
