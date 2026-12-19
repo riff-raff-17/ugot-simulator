@@ -287,7 +287,8 @@ function blankTexture() {
 // again.
 function showPicture(material, card) {
   let image = pictures.get(card.picture_url);
-  if (!image) {
+  // One that failed to load is asked for again.
+  if (!image || (image.complete && !image.naturalWidth)) {
     image = new Image();
     image.src = card.picture_url;
     pictures.set(card.picture_url, image);

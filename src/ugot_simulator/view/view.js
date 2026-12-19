@@ -406,7 +406,9 @@ function frame(nowMs) {
     }
   }
   const picture = elements['camera-picture'];
-  view.render(drawnAt(nowMs / 1000), nowMs / 1000, picture.hidden ? null : picture);
+  // Closed, the panel is out of sight with its picture not `hidden`.
+  const seen = !picture.hidden && !elements.panel.classList.contains('closed');
+  view.render(drawnAt(nowMs / 1000), nowMs / 1000, seen ? picture : null);
 }
 
 // Returns the robot `DRAW_DELAY_S` behind the simulation's time at
@@ -965,21 +967,24 @@ class Trail {
       this._positions.copyWithin(0, dropped * this._floats, this._segments * this._floats);
       this._segments -= dropped;
       this._attribute.addUpdateRange(0, this._segments * this._floats);
+      this._attribute.needsUpdate = true;
     }
     this._write(this._segments, this._last, [x, z]);
     this._segments += 1;
     this._last = [x, z];
   }
 
-  // Draws the trail on to the robot at `x`, `z`.
+  // Draws the trail on to the robot at `x`, `z`. Not while it's hidden:
+  // what's written is sent when the trail is next drawn, and until
+  // then each frame's would wait its turn.
   setTip(x, z) {
     let segments = this._segments;
-    if (this._last !== null && (x !== this._last[0] || z !== this._last[1])) {
+    if (this.mesh.visible && this._last !== null
+      && (x !== this._last[0] || z !== this._last[1])) {
       this._write(segments, this._last, [x, z]);
       segments += 1;
     }
     this._geometry.setDrawRange(0, segments * 6);
-    this._attribute.needsUpdate = true;
   }
 
   _write(segment, [x0, z0], [x1, z1]) {
@@ -998,6 +1003,7 @@ class Trail {
       x1 - acrossX, y, z1 - acrossZ,
     ], start);
     this._attribute.addUpdateRange(start, this._floats);
+    this._attribute.needsUpdate = true;
   }
 }
 
