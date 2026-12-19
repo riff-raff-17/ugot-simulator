@@ -335,10 +335,13 @@ nothing is seen:
   face recognition finds them, and still turned 45°, the printed face's
   box then 50 to 52 pixels across at 30 cm.
   - `mask`: 0 with a mask over nose and mouth; 1 without one, with
-    glasses, or with a hand over the mouth; with it under the nose or
-    on the chin, 1 or 2, each the other way round in another run. The
-    SDK names 1 "not worn properly" and 2 "no mask".
-  - `emotion`: 1 for smiling faces, 2 for calm, 3 for surprised.
+    glasses, or with a hand over the mouth. With it under the nose, 2,
+    and on the chin, 1, in two runs of a test; in another, each the
+    other way round. The SDK names 1 "not worn properly" and 2 "no
+    mask", which these answers read the other way round.
+  - `emotion`: 0 for angry faces, 1 for smiling, 2 for calm and 3 for
+    surprised, every read, each face held until it was read; faces
+    changing while they were read came out wrong.
   - `gender`: 0 or 1, which stayed the same for one face, but not
     always.
 - `face_recognition_add_name` uploads its picture to `vision/picture`
