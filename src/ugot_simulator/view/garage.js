@@ -217,8 +217,10 @@ export class Garage {
   }
 
   // Draws each picture of `_part` whose look has changed since it was
-  // drawn: the robot in the kept look with that choice, and no name
-  // (ADR-0033).
+  // drawn: the robot in the kept look with that choice, and no name.
+  // Drawn here, not shipped as image files: those would need making
+  // again whenever a part changes, which nothing checks, and would show
+  // one look, not the student's.
   // Each is drawn into the corner of the view's canvas and copied out,
   // before the garage is drawn over it, as `View._drawRobotCamera` draws
   // its picture (the file's header says why there's one WebGL context).
