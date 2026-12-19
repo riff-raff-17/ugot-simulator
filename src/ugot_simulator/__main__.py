@@ -48,9 +48,7 @@ def _require_no_listener(host: str, port: int) -> None:
     `fake_robot.PORT`; if it picks the port being connected to, and
     nothing listens there, the socket connects to itself.
     """
-    # Every address has none to connect to; this computer's own is the
-    # one a student's program and browser use.
-    address = "127.0.0.1" if host == "0.0.0.0" else host
+    address = _reached_at(host)
     try:
         connection = socket.create_connection((address, port), _CONNECT_TIMEOUT_S)
     except OSError:
@@ -65,6 +63,14 @@ def _require_no_listener(host: str, port: int) -> None:
             connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
     if not to_itself:
         raise OSError(f"a program already listens on {address}:{port}")
+
+
+def _reached_at(host: str) -> str:
+    """Returns the address a program or browser on this computer reaches
+    a server listening at `host` by: `host`, or this computer's own for
+    every address, which has none to connect to.
+    """
+    return "127.0.0.1" if host == "0.0.0.0" else host
 
 
 def _as_on_disk(path: Path) -> Path:
@@ -205,13 +211,14 @@ def main() -> None:
         if args.watch_from_network
         else ""
     )
+    address = _reached_at(args.host)
     # The address ends its line, so a terminal that makes it a link
     # doesn't take in what follows.
     print(
         "The simulator is running. Watch it in your browser: "
-        f"http://127.0.0.1:{view_server.PORT}\n"
+        f"http://{address}:{view_server.PORT}\n"
         f"{watching}"
-        "In your program, use got.initialize('127.0.0.1'). "
+        f"In your program, use got.initialize('{address}'). "
         "Press Ctrl+C to stop it.",
         flush=True,
     )

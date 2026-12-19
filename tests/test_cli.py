@@ -267,6 +267,25 @@ def test_serves_the_view_at_the_address_it_prints():
             assert "<title>UGOT Simulator</title>" in page.read().decode()
 
 
+def test_says_the_address_host_names_for_the_view_and_for_programs():
+    address = "127.0.0.2"
+    with socket.socket() as probe:
+        try:
+            probe.bind((address, 0))
+        except OSError:
+            # As macOS, unless it's given one.
+            pytest.skip(f"this computer has no address {address}")
+    with running([*COMMANDS[0], "--host", address]) as (simulator, first_line):
+        assert first_line.rstrip("\n").endswith(f"http://{address}:{view_server.PORT}")
+        assert f"got.initialize('{address}')" in simulator.stdout.readline()
+        view = http.client.HTTPConnection(address, view_server.PORT, timeout=10)
+        try:
+            view.request("GET", "/")
+            assert view.getresponse().status == 200
+        finally:
+            view.close()
+
+
 def network_address() -> str | None:
     """Returns this computer's address on its network, or `None` when
     it has none. Connecting a UDP socket sends nothing: it only picks
