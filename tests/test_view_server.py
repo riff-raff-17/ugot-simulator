@@ -8,6 +8,8 @@ import re
 import socket
 import struct
 import sys
+import threading
+import time
 from dataclasses import replace
 
 import pytest
@@ -128,6 +130,17 @@ def test_every_module_the_page_loads_is_served(served):
     } <= loaded
 
 
+def wait_for_connections_to_end() -> None:
+    """Waits until every connection's thread has ended. `ViewServer.close`
+    doesn't: they're daemon threads, which it leaves running.
+    """
+    deadline = time.monotonic() + TIMEOUT_S
+    # As `socketserver.ThreadingMixIn` names the threads it starts.
+    while any("process_request_thread" in t.name for t in threading.enumerate()):
+        assert time.monotonic() < deadline, "a connection's thread didn't end"
+        time.sleep(0.01)
+
+
 def test_a_page_closing_mid_response_prints_nothing(served, capsys):
     server, *_ = served
     page = socket.create_connection(("127.0.0.1", server.port), TIMEOUT_S)
@@ -141,7 +154,7 @@ def test_a_page_closing_mid_response_prints_nothing(served, capsys):
     # The server takes connections in order, so it has taken the closed
     # page's by the time this one is answered.
     get(server, "/three/three.core.js").read()
-    server.close()  # Waits for each connection's thread to end.
+    wait_for_connections_to_end()
     assert capsys.readouterr().err == ""
 
 
@@ -175,7 +188,7 @@ def test_a_request_that_stops_arriving_is_closed_and_prints_nothing(
     page.sendall(sent)
     assert page.recv(1) == b""
     page.close()
-    server.close()  # Waits for each connection's thread to end.
+    wait_for_connections_to_end()
     assert capsys.readouterr().err == ""
 
 
@@ -482,6 +495,26 @@ def test_edit_from_another_web_page_is_refused(
     assert status == 403
     assert list(tmp_path.iterdir()) == []
     assert simulation.arena == default_arena()
+
+
+# invariant: edits-from-this-computer
+def test_edit_at_localhost_is_taken(served):
+    # As a page opened at `localhost`, rather than an address, sends it.
+    server, *_ = served
+    status, answer = edit(
+        server, "POST", "/arena/check", default_value(), f"localhost:{server.port}"
+    )
+    assert (status, answer["problems"]) == (200, [])
+
+
+def test_request_larger_than_the_most_read_is_refused_unread(served):
+    server, *_ = served
+    sent = http.client.HTTPConnection("127.0.0.1", server.port, TIMEOUT_S)
+    sent.putrequest("PUT", "/arena")
+    sent.putheader("Content-Length", str(view_server._MAX_REQUEST_BYTES + 1))
+    sent.endheaders()
+    assert sent.getresponse().status == 413
+    sent.close()
 
 
 def this_computers_other_address() -> str | None:

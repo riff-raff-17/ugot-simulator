@@ -259,6 +259,16 @@ def test_row_past_a_tracks_end_takes_the_others_x():
     assert answer["offset"] == 320 - near[0]
 
 
+def test_junction_hidden_behind_a_box_isnt_reported():
+    def seen(*obstacles: Obstacle) -> dict:
+        arena = replace(default_arena(), obstacles=obstacles, start=Pose(150, 109, 0))
+        return json.loads(vision.line_answer(mecanum.simulation(arena), mecanum.CAMERA))
+
+    assert "traffic_sign" in seen()
+    # Across the track, between the lens and the Y 20 cm ahead of it.
+    assert "traffic_sign" not in seen(Obstacle(150, 134, 10, 3, 5))
+
+
 def test_double_track_is_skipped(got, caplog):
     got.load_models([LINE_MODEL])
     got.set_track_recognition_line(1)
@@ -370,12 +380,20 @@ def test_apriltag_bearings_and_turn_are_signed_as_the_robots():
         ((card_ahead(150),), False),
         # Its bottom left corner behind a 3 cm box.
         ((card_ahead(30), Obstacle(POSE.x_cm - 2, LENS_Y_CM + 25, 3, 3, 3)), False),
-        # All of it in the picture, near its right side.
+        # All of it in the picture, near its right side, and its left.
         ((card_ahead(30, right_cm=17),), False),
+        ((card_ahead(30, right_cm=-17),), False),
         # Its right edge past the picture's.
         ((card_ahead(30, right_cm=21),), False),
     ],
-    ids=["1.25 m ahead", "1.5 m ahead", "a corner hidden", "near the side", "cut off"],
+    ids=[
+        "1.25 m ahead",
+        "1.5 m ahead",
+        "a corner hidden",
+        "near the right side",
+        "near the left side",
+        "cut off",
+    ],
 )
 def test_apriltag_is_reported_only_if_whole_large_and_inside_enough(things, reported):
     """As the robot's: docs/robot-behaviour.md › AprilTag recognition."""
@@ -484,6 +502,15 @@ def facing_turned(card: Card, turn_deg: float, ahead_cm: float = 30) -> Pose:
     back_cm = mecanum.CAMERA.ahead_cm + ahead_cm
     face_x, face_y, _ = card.face_point(0, 0)
     return Pose(face_x - back_cm * forward_x, face_y - back_cm * forward_y, turn_deg)
+
+
+def test_apriltag_is_reported_turned_no_farther_than_the_robot_reported_one():
+    """`MOST_TAG_TURN_DEG`: docs/robot-behaviour.md › AprilTag
+    recognition. Near enough to show large either way.
+    """
+    card = card_ahead(15)
+    assert apriltag_answer(card, pose=facing_turned(card, 65, ahead_cm=15)) != []
+    assert apriltag_answer(card, pose=facing_turned(card, 75, ahead_cm=15)) == []
 
 
 @pytest.mark.parametrize(
@@ -650,4 +677,18 @@ def test_picture_with_no_face_or_not_the_cameras_registers_none(
     assert upload(simulator_address, "Bo.jpg", b"not the camera's picture")["code"] == 0
     response = got.VISION.face_recognition_insert_data("Bo.jpg", "Bo")
     assert response.code == 1
+    assert got.face_recognition_get_all_names() == []
+
+
+@pytest.mark.usefixtures("picture_server")
+def test_face_isnt_registered_under_a_name_that_isnt_text(
+    start_simulation, connect_sdk, simulator_address
+):
+    # As `face_recognition_add_name(5)` sends it.
+    start_simulation(arena_with(face_card(25)))
+    got = connect_sdk()
+    got.open_camera()
+    picture = base64.b64decode(got.VISION.readCameraData().pdata)
+    assert upload(simulator_address, "5.jpg", picture)["code"] == 0
+    assert got.VISION.face_recognition_insert_data("5.jpg", 5).code == 1
     assert got.face_recognition_get_all_names() == []

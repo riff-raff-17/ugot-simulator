@@ -129,6 +129,13 @@ def test_ball_is_met_where_the_ray_meets_it(off_line_cm, expected_cm):
     assert distance == pytest.approx(expected_cm)
 
 
+def test_ball_behind_the_point_isnt_met():
+    # On the line ahead, 40 cm back along it.
+    ball = Prop("ball", "red", 100, 60, 4)
+    distance = arena(props=(ball,)).distance_ahead_cm(Pose(100, 100, 0), 3)
+    assert distance == pytest.approx(100)
+
+
 def test_prop_blocks_the_robot():
     in_front = 100 + HALF_LENGTH_CM + 2
     with_cube = arena(props=(Prop("cube", "blue", 100, in_front + 2.5, 5),))

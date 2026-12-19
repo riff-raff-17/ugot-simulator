@@ -256,6 +256,19 @@ def test_camera_is_read_once_it_is_opened(got, caplog):
     assert not caplog.records
 
 
+def test_face_card_reaching_behind_the_lens_is_drawn_without_its_picture():
+    # Along the robot's right side, facing it, from behind the lens at
+    # (100, 100) to where the picture's right side takes it in: its
+    # picture can't be placed, so its white shows.
+    card = Card(110.65, 106.6, 90, Face("A", "calm", "none", 12))
+    arena = replace(default_arena(), obstacles=(), props=(), cards=(card,))
+    without = replace(arena, cards=())
+    pose = Pose(100, 100 - mecanum.CAMERA.ahead_cm, 0)
+    assert camera.draw(arena, pose, mecanum.CAMERA) != camera.draw(
+        without, pose, mecanum.CAMERA
+    )
+
+
 @pytest.mark.parametrize(
     ("pose", "facing_deg", "card_x_cm", "card_y_cm"),
     [(Pose(100, 50, 0), 180, 100, 80), (Pose(100, 50, 90), 270, 70, 50)],
