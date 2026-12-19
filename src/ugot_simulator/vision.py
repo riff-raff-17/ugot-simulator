@@ -53,12 +53,18 @@ SINGLE_TRACK = 0
 # The `setModelPara` requests that register a face from a picture
 # uploaded, list the names registered and delete one, as
 # `face_recognition_add_name`, `face_recognition_get_all_names` and
-# `face_recognition_delete_name` send them, and what the robot answers
-# registering a picture with no face in it.
+# `face_recognition_delete_name` send them; and what the robot answers
+# registering a picture with no face in it, or one not uploaded, or the
+# name `""`, and deleting `""` or a name with `"` in it
+# (docs/robot-behaviour.md › Faces).
 _REGISTER = "extractionFeatureAndSave"
 _ALL_NAMES = "getAllFace"
 _DELETE_NAME = "deleteFeature"
 _NO_FACE = (1, "Can not find face")
+_NOT_UPLOADED = (1, "Pic file is not exist")
+_EMPTY_NAME = (1008, "Name  is empty")
+_DELETE_EMPTY_NAME = (1008, "There is no name!")
+_DELETE_QUOTED_NAME = (1, "delFace operate database failed!")
 
 # How long after its request each simulated model's answer comes, in
 # seconds: the robot's median over Wi-Fi, for reads 0.05 to 1 s apart, to
@@ -553,8 +559,7 @@ class _Handlers:
                 code=0, msg="success", data=json.dumps(self._faces.names())
             )
         if request.invoke == _DELETE_NAME:
-            self._faces.delete(json.loads(request.para).get("name"))
-            return vision_pb2.SetModelParaResponse(code=0, msg="success", data="null")
+            return self._delete(json.loads(request.para).get("name"))
         if request.invoke != _SET_LINE_TYPE:
             return None
         # What the robot does with a line type other than the SDK's 0 or
@@ -571,6 +576,12 @@ class _Handlers:
         answers as the robot does with no face (ADR-0029).
         """
         name = para.get("name")
+        # The robot's answer for `""` came with a picture uploaded: which
+        # it checks first isn't known.
+        if name == "":
+            return _para_answer(_EMPTY_NAME)
+        if not self._faces.was_uploaded(para.get("img")):
+            return _para_answer(_NOT_UPLOADED)
         drawn = self._faces.drawn_from(para.get("img"))
         shown = (
             []
@@ -578,10 +589,31 @@ class _Handlers:
             else _faces_shown(*drawn, self._camera, MOST_FACE_TURN_DEG)
         )
         if not shown:
-            code, msg = _NO_FACE
-            return vision_pb2.SetModelParaResponse(code=code, msg=msg, data="null")
+            return _para_answer(_NO_FACE)
         face, box = shown[0]
         self._faces.register(name, face.person)
         return vision_pb2.SetModelParaResponse(
             code=0, msg="success", data=json.dumps({"position": box})
         )
+
+    def _delete(self, name) -> Message:
+        """Deletes `name`, answering as the robot does: also for a name
+        not registered, but for `""` and names with `"` in them.
+        """
+        if name == "":
+            return _para_answer(_DELETE_EMPTY_NAME)
+        # Seen on the robot for a name not registered, the only kind the
+        # SDK leaves: it uploads the picture for a name with `"` under
+        # another file name, so registering it answers `_NOT_UPLOADED`.
+        if isinstance(name, str) and '"' in name:
+            return _para_answer(_DELETE_QUOTED_NAME)
+        self._faces.delete(name)
+        return vision_pb2.SetModelParaResponse(code=0, msg="success", data="null")
+
+
+def _para_answer(answer: tuple[int, str]) -> Message:
+    """Returns a `setModelPara` answer with `answer`'s code and message,
+    and no data.
+    """
+    code, msg = answer
+    return vision_pb2.SetModelParaResponse(code=code, msg=msg, data="null")

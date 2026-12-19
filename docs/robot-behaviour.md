@@ -333,6 +333,15 @@ nothing is seen:
   its name at 0.87 to 0.96. `getAllFace` lists the names, which stay on
   the robot. `deleteFeature` removes one, answering code 0 also for a
   name that isn't there; the deleted face came as a stranger.
+- Names with `\` or a leading space registered, and were listed and
+  recognised as typed. For a name with `"`, the SDK's upload sends the
+  file name with `%22` in its place, which the robot keeps, so
+  `extractionFeatureAndSave` answered code 1, `Pic file is not exist`,
+  as it does for any picture not uploaded. `""` answered code 1008,
+  `Name  is empty` (two spaces), and wasn't registered. `deleteFeature`
+  answered `""` with code 1008, `There is no name!`, and a name with
+  `"`, not registered, with code 1, `delFace operate database failed!`
+  (each seen once).
 
 ### Gestures
 
