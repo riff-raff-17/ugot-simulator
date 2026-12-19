@@ -2,10 +2,13 @@
 student is told about a file that isn't right.
 """
 
+import errno
 import json
+import os
 import re
 import stat
 import sys
+import tempfile
 from dataclasses import replace
 from pathlib import Path
 
@@ -195,10 +198,22 @@ def test_file_saved_with_a_byte_order_mark_loads(tmp_path):
             '{"width_cm": 1e400, "depth_cm": 150, "start": {"x_cm": 30, "y_cm": 25}}',
             ": the arena's width_cm is too large a number",
         ),
+        # A whole number too large to be a float.
+        (
+            '{"width_cm": 1' + "0" * 400 + ', "depth_cm": 150, '
+            '"start": {"x_cm": 30, "y_cm": 25}}',
+            ": the arena's width_cm is too large a number",
+        ),
     ],
 )
 def test_json_mistake_is_said_in_a_students_terms(tmp_path, text, said):
     assert problem(tmp_path, text) == said
+
+
+def test_brackets_nested_too_deep_to_read_are_refused(tmp_path):
+    # How deep that is goes by the Python and the system's stack; where
+    # all of these are read, the file is refused for what it lacks.
+    assert problem(tmp_path, "[" * 100_000)
 
 
 # Python 3.13 and later name a comma after the last thing, where it is;
@@ -425,6 +440,52 @@ def test_saved_again_file_keeps_who_can_read_it(tmp_path):
     path.chmod(0o644)
     save_arena(path, LEAST, new=False)
     assert stat.S_IMODE(path.stat().st_mode) == 0o644
+
+
+class FullDisk:
+    """A text file whose `write` fails partway, as on a full disk; the
+    rest is `file`'s own.
+    """
+
+    def __init__(self, file) -> None:
+        self._file = file
+
+    def write(self, text: str) -> None:
+        self._file.write(text[:10])
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *error) -> None:
+        self._file.close()
+
+    def __getattr__(self, name: str):
+        return getattr(self._file, name)
+
+
+@pytest.mark.parametrize("new", [True, False], ids=["new", "saved again"])
+def test_save_that_cant_be_written_leaves_no_file_it_made(tmp_path, monkeypatch, new):
+    path = tmp_path / "arena.json"
+    if not new:
+        save_arena(path, LEAST, new=True)
+    path_open, temporary_file = Path.open, tempfile.NamedTemporaryFile
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            Path,
+            "open",
+            lambda self, *args, **kw: FullDisk(path_open(self, *args, **kw)),
+        )
+        patched.setattr(
+            tempfile,
+            "NamedTemporaryFile",
+            lambda *args, **kw: FullDisk(temporary_file(*args, **kw)),
+        )
+        with pytest.raises(OSError):
+            save_arena(path, LEAST | {"width_cm": 300}, new=new)
+    assert [file.name for file in tmp_path.iterdir()] == ([] if new else ["arena.json"])
+    if not new:
+        assert load_arena(path)[1] == LEAST
 
 
 def test_new_file_isnt_written_over_one_already_there(tmp_path):

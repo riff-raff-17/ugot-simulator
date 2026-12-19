@@ -86,6 +86,8 @@ def load_arena(path: Path) -> tuple[Arena, Any]:
         raise ArenaFileError(f"can't read {path}: {error.strerror}") from None
     except UnicodeDecodeError:
         raise ArenaFileError(f"{path} isn't a text file saved as UTF-8") from None
+    if not text.strip():
+        raise ArenaFileError(f"{path} is empty")
     try:
         value = json.loads(text, parse_constant=_refuse_constant)
     except json.JSONDecodeError as error:
@@ -102,6 +104,10 @@ def load_arena(path: Path) -> tuple[Arena, Any]:
         ) from None
     except ValueError as error:
         raise ArenaFileError(f"{path}: {error}") from None
+    except RecursionError:
+        raise ArenaFileError(
+            f"{path} has more brackets inside each other than an arena has"
+        ) from None
     try:
         arena = arena_from_json(value)
     except ValueError as error:
@@ -154,7 +160,12 @@ def _number(value: Any, name: str) -> float:
     # `bool` is an `int` in Python, but `true` isn't a number in JSON.
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise _NotAsDescribed(f"{name} is {json.dumps(value)}; it must be a number")
-    if not math.isfinite(value):
+    try:
+        finite = math.isfinite(value)
+    except OverflowError:
+        # A whole number too large to be a float.
+        finite = False
+    if not finite:
         raise _NotAsDescribed(f"{name} is too large a number")
     return value
 
@@ -574,32 +585,41 @@ def save_arena(path: Path, value: Any, new: bool) -> None:
     """Writes `value`, an arena file's JSON, to `path`, laid out by
     `arena_text`. A `new` file mustn't be there yet: `FileExistsError`
     if it is. Otherwise the file is replaced whole, so one that can't be
-    written stays as it was. Raises `OSError` when it can't be written.
+    written stays as it was. Raises `OSError` when it can't be written,
+    leaving no file it made.
     """
     text = arena_text(value)
     if new:
-        with path.open("x", encoding="utf-8", newline="\n") as file:
-            file.write(text)
+        file = path.open("x", encoding="utf-8", newline="\n")
+        try:
+            with file:
+                file.write(text)
+        except OSError:
+            path.unlink()
+            raise
         return
     # Written beside it, so the rename stays on one drive.
-    with tempfile.NamedTemporaryFile(
-        "w",
-        encoding="utf-8",
-        newline="\n",
-        dir=path.parent,
-        prefix=f".{path.name}.",
-        suffix=".saving",
-        delete=False,
-    ) as file:
-        file.write(text)
+    saving = None
     try:
+        with tempfile.NamedTemporaryFile(
+            "w",
+            encoding="utf-8",
+            newline="\n",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".saving",
+            delete=False,
+        ) as file:
+            saving = file.name
+            file.write(text)
         # As the file it replaces, rather than the temporary file's own,
         # which only its owner can read.
         try:
-            os.chmod(file.name, stat.S_IMODE(path.stat().st_mode))
+            os.chmod(saving, stat.S_IMODE(path.stat().st_mode))
         except FileNotFoundError:
             pass
-        os.replace(file.name, path)
+        os.replace(saving, path)
     except OSError:
-        os.unlink(file.name)
+        if saving is not None:
+            os.unlink(saving)
         raise

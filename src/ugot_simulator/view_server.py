@@ -150,7 +150,7 @@ _WRITE_TIMEOUT_S = 60
 # A name for a new arena file, without `.json`: letters, digits, spaces,
 # - and _, neither starting nor ending with a space, which Windows
 # drops.
-_FILE_NAME = re.compile(r"[\w-]([\w -]*[\w-])?")
+_FILE_NAME = re.compile(r"\w([\w -]*[\w-])?")
 # Names Windows keeps for devices, whatever follows them.
 _WINDOWS_DEVICES = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)", re.IGNORECASE)
 _LONGEST_FILE_NAME = 100
@@ -420,15 +420,19 @@ class ViewServer(ThreadingHTTPServer):
 
     def arena_files(self) -> list[str]:
         """Returns the names of the arena files in the arena folder, in
-        alphabetical order: the files that end in `.json` and
-        `_looks_like_an_arena`, so nothing else there is used or deleted.
+        alphabetical order: the files that end in `.json`, and the one
+        in use whatever it's called, that `_looks_like_an_arena`, so
+        nothing else there is used or deleted.
         """
         try:
             paths = list(self.arena_folder.glob("*.json"))
         except OSError:
             return []
+        in_use = self.arena_path
+        if in_use is not None:
+            paths.append(in_use)
         return sorted(
-            (path.name for path in paths if _looks_like_an_arena(path)),
+            {path.name for path in paths if _looks_like_an_arena(path)},
             key=str.casefold,
         )
 
@@ -579,7 +583,7 @@ def _looks_like_an_arena(path: Path) -> bool:
         return False
     try:
         value = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return all(f'"{name}"' in text for name in names)
     return isinstance(value, dict) and set(names) <= value.keys()
 
@@ -592,7 +596,7 @@ def _changed_since(path: Path, base: Any) -> bool:
         return json.loads(path.read_text(encoding="utf-8-sig")) != base
     except FileNotFoundError:
         return False
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return True
 
 
@@ -622,7 +626,7 @@ def _file_name_error(name: Any) -> str | None:
     if not _FILE_NAME.fullmatch(name):
         return (
             "A file's name can have letters, digits, spaces, - and _, and "
-            "can't start or end with a space."
+            "can't start with - or a space, or end with a space."
         )
     if _WINDOWS_DEVICES.fullmatch(name):
         return f"Windows keeps the name {name} for itself. Give the arena another name."
@@ -771,11 +775,10 @@ class _Handler(BaseHTTPRequestHandler):
         """
         if not _is_loopback(self.client_address):
             return False
-        hostname = urlsplit(f"//{self.headers.get('Host', '')}").hostname
-        if hostname == "localhost":
-            return True
         try:
-            ipaddress.ip_address(hostname or "")
+            hostname = urlsplit(f"//{self.headers.get('Host', '')}").hostname
+            if hostname != "localhost":
+                ipaddress.ip_address(hostname or "")
         except ValueError:
             return False
         return True
@@ -804,7 +807,7 @@ class _Handler(BaseHTTPRequestHandler):
             return _REFUSED
         try:
             return json.loads(body)
-        except ValueError:
+        except (ValueError, RecursionError):
             self._send_json(400, {"error": "The request isn't JSON."})
             return _REFUSED
 
