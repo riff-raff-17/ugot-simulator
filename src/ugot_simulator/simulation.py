@@ -324,7 +324,8 @@ class Simulation:
         in `Wheels`, to its angle from -180 to 180, at the speed that
         gets it there in `duration_s`, then stops it. Each turns by its
         angle less the `wrap_deg` of its own, as the robot's motors do,
-        so 170 to -170 is nearly a whole turn. The other wheels keep
+        so 170 to -170 is nearly a whole turn; a wheel already at its
+        angle doesn't turn, so 180 to 180 isn't one. The other wheels keep
         their speeds. Does nothing while a chassis command holds the
         wheels.
         """
@@ -336,6 +337,11 @@ class Simulation:
             speeds = list(self._motion.wheel_rpm)
             for wheel, target_deg in wheel_deg.items():
                 turn_deg = target_deg - wrap_deg(self._wheel_deg[wheel])
+                # The robot's motors stop a little short of 180 or past it,
+                # and turned again a whole turn only from past it
+                # (docs/robot-behaviour.md › Motors): exactly on it, no turn.
+                if turn_deg % 360 == 0:
+                    turn_deg = 0.0
                 if duration_s == 0:
                     self._wheel_deg[wheel] += turn_deg
                     self._wheel_turns.pop(wheel, None)

@@ -12,7 +12,8 @@ here is tested on one before it's relied on.
 - Every movement method whose name ends in `_times` (by time or by
   distance) doesn't return until the move has ended.
 - In the `_times` methods, `unit` 0 is seconds, 1 centimetres and 2
-  degrees. A distance or angle move at speed 0 returns at once.
+  degrees. A distance or angle move at speed 0 returns at once; a
+  timed one waits its time, its wheels still.
 - A timed, distance or angle move ends early, and its request is
   answered, when a stop, another such move or `mecanum_motor_control`
   is sent. A continuous move or `mecanum_move_xyz` takes over its
@@ -72,6 +73,11 @@ here is tested on one before it's relied on.
   -180 to 180, wrapping with each whole turn, from wherever the motor
   was at power-on. A motor's angle rises as it turns at a positive
   speed.
+- Turned to 180 from 0, the front wheels read 179, and the same call
+  again didn't turn them. Turned to -180, they read -180, once 179;
+  the same call again turned the front left a whole turn and not the
+  front right. Each was the same in two runs: a motor stops a little
+  short of its angle or a little past it.
 
 ### Devices and model
 
@@ -113,6 +119,12 @@ During a chassis move, `read_motor_speed` reports each wheel motor in
 its own sign, below what 8 cm wheels need for the commanded speed: 18
 to 21 RPM at 10 cm/s, where they need 23.9. Distance and angle moves
 take about 0.5 s longer than distance over speed.
+
+Below 5 cm/s, the least the SDK's docs give, in two runs: lifted, at
+1 cm/s one wheel barely turned and every wheel read 0 RPM; from 2 cm/s
+all four turned, reading 1 to 4 RPM at 2 cm/s, 3 to 6 at 3, 5 to 8 at 4
+and 8 to 9 at 5. On the floor, 1 cm/s for 3 s didn't move the robot,
+and its move returned after 3.9 s; 4 cm/s for 3 s moved it 8.8 cm.
 
 `mecanum_turn_speed` at 45°/s turned at about 38.5°/s, by the gyro and
 by eye; angle moves still turn the whole angle.
