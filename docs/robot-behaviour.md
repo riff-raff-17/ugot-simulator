@@ -196,7 +196,9 @@ nothing is seen:
   0.09 to 0.25 s. The line model answers code 1, `failed`, with data
   `null`, until `set_track_recognition_line` sets its line type, and
   again once it's released, by name or with every model, and loaded
-  again. Twice, line and text
+  again. Set with the line model not loaded, the line type answered
+  code 1007, `Model has not been loaded!`, and wasn't kept: loaded, the
+  model answered code 1. Twice, line and text
   recognition answered 1006 for minutes while the program also read
   pictures; released, loaded again and read without pictures, they
   worked.
@@ -221,6 +223,17 @@ nothing is seen:
   was restarted; pictures still came (seen once). With colour loaded
   and then AprilTag by a second `load_models`, colour answered code 1
   at once (seen once).
+- Models loaded in one `load_models` call all answered, and loading a
+  model already loaded didn't make it wait again. A `load_models` call
+  put the models loaded before it but not in it out of use: they
+  answered code 1, `failed`, with data `null`. Face attributes did
+  after a load of face recognition alone, as
+  `face_recognition_add_name` sends, and both face models after a load
+  of colour. Releasing colour then left the line model, out of use,
+  answering 1006 (each seen once). With face recognition not loaded,
+  `getAllFace` and `deleteFeature` still answered, and
+  `extractionFeatureAndSave` answered code 1007, `Model is not
+  loaded!`.
 
 ### Colour recognition
 
