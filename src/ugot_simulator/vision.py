@@ -42,10 +42,15 @@ APRILTAG_MODEL = "apriltag_qrcode"
 FACE_MODEL = "face_recognition"
 FACE_ATTRIBUTE_MODEL = "face_attribute"
 
-# What the robot answers an inference by a model that isn't loaded, and
-# by the line model until its line type is set.
+# What the robot answers an inference by a model that isn't loaded; and
+# by the line model until its line type is set, and by a model a later
+# `load_models` call put out of use.
 _NOT_LOADED = (1006, "get pic failed!")
-_NO_LINE_TYPE = (1, "failed")
+_FAILED = (1, "failed")
+# What the robot answers setting the line type, and registering a face,
+# with the model not loaded.
+_LINE_MODEL_NOT_LOADED = (1007, "Model has not been loaded!")
+_FACE_MODEL_NOT_LOADED = (1007, "Model is not loaded!")
 # The `setModelPara` request that sets the line model's line type, and
 # the type for a single track, as `set_track_recognition_line` sends.
 _SET_LINE_TYPE = "setTrackingColorAndLineType"
@@ -467,8 +472,10 @@ class _Handlers:
     """The models' requests. A model stays loaded until it's released,
     when a program starts too: what ends a program's models is the SDK's
     cleanup, which releases them all. A model just loaded answers as not
-    loaded until it's ready (`Pace.ready_s`). Releasing the line model
-    forgets its line type, as the robot's does.
+    loaded until it's ready (`Pace.ready_s`). A `load_models` call puts
+    the models loaded before it but not in it out of use, until a model
+    is released. Releasing the line model forgets its line type, as the
+    robot's does (docs/robot-behaviour.md › Vision).
     """
 
     def __init__(
@@ -483,19 +490,31 @@ class _Handlers:
         self._pace = pace
         self._faces = faces
         # The loaded models, and when each is ready, a time from
-        # `Pace.now`.
+        # `Pace.now`; and the models a later load put out of use.
         self._ready_s: dict[str, float] = {}
+        self._out_of_use: set[str] = set()
         # The line model's line type, `None` until it's set.
         self._line_type: int | None = None
         self._lock = threading.Lock()
 
     def load_model(self, request: Message, context) -> Message:
         ready_s = self._pace.ready_s(self._pace.now(), FIRST_LOAD_S, LOAD_S)
+        models = [info.model for info in request.models]
         with self._lock:
-            for info in request.models:
-                # Whether loading a model already loaded makes the robot's
-                # wait again isn't known: here it doesn't.
-                self._ready_s.setdefault(info.model, ready_s)
+            for model in [model for model in self._ready_s if model not in models]:
+                del self._ready_s[model]
+                self._out_of_use.add(model)
+                # Whether the robot's keeps its line type isn't known: here
+                # it's forgotten, as it answers as the line model does
+                # without one.
+                if model == LINE_MODEL:
+                    self._line_type = None
+            for model in models:
+                # Whether a model put out of use answers once it's loaded
+                # again isn't known: here it does, as one not loaded.
+                self._out_of_use.discard(model)
+                # Loading a model already loaded doesn't make it wait again.
+                self._ready_s.setdefault(model, ready_s)
         return vision_pb2.LoadModelResponse()
 
     def release_model(self, request: Message, context) -> Message:
@@ -508,6 +527,9 @@ class _Handlers:
                 self._ready_s.clear()
             if not request.models or LINE_MODEL in request.models:
                 self._line_type = None
+            # As the robot's did once: releasing colour, the line model
+            # colour had put out of use answered as not loaded.
+            self._out_of_use.clear()
         return vision_pb2.ReleaseModelResponse()
 
     def do_model_inference(self, request: Message, context) -> Message | None:
@@ -518,17 +540,19 @@ class _Handlers:
                 model in self._ready_s and self._ready_s[model] <= came_s
                 for model in models
             )
+            out_of_use = any(model in self._out_of_use for model in models)
             line_type = self._line_type
+        if out_of_use or (models == [LINE_MODEL] and loaded and line_type is None):
+            code, msg = _FAILED
+            response = vision_pb2.InferenceResponse(code=code, msg=msg)
+            for model in models:
+                response.data.inference.add(model=model, data="null")
+            return response
         if not loaded:
             code, msg = _NOT_LOADED
             return vision_pb2.InferenceResponse(code=code, msg=msg)
         if models == [COLOUR_MODEL]:
             data = colour_answer(self._simulation, self._camera)
-        elif models == [LINE_MODEL] and line_type is None:
-            code, msg = _NO_LINE_TYPE
-            response = vision_pb2.InferenceResponse(code=code, msg=msg)
-            response.data.inference.add(model=LINE_MODEL, data="null")
-            return response
         elif models == [LINE_MODEL] and line_type == SINGLE_TRACK:
             data = line_answer(self._simulation, self._camera)
         elif models == [APRILTAG_MODEL]:
@@ -545,8 +569,16 @@ class _Handlers:
         return response
 
     def set_model_para(self, request: Message, context) -> Message | None:
-        # Registering faces answers whether face recognition is loaded or
-        # not: the SDK lists the names before loading it.
+        # Listing and deleting names answer whether face recognition is
+        # loaded or not: the SDK lists the names before loading it.
+        # Registering a face, and setting the line type, need the model
+        # loaded, though not yet ready.
+        if request.invoke == _REGISTER and not self._is_loaded(FACE_MODEL):
+            code, msg = _FACE_MODEL_NOT_LOADED
+            return vision_pb2.SetModelParaResponse(code=code, msg=msg, data="null")
+        if request.invoke == _SET_LINE_TYPE and not self._is_loaded(LINE_MODEL):
+            code, msg = _LINE_MODEL_NOT_LOADED
+            return vision_pb2.SetModelParaResponse(code=code, msg=msg, data="null")
         if request.invoke == _REGISTER:
             return self._register(json.loads(request.para))
         if request.invoke == _ALL_NAMES:
@@ -559,11 +591,16 @@ class _Handlers:
         if request.invoke != _SET_LINE_TYPE:
             return None
         # What the robot does with a line type other than the SDK's 0 or
-        # 1, or with no model loaded, isn't known: here it's kept.
+        # 1 isn't known: here it's kept.
         line_type = json.loads(request.para).get("line_type")
         with self._lock:
             self._line_type = line_type
         return vision_pb2.SetModelParaResponse(code=0, msg="success!", data="null")
+
+    def _is_loaded(self, model: str) -> bool:
+        """Returns whether `model` is loaded, ready or not."""
+        with self._lock:
+            return model in self._ready_s
 
     def _register(self, para: dict) -> Message:
         """Registers the largest face face recognition reports in the

@@ -31,6 +31,7 @@ from ugot_simulator.registered_faces import RegisteredFaces
 from ugot_simulator.vision import (
     APRILTAG_MODEL,
     COLOUR_MODEL,
+    FACE_ATTRIBUTE_MODEL,
     FACE_MODEL,
     LINE_MODEL,
     SINGLE_TRACK,
@@ -194,12 +195,36 @@ def test_line_model_answers_failed_until_its_line_type_is_set(got, caplog):
     assert not caplog.records
 
 
-def test_line_type_set_before_loading_outlasts_another_models_release(got):
-    got.set_track_recognition_line(SINGLE_TRACK)
-    got.load_models([COLOUR_MODEL])
-    got.release_models([COLOUR_MODEL])
+def test_line_type_and_registering_need_their_model_loaded(got):
+    """As the robot's: docs/robot-behaviour.md › Vision."""
+    line_type = vision_pb2.SetModelParaRequest(
+        model=LINE_MODEL,
+        invoke="setTrackingColorAndLineType",
+        para=json.dumps({"color": 0, "line_type": SINGLE_TRACK}),
+    )
+    response = got.VISION.client.setModelPara(line_type)
+    assert (response.code, response.msg) == (1007, "Model has not been loaded!")
+    response = got.VISION.face_recognition_insert_data("Ada.jpg", "Ada")
+    assert (response.code, response.msg) == (1007, "Model is not loaded!")
+    # The line type wasn't kept.
     got.load_models([LINE_MODEL])
-    assert infer(got, LINE_MODEL).code == 0
+    assert infer(got, LINE_MODEL).code == 1
+
+
+def test_load_puts_models_loaded_before_out_of_use(got):
+    """As the robot's: docs/robot-behaviour.md › Vision."""
+    got.load_models([FACE_MODEL, FACE_ATTRIBUTE_MODEL])
+    # As `face_recognition_add_name` loads it.
+    got.load_models([FACE_MODEL])
+    assert infer(got, FACE_MODEL).code == 0
+    response = infer(got, FACE_ATTRIBUTE_MODEL)
+    assert (response.code, response.msg) == (1, "failed")
+    got.load_models([COLOUR_MODEL])
+    assert infer(got, FACE_MODEL).code == 1
+    # Releasing any model leaves them not loaded.
+    got.release_models([COLOUR_MODEL])
+    assert infer(got, FACE_MODEL).code == 1006
+    assert infer(got, FACE_ATTRIBUTE_MODEL).code == 1006
 
 
 @pytest.mark.parametrize(
@@ -620,6 +645,7 @@ def register(got, address: str, name: str) -> vision_pb2.SetModelParaResponse:
     `face_recognition_add_name` does, without its countdown or the file
     it writes beside the SDK.
     """
+    got.load_models([FACE_MODEL])
     got.open_camera()
     picture = base64.b64decode(got.VISION.readCameraData().pdata)
     assert upload(address, f"{name}.jpg", picture) == {"code": 0, "msg": "success."}
@@ -687,6 +713,7 @@ def test_face_isnt_registered_under_a_name_that_isnt_text(
     # As `face_recognition_add_name(5)` sends it.
     start_simulation(arena_with(face_card(25)))
     got = connect_sdk()
+    got.load_models([FACE_MODEL])
     got.open_camera()
     picture = base64.b64decode(got.VISION.readCameraData().pdata)
     assert upload(simulator_address, "5.jpg", picture)["code"] == 0
