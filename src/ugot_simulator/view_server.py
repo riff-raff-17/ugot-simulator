@@ -657,10 +657,7 @@ def _is_loopback(client_address) -> bool:
     """Returns whether a connection's `client_address`, as
     `socket.accept` gives it, is this computer's loopback address.
     """
-    address = ipaddress.ip_address(client_address[0].split("%")[0])
-    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
-        address = address.ipv4_mapped
-    return address.is_loopback
+    return ipaddress.ip_address(client_address[0]).is_loopback
 
 
 class _Handler(BaseHTTPRequestHandler):

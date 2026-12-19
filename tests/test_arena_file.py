@@ -9,7 +9,6 @@ import re
 import stat
 import sys
 import tempfile
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -35,8 +34,7 @@ from ugot_simulator.arena_file import (
     ArenaFileError,
     arena_from_json,
     arena_text,
-    arena_to_json,
-    default_arena,
+    default_arena_json,
     load_arena,
     save_arena,
     track_ends,
@@ -370,34 +368,25 @@ def test_file_is_written_as_the_examples_are_laid_out(path):
     assert arena_text(json.loads(text)) == text
 
 
-def test_default_arena_as_a_file_is_the_same_arena_to_0_01_cm():
-    arena = default_arena()
-    value = arena_to_json(arena)
-    read = arena_from_json(value)
-    assert read.problems() == []
-    assert read.junctions() == arena.junctions()
-    assert read.start == arena.start
-    assert read.obstacles == arena.obstacles
-    assert read.props == arena.props
-    assert read.cards == arena.cards
-    for read_track, track in zip(read.tracks, arena.tracks, strict=True):
-        assert len(read_track.points) == len(track.points)
-        for read_point, point in zip(read_track.points, track.points, strict=True):
-            assert read_point == pytest.approx(point, abs=0.005)
-    # What takes its default is left out.
-    assert "wall_height_cm" not in value
-    assert "size_cm" not in value["props"][0]
-    assert "tag_cm" not in value["cards"][0]
-
-
-def test_face_card_is_written_as_read_with_its_defaults_left_out():
-    cards = (
+def test_face_card_is_read_with_its_defaults_for_what_it_leaves_out():
+    value = LEAST | {
+        "cards": [
+            {"face": "B", "x_cm": 2, "y_cm": 50, "facing_deg": 270},
+            {
+                "face": "C",
+                "emotion": "surprised",
+                "mask": "under the nose",
+                "face_cm": 10,
+                "x_cm": 100,
+                "y_cm": 2,
+                "facing_deg": 0,
+            },
+        ]
+    }
+    assert arena_from_json(value).cards == (
         Card(2, 50, 270, Face("B", DEFAULT_EMOTION, DEFAULT_MASK, DEFAULT_FACE_CM)),
         Card(100, 2, 0, Face("C", "surprised", "under the nose", 10)),
     )
-    value = arena_to_json(replace(default_arena(), cards=cards))
-    assert value["cards"][0] == {"face": "B", "x_cm": 2, "y_cm": 50, "facing_deg": 270}
-    assert arena_from_json(value).cards == cards
 
 
 def test_track_ends_say_where_each_of_a_files_points_ends():
@@ -422,7 +411,7 @@ def test_track_ends_say_where_each_of_a_files_points_ends():
 
 def test_saved_file_loads_as_the_json_it_was_given(tmp_path):
     path = tmp_path / "arena.json"
-    value = arena_to_json(default_arena())
+    value = default_arena_json()
     save_arena(path, value, new=True)
     assert load_arena(path)[1] == value
 

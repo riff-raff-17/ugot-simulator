@@ -24,7 +24,6 @@ from ugot_simulator.arena import (
     DEFAULT_MASK,
     DEFAULT_TAG_CM,
     DEFAULT_WALL_HEIGHT_CM,
-    POINT_DECIMALS,
     Arena,
     Card,
     Face,
@@ -454,80 +453,6 @@ def default_arena_json() -> dict:
             },
         ],
     }
-
-
-def arena_to_json(arena: Arena) -> dict:
-    """Returns `arena` as an arena file's JSON, which `arena_from_json`
-    reads, leaving out values that take their default. Each number is
-    rounded to `POINT_DECIMALS` places, as `arc_points` rounds a curve's
-    points, which come back unchanged; any other may differ from
-    `arena`'s by that much.
-    """
-    value: dict[str, Any] = {
-        "width_cm": _tidy(arena.width_cm),
-        "depth_cm": _tidy(arena.depth_cm),
-    }
-    if arena.wall_height_cm != DEFAULT_WALL_HEIGHT_CM:
-        value["wall_height_cm"] = _tidy(arena.wall_height_cm)
-    start = arena.start
-    value["start"] = {"x_cm": _tidy(start.x_cm), "y_cm": _tidy(start.y_cm)}
-    if start.heading_deg != 0:
-        value["start"]["heading_deg"] = _tidy(start.heading_deg)
-    value["obstacles"] = [
-        {
-            key: _tidy(getattr(box, key))
-            for key in ("x_cm", "y_cm", "width_cm", "depth_cm", "height_cm")
-        }
-        for box in arena.obstacles
-    ]
-    value["props"] = []
-    for prop in arena.props:
-        written = {
-            "shape": prop.shape,
-            "colour": prop.colour,
-            "x_cm": _tidy(prop.x_cm),
-            "y_cm": _tidy(prop.y_cm),
-        }
-        if prop.size_cm != (CUBE_CM if prop.shape == "cube" else BALL_CM):
-            written["size_cm"] = _tidy(prop.size_cm)
-        value["props"].append(written)
-    value["tracks"] = [
-        {"points": [[_tidy(x), _tidy(y)] for x, y in track.points]}
-        for track in arena.tracks
-    ]
-    value["cards"] = []
-    for card in arena.cards:
-        picture = card.picture
-        written: dict[str, Any] = (
-            {"tag_id": picture.tag_id}
-            if isinstance(picture, Tag)
-            else {"face": picture.person}
-        )
-        written |= {
-            "x_cm": _tidy(card.x_cm),
-            "y_cm": _tidy(card.y_cm),
-            "facing_deg": _tidy(card.facing_deg),
-        }
-        if isinstance(picture, Tag):
-            if picture.tag_cm != DEFAULT_TAG_CM:
-                written["tag_cm"] = _tidy(picture.tag_cm)
-        else:
-            if picture.emotion != DEFAULT_EMOTION:
-                written["emotion"] = picture.emotion
-            if picture.mask != DEFAULT_MASK:
-                written["mask"] = picture.mask
-            if picture.face_cm != DEFAULT_FACE_CM:
-                written["face_cm"] = _tidy(picture.face_cm)
-        value["cards"].append(written)
-    return value
-
-
-def _tidy(number: float) -> float:
-    """Returns `number` rounded to `POINT_DECIMALS` places, as an `int`
-    when it's whole.
-    """
-    rounded = round(number, POINT_DECIMALS)
-    return int(rounded) if rounded == int(rounded) else rounded
 
 
 # The longest line `arena_text` writes a track on, before it puts each

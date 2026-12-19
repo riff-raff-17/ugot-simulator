@@ -66,8 +66,9 @@ Handler = Callable[[Message, grpc.ServicerContext], Message | None]
 
 # Requests the SDK's cleanup sends when a program ends, in text format.
 # Unless a handler models them, they're answered with defaults and no
-# warning: the student didn't send them, and what they stop isn't
-# simulated.
+# warning: what they stop isn't simulated. A student's own
+# `turn_off_lights()`, `stop_audio()` and `clear_gpio_serial()` send
+# the same requests, and so go unwarned too.
 _CLEANUP_REQUESTS = {
     "/ModelPackage.ModelServiceGrpc/mecanumStop": 'type: "all"',
     "/AudioPackage.AudioServiceGrpc/stopPlayAudio": "",
@@ -580,13 +581,11 @@ class PictureServer(socketserver.ThreadingTCPServer):
     # As `view_server.ViewServer`'s, for the same reasons.
     allow_reuse_address = sys.platform != "win32"
 
-    def __init__(
-        self, host: str, faces: RegisteredFaces, port: int = PICTURE_PORT
-    ) -> None:
-        """Raises `OSError` when the port can't be opened, such as when
-        another program already listens on it.
+    def __init__(self, host: str, faces: RegisteredFaces) -> None:
+        """Raises `OSError` when `PICTURE_PORT` can't be opened, such as
+        when another program already listens on it.
         """
-        super().__init__((host, port), _PictureHandler)
+        super().__init__((host, PICTURE_PORT), _PictureHandler)
         self.faces = faces
         self._thread: threading.Thread | None = None
 

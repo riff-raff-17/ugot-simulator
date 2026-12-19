@@ -32,7 +32,6 @@ from ugot_simulator import camera, mecanum
 from ugot_simulator.arena import Arena, Face, Junction
 from ugot_simulator.arena_file import (
     arena_from_json,
-    arena_to_json,
     default_arena,
     default_arena_json,
     load_arena,
@@ -970,7 +969,7 @@ def test_arena_files_are_used_saved_as_and_deleted_from_the_page(
     page: Page, served, tmp_path
 ):
     _, simulation, *_ = served
-    small = arena_to_json(default_arena()) | {"width_cm": 310}
+    small = default_arena_json() | {"width_cm": 310}
     for name in ("small.json", "other.json"):
         (tmp_path / name).write_text(json.dumps(small), encoding="utf-8")
     choice = page.locator("#arena-file")
