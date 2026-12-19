@@ -1,6 +1,6 @@
 # 0028: Faces, hands and text are cards, reported when they show whole
 
-Status: Accepted
+Status: Superseded by 0032
 
 ## Context
 

@@ -165,8 +165,8 @@ MAX_SIDE_CM = 1000.0
 # the floats `camera.draw` places a point with run out of precision.
 MAX_HEIGHT_CM = 1000.0
 # The most props an arena may have, and the most cards: as many as
-# `camera.seen_props`, `camera.seen_tags` and `camera.seen_faces` can
-# number in an 8-bit picture.
+# `camera.seen_props` and `camera.seen_tags`, `camera.seen_faces` and
+# `camera.seen_hands` can number in an 8-bit picture.
 MAX_PROPS_OR_CARDS = 255
 # The default arena's walls' height, and an arena file's unless it
 # gives one.
@@ -250,7 +250,7 @@ class Tag:
 
 
 # The people a face card can show, and their emotions and masks
-# (ADR-0028).
+# (ADR-0032).
 PEOPLE = ("A", "B", "C", "D")
 EMOTIONS = ("happy", "calm", "surprised", "angry")
 MASKS = ("none", "worn", "under the nose")
@@ -267,7 +267,7 @@ FACE_CARD_PER_FACE = 1.6
 @dataclass(frozen=True)
 class Face:
     """A drawn person's head and shoulders printed on a card, which face
-    recognition and face attributes see (ADR-0028). `card_pictures`
+    recognition and face attributes see (ADR-0032). `card_pictures`
     draws it.
     """
 
@@ -295,6 +295,48 @@ class Face:
         return side, side
 
 
+# The gestures a hand card can make, by the label gesture recognition
+# answers for each (ADR-0032).
+GESTURES = (
+    "stone",
+    "scissor",
+    "palm",
+    "ok",
+    "good",
+    "chaping",
+    "1",
+    "3",
+    "4",
+    "heart_two",
+    "6",
+    "7",
+    "8",
+)
+# A hand card's side: room for a life-size hand, or two making a heart.
+HAND_CARD_CM = 25.0
+
+
+@dataclass(frozen=True)
+class Hand:
+    """A drawn hand making a gesture, or two making a heart, life-size,
+    printed on a card, which gesture recognition sees (ADR-0032).
+    `card_pictures` draws it.
+    """
+
+    # One of `GESTURES`.
+    gesture: str
+
+    def __post_init__(self) -> None:
+        if self.gesture not in GESTURES:
+            raise ValueError(
+                f'a hand\'s gesture is {_one_of(GESTURES)}, not "{self.gesture}"'
+            )
+
+    def card_cm(self) -> tuple[float, float]:
+        """Returns its card's width and height."""
+        return HAND_CARD_CM, HAND_CARD_CM
+
+
 @dataclass(frozen=True)
 class Card:
     """A white card standing upright on the floor, its face towards one
@@ -307,7 +349,7 @@ class Card:
     y_cm: float
     # Which way its face looks, as `Pose.heading_deg`: a multiple of 90.
     facing_deg: float
-    picture: Tag | Face
+    picture: Tag | Face | Hand
 
     def __post_init__(self) -> None:
         if self.facing_deg % 90 != 0:

@@ -30,7 +30,7 @@ from playwright.sync_api import Browser, Page, expect, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
 
 from ugot_simulator import camera, mecanum
-from ugot_simulator.arena import Arena, Face, Junction
+from ugot_simulator.arena import Arena, Face, Hand, Junction
 from ugot_simulator.arena_file import (
     arena_from_json,
     default_arena,
@@ -343,7 +343,7 @@ def test_camera_picture_shows_a_face_card_where_the_simulators_camera_does(
 ):
     """As for a tag: the dark of person B's hair, brows and eyes, from the
     picture the view server serves, falls in the same place in the
-    view's camera as in camera.py's (ADR-0028).
+    view's camera as in camera.py's (ADR-0032).
     """
     _, simulation, *_ = served
     arena = arena_from_json(
@@ -915,6 +915,24 @@ def test_card_is_placed_and_what_it_shows_set_in_its_fields(page: Page, served):
     card = simulation.arena.cards[4]
     assert (card.x_cm, card.y_cm, card.facing_deg) == (60, 120, 90)
     assert card.picture == Face("B", "happy", "worn", 8)
+
+
+def test_hand_card_shows_a_gesture_chosen_by_its_students_name(page: Page, served):
+    _, simulation, *_ = served
+    start_editing(page)
+    page.locator("[data-tool=card]").click()
+    page.mouse.click(*on_page(page, simulation.arena, 60, 120))
+    card_field(page, "Shows").select_option("hand")
+    # A heart, as gesture recognition names it: "heart_two".
+    card_field(page, "Gesture").select_option(label="heart")
+    card_field(page, "Facing").select_option("90")
+    expect(card_field(page, "size")).to_have_count(0)
+    expect(card_field(page, "width")).to_have_count(0)
+
+    page.locator("#editor-name").fill("hands")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    assert simulation.arena.cards[4].picture == Hand("heart_two")
 
 
 def test_undo_and_redo_of_what_a_card_shows_bring_its_own_fields(page: Page, served):

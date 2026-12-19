@@ -157,8 +157,8 @@ can change without changing the rest of the simulation.
 - **Card**: an upright card in the arena with a picture on it: an
   AprilTag, which AprilTag recognition sees
   ([0018](docs/decisions/0018-apriltag-recognition-reports-tags-that-show-whole.md)),
-  or a drawn face
-  ([0028](docs/decisions/0028-faces-hands-and-text-are-cards-reported-whole.md)).
+  or a drawn face or hand
+  ([0032](docs/decisions/0032-hands-make-the-robots-gestures-with-limits-by-gesture.md)).
   It blocks the robot as an obstacle does.
 - **Simulation**: the arena, the simulated robot in it and the clock
   that moves it.
@@ -198,7 +198,8 @@ can change without changing the rest of the simulation.
 - [0025: `scan_device()` doesn't find the simulator](docs/decisions/0025-scan-device-doesnt-find-the-simulator.md)
 - [0026: Arenas are designed in the view, which other computers can watch alone, within limits](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)
 - [0027: Vision answers and pictures come as late as the robot's](docs/decisions/0027-vision-answers-as-late-as-the-robots.md)
-- [0028: Faces, hands and text are cards, reported when they show whole](docs/decisions/0028-faces-hands-and-text-are-cards-reported-whole.md)
+- [0028: Faces, hands and text are cards, reported when they show whole](docs/decisions/0028-faces-hands-and-text-are-cards-reported-whole.md) (superseded by 0032)
 - [0029: Faces are registered from the simulator's pictures, until it stops](docs/decisions/0029-faces-registered-from-the-simulators-pictures.md)
 - [0030: A model just loaded is ready as late as the robot's](docs/decisions/0030-a-model-just-loaded-is-ready-as-late-as-the-robots.md)
 - [0031: Line following measures tracks from a picture of their own, from the near row](docs/decisions/0031-line-following-sees-tracks-from-the-near-row.md)
+- [0032: Faces, hands and text are cards reported whole; hands make the robot's thirteen gestures, with limits by gesture](docs/decisions/0032-hands-make-the-robots-gestures-with-limits-by-gesture.md)

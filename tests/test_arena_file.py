@@ -24,6 +24,7 @@ from ugot_simulator.arena import (
     DEFAULT_WALL_HEIGHT_CM,
     Card,
     Face,
+    Hand,
     Obstacle,
     Pose,
     Prop,
@@ -290,7 +291,10 @@ def test_comma_after_the_last_thing_is_said_in_a_students_terms(
         ),
         (
             {"cards": [{"x_cm": 50, "y_cm": 148, "facing_deg": 180}]},
-            ': the 1st card needs one of "tag_id" or "face", for what\'s printed on it',
+            (
+                ': the 1st card needs one of "tag_id", "face" or "hand", for '
+                "what's printed on it"
+            ),
         ),
         (
             {
@@ -300,7 +304,15 @@ def test_comma_after_the_last_thing_is_said_in_a_students_terms(
             },
             (
                 ': the 1st card has "tag_id" and "face"; it can have only one of '
-                '"tag_id" or "face"'
+                '"tag_id", "face" or "hand"'
+            ),
+        ),
+        (
+            {"cards": [{"hand": "wave", "x_cm": 5, "y_cm": 5, "facing_deg": 0}]},
+            (
+                ': the 1st card: a hand\'s gesture is "stone", "scissor", "palm", '
+                '"ok", "good", "chaping", "1", "3", "4", "heart_two", "6", "7" or '
+                '"8", not "wave"'
             ),
         ),
         (
@@ -387,6 +399,13 @@ def test_face_card_is_read_with_its_defaults_for_what_it_leaves_out():
         Card(2, 50, 270, Face("B", DEFAULT_EMOTION, DEFAULT_MASK, DEFAULT_FACE_CM)),
         Card(100, 2, 0, Face("C", "surprised", "under the nose", 10)),
     )
+
+
+def test_hand_card_is_read_with_its_gesture():
+    value = LEAST | {
+        "cards": [{"hand": "heart_two", "x_cm": 50, "y_cm": 2, "facing_deg": 0}]
+    }
+    assert arena_from_json(value).cards == (Card(50, 2, 0, Hand("heart_two")),)
 
 
 def test_track_ends_say_where_each_of_a_files_points_ends():

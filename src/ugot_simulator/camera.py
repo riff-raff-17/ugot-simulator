@@ -1,6 +1,6 @@
 """The robot's camera: where it sits, the pictures it takes of the arena,
-where props, tracks, tags and faces show in them, and the handlers for its
-requests.
+where props, tracks, tags, faces and hands show in them, and the handlers
+for its requests.
 
 The pictures programs get are drawn in Python, by the simulator; the
 view draws its own (ADR-0022). Flat-shaded polygons, and the pictures
@@ -35,6 +35,7 @@ from ugot_simulator.arena import (
     Arena,
     Card,
     Face,
+    Hand,
     Obstacle,
     Pose,
     Prop,
@@ -329,11 +330,20 @@ def seen_faces(arena: Arena, pose: Pose, camera: Camera) -> list[Card]:
     return _seen_whole(arena, pose, camera, Face, face_box)
 
 
+def seen_hands(arena: Arena, pose: Pose, camera: Camera) -> list[Card]:
+    """Returns each hand card of `arena` whose hands' box (`hand_box`)
+    shows whole in the picture `camera` takes on a robot at `pose`, as
+    `_seen_whole` takes it, in the order of `arena.cards`. Requires what
+    `_seen_whole` requires.
+    """
+    return _seen_whole(arena, pose, camera, Hand, hand_box)
+
+
 def _seen_whole(
     arena: Arena,
     pose: Pose,
     camera: Camera,
-    kind: type[Tag | Face],
+    kind: type[Tag | Face | Hand],
     box: Callable[[Card], list[tuple[float, float, float]]],
 ) -> list[Card]:
     """Returns each card of `arena` showing a `kind` whose `box`, a
@@ -458,12 +468,50 @@ def face_box(card: Card) -> list[tuple[float, float, float]]:
     """
     assert isinstance(card.picture, Face)
     left, top, right, bottom = card_pictures.face_box()
-    width, height = card.width_cm(), card.height_cm()
+    return [
+        _on_picture(card, left, top),
+        _on_picture(card, right, top),
+        _on_picture(card, right, bottom),
+        _on_picture(card, left, bottom),
+    ]
 
-    def at(across: float, down: float) -> tuple[float, float, float]:
-        return card.face_point((across - 0.5) * width, (1 - down) * height)
 
-    return [at(left, top), at(right, top), at(right, bottom), at(left, bottom)]
+def hand_box(card: Card) -> list[tuple[float, float, float]]:
+    """Returns the corners of the box around `card`'s hands, on its face
+    (`card_pictures.hand_box`), ordered as `tag_square`'s. Requires a
+    hand card.
+    """
+    assert isinstance(card.picture, Hand)
+    left, top, right, bottom = card_pictures.hand_box(card.picture.gesture)
+    return [
+        _on_picture(card, left, top),
+        _on_picture(card, right, top),
+        _on_picture(card, right, bottom),
+        _on_picture(card, left, bottom),
+    ]
+
+
+def hand_keypoints(card: Card) -> list[list[tuple[float, float, float]]]:
+    """Returns where the key points of each of `card`'s hands are on its
+    face, in the order `card_pictures.hand_keypoints` gives them, in the
+    arena's x and y and the height above the floor, in cm. Requires a
+    hand card.
+    """
+    assert isinstance(card.picture, Hand)
+    return [
+        [_on_picture(card, across, down) for across, down in hand]
+        for hand in card_pictures.hand_keypoints(card.picture.gesture)
+    ]
+
+
+def _on_picture(card: Card, across: float, down: float) -> tuple[float, float, float]:
+    """Returns the point on `card`'s face `across` its picture's width
+    from its left and `down` its height from its top, as seen from in
+    front, in the arena's x and y and the height above the floor, in cm.
+    """
+    return card.face_point(
+        (across - 0.5) * card.width_cm(), (1 - down) * card.height_cm()
+    )
 
 
 def _tag_shapes(card: Card):

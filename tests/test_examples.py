@@ -45,7 +45,10 @@ def from_start(
 
 # The arena each `.py` example is started in, by its docstring, unless
 # it's the default arena.
-ARENAS = {"find_faces.py": EXAMPLES / "arenas" / "faces.json"}
+ARENAS = {
+    "find_faces.py": EXAMPLES / "arenas" / "faces.json",
+    "rock_paper_scissors.py": EXAMPLES / "arenas" / "hands.json",
+}
 
 # Where each `.py` example leaves the robot, started in its arena: x
 # and y in centimetres, and the heading in degrees, which
@@ -59,6 +62,7 @@ FINAL_POSES = {
     "find_colour.py": (131.6, 173.3, 12.9),
     "find_tag.py": (264.0, 116.0, -83.3),
     "follow_line.py": (117.5, 57.9, 249.8),
+    "rock_paper_scissors.py": (70, 70, 360),
     "strafe_and_arc.py": from_start(28.6, 1.4, 90),
     "wheel_motors.py": from_start(25.1, 0, 73.8),
 }
@@ -277,3 +281,20 @@ def test_find_faces_greets_the_face_it_registered(
     ]
     # It deletes the name it registered.
     assert registered_faces.names() == []
+
+
+@pytest.mark.slow
+def test_rock_paper_scissors_beats_each_hand(
+    start_simulation, simulator_address, tmp_path
+):
+    start_simulation(load_arena(ARENAS["rock_paper_scissors.py"])[0])
+    result = run_example("rock_paper_scissors.py", simulator_address, tmp_path)
+    assert result.returncode == 0, result.stderr
+    # Turned left from the fist: scissors, an open hand and a thumbs up
+    # (`examples/arenas/hands.json`), after what the SDK prints.
+    assert result.stdout.splitlines()[-4:] == [
+        "You play rock, I play paper. I win!",
+        "You play scissors, I play rock. I win!",
+        "You play paper, I play scissors. I win!",
+        "Likes? That's not a move.",
+    ]

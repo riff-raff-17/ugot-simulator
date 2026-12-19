@@ -404,8 +404,11 @@ nothing is seen:
     at the bottom, came as one answer, `heart_two` at 1.0, with
     `keypoints_2` and a box around both: about 355 by 170 pixels at
     30 cm, 170 by 91 at 60 cm and 105 by 64 at 1 m, every read, and
-    still turned 30°. One hand's half of it came as `chaping`.
-- An open hand's box was about 18 cm across and 15 high: 265 by 219
+    still turned 30°. `keypoints` was the hand on the picture's right
+    in 10 reads of 16 and the left in 3; in the other 3, both were the
+    left hand. One hand's half of it came as `chaping`.
+- An open hand's box, held with its fingers to the picture's left, as
+  its key points show, was about 18 cm across and 15 high: 265 by 219
   pixels at 30 cm, 134 by 119 at 60 and 82 by 73 at 1 m, every read.
   At 1.5 m, 51 to 57 pixels across, it came as `palm` or `ok` in one
   run, and not at all in another. Cut off at the picture's side, it
