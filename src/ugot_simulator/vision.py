@@ -478,9 +478,10 @@ class _Handlers:
     when a program starts too: what ends a program's models is the SDK's
     cleanup, which releases them all. A model just loaded answers as not
     loaded until it's ready (`Pace.ready_s`). A `load_models` call puts
-    the models loaded before it but not in it out of use, until a model
-    is released. Releasing the line model forgets its line type, as the
-    robot's does (docs/robot-behaviour.md › Vision).
+    the models loaded before it but not in it out of use, until they're
+    loaded again or a model is released. Putting the line model out of
+    use, or releasing it, forgets its line type. All as the robot's do
+    (docs/robot-behaviour.md › Vision).
     """
 
     def __init__(
@@ -509,14 +510,9 @@ class _Handlers:
             for model in [model for model in self._ready_s if model not in models]:
                 del self._ready_s[model]
                 self._out_of_use.add(model)
-                # Whether the robot's keeps its line type isn't known: here
-                # it's forgotten, as it answers as the line model does
-                # without one.
                 if model == LINE_MODEL:
                     self._line_type = None
             for model in models:
-                # Whether a model put out of use answers once it's loaded
-                # again isn't known: here it does, as one not loaded.
                 self._out_of_use.discard(model)
                 # Loading a model already loaded doesn't make it wait again.
                 self._ready_s.setdefault(model, ready_s)
@@ -532,8 +528,6 @@ class _Handlers:
                 self._ready_s.clear()
             if not request.models or LINE_MODEL in request.models:
                 self._line_type = None
-            # As the robot's did once: releasing colour, the line model
-            # colour had put out of use answered as not loaded.
             self._out_of_use.clear()
         return vision_pb2.ReleaseModelResponse()
 

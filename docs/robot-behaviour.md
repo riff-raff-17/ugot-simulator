@@ -230,8 +230,11 @@ nothing is seen:
   answered code 1, `failed`, with data `null`. Face attributes did
   after a load of face recognition alone, as
   `face_recognition_add_name` sends, and both face models after a load
-  of colour. Releasing colour then left the line model, out of use,
-  answering 1006 (each seen once). With face recognition not loaded,
+  of colour (each seen once). A model out of use answered again once
+  it was loaded again; the line model, though, had forgotten its line
+  type, and answered code 1 until it was set again. Releasing colour
+  left the line model, out of use, answering 1006 (seen twice). With
+  face recognition not loaded,
   `getAllFace` and `deleteFeature` still answered, and
   `extractionFeatureAndSave` answered code 1007, `Model is not
   loaded!`.
