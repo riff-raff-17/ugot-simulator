@@ -16,6 +16,7 @@
     --warn-bg: #fff4e0;
     --warn-text: #8a4b00;
     --panel-width: 300px;
+    --panel-padding: 16px;
     /* How long the panel takes to slide out or in. */
     --panel-slide: 0.2s;
     font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -32,7 +33,7 @@
     max-width: 28em; padding: 1em; text-align: center;
   }
   #panel {
-    width: var(--panel-width); flex: none; overflow-y: auto; padding: 16px;
+    width: var(--panel-width); flex: none; overflow-y: auto; padding: var(--panel-padding);
     box-sizing: border-box; background: var(--panel);
     box-shadow: 0 0 12px rgba(0, 0, 0, 0.12);
     transition: margin-right var(--panel-slide) ease;
@@ -131,13 +132,59 @@
     gap: 6px; margin: 3px 0;
   }
   #editor input[type="number"], #editor input[type="text"], #editor select, #editor textarea,
-  #garage input[type="number"], #garage input[type="text"], #garage select {
+  #garage input[type="number"], #garage input[type="text"] {
     font: inherit; min-width: 0; padding: 3px 5px;
     border: 1px solid #c4ccd6; border-radius: 4px;
   }
   #editor textarea { resize: vertical; }
   #garage input[type="color"] { width: 100%; height: 28px; padding: 0 2px; }
   #garage .show { margin: 8px 0; }
+  /* While the garage is open, its buttons stay at the panel's foot, and
+     what's above them scrolls. */
+  #panel:has(> #garage:not([hidden])) { display: flex; flex-direction: column; }
+  #garage { flex: 1 0 auto; display: flex; flex-direction: column; }
+  #garage-actions {
+    position: sticky; bottom: calc(-1 * var(--panel-padding));
+    margin: auto calc(-1 * var(--panel-padding)) calc(-1 * var(--panel-padding));
+    padding: 10px var(--panel-padding) 12px;
+    background: var(--panel); border-top: 1px solid #e4e7eb;
+    box-shadow: 0 -4px 10px rgba(0, 0, 0, 0.06);
+  }
+  #garage-actions button { white-space: nowrap; }
+  #garage-done { margin-left: auto; }
+  #garage-parts { display: flex; margin: 4px 0 8px; }
+  #garage-parts button { flex: 1; padding: 5px 4px; }
+  /* A part's pictures, two to a row. */
+  #garage-tiles .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+  #garage-tiles .tiles[hidden] { display: none; }
+  button.tile {
+    position: relative; padding: 3px 3px 4px; border-radius: 8px;
+    font-size: 12.5px; text-align: center;
+  }
+  button.tile canvas { display: block; width: 100%; border-radius: 5px; background: #dde3ea; }
+  button.tile span { display: block; margin-top: 3px; }
+  button.tile:hover, button.tile:focus-visible {
+    border-color: var(--accent); box-shadow: 0 2px 8px rgba(47, 128, 237, 0.35);
+  }
+  button.tile[aria-pressed="true"] {
+    padding: 2px 2px 3px; border: 2px solid var(--accent);
+    background: #eaf2fd; color: var(--text);
+  }
+  /* A tick in a circle, on the chosen picture. */
+  button.tile[aria-pressed="true"]::after {
+    content: ""; position: absolute; top: 6px; right: 6px; width: 20px; height: 20px;
+    border-radius: 50%; background: var(--accent) center / 14px no-repeat
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M3 7.5 6 10.2 11 4' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+  /* The custom colours, on their picture. */
+  button.tile .swatches { position: absolute; top: 8px; left: 8px; display: flex; gap: 3px; margin: 0; }
+  button.tile .swatches i { width: 14px; height: 14px; border: 1px solid #fff; border-radius: 3px; }
+  #garage-trying {
+    position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 1;
+    margin: 0; padding: 6px 12px; border-radius: 16px; pointer-events: none;
+    background: rgba(31, 41, 51, 0.85); color: #fff; white-space: nowrap;
+  }
+  #garage-trying[hidden] { display: none; }
   .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
   .note.failed { color: #a12622; }
   #arena-file { font: inherit; width: 100%; padding: 3px 5px; }
@@ -192,6 +239,8 @@
       </svg>
     </button>
   </div>
+  <!-- What the garage's robot is trying on, while a picture is pointed at. -->
+  <p id="garage-trying" hidden></p>
   <p id="no-webgl" hidden>
     This browser can't draw the 3D view: it needs WebGL2. Try an
     up-to-date Chrome, Edge, Firefox or Safari. The panel still shows
@@ -335,29 +384,34 @@
     </div>
   </section>
 
-  <!-- garage.js fills in the choices. -->
+  <!-- garage.js fills in the pictures, one set per part, by its tab's
+       `data-part`, a look's field. -->
   <section id="garage" hidden>
     <h2>Garage</h2>
-    <p class="note">Drag to turn the robot round, and scroll to zoom. Its
-      look is only for show, and kept in this browser. To hide its name
-      above it in the arena, untick Name tag under Show.</p>
-    <label class="field">Colours <select id="garage-scheme"></select></label>
-    <div id="garage-custom">
-      <label class="field">Body <input type="color" id="garage-body"></label>
-      <label class="field">Accent <input type="color" id="garage-accent"></label>
-    </div>
-    <label class="field">Rims <select id="garage-rim"></select></label>
-    <label class="field">Decals <select id="garage-decal"></select></label>
-    <label class="field" id="garage-number-field">Number
-      <input type="number" id="garage-number" min="0" step="1"></label>
-    <label class="field">Topper <select id="garage-topper"></select></label>
+    <p class="note">Drag to turn the robot round, and scroll to zoom.
+      Point at a picture to try it on the robot; click it to keep it.
+      Its look is only for show, and kept in this browser. To hide its
+      name above it in the arena, untick Name tag under Show.</p>
     <label class="field">Name
       <input type="text" id="garage-name" autocomplete="off" placeholder="Rover"></label>
     <div class="show">
       <label><input type="checkbox" id="garage-name-on-robot" autocomplete="off">
         Write it on the robot</label>
     </div>
-    <div class="buttons">
+    <div class="segmented" id="garage-parts">
+      <button type="button" data-part="scheme">Colours</button>
+      <button type="button" data-part="rim">Rims</button>
+      <button type="button" data-part="decal">Decals</button>
+      <button type="button" data-part="topper">Topper</button>
+    </div>
+    <div id="garage-tiles"></div>
+    <div id="garage-custom">
+      <label class="field">Body <input type="color" id="garage-body"></label>
+      <label class="field">Accent <input type="color" id="garage-accent"></label>
+    </div>
+    <label class="field" id="garage-number-field">Number
+      <input type="number" id="garage-number" min="0" step="1"></label>
+    <div class="buttons" id="garage-actions">
       <button type="button" id="garage-random">Random</button>
       <button type="button" id="garage-reset">Reset to classic</button>
       <button type="button" id="garage-done" class="primary">Done</button>
