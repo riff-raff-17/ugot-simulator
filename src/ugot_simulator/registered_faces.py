@@ -47,6 +47,13 @@ class RegisteredFaces:
         """
         self._keep(self._uploads, file_name, _digest(picture), UPLOADS_KEPT)
 
+    def was_uploaded(self, file_name: str) -> bool:
+        """Returns whether a picture uploaded as `file_name` is one of
+        the last `UPLOADS_KEPT`.
+        """
+        with self._lock:
+            return file_name in self._uploads
+
     def drawn_from(self, file_name: str) -> tuple[Arena, Pose] | None:
         """Returns the arena and pose the picture uploaded as `file_name`
         was drawn from, or `None` if no picture is kept under that name,

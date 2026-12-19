@@ -7,11 +7,13 @@ the SDK's `ugot.grpc_pb` modules rather than a copy of them, so
 requests a newer SDK adds are answered too (ADR-0004).
 """
 
+import email.message
 import email.parser
 import email.policy
 import json
 import logging
 import pkgutil
+import re
 import socketserver
 import sys
 import threading
@@ -674,10 +676,32 @@ def _uploaded_file(content_type: str, body: bytes) -> tuple[str, bytes] | None:
     if not message.is_multipart():
         return None
     for part in message.iter_parts():
-        file_name = part.get_filename()
+        file_name = _file_name(part)
         if file_name is not None:
             return file_name, part.get_payload(decode=True)
     return None
+
+
+def _file_name(part: email.message.Message) -> str | None:
+    """Returns the file name `part` of an upload was sent under, as the
+    robot reads it: as sent, where `get_filename` drops backslashes and
+    leading spaces (docs/robot-behaviour.md › Faces). `None` if it has
+    none.
+    """
+    for key, value in part.raw_items():
+        if key.lower() != "content-disposition":
+            continue
+        # The SDK's `requests` quotes it, with `"` sent as `%22`.
+        quoted = re.search(r'\bfilename="([^"]*)"', value)
+        if quoted is not None:
+            # The parser keeps the bytes it can't read as ASCII as
+            # surrogates.
+            raw = quoted.group(1).encode("ascii", "surrogateescape")
+            try:
+                return raw.decode("utf-8")
+            except UnicodeDecodeError:
+                break
+    return part.get_filename()
 
 
 def _message_class(message_descriptor: descriptor.Descriptor) -> type[Message]:

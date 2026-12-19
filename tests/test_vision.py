@@ -681,6 +681,38 @@ def test_picture_with_no_face_or_not_the_cameras_registers_none(
 
 
 @pytest.mark.usefixtures("picture_server")
+@pytest.mark.parametrize("name", ["a\\b", " Ada"], ids=["backslash", "leading space"])
+def test_face_is_registered_under_its_name_as_typed(
+    name, start_simulation, connect_sdk, simulator_address
+):
+    """As the robot's: docs/robot-behaviour.md › Faces."""
+    start_simulation(arena_with(face_card(25)))
+    got = connect_sdk()
+    assert register(got, simulator_address, name).code == 0
+    assert got.face_recognition_get_all_names() == [name]
+
+
+@pytest.mark.usefixtures("picture_server")
+def test_empty_name_and_one_with_a_quote_are_turned_down(
+    start_simulation, connect_sdk, simulator_address
+):
+    """As the robot's: docs/robot-behaviour.md › Faces."""
+    start_simulation(arena_with(face_card(25)))
+    got = connect_sdk()
+    answers = [register(got, simulator_address, name) for name in ['a"b', ""]]
+    assert [(answer.code, answer.msg) for answer in answers] == [
+        (1, "Pic file is not exist"),
+        (1008, "Name  is empty"),
+    ]
+    assert got.face_recognition_get_all_names() == []
+    answers = [got.VISION.face_recognition_delete_name(name) for name in ['a"b', ""]]
+    assert [(answer.code, answer.msg) for answer in answers] == [
+        (1, "delFace operate database failed!"),
+        (1008, "There is no name!"),
+    ]
+
+
+@pytest.mark.usefixtures("picture_server")
 def test_face_isnt_registered_under_a_name_that_isnt_text(
     start_simulation, connect_sdk, simulator_address
 ):
