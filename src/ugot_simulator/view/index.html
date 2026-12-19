@@ -130,11 +130,12 @@
     display: grid; grid-template-columns: 7em 1fr; align-items: center;
     gap: 6px; margin: 3px 0;
   }
-  #editor input[type="number"], #editor input[type="text"], #editor select,
+  #editor input[type="number"], #editor input[type="text"], #editor select, #editor textarea,
   #garage input[type="number"], #garage input[type="text"], #garage select {
     font: inherit; min-width: 0; padding: 3px 5px;
     border: 1px solid #c4ccd6; border-radius: 4px;
   }
+  #editor textarea { resize: vertical; }
   #garage input[type="color"] { width: 100%; height: 28px; padding: 0 2px; }
   #garage .show { margin: 8px 0; }
   .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }

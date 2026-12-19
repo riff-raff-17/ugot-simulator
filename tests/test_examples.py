@@ -47,6 +47,7 @@ def from_start(
 # it's the default arena.
 ARENAS = {
     "find_faces.py": EXAMPLES / "arenas" / "faces.json",
+    "follow_signs.py": EXAMPLES / "arenas" / "signs.json",
     "rock_paper_scissors.py": EXAMPLES / "arenas" / "hands.json",
 }
 
@@ -61,6 +62,7 @@ FINAL_POSES = {
     "find_faces.py": (60, 60, 360),
     "find_colour.py": (131.6, 173.3, 12.9),
     "find_tag.py": (264.0, 116.0, -83.3),
+    "follow_signs.py": (140, 190, 0),
     "follow_line.py": (117.5, 57.9, 249.8),
     "rock_paper_scissors.py": (70, 70, 360),
     "strafe_and_arc.py": from_start(28.6, 1.4, 90),
@@ -297,4 +299,20 @@ def test_rock_paper_scissors_beats_each_hand(
         "You play scissors, I play rock. I win!",
         "You play paper, I play scissors. I win!",
         "Likes? That's not a move.",
+    ]
+
+
+@pytest.mark.slow
+def test_follow_signs_turns_at_each_sign_and_stops(
+    start_simulation, simulator_address, tmp_path
+):
+    start_simulation(load_arena(ARENAS["follow_signs.py"])[0])
+    result = run_example("follow_signs.py", simulator_address, tmp_path)
+    assert result.returncode == 0, result.stderr
+    # `examples/arenas/signs.json`'s signs, in the order it meets them,
+    # after what the SDK prints.
+    assert result.stdout.splitlines()[-3:] == [
+        "Turning right.",
+        "Turning left.",
+        "Stop. Here I stay.",
     ]

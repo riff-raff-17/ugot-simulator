@@ -21,6 +21,7 @@ from ugot_simulator.arena import (
     DEFAULT_FACE_CM,
     DEFAULT_MASK,
     DEFAULT_TAG_CM,
+    DEFAULT_TEXT_CM,
     DEFAULT_WALL_HEIGHT_CM,
     Card,
     Face,
@@ -29,6 +30,7 @@ from ugot_simulator.arena import (
     Pose,
     Prop,
     Tag,
+    Text,
     arc_points,
 )
 from ugot_simulator.arena_file import (
@@ -292,8 +294,8 @@ def test_comma_after_the_last_thing_is_said_in_a_students_terms(
         (
             {"cards": [{"x_cm": 50, "y_cm": 148, "facing_deg": 180}]},
             (
-                ': the 1st card needs one of "tag_id", "face" or "hand", for '
-                "what's printed on it"
+                ': the 1st card needs one of "tag_id", "face", "hand" or "text", '
+                "for what's printed on it"
             ),
         ),
         (
@@ -304,7 +306,7 @@ def test_comma_after_the_last_thing_is_said_in_a_students_terms(
             },
             (
                 ': the 1st card has "tag_id" and "face"; it can have only one of '
-                '"tag_id", "face" or "hand"'
+                '"tag_id", "face", "hand" or "text"'
             ),
         ),
         (
@@ -325,6 +327,25 @@ def test_comma_after_the_last_thing_is_said_in_a_students_terms(
                 ': the 1st card: a face\'s mask is "none", "worn" or "under the nose", '
                 'not "on"'
             ),
+        ),
+        (
+            {"cards": [{"text": "Stop", "x_cm": 5, "y_cm": 5, "facing_deg": 0}]},
+            ": the 1st card's text must be a list, in [ ]",
+        ),
+        (
+            {"cards": [{"text": ["Go", 1], "x_cm": 5, "y_cm": 5, "facing_deg": 0}]},
+            ": the 1st card's text, line 2, is 1; it must be in double quotes",
+        ),
+        (
+            {"cards": [{"text": ["Café"], "x_cm": 5, "y_cm": 5, "facing_deg": 0}]},
+            (
+                ": the 1st card: a line of a card's text is up to 20 letters A to Z "
+                'or a to z, digits and spaces, with no space at either end, not "Café"'
+            ),
+        ),
+        (
+            {"cards": [{"text": [], "x_cm": 5, "y_cm": 5, "facing_deg": 0}]},
+            ": the 1st card: a card's text is 1 to 3 lines, not 0",
         ),
         (
             {"tracks": [{"points": [[10, 10], [20, 20, 30]]}]},
@@ -406,6 +427,25 @@ def test_hand_card_is_read_with_its_gesture():
         "cards": [{"hand": "heart_two", "x_cm": 50, "y_cm": 2, "facing_deg": 0}]
     }
     assert arena_from_json(value).cards == (Card(50, 2, 0, Hand("heart_two")),)
+
+
+def test_text_card_is_read_with_its_lines_and_its_size_if_given():
+    value = LEAST | {
+        "cards": [
+            {"text": ["Turn left", "at 3"], "x_cm": 50, "y_cm": 2, "facing_deg": 0},
+            {
+                "text": ["Stop"],
+                "text_cm": 2.3,
+                "x_cm": 2,
+                "y_cm": 50,
+                "facing_deg": 270,
+            },
+        ]
+    }
+    assert arena_from_json(value).cards == (
+        Card(50, 2, 0, Text(("Turn left", "at 3"), DEFAULT_TEXT_CM)),
+        Card(2, 50, 270, Text(("Stop",), 2.3)),
+    )
 
 
 def test_track_ends_say_where_each_of_a_files_points_ends():

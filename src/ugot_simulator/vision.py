@@ -12,8 +12,9 @@ So are face recognition and face attributes: they report each face card's
 face that shows whole, from the card (ADR-0032), and face recognition
 names the people registered in `RegisteredFaces` (ADR-0029). So is
 gesture recognition: it reports the largest hand card's gesture that
-shows whole, from the card (ADR-0032). Their answers come as late as the
-robot's (`camera.Pace`). Other models, and
+shows whole, from the card (ADR-0032). So is text recognition: it reports
+the lines of each text card whose text shows whole (ADR-0032). Their
+answers come as late as the robot's (`camera.Pace`). Other models, and
 double-track line following, are tracked as loaded or not, and a loaded
 one still gets the fake robot's default answer and warning.
 """
@@ -30,7 +31,16 @@ from PIL import Image
 from ugot.grpc_pb import vision_pb2
 
 from ugot_simulator import camera, card_pictures
-from ugot_simulator.arena import HAND_CARD_CM, Arena, Card, Face, Hand, Pose, Tag
+from ugot_simulator.arena import (
+    HAND_CARD_CM,
+    Arena,
+    Card,
+    Face,
+    Hand,
+    Pose,
+    Tag,
+    Text,
+)
 from ugot_simulator.camera import Camera, Pace
 
 if TYPE_CHECKING:
@@ -44,6 +54,7 @@ APRILTAG_MODEL = "apriltag_qrcode"
 FACE_MODEL = "face_recognition"
 FACE_ATTRIBUTE_MODEL = "face_attribute"
 GESTURE_MODEL = "gesture"
+TEXT_MODEL = "word_recognition"
 
 # What the robot answers an inference by a model that isn't loaded; and
 # by the line model until its line type is set, and by a model a later
@@ -85,6 +96,7 @@ ANSWER_S = {
     FACE_MODEL: 0.13,
     FACE_ATTRIBUTE_MODEL: 0.13,
     GESTURE_MODEL: 0.13,
+    TEXT_MODEL: 0.18,
 }
 # How long after its request a model just loaded answers as not loaded,
 # in seconds, for a program's first load and for the others: the
@@ -189,6 +201,23 @@ _HAND_LIMITS = {"6": (100, 15), "7": (LEAST_HAND_PX, 15), "8": (LEAST_HAND_PX, 1
 HAND_CONFIDENCE = 0.9
 # What gesture recognition answers with no hand.
 _NO_HAND = {"confidence": 0, "gesture": "", "position": [0, 0, 0, 0]}
+
+# How high, in pixels, a text card's capitals must show for text
+# recognition to report its lines: as `camera` draws them, enough for the
+# robot's "Start" card where it read it every time, and not where it read
+# it only partly; and as far as it read it in capitals nearly twice as
+# high every time (docs/robot-behaviour.md › Text recognition).
+LEAST_TEXT_PX = 11
+# How far from facing the lens a text card may turn, in degrees, as
+# `_turned_deg` measures it: between where the robot read text and where
+# it didn't (docs/robot-behaviour.md › Text recognition). Near the
+# picture's sides, text needs only to show whole: the robot read it there.
+MOST_TEXT_TURN_DEG = 52
+# Text recognition's score, the same for every answer (ADR-0032): within
+# the robot's.
+TEXT_SCORE = 0.95
+# What text recognition answers with no text.
+_NO_TEXT = {"score": 0}
 
 _SERVICE = "/AIVisionPackage.AIVisionServiceGrpc"
 
@@ -436,6 +465,50 @@ def gesture_answer(simulation: Simulation, camera_: Camera) -> str:
     return json.dumps(_NO_HAND if largest is None else largest[1])
 
 
+def text_answer(simulation: Simulation, camera_: Camera) -> str:
+    """Returns what text recognition answers for `camera_` on the robot
+    `simulation` moves now: the `data` of its inference, as JSON, with a
+    line of `words` for each line of each text card it reports, whose
+    text's box shows whole (`camera.seen_texts`), within its limits
+    (`LEAST_TEXT_PX`, `MOST_TEXT_TURN_DEG`). Lines come bottom first; of
+    lines whose capitals share a height in the picture, the right one
+    first (ADR-0032).
+    """
+    pose = simulation.snapshot().pose
+    eye, _, _, ahead = camera.lens(pose, camera_)
+    # Each line reported: its capitals' top and bottom in the picture, the
+    # middle of its capitals across, and its text.
+    shown: list[tuple[float, float, float, str]] = []
+    for card in camera.seen_texts(simulation.arena, pose, camera_):
+        text = card.picture
+        assert isinstance(text, Text)
+        corners = camera.text_box(card)
+        middle = tuple(sum(axis) / len(corners) for axis in zip(*corners, strict=True))
+        depth_cm = sum((m - e) * a for m, e, a in zip(middle, eye, ahead, strict=True))
+        if (
+            text.text_cm * camera.FOCAL_PX / depth_cm < LEAST_TEXT_PX
+            or _turned_deg(card, eye, middle) > MOST_TEXT_TURN_DEG
+        ):
+            continue
+        for line, capitals in zip(text.lines, camera.text_capitals(card), strict=True):
+            points = [camera.where_shown(pose, camera_, corner) for corner in capitals]
+            xs = [x for x, _ in points]
+            ys = [y for _, y in points]
+            shown.append((min(ys), max(ys), sum(xs) / len(xs), line))
+    if not shown:
+        return json.dumps(_NO_TEXT)
+    # Rows of lines whose capitals share a height with the row's lowest
+    # line's, lowest first.
+    rows: list[list[tuple[float, float, float, str]]] = []
+    for line in sorted(shown, key=lambda line: -line[1]):
+        if rows and line[0] < rows[-1][0][1] and line[1] > rows[-1][0][0]:
+            rows[-1].append(line)
+        else:
+            rows.append([line])
+    words = [line[3] for row in rows for line in sorted(row, key=lambda line: -line[2])]
+    return json.dumps({"score": TEXT_SCORE, "words": words})
+
+
 def _open_hand_px(
     middle: tuple[float, float, float],
     eye: tuple[float, float, float],
@@ -640,6 +713,8 @@ class _Handlers:
             data = face_attribute_answer(self._simulation, self._camera)
         elif models == [GESTURE_MODEL]:
             data = gesture_answer(self._simulation, self._camera)
+        elif models == [TEXT_MODEL]:
+            data = text_answer(self._simulation, self._camera)
         else:
             return None
         response = vision_pb2.InferenceResponse(code=0, msg="success")

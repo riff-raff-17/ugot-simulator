@@ -1,6 +1,6 @@
 """The robot's camera: the pictures it takes of the arena, where props,
-tracks, tags, faces and hands show in them, and its requests through the
-SDK.
+tracks, tags, faces, hands and text show in them, and its requests
+through the SDK.
 """
 
 import io
@@ -20,6 +20,7 @@ from ugot_simulator.arena import (
     Pose,
     Prop,
     Tag,
+    Text,
     Track,
 )
 from ugot_simulator.arena_file import default_arena
@@ -395,3 +396,34 @@ def test_hands_key_points_are_on_the_drawn_hands_in_their_box(gesture):
                 )
             )
             assert pixel != (255, 255, 255)
+
+
+def test_text_card_shows_its_text_where_it_stands():
+    # Two lines, 30 cm ahead of the lens, facing it.
+    pose = Pose(100, 50, 0)
+    text = Text(("HI", "LO"), 2)
+    card = Card(100, 50 + mecanum.CAMERA.ahead_cm + 30, 180, text)
+    arena = replace(default_arena(), obstacles=(), props=(), tracks=(), cards=(card,))
+    image = camera.draw(arena, pose, mecanum.CAMERA).convert("L")
+    corners = camera.text_box(card)
+
+    def darkest(capitals: list[tuple[float, float, float]]) -> int:
+        points = [camera.where_shown(pose, mecanum.CAMERA, c) for c in capitals]
+        xs, ys = [round(x) for x, _ in points], [round(y) for _, y in points]
+        return image.crop((min(xs), min(ys), max(xs), max(ys))).getextrema()[0]
+
+    # Ink in each line's capitals; the card's white round the text.
+    assert all(darkest(line) < 100 for line in camera.text_capitals(card))
+    left, top = camera.where_shown(pose, mecanum.CAMERA, corners[0])
+    assert image.getpixel((round(left) - 3, round(top) - 3)) > 200
+    assert camera.seen_texts(arena, pose, mecanum.CAMERA) == [card]
+    assert camera.seen_hands(arena, pose, mecanum.CAMERA) == []
+
+
+@pytest.mark.parametrize("lines", [("Start",), ("Turn left", "at the", "GATE 3")])
+def test_text_cards_picture_is_its_cards_shape(lines):
+    picture = card_pictures.picture(Text(lines, 1))
+    width_cm, height_cm = Text(lines, 1).card_cm()
+    assert picture.width / picture.height == pytest.approx(
+        width_cm / height_cm, rel=0.01
+    )

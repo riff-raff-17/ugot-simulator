@@ -1,6 +1,6 @@
 """The robot's camera: where it sits, the pictures it takes of the arena,
-where props, tracks, tags, faces and hands show in them, and the handlers
-for its requests.
+where props, tracks, tags, faces, hands and text show in them, and the
+handlers for its requests.
 
 The pictures programs get are drawn in Python, by the simulator; the
 view draws its own (ADR-0022). Flat-shaded polygons, and the pictures
@@ -40,6 +40,7 @@ from ugot_simulator.arena import (
     Pose,
     Prop,
     Tag,
+    Text,
 )
 
 if TYPE_CHECKING:
@@ -339,11 +340,20 @@ def seen_hands(arena: Arena, pose: Pose, camera: Camera) -> list[Card]:
     return _seen_whole(arena, pose, camera, Hand, hand_box)
 
 
+def seen_texts(arena: Arena, pose: Pose, camera: Camera) -> list[Card]:
+    """Returns each text card of `arena` whose text's box (`text_box`)
+    shows whole in the picture `camera` takes on a robot at `pose`, as
+    `_seen_whole` takes it, in the order of `arena.cards`. Requires what
+    `_seen_whole` requires.
+    """
+    return _seen_whole(arena, pose, camera, Text, text_box)
+
+
 def _seen_whole(
     arena: Arena,
     pose: Pose,
     camera: Camera,
-    kind: type[Tag | Face | Hand],
+    kind: type[Tag | Face | Hand | Text],
     box: Callable[[Card], list[tuple[float, float, float]]],
 ) -> list[Card]:
     """Returns each card of `arena` showing a `kind` whose `box`, a
@@ -501,6 +511,44 @@ def hand_keypoints(card: Card) -> list[list[tuple[float, float, float]]]:
     return [
         [_on_picture(card, across, down) for across, down in hand]
         for hand in card_pictures.hand_keypoints(card.picture.gesture)
+    ]
+
+
+def text_box(card: Card) -> list[tuple[float, float, float]]:
+    """Returns the corners of the box around `card`'s text, on its face
+    (`card_pictures.text_box`), ordered as `tag_square`'s. Requires a
+    text card.
+    """
+    assert isinstance(card.picture, Text)
+    return _rectangle(card, card_pictures.text_box(card.picture.lines))
+
+
+def text_capitals(card: Card) -> list[list[tuple[float, float, float]]]:
+    """Returns the corners of each of `card`'s lines' capitals, from their
+    tops to the baseline and from the line's first letter to its last, on
+    its face (`card_pictures.text_lines`), top line first, each ordered as
+    `tag_square`'s. Requires a text card.
+    """
+    assert isinstance(card.picture, Text)
+    return [
+        _rectangle(card, (line.box[0], line.capitals[0], line.box[2], line.capitals[1]))
+        for line in card_pictures.text_lines(card.picture.lines)
+    ]
+
+
+def _rectangle(
+    card: Card, box: tuple[float, float, float, float]
+) -> list[tuple[float, float, float]]:
+    """Returns the corners of `box` on `card`'s face, its left, top, right
+    and bottom as shares of its picture's width and height, ordered as
+    `tag_square`'s.
+    """
+    left, top, right, bottom = box
+    return [
+        _on_picture(card, left, top),
+        _on_picture(card, right, top),
+        _on_picture(card, right, bottom),
+        _on_picture(card, left, bottom),
     ]
 
 

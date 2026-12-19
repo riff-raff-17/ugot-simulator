@@ -13,6 +13,9 @@ recognition reports, in the robot's order: the wrist, then the thumb,
 index, middle, ring and little finger, each from its base to its tip
 (docs/robot-behaviour.md › Gestures); and drawn round them, so the key
 points are where the drawing puts them.
+
+A text card shows its lines, centred, in Pillow's own font, measured in
+its capitals' heights.
 """
 
 import io
@@ -23,19 +26,21 @@ from dataclasses import dataclass, replace
 from functools import cache
 from typing import NamedTuple
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from ugot_simulator.arena import (
     DEFAULT_FACE_CM,
     FACE_CARD_PER_FACE,
     HAND_CARD_CM,
+    TEXT_CHARACTERS,
     Face,
     Hand,
+    Text,
 )
 
-# How many pixels a side of a card's picture has. A face card's face then
-# has more pixels than the camera shows it with from as near as the robot
-# found one (docs/robot-behaviour.md › Faces).
+# How many pixels a side of a face or hand card's picture has. A face
+# card's face then has more pixels than the camera shows it with from as
+# near as the robot found one (docs/robot-behaviour.md › Faces).
 PICTURE_PX = 256
 # Drawn this many times larger, then reduced, for smooth edges.
 _SUPERSAMPLE = 4
@@ -70,17 +75,22 @@ _HEAD = (80, 88, 42, 52)
 _FACE_BOX_CM = (3.8, 4.7)
 
 
-def picture(printed: Face | Hand) -> Image.Image:
-    """Returns the picture of `printed` on its card, `PICTURE_PX` square,
-    as seen from in front, covering the card's face.
+def picture(printed: Face | Hand | Text) -> Image.Image:
+    """Returns the picture of `printed` on its card, as seen from in
+    front, covering the card's face: `PICTURE_PX` square, or for text
+    `_PX_PER_CAPITAL` pixels to its capitals' height.
     """
+    if isinstance(printed, Text):
+        return _text(printed.lines)
     if isinstance(printed, Hand):
         return _hand_card(printed.gesture).image
     return _face(printed.person, printed.emotion, printed.mask)
 
 
-def png(printed: Face | Hand) -> bytes:
+def png(printed: Face | Hand | Text) -> bytes:
     """Returns `picture` of `printed` as a PNG file."""
+    if isinstance(printed, Text):
+        return _text_png(printed.lines)
     if isinstance(printed, Hand):
         return _hand_png(printed.gesture)
     return _png(printed.person, printed.emotion, printed.mask)
@@ -923,3 +933,147 @@ def _curve(points: list[_XY]) -> list[_XY]:
 def _closed_curve(points: list[_XY]) -> list[_XY]:
     """Returns points round a smooth closed curve through `points`."""
     return _curve(points + points[:3])[_CURVE_STEPS:-_CURVE_STEPS]
+
+
+_TEXT_INK = (25, 25, 25)
+# How many pixels high a text card's capitals are in its picture: more
+# than the camera shows them with from as near as the robot read them
+# (docs/robot-behaviour.md › Text recognition).
+_PX_PER_CAPITAL = 48
+# The white round a card's text, in capitals' heights: a one-line card
+# is then as tall, for its capitals, as the robot's cards were
+# (docs/robot-behaviour.md › Text recognition).
+TEXT_MARGIN = 0.75
+# The font size text is measured at: large, for its pixel-rounded
+# measures to be near its design's.
+_MEASURE_SIZE = 1000
+
+
+class _TextFont(NamedTuple):
+    """The text font's measures, in capitals' heights."""
+
+    # How far below a line's top its baseline is, and from one line's
+    # top to the next's: the font's own ascent and line height.
+    ascent: float
+    pitch: float
+    # How far each of `arena.TEXT_CHARACTERS` moves the next one on.
+    advances: dict[str, float]
+    # The font size that makes capitals `_PX_PER_CAPITAL` high.
+    size: float
+
+
+class TextLine(NamedTuple):
+    """Where a line of a text card's text is on its picture, as shares
+    of the picture's width across and its height down, from its top left
+    corner.
+    """
+
+    # The box round the line, from its first letter to its last and from
+    # the line's top to the next's, as `text_box`.
+    box: tuple[float, float, float, float]
+    # How far down its capitals' tops and its baseline are.
+    capitals: tuple[float, float]
+
+
+@cache
+def _text_font() -> _TextFont:
+    """Returns the measures of the font text cards are printed in:
+    Pillow's own, Aileron Regular, which comes inside Pillow, rather than
+    a font file in the package.
+    """
+    font = ImageFont.load_default(size=_MEASURE_SIZE)
+    _, top, _, baseline = font.getbbox("H", anchor="ls")
+    capital = baseline - top
+    ascent, descent = font.getmetrics()
+    return _TextFont(
+        ascent / capital,
+        (ascent + descent) / capital,
+        {
+            character: font.getlength(character) / capital
+            for character in sorted(TEXT_CHARACTERS)
+        },
+        _MEASURE_SIZE * _PX_PER_CAPITAL / capital,
+    )
+
+
+def text_advances() -> dict[str, float]:
+    """Returns how far each of `arena.TEXT_CHARACTERS` moves the next
+    one on, in capitals' heights. A line is as long as its characters'
+    advances.
+    """
+    return dict(_text_font().advances)
+
+
+def text_card_capitals(lines: tuple[str, ...]) -> tuple[float, float]:
+    """Returns the width and height of a card printed with `lines`, top
+    first, in its capitals' heights: its longest line, or its lines, and
+    `TEXT_MARGIN` all round.
+    """
+    font = _text_font()
+    longest = max(sum(font.advances[c] for c in line) for line in lines)
+    return longest + 2 * TEXT_MARGIN, len(lines) * font.pitch + 2 * TEXT_MARGIN
+
+
+def text_lines(lines: tuple[str, ...]) -> list[TextLine]:
+    """Returns where each of `lines`, top first, is on the picture of a
+    card printed with them, centred across it.
+    """
+    font = _text_font()
+    width, height = text_card_capitals(lines)
+    placed = []
+    for number, line in enumerate(lines):
+        length = sum(font.advances[c] for c in line)
+        top = TEXT_MARGIN + number * font.pitch
+        baseline = top + font.ascent
+        placed.append(
+            TextLine(
+                (
+                    (width - length) / 2 / width,
+                    top / height,
+                    (width + length) / 2 / width,
+                    (top + font.pitch) / height,
+                ),
+                ((baseline - 1) / height, baseline / height),
+            )
+        )
+    return placed
+
+
+def text_box(lines: tuple[str, ...]) -> tuple[float, float, float, float]:
+    """Returns the box round all of `lines`' `TextLine` boxes on a text
+    card's picture, as they give theirs.
+    """
+    boxes = [line.box for line in text_lines(lines)]
+    return (
+        min(box[0] for box in boxes),
+        boxes[0][1],
+        max(box[2] for box in boxes),
+        boxes[-1][3],
+    )
+
+
+@cache
+def _text_png(lines: tuple[str, ...]) -> bytes:
+    output = io.BytesIO()
+    _text(lines).save(output, "PNG")
+    return output.getvalue()
+
+
+@cache
+def _text(lines: tuple[str, ...]) -> Image.Image:
+    font = _text_font()
+    width, height = text_card_capitals(lines)
+    size = (round(width * _PX_PER_CAPITAL), round(height * _PX_PER_CAPITAL))
+    image = Image.new("RGB", size, _CARD)
+    draw = ImageDraw.Draw(image)
+    drawn = ImageFont.load_default(size=font.size)
+    # Letter by letter, each its own advance on from the last, so the
+    # picture is the same whether or not Pillow lays text out with Raqm,
+    # which would kern it.
+    for line, placed in zip(lines, text_lines(lines), strict=True):
+        x = placed.box[0] * image.width
+        baseline = placed.capitals[1] * image.height
+        for character in line:
+            draw.text((x, baseline), character, fill=_TEXT_INK, font=drawn, anchor="ls")
+            x += font.advances[character] * _PX_PER_CAPITAL
+    return image

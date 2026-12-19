@@ -23,6 +23,7 @@ from ugot_simulator.arena import (
     DEFAULT_FACE_CM,
     DEFAULT_MASK,
     DEFAULT_TAG_CM,
+    DEFAULT_TEXT_CM,
     DEFAULT_WALL_HEIGHT_CM,
     Arena,
     Card,
@@ -32,6 +33,7 @@ from ugot_simulator.arena import (
     Pose,
     Prop,
     Tag,
+    Text,
     Track,
     arc_points,
     nth,
@@ -336,7 +338,7 @@ def _point(value: Any, name: str) -> tuple[float, float]:
 
 # What a card can have printed on it, by the name that says so in an
 # arena file.
-_PICTURES = ("tag_id", "face", "hand")
+_PICTURES = ("tag_id", "face", "hand", "text")
 
 
 def _card(value: Any, name: str) -> Card:
@@ -351,7 +353,7 @@ def _card(value: Any, name: str) -> Card:
             else f"{name} has {' and '.join(json.dumps(key) for key in pictures)}; "
             f"it can have only one of {named}"
         )
-    picture: Tag | Face | Hand
+    picture: Tag | Face | Hand | Text
     if pictures == ["tag_id"]:
         fields = _fields(
             value,
@@ -363,6 +365,14 @@ def _card(value: Any, name: str) -> Card:
     elif pictures == ["hand"]:
         fields = _fields(value, name, required={"hand": _string, **place}, optional={})
         picture = Hand(fields["hand"])
+    elif pictures == ["text"]:
+        fields = _fields(
+            value,
+            name,
+            required={"text": _text_lines, **place},
+            optional={"text_cm": _number},
+        )
+        picture = Text(fields["text"], fields.get("text_cm", DEFAULT_TEXT_CM))
     else:
         fields = _fields(
             value,
@@ -377,6 +387,14 @@ def _card(value: Any, name: str) -> Card:
             fields.get("face_cm", DEFAULT_FACE_CM),
         )
     return Card(fields["x_cm"], fields["y_cm"], fields["facing_deg"], picture)
+
+
+def _text_lines(value: Any, name: str) -> tuple[str, ...]:
+    """Returns a text card's lines, `value`, named `name`, as a tuple."""
+    return tuple(
+        _string(line, f"{name}, line {number},")
+        for number, line in enumerate(_list(value, name), 1)
+    )
 
 
 def default_arena() -> Arena:

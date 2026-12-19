@@ -51,10 +51,10 @@ const PROP_COLOURS = {
 const BALL_SEGMENTS = [24, 16];
 // Pixels per cell of a card's tag in its texture.
 const TAG_PX_PER_CELL = 8;
-// A card's label: how far its middle is above the card's top, in
+// A card's label: how far its bottom is above the card's top, in
 // centimetres; its height, as a share of the view's; and its texture's
 // least width and its height, in pixels.
-const LABEL_ABOVE_CM = 6;
+const LABEL_ABOVE_CM = 2;
 const LABEL_SCREEN_SHARE = 0.05;
 const LABEL_PX = [128, 56];
 
@@ -168,6 +168,12 @@ export function gestureName(gesture) {
   return gesture === 'heart_two' ? 'heart' : gesture;
 }
 
+// Returns a text card's `lines`, top first, as its label names them: its
+// top line in quotes, and an ellipsis if there are more.
+export function textName(lines) {
+  return `"${lines[0]}"${lines.length > 1 ? ' …' : ''}`;
+}
+
 // Returns a mesh for one of the `arena` event's cards, as camera.py's
 // `_draw_things` draws it: white, with its tag or picture on its face.
 function buildCard(arena, card) {
@@ -193,7 +199,7 @@ function buildCard(arena, card) {
 }
 
 // Returns a label above a card naming its tag's ID, the person on a face
-// card or a hand card's gesture, the same size on
+// card, a hand card's gesture or a text card's text, the same size on
 // screen however far away, and never hidden. The view's alone: the
 // robot's camera doesn't see it.
 function buildCardLabel(arena, card) {
@@ -201,6 +207,7 @@ function buildCardLabel(arena, card) {
   let text;
   if ('tag_id' in picture) text = `ID ${picture.tag_id}`;
   else if ('gesture' in picture) text = `Hand ${gestureName(picture.gesture)}`;
+  else if ('lines' in picture) text = `Text ${textName(picture.lines)}`;
   else text = `Face ${picture.person}`;
   const [leastWidth, height] = LABEL_PX;
   const font = `600 ${Math.round(height * 0.6)}px system-ui, sans-serif`;
@@ -239,6 +246,9 @@ function buildCardLabel(arena, card) {
     label.scale.set((scale * width) / height, scale, 1);
     label.updateMatrixWorld();
   };
+  // Its bottom at its position, so it grows up from above the card,
+  // however small the card shows, rather than down over it.
+  label.center.set(0.5, 0);
   label.position.set(
     sceneX(arena, card.x_cm),
     card.height_cm + LABEL_ABOVE_CM,

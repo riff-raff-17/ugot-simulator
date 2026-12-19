@@ -8,6 +8,7 @@ robot's `z_speed` (docs/robot-behaviour.md › Moving).
 """
 
 import math
+import string
 from dataclasses import dataclass
 from itertools import combinations, pairwise
 
@@ -337,6 +338,55 @@ class Hand:
         return HAND_CARD_CM, HAND_CARD_CM
 
 
+# What a text card's lines can hold, and how many and how long they can
+# be (ADR-0032).
+TEXT_CHARACTERS = frozenset(string.ascii_letters + string.digits + " ")
+MOST_TEXT_LINES = 3
+MOST_LINE_CHARACTERS = 20
+# A text card's capitals' height unless an arena file gives it: the
+# robot's "Start" card's, which most of its readings were taken with
+# (docs/robot-behaviour.md › Text recognition).
+DEFAULT_TEXT_CM = 1.3
+
+
+@dataclass(frozen=True)
+class Text:
+    """A few lines of text printed on a card, which text recognition sees
+    (ADR-0032). `card_pictures` draws it, and sizes its card.
+    """
+
+    # Top line first, each made of `TEXT_CHARACTERS`, with no space at
+    # either end.
+    lines: tuple[str, ...]
+    # Its capitals' height.
+    text_cm: float
+
+    def __post_init__(self) -> None:
+        if not 1 <= len(self.lines) <= MOST_TEXT_LINES:
+            raise ValueError(
+                f"a card's text is 1 to {MOST_TEXT_LINES} lines, not {len(self.lines)}"
+            )
+        for line in self.lines:
+            if not (
+                set(line) <= TEXT_CHARACTERS
+                and line.strip() == line != ""
+                and len(line) <= MOST_LINE_CHARACTERS
+            ):
+                raise ValueError(
+                    f"a line of a card's text is up to {MOST_LINE_CHARACTERS} "
+                    "letters A to Z or a to z, digits and spaces, with no space "
+                    f'at either end, not "{line}"'
+                )
+
+    def card_cm(self) -> tuple[float, float]:
+        """Returns its card's width and height."""
+        # Imported here: `card_pictures` imports this module.
+        from ugot_simulator.card_pictures import text_card_capitals
+
+        width, height = text_card_capitals(self.lines)
+        return width * self.text_cm, height * self.text_cm
+
+
 @dataclass(frozen=True)
 class Card:
     """A white card standing upright on the floor, its face towards one
@@ -349,7 +399,7 @@ class Card:
     y_cm: float
     # Which way its face looks, as `Pose.heading_deg`: a multiple of 90.
     facing_deg: float
-    picture: Tag | Face | Hand
+    picture: Tag | Face | Hand | Text
 
     def __post_init__(self) -> None:
         if self.facing_deg % 90 != 0:

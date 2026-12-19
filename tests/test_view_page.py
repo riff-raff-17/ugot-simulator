@@ -30,7 +30,7 @@ from playwright.sync_api import Browser, Page, expect, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
 
 from ugot_simulator import camera, mecanum
-from ugot_simulator.arena import Arena, Face, Hand, Junction
+from ugot_simulator.arena import Arena, Face, Hand, Junction, Text
 from ugot_simulator.arena_file import (
     arena_from_json,
     default_arena,
@@ -889,7 +889,7 @@ def test_chosen_things_fields_keep_the_focus_and_what_is_typed(page: Page, serve
 def card_field(page: Page, label: str):
     """Returns the chosen card's field whose label has `label`."""
     field = page.locator("#editor-selected label.field", has_text=label)
-    return field.locator("select, input")
+    return field.locator("select, input, textarea")
 
 
 def test_card_is_placed_and_what_it_shows_set_in_its_fields(page: Page, served):
@@ -933,6 +933,31 @@ def test_hand_card_shows_a_gesture_chosen_by_its_students_name(page: Page, serve
     page.locator("#editor-save-new").click()
     expect(page.locator("#editor-save-status")).to_contain_text("Saved")
     assert simulation.arena.cards[4].picture == Hand("heart_two")
+
+
+def test_text_card_keeps_the_lines_a_text_card_can_have(page: Page, served):
+    _, simulation, *_ = served
+    start_editing(page)
+    page.locator("[data-tool=card]").click()
+    page.mouse.click(*on_page(page, simulation.arena, 60, 120))
+    card_field(page, "Shows").select_option("text")
+    lines = card_field(page, "Lines")
+    expect(lines).to_have_value("Start")
+    # Letters with accents and marks dropped, spaces at either end and
+    # empty lines too.
+    lines.fill(" Turn left! \n\nat Café 3\nfourth\nfifth")
+    lines.dispatch_event("change")
+    expect(lines).to_have_value("Turn left\nat Caf 3\nfourth")
+    capitals = card_field(page, "Capitals")
+    capitals.fill("2")
+    capitals.dispatch_event("change")
+
+    page.locator("#editor-name").fill("signs")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    assert simulation.arena.cards[4].picture == Text(
+        ("Turn left", "at Caf 3", "fourth"), 2
+    )
 
 
 def test_undo_and_redo_of_what_a_card_shows_bring_its_own_fields(page: Page, served):
