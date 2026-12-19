@@ -9,9 +9,11 @@ arena's tracks show on two rows of the picture, and the junctions near
 enough ahead (ADR-0031). So is AprilTag recognition: it reports each
 card's tag that shows whole, measured from where the tag is (ADR-0018).
 So are face recognition and face attributes: they report each face card's
-face that shows whole, from the card (ADR-0028), and face recognition
-names the people registered in `RegisteredFaces` (ADR-0029). Their
-answers come as late as the robot's (`camera.Pace`). Other models, and
+face that shows whole, from the card (ADR-0032), and face recognition
+names the people registered in `RegisteredFaces` (ADR-0029). So is
+gesture recognition: it reports the largest hand card's gesture that
+shows whole, from the card (ADR-0032). Their answers come as late as the
+robot's (`camera.Pace`). Other models, and
 double-track line following, are tracked as loaded or not, and a loaded
 one still gets the fake robot's default answer and warning.
 """
@@ -27,8 +29,8 @@ from google.protobuf.message import Message
 from PIL import Image
 from ugot.grpc_pb import vision_pb2
 
-from ugot_simulator import camera
-from ugot_simulator.arena import Arena, Card, Face, Pose, Tag
+from ugot_simulator import camera, card_pictures
+from ugot_simulator.arena import HAND_CARD_CM, Arena, Card, Face, Hand, Pose, Tag
 from ugot_simulator.camera import Camera, Pace
 
 if TYPE_CHECKING:
@@ -41,6 +43,7 @@ LINE_MODEL = "line_recognition"
 APRILTAG_MODEL = "apriltag_qrcode"
 FACE_MODEL = "face_recognition"
 FACE_ATTRIBUTE_MODEL = "face_attribute"
+GESTURE_MODEL = "gesture"
 
 # What the robot answers an inference by a model that isn't loaded; and
 # by the line model until its line type is set, and by a model a later
@@ -81,6 +84,7 @@ ANSWER_S = {
     APRILTAG_MODEL: 0.2,
     FACE_MODEL: 0.13,
     FACE_ATTRIBUTE_MODEL: 0.13,
+    GESTURE_MODEL: 0.13,
 }
 # How long after its request a model just loaded answers as not loaded,
 # in seconds, for a program's first load and for the others: the
@@ -164,6 +168,27 @@ FACE_CONFIDENCE = 0.9
 _GENDERS = {"A": 0, "B": 0, "C": 1, "D": 1}
 _EMOTIONS = {"angry": 0, "happy": 1, "calm": 2, "surprised": 3}
 _MASKS = {"worn": 0, "none": 1, "under the nose": 2}
+
+# How long, in pixels, the open hand's box would show on a hand card for
+# gesture recognition to report the card's gesture (`_open_hand_px`), and
+# how far from facing the lens, in degrees, as `_turned_deg` measures
+# it, the card may turn. Far: between where the robot found an open hand
+# every read and where it didn't, for every gesture found as far as it
+# was tried. Turned: between where it found an open hand and a heart and
+# where it didn't (docs/robot-behaviour.md › Gestures). Past what was
+# tried isn't known.
+LEAST_HAND_PX = 55
+MOST_HAND_TURN_DEG = 45
+# The gestures the robot found less far or less turned, with their own
+# limits, as above: 6 between where it found 6 more often than not and
+# where it mostly didn't; 6, 7 and 8 turned, between facing the lens and
+# where it found none of them.
+_HAND_LIMITS = {"6": (100, 15), "7": (LEAST_HAND_PX, 15), "8": (LEAST_HAND_PX, 15)}
+# Gesture recognition's confidence, the same for every gesture (ADR-0032):
+# within the robot's for an open hand, the gesture it was read with most.
+HAND_CONFIDENCE = 0.9
+# What gesture recognition answers with no hand.
+_NO_HAND = {"confidence": 0, "gesture": "", "position": [0, 0, 0, 0]}
 
 _SERVICE = "/AIVisionPackage.AIVisionServiceGrpc"
 
@@ -289,7 +314,7 @@ def apriltag_answer(simulation: Simulation, camera_: Camera) -> str:
 def face_answer(simulation: Simulation, camera_: Camera, faces: RegisteredFaces) -> str:
     """Returns what face recognition answers for `camera_` on the robot
     `simulation` moves now, naming the people registered in `faces`: the
-    `data` of its inference, as JSON (ADR-0028).
+    `data` of its inference, as JSON (ADR-0032).
     """
     shown = _faces_shown(
         simulation.arena, simulation.snapshot().pose, camera_, MOST_FACE_TURN_DEG
@@ -312,7 +337,7 @@ def face_answer(simulation: Simulation, camera_: Camera, faces: RegisteredFaces)
 def face_attribute_answer(simulation: Simulation, camera_: Camera) -> str:
     """Returns what face attributes answer for `camera_` on the robot
     `simulation` moves now: the `data` of its inference, as JSON
-    (ADR-0028).
+    (ADR-0032).
     """
     shown = _faces_shown(
         simulation.arena,
@@ -368,6 +393,60 @@ def _faces_shown(
         )
     shown.sort(key=lambda face_and_box: -face_and_box[1][2] * face_and_box[1][3])
     return shown
+
+
+def gesture_answer(simulation: Simulation, camera_: Camera) -> str:
+    """Returns what gesture recognition answers for `camera_` on the
+    robot `simulation` moves now: the `data` of its inference, as JSON,
+    for the largest hand card it reports, whose hands' box shows whole
+    (`camera.seen_hands`), within its gesture's limits (`LEAST_HAND_PX`,
+    `MOST_HAND_TURN_DEG`). A heart's second hand's key points are its
+    `keypoints_2` (ADR-0032).
+    """
+    pose = simulation.snapshot().pose
+    eye, _, _, ahead = camera.lens(pose, camera_)
+    largest: tuple[float, dict] | None = None
+    for card in camera.seen_hands(simulation.arena, pose, camera_):
+        hand = card.picture
+        assert isinstance(hand, Hand)
+        corners = camera.hand_box(card)
+        middle = tuple(sum(axis) / len(corners) for axis in zip(*corners, strict=True))
+        least_px, most_turn_deg = _HAND_LIMITS.get(
+            hand.gesture, (LEAST_HAND_PX, MOST_HAND_TURN_DEG)
+        )
+        if (
+            _open_hand_px(middle, eye, ahead) < least_px
+            or _turned_deg(card, eye, middle) > most_turn_deg
+        ):
+            continue
+        shown = [camera.where_shown(pose, camera_, corner) for corner in corners]
+        left, top = min(x for x, _ in shown), min(y for _, y in shown)
+        width = max(x for x, _ in shown) - left
+        height = max(y for _, y in shown) - top
+        answer: dict = {"confidence": HAND_CONFIDENCE, "gesture": hand.gesture}
+        for number, keypoints in enumerate(camera.hand_keypoints(card), 1):
+            key = "keypoints" if number == 1 else f"keypoints_{number}"
+            answer[key] = [
+                dict(zip("xy", camera.where_shown(pose, camera_, point), strict=True))
+                for point in keypoints
+            ]
+        answer["position"] = [left, top, width, height]
+        if largest is None or width * height > largest[0]:
+            largest = (width * height, answer)
+    return json.dumps(_NO_HAND if largest is None else largest[1])
+
+
+def _open_hand_px(
+    middle: tuple[float, float, float],
+    eye: tuple[float, float, float],
+    ahead: tuple[float, float, float],
+) -> float:
+    """Returns how long, in pixels, the open hand's box would show at
+    `middle`, facing a lens at `eye` looking along `ahead`.
+    """
+    _, top, _, bottom = card_pictures.hand_box("palm")
+    depth_cm = sum((m - e) * a for m, e, a in zip(middle, eye, ahead, strict=True))
+    return (bottom - top) * HAND_CARD_CM * camera.FOCAL_PX / depth_cm
 
 
 def _turned_deg(
@@ -559,6 +638,8 @@ class _Handlers:
             data = face_answer(self._simulation, self._camera, self._faces)
         elif models == [FACE_ATTRIBUTE_MODEL]:
             data = face_attribute_answer(self._simulation, self._camera)
+        elif models == [GESTURE_MODEL]:
+            data = gesture_answer(self._simulation, self._camera)
         else:
             return None
         response = vision_pb2.InferenceResponse(code=0, msg="success")

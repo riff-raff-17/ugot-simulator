@@ -1,5 +1,6 @@
-"""The robot's camera: the pictures it takes of the arena, where props
-and tracks show in them, and its requests through the SDK.
+"""The robot's camera: the pictures it takes of the arena, where props,
+tracks, tags, faces and hands show in them, and its requests through the
+SDK.
 """
 
 import io
@@ -8,8 +9,19 @@ from dataclasses import replace
 import pytest
 from PIL import Image, ImageChops, JpegImagePlugin
 
-from ugot_simulator import camera, mecanum
-from ugot_simulator.arena import Arena, Card, Face, Obstacle, Pose, Prop, Tag, Track
+from ugot_simulator import camera, card_pictures, mecanum
+from ugot_simulator.arena import (
+    GESTURES,
+    Arena,
+    Card,
+    Face,
+    Hand,
+    Obstacle,
+    Pose,
+    Prop,
+    Tag,
+    Track,
+)
 from ugot_simulator.arena_file import default_arena
 
 
@@ -340,3 +352,46 @@ def test_card_shows_its_tags_cells_as_seen_from_in_front(pose, card):
     )
     assert shown == card.picture.cells()
     assert camera.seen_tags(arena, pose, mecanum.CAMERA) == [card]
+
+
+def test_hand_card_shows_its_picture_where_it_stands():
+    # An open hand, 45 cm ahead of the lens, facing it.
+    pose = Pose(100, 50, 0)
+    card = Card(100, 50 + mecanum.CAMERA.ahead_cm + 45, 180, Hand("palm"))
+    arena = replace(default_arena(), obstacles=(), props=(), tracks=(), cards=(card,))
+    image = camera.draw(arena, pose, mecanum.CAMERA)
+    [keypoints] = camera.hand_keypoints(card)
+
+    def colour(point: tuple[float, float, float]) -> tuple[int, int, int]:
+        x, y = camera.where_shown(pose, mecanum.CAMERA, point)
+        return image.getpixel((round(x), round(y)))
+
+    # Skin at its middle finger's middle joint, the card's white above
+    # its tip.
+    skin, above = colour(keypoints[10]), colour(card.face_point(0, card.height_cm()))
+    assert skin[0] > skin[1] > skin[2]
+    assert min(above) > 200
+    assert camera.seen_hands(arena, pose, mecanum.CAMERA) == [card]
+    assert camera.seen_faces(arena, pose, mecanum.CAMERA) == []
+
+
+@pytest.mark.parametrize("gesture", GESTURES)
+def test_hands_key_points_are_on_the_drawn_hands_in_their_box(gesture):
+    """ADR-0032: key points from where the drawing puts them; the box
+    round all of them, as the robot's.
+    """
+    picture = card_pictures.picture(Hand(gesture))
+    left, top, right, bottom = card_pictures.hand_box(gesture)
+    hands = card_pictures.hand_keypoints(gesture)
+    assert [len(hand) for hand in hands] == [21] * (2 if gesture == "heart_two" else 1)
+    for hand in hands:
+        for across, down in hand:
+            assert left <= across <= right
+            assert top <= down <= bottom
+            pixel = picture.getpixel(
+                (
+                    int(across * card_pictures.PICTURE_PX),
+                    int(down * card_pictures.PICTURE_PX),
+                )
+            )
+            assert pixel != (255, 255, 255)

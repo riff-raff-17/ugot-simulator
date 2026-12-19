@@ -114,19 +114,20 @@ whose last point is its first goes round a loop.
 
 ### Cards
 
-A card standing on the floor, with an AprilTag or a drawn face printed
-on it:
+A card standing on the floor, with an AprilTag, a drawn face or a drawn
+hand printed on it:
 
 ```json
 { "tag_id": 0, "x_cm": 50, "y_cm": 148, "facing_deg": 180 }
 { "face": "A", "x_cm": 150, "y_cm": 148, "facing_deg": 180, "emotion": "happy" }
+{ "hand": "palm", "x_cm": 250, "y_cm": 148, "facing_deg": 180 }
 ```
 
 `x_cm` and `y_cm` are the card's middle, on the floor. `facing_deg` is
 the direction its face looks, one of 0, 90, 180 or 270: a card against
 the top wall looks down, 180. The card is 0.3 cm thick, so against a
-wall its middle is 0.15 cm from it. A card has one of `tag_id` or
-`face`:
+wall its middle is 0.15 cm from it. A card has one of `tag_id`,
+`face` or `hand`:
 
 - `tag_id` is an AprilTag's ID, from 0 to 9, which AprilTag recognition
   sees. `tag_cm`, the side of the tag's black square, can be left out:
@@ -138,6 +139,11 @@ wall its middle is 0.15 cm from it. A card has one of `tag_id` or
   `"none"`, `"worn"` or `"under the nose"`; left out, they're `"calm"`
   and `"none"`. `face_cm`, the face's width from ear to ear, can be left
   out: it's 5 cm. The card is square, 1.6 times that.
+- `hand` is the gesture a life-size hand makes, which gesture
+  recognition sees, named as it names them: `"stone"`, `"scissor"`,
+  `"palm"`, `"ok"`, `"good"` (thumbs up), `"chaping"` (thumbs down),
+  `"1"`, `"3"`, `"4"`, `"6"`, `"7"`, `"8"`, or `"heart_two"`, two hands
+  making a heart. The card is 25 cm square.
 
 ## What the simulator checks
 

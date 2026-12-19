@@ -12,7 +12,7 @@
 // handles, outlines and problems, in arena centimetres turned into
 // pixels by `View.screenPoint`.
 
-import { MAT_LINE_STEP_CM, WALL_THICKNESS_CM } from './arena.js';
+import { MAT_LINE_STEP_CM, WALL_THICKNESS_CM, gestureName } from './arena.js';
 
 // The mat's grid that positions snap to, in cm: half its finest lines.
 const GRID_CM = MAT_LINE_STEP_CM / 2;
@@ -55,12 +55,20 @@ const FACINGS = [[0, 'Up (0°)'], [90, 'Left (90°)'], [180, 'Down (180°)'], [2
 // What a card can show, by the name `cardPicture` gives it, in a
 // student's words; and every key an arena file gives one of them with,
 // as arena_file.py's `_card` reads them.
-const CARD_PICTURES = [['tag', 'AprilTag'], ['face', 'Face']];
-const CARD_PICTURE_KEYS = ['tag_id', 'tag_cm', 'face', 'emotion', 'mask', 'face_cm'];
+const CARD_PICTURES = [['tag', 'AprilTag'], ['face', 'Face'], ['hand', 'Hand']];
+const CARD_PICTURE_KEYS = ['tag_id', 'tag_cm', 'face', 'emotion', 'mask', 'face_cm', 'hand'];
 
-// Returns what a card in an arena file shows: 'face' or 'tag'.
+// Returns what a card in an arena file shows: 'face', 'hand' or 'tag'.
 function cardPicture(card) {
-  return 'face' in card ? 'face' : 'tag';
+  if ('face' in card) return 'face';
+  return 'hand' in card ? 'hand' : 'tag';
+}
+
+// Returns the label the floor plan shows a card with.
+function cardLabel(card) {
+  const shows = cardPicture(card);
+  if (shows === 'face') return `Face ${card.face}`;
+  return shows === 'hand' ? `Hand ${gestureName(card.hand)}` : `ID ${card.tag_id}`;
 }
 
 const HINTS = {
@@ -442,6 +450,7 @@ export class Editor {
         const card = item();
         for (const key of CARD_PICTURE_KEYS) delete card[key];
         if (shows.value === 'face') card.face = this._rules.people[0];
+        else if (shows.value === 'hand') card.hand = this._rules.gestures[0];
         else card.tag_id = this._nextTagId();
       }));
       container.append(field('Shows', shows));
@@ -450,6 +459,8 @@ export class Editor {
         choice('Person', 'face', named(this._rules.people));
         choice('Emotion', 'emotion', named(this._rules.emotions), undefined, defaults.emotion);
         choice('Mask', 'mask', named(this._rules.masks), undefined, defaults.mask);
+      } else if (cardPicture(item()) === 'hand') {
+        choice('Gesture', 'hand', this._rules.gestures.map((g) => [g, gestureName(g)]));
       } else {
         const tags = Array.from({ length: this._rules.tag_ids }, (_, id) => [id, String(id)]);
         choice('Tag ID', 'tag_id', tags, Number);
@@ -461,7 +472,7 @@ export class Editor {
         (deg) => ((deg % 360) + 360) % 360);
       if (cardPicture(item()) === 'face') {
         number('Face width, cm', 'face_cm', { optional: true, placeholder: defaults.face_cm });
-      } else {
+      } else if (cardPicture(item()) === 'tag') {
         number('Tag size, cm', 'tag_cm', { optional: true, placeholder: defaults.tag_cm });
       }
     } else if (selected.kind === 'tracks') {
@@ -827,9 +838,12 @@ export class Editor {
       const size = item.size_cm ?? (item.shape === 'cube' ? defaults.cube_cm : defaults.ball_cm);
       return { x: item.x_cm, y: item.y_cm, w: size, d: size };
     }
-    const size = cardPicture(item) === 'face'
-      ? (item.face_cm ?? defaults.face_cm) * this._rules.card_cm_per_face_cm
-      : (item.tag_cm ?? defaults.tag_cm) * this._rules.card_cm_per_tag_cm;
+    const sizes = {
+      face: () => (item.face_cm ?? defaults.face_cm) * this._rules.card_cm_per_face_cm,
+      hand: () => this._rules.hand_card_cm,
+      tag: () => (item.tag_cm ?? defaults.tag_cm) * this._rules.card_cm_per_tag_cm,
+    };
+    const size = sizes[cardPicture(item)]();
     const thickness = this._rules.card_thickness_cm;
     const alongX = Math.round(item.facing_deg / 90) % 2 === 0;
     return {
@@ -1725,7 +1739,7 @@ export class Editor {
   }
 
   // Outlines each card, which is thin from above, with an arrow the way
-  // its face looks and its tag's ID, or its person, in front of it.
+  // its face looks and `cardLabel` in front of it.
   _drawCards(context, at) {
     context.font = '600 11px system-ui, sans-serif';
     context.textAlign = 'center';
@@ -1742,7 +1756,7 @@ export class Editor {
       // Screen y grows down, where the arena's y grows up.
       const [dx, dy] = [fx, -fy];
       arrow(context, [cx, cy], [cx + dx * 14, cy + dy * 14]);
-      const text = cardPicture(card) === 'face' ? `Face ${card.face}` : `ID ${card.tag_id}`;
+      const text = cardLabel(card);
       const width = context.measureText(text).width + 6;
       const [lx, ly] = [cx + dx * 26, cy + dy * 26];
       context.fillStyle = 'rgba(255, 255, 255, 0.9)';

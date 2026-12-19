@@ -21,6 +21,7 @@ from ugot_simulator.arena import (
     Arena,
     Card,
     Face,
+    Hand,
     Obstacle,
     Pose,
     Prop,
@@ -34,6 +35,7 @@ from ugot_simulator.vision import (
     COLOUR_MODEL,
     FACE_ATTRIBUTE_MODEL,
     FACE_MODEL,
+    GESTURE_MODEL,
     LINE_MODEL,
     SINGLE_TRACK,
 )
@@ -120,10 +122,10 @@ def test_model_just_loaded_answers_as_not_loaded_until_ready(
 
 
 def test_loaded_model_not_simulated_is_skipped(got, caplog):
-    got.load_models(["gesture"])
-    got.get_gesture_result()
+    got.load_models(["word_recognition"])
+    got.get_words_result()
     [record] = caplog.records
-    assert "get_gesture_result" in record.getMessage()
+    assert "get_words_result" in record.getMessage()
 
 
 # A robot facing up the default arena, its camera's lens at `LENS_Y_CM`.
@@ -785,3 +787,127 @@ def test_face_isnt_registered_under_a_name_that_isnt_text(
     assert upload(simulator_address, "5.jpg", picture)["code"] == 0
     assert got.VISION.face_recognition_insert_data("5.jpg", 5).code == 1
     assert got.face_recognition_get_all_names() == []
+
+
+def hand_card(ahead_cm: float, right_cm: float = 0, gesture: str = "palm") -> Card:
+    """Returns a hand card making `gesture`, `ahead_cm` ahead of `POSE`'s
+    lens, face to face, and `right_cm` to its right, facing it.
+    """
+    return Card(
+        POSE.x_cm + right_cm,
+        LENS_Y_CM + ahead_cm + CARD_THICKNESS_CM / 2,
+        180,
+        Hand(gesture),
+    )
+
+
+def gesture_answer(*things, pose: Pose = POSE) -> dict:
+    """Returns gesture recognition's answer from `pose`, with `things`
+    alone in the default arena.
+    """
+    simulation = mecanum.simulation(arena_with(*things, pose=pose))
+    return json.loads(vision.gesture_answer(simulation, mecanum.CAMERA))
+
+
+def test_no_hand_is_answered_as_the_robot_did():
+    """docs/robot-behaviour.md › Gestures."""
+    assert gesture_answer() == {
+        "confidence": 0,
+        "gesture": "",
+        "position": [0, 0, 0, 0],
+    }
+
+
+def test_hand_is_reported_with_its_key_points_in_its_box():
+    """As the robot's: docs/robot-behaviour.md › Gestures. The open
+    hand's box is as long as the robot's for an open hand 60 cm ahead,
+    there held sideways, was wide.
+    """
+    answer = gesture_answer(hand_card(60))
+    assert list(answer) == ["confidence", "gesture", "keypoints", "position"]
+    assert answer["gesture"] == "palm"
+    assert answer["confidence"] == vision.HAND_CONFIDENCE
+    left, top, width, height = answer["position"]
+    assert height == pytest.approx(134, abs=6)
+    assert left + width / 2 == pytest.approx(camera.WIDTH_PX / 2, abs=width / 4)
+    assert len(answer["keypoints"]) == 21
+    for point in answer["keypoints"]:
+        assert left <= point["x"] <= left + width
+        assert top <= point["y"] <= top + height
+    # Its wrist, the first, at the box's bottom, as the robot's.
+    assert answer["keypoints"][0]["y"] == pytest.approx(top + height, abs=2)
+
+
+@pytest.mark.parametrize(
+    ("card", "pose", "reported"),
+    [
+        (hand_card(140), POSE, True),
+        (hand_card(150), POSE, False),
+        (hand_card(140, gesture="heart_two"), POSE, True),
+        (hand_card(75, gesture="6"), POSE, True),
+        (hand_card(85, gesture="6"), POSE, False),
+        # Its fingertips above the picture.
+        (hand_card(30), POSE, False),
+        (hand_card(60), facing_turned(hand_card(60), 40, ahead_cm=60), True),
+        (hand_card(60), facing_turned(hand_card(60), 50, ahead_cm=60), False),
+        (
+            hand_card(60, gesture="8"),
+            facing_turned(hand_card(60), 10, ahead_cm=60),
+            True,
+        ),
+        (
+            hand_card(60, gesture="8"),
+            facing_turned(hand_card(60), 20, ahead_cm=60),
+            False,
+        ),
+        (replace(hand_card(60), facing_deg=0), POSE, False),
+    ],
+    ids=[
+        "1.4 m",
+        "1.5 m",
+        "heart 1.4 m",
+        "6 at 75 cm",
+        "6 at 85 cm",
+        "30 cm",
+        "turned 40°",
+        "turned 50°",
+        "8 turned 10°",
+        "8 turned 20°",
+        "from behind",
+    ],
+)
+def test_hand_is_reported_only_if_whole_and_within_its_gestures_limits(
+    card, pose, reported
+):
+    """`LEAST_HAND_PX`, `MOST_HAND_TURN_DEG` and `vision._HAND_LIMITS`:
+    docs/robot-behaviour.md › Gestures.
+    """
+    answer = gesture_answer(card, pose=pose)
+    assert answer["gesture"] == (card.picture.gesture if reported else "")
+
+
+def test_heart_is_one_answer_for_both_hands_the_right_one_first():
+    """As the robot's mostly were: docs/robot-behaviour.md › Gestures."""
+    answer = gesture_answer(hand_card(50, gesture="heart_two"))
+    assert list(answer) == [
+        "confidence",
+        "gesture",
+        "keypoints",
+        "keypoints_2",
+        "position",
+    ]
+    assert answer["gesture"] == "heart_two"
+    right, left = answer["keypoints"], answer["keypoints_2"]
+    assert len(right) == len(left) == 21
+    assert right[0]["x"] > camera.WIDTH_PX / 2 > left[0]["x"]
+
+
+def test_largest_hand_card_alone_is_reported(start_simulation, connect_sdk):
+    nearer = hand_card(40, right_cm=-14, gesture="stone")
+    farther = hand_card(70, right_cm=14, gesture="palm")
+    assert gesture_answer(farther, nearer)["gesture"] == "stone"
+    # Through the SDK, which names it.
+    start_simulation(arena_with(farther, nearer))
+    got = connect_sdk()
+    assert got.load_models([GESTURE_MODEL])
+    assert got.get_gesture_result() == "Stone"

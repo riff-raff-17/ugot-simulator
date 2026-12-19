@@ -27,6 +27,7 @@ from ugot_simulator.arena import (
     Arena,
     Card,
     Face,
+    Hand,
     Obstacle,
     Pose,
     Prop,
@@ -335,21 +336,22 @@ def _point(value: Any, name: str) -> tuple[float, float]:
 
 # What a card can have printed on it, by the name that says so in an
 # arena file.
-_PICTURES = ("tag_id", "face")
+_PICTURES = ("tag_id", "face", "hand")
 
 
 def _card(value: Any, name: str) -> Card:
     place = {"x_cm": _number, "y_cm": _number, "facing_deg": _number}
     pictures = [key for key in _PICTURES if key in _object(value, name)]
     if len(pictures) != 1:
-        named = " or ".join(json.dumps(key) for key in _PICTURES)
+        quoted = [json.dumps(key) for key in _PICTURES]
+        named = f"{', '.join(quoted[:-1])} or {quoted[-1]}"
         raise _NotAsDescribed(
             f"{name} needs one of {named}, for what's printed on it"
             if not pictures
             else f"{name} has {' and '.join(json.dumps(key) for key in pictures)}; "
             f"it can have only one of {named}"
         )
-    picture: Tag | Face
+    picture: Tag | Face | Hand
     if pictures == ["tag_id"]:
         fields = _fields(
             value,
@@ -358,6 +360,9 @@ def _card(value: Any, name: str) -> Card:
             optional={"tag_cm": _number},
         )
         picture = Tag(fields["tag_id"], fields.get("tag_cm", DEFAULT_TAG_CM))
+    elif pictures == ["hand"]:
+        fields = _fields(value, name, required={"hand": _string, **place}, optional={})
+        picture = Hand(fields["hand"])
     else:
         fields = _fields(
             value,

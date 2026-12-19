@@ -51,9 +51,9 @@ const PROP_COLOURS = {
 const BALL_SEGMENTS = [24, 16];
 // Pixels per cell of a card's tag in its texture.
 const TAG_PX_PER_CELL = 8;
-// A card's ID label: how far its middle is above the card's top, in
+// A card's label: how far its middle is above the card's top, in
 // centimetres; its height, as a share of the view's; and its texture's
-// size.
+// least width and its height, in pixels.
 const LABEL_ABOVE_CM = 6;
 const LABEL_SCREEN_SHARE = 0.05;
 const LABEL_PX = [128, 56];
@@ -162,6 +162,12 @@ export function buildArena(arena, maxAnisotropy, shown = null) {
   return group;
 }
 
+// Returns a hand card's gesture, as gesture recognition names it, in a
+// student's words.
+export function gestureName(gesture) {
+  return gesture === 'heart_two' ? 'heart' : gesture;
+}
+
 // Returns a mesh for one of the `arena` event's cards, as camera.py's
 // `_draw_things` draws it: white, with its tag or picture on its face.
 function buildCard(arena, card) {
@@ -186,12 +192,22 @@ function buildCard(arena, card) {
   return mesh;
 }
 
-// Returns a label above a card naming its tag's ID, or the person on a
-// face card, the same size on
+// Returns a label above a card naming its tag's ID, the person on a face
+// card or a hand card's gesture, the same size on
 // screen however far away, and never hidden. The view's alone: the
 // robot's camera doesn't see it.
 function buildCardLabel(arena, card) {
-  const [width, height] = LABEL_PX;
+  const { picture } = card;
+  let text;
+  if ('tag_id' in picture) text = `ID ${picture.tag_id}`;
+  else if ('gesture' in picture) text = `Hand ${gestureName(picture.gesture)}`;
+  else text = `Face ${picture.person}`;
+  const [leastWidth, height] = LABEL_PX;
+  const font = `600 ${Math.round(height * 0.6)}px system-ui, sans-serif`;
+  const measure = document.createElement('canvas').getContext('2d');
+  measure.font = font;
+  // As wide as its text needs, with a margin of half its height.
+  const width = Math.max(leastWidth, Math.ceil(measure.measureText(text).width + height / 2));
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -204,10 +220,9 @@ function buildCardLabel(arena, card) {
   context.fill();
   context.stroke();
   context.fillStyle = COLOURS.tag;
-  context.font = `600 ${Math.round(height * 0.6)}px system-ui, sans-serif`;
+  context.font = font;
   context.textAlign = 'center';
   context.textBaseline = 'middle';
-  const text = 'cells' in card ? `ID ${card.picture.tag_id}` : `Face ${card.picture.person}`;
   context.fillText(text, width / 2, height / 2);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;

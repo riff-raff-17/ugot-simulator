@@ -81,13 +81,14 @@ For now, the mecanum chassis:
 - **Sensing:** its distance sensor, and its controller's gyro and
   attitude.
 - **Its camera:** its pictures, colour recognition, single-track line
-  following, AprilTag recognition, and face recognition and face
-  attributes, registering faces too, answering as late as the robot's.
+  following, AprilTag recognition, face recognition and face
+  attributes, registering faces too, and gesture recognition,
+  answering as late as the robot's.
 - **Its list of devices.**
 
 It drives in an arena with walls, boxes, coloured balls and cubes, a
-track to follow, and cards with AprilTags or drawn faces, shown in 3D
-in your browser.
+track to follow, and cards with AprilTags, drawn faces or drawn hands,
+shown in 3D in your browser.
 There you can also:
 
 - design arenas of your own, and keep them as files;

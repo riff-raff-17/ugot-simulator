@@ -42,8 +42,8 @@ edits-from-this-computer):
   `ViewServer.set_keep_position`, answered with it.
 
 Any page may also `GET /card-picture`, with a face card's `face`,
-`emotion` and `mask`: its picture, as `card_pictures.png` draws it
-(ADR-0028), at the URL `arena_json` gives.
+`emotion` and `mask`, or a hand card's `hand`: its picture, as
+`card_pictures.png` draws it (ADR-0032), at the URL `arena_json` gives.
 """
 
 import ipaddress
@@ -76,6 +76,8 @@ from ugot_simulator.arena import (
     DEFAULT_WALL_HEIGHT_CM,
     EMOTIONS,
     FACE_CARD_PER_FACE,
+    GESTURES,
+    HAND_CARD_CM,
     MASKS,
     MAX_SIDE_CM,
     PEOPLE,
@@ -85,6 +87,7 @@ from ugot_simulator.arena import (
     TAG_INSIDES,
     Arena,
     Face,
+    Hand,
     Problem,
     Tag,
 )
@@ -232,12 +235,19 @@ def arena_json(arena: Arena) -> dict:
             height_cm=card.height_cm(),
             thickness_cm=CARD_THICKNESS_CM,
         )
-        if isinstance(card.picture, Tag):
-            sent_card["cells"] = card.picture.cells()
+        printed = card.picture
+        if isinstance(printed, Tag):
+            sent_card["cells"] = printed.cells()
+            continue
+        if isinstance(printed, Hand):
+            query = {"hand": printed.gesture}
         else:
-            face = card.picture
-            query = {"face": face.person, "emotion": face.emotion, "mask": face.mask}
-            sent_card["picture_url"] = f"card-picture?{urlencode(query)}"
+            query = {
+                "face": printed.person,
+                "emotion": printed.emotion,
+                "mask": printed.mask,
+            }
+        sent_card["picture_url"] = f"card-picture?{urlencode(query)}"
     return sent
 
 
@@ -255,6 +265,7 @@ _EDITING = {
     },
     "card_cm_per_tag_cm": CARD_CELLS / TAG_CELLS,
     "card_cm_per_face_cm": FACE_CARD_PER_FACE,
+    "hand_card_cm": HAND_CARD_CM,
     "card_thickness_cm": CARD_THICKNESS_CM,
     "prop_shapes": PROP_SHAPES,
     "prop_colours": PROP_COLOURS,
@@ -262,6 +273,7 @@ _EDITING = {
     "people": PEOPLE,
     "emotions": EMOTIONS,
     "masks": MASKS,
+    "gestures": GESTURES,
     "max_side_cm": MAX_SIDE_CM,
 }
 
@@ -819,15 +831,19 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _send_card_picture(self) -> None:
         query = parse_qs(urlsplit(self.path).query)
+        printed: Face | Hand
         try:
-            face = Face(
-                *(query.get(key, [""])[0] for key in ("face", "emotion", "mask")),
-                DEFAULT_FACE_CM,
-            )
+            if "hand" in query:
+                printed = Hand(query["hand"][0])
+            else:
+                printed = Face(
+                    *(query.get(key, [""])[0] for key in ("face", "emotion", "mask")),
+                    DEFAULT_FACE_CM,
+                )
         except ValueError:
             self.send_error(404)
             return
-        self._send_body(card_pictures.png(face), "image/png")
+        self._send_body(card_pictures.png(printed), "image/png")
 
     def _send_body(self, body: bytes, content_type: str) -> None:
         self.send_response(200)
