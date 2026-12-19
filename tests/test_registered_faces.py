@@ -4,7 +4,11 @@ from (ADR-0029).
 
 from ugot_simulator.arena import Pose
 from ugot_simulator.arena_file import default_arena
-from ugot_simulator.registered_faces import PICTURES_KEPT, RegisteredFaces
+from ugot_simulator.registered_faces import (
+    PICTURES_KEPT,
+    UPLOADS_KEPT,
+    RegisteredFaces,
+)
 
 ARENA = default_arena()
 
@@ -51,6 +55,15 @@ def test_upload_is_known_only_as_one_of_the_last_pictures_sent():
     arena, pose = faces.drawn_from("newest.jpg")
     assert arena is ARENA
     assert pose.x_cm == PICTURES_KEPT
+
+
+def test_only_the_last_uploads_are_kept():
+    faces = RegisteredFaces()
+    faces.sent(b"picture", ARENA, ARENA.start)
+    for number in range(UPLOADS_KEPT + 1):
+        faces.uploaded(f"{number}.jpg", b"picture")
+    assert faces.drawn_from("0.jpg") is None
+    assert faces.drawn_from("1.jpg") is not None
 
 
 def test_upload_under_a_name_used_before_takes_its_place():
