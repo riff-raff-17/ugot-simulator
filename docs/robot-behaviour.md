@@ -146,7 +146,8 @@ sensor (type `Infrared`, ID 21, firmware `V1.1.8`).
 Measurements, in centimetres: 29 long, 21 wide and 12 high overall,
 wheels 8 in diameter and 3 wide, wheel centres 18 apart side to side
 and 21 apart front to back. The controller block is 14 long, 9.5 wide
-and 7.5 high, 4 above the floor, and the motors are 4 in diameter. The
+and 7.5 high, 4 above the floor, centred between the wheel centres
+front to back, and the motors are 4 in diameter. The
 camera and the distance sensor, the same size, are stacked on the
 front; the two modules can swap places, and this build has the camera
 on top. Both faces are 18 ahead of the back of the controller block,

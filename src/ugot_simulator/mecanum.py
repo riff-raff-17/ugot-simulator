@@ -45,7 +45,8 @@ WHEELBASE_CM = 21.0
 # The wheel motors' IDs.
 WHEEL_IDS = Wheels(lf=11, rf=61, lb=31, rb=41)
 # The distance sensor, and the camera stacked above it: their faces are
-# 18 cm ahead of the back of the controller block, which is 14 long.
+# 18 cm ahead of the back of the controller block, which is 14 long and
+# centred between the wheel centres (docs/robot-behaviour.md › Measurements).
 # The camera's tilt: docs/robot-behaviour.md › Calibration. It faces straight
 # ahead, though the robot's pictures showed it turned about 2.5° left:
 # seen on one robot, that may be how its camera was mounted.
