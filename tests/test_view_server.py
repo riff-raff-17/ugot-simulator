@@ -435,7 +435,7 @@ def test_arena_with_problems_isnt_saved(served, tmp_path):
 
 @pytest.mark.parametrize(
     "name",
-    ["", " maze", "maze ", "../maze", "a/b", "maze.json", "NUL", "x" * 101],
+    ["", " maze", "maze ", "-maze", "../maze", "a/b", "maze.json", "NUL", "x" * 101],
 )
 def test_new_file_with_a_name_it_cant_have_isnt_saved(served, tmp_path, name):
     server, *_ = served
@@ -466,6 +466,8 @@ def test_new_file_isnt_saved_over_one_already_there(served, tmp_path):
         (None, "http://example.com"),
         # A web page at a name it has pointed at this computer.
         ("example.com:8050", None),
+        # No address or name at all.
+        ("[", None),
     ],
 )
 @pytest.mark.parametrize(
@@ -573,6 +575,27 @@ def write_arena(folder, name: str, value) -> None:
 
 
 SMALL = {"width_cm": 100, "depth_cm": 80, "start": {"x_cm": 50, "y_cm": 40}}
+
+
+def test_arena_file_in_use_is_listed_and_used_whatever_its_name(tmp_path):
+    # As `ugot-sim --arena maze.txt` starts with it.
+    write_arena(tmp_path, "maze.txt", SMALL)
+    write_arena(tmp_path, "notes.txt", SMALL)
+    arena, value = load_arena(tmp_path / "maze.txt")
+    server = view_server.ViewServer(
+        "127.0.0.1",
+        0,
+        mecanum.simulation(arena),
+        view_server.WarningLog(),
+        value,
+        tmp_path / "maze.txt",
+        tmp_path,
+    )
+    try:
+        assert server.arena_files() == ["maze.txt"]
+        assert server.use("maze.txt") == (200, {"name": "maze.txt"})
+    finally:
+        server.server_close()
 
 
 def test_arena_files_are_listed_and_used_by_name(served, tmp_path, capsys):

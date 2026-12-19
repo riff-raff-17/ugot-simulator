@@ -108,7 +108,9 @@ class Track:
 
     def __post_init__(self) -> None:
         if len(self.points) < 2:
-            raise ValueError(f"a track has at least two points: {self.points!r}")
+            raise ValueError(
+                f"a track has at least two points; this one has {len(self.points)}"
+            )
 
 
 @dataclass(frozen=True)
@@ -159,6 +161,9 @@ DEFAULT_TAG_CM = 10.0
 # `camera.picture` draws for a program takes longer, drawing the mat's
 # lines.
 MAX_SIDE_CM = 1000.0
+# The highest an arena's walls or an obstacle may be, in cm. Far higher,
+# the floats `camera.draw` places a point with run out of precision.
+MAX_HEIGHT_CM = 1000.0
 # The most props an arena may have, and the most cards: as many as
 # `camera.seen_props`, `camera.seen_tags` and `camera.seen_faces` can
 # number in an 8-bit picture.
@@ -392,7 +397,10 @@ class Arena:
             for across in (-half_width, half_width):
                 x = pose.x_cm + along * forward_x + across * right_x
                 y = pose.y_cm + along * forward_y + across * right_y
-                if not (0 <= x <= self.width_cm and 0 <= y <= self.depth_cm):
+                if not (
+                    -_SAME_CM <= x <= self.width_cm + _SAME_CM
+                    and -_SAME_CM <= y <= self.depth_cm + _SAME_CM
+                ):
                     return True
 
         # Separating axis test: the robot and a box overlap unless their
@@ -410,7 +418,7 @@ class Arena:
                     (pose.x_cm - obstacle.x_cm) * axis_x
                     + (pose.y_cm - obstacle.y_cm) * axis_y
                 )
-                if gap >= robot_reach + obstacle_reach:
+                if gap >= robot_reach + obstacle_reach - _SAME_CM:
                     break
             else:
                 return True
@@ -464,8 +472,9 @@ class Arena:
     def problems(self) -> list[Problem]:
         """Returns what in it the simulator can't simulate as it should,
         each naming the things it's about as `nth` does: an empty list
-        when nothing is. A size that isn't above 0, or a side longer than
-        `MAX_SIDE_CM`; more props or cards than `MAX_PROPS_OR_CARDS`; an
+        when nothing is. A size that isn't above 0, a side longer than
+        `MAX_SIDE_CM`, or walls or an obstacle higher than
+        `MAX_HEIGHT_CM`; more props or cards than `MAX_PROPS_OR_CARDS`; an
         obstacle, or a prop's or card's footprint, not inside the walls
         or overlapping another, which the camera can't draw in the right
         order (ADR-0022); a track's point outside the walls, or two
@@ -475,20 +484,20 @@ class Arena:
         clear, which takes the robot's outline: `Simulation.blocks_start`.
         """
         found = []
-        for name, size in (
-            ("width_cm", self.width_cm),
-            ("depth_cm", self.depth_cm),
-            ("wall_height_cm", self.wall_height_cm),
+        for name, size, most in (
+            ("width_cm", self.width_cm, MAX_SIDE_CM),
+            ("depth_cm", self.depth_cm, MAX_SIDE_CM),
+            ("wall_height_cm", self.wall_height_cm, MAX_HEIGHT_CM),
         ):
             if not size > 0:
                 found.append(
                     Problem(f"the arena's {name} is {size:g}; it must be above 0")
                 )
-            elif name != "wall_height_cm" and size > MAX_SIDE_CM:
+            elif size > most:
                 found.append(
                     Problem(
-                        f"the arena's {name} is {size:g}; it can be at most "
-                        f"{MAX_SIDE_CM:g}"
+                        f"the arena's {name} is {_in_full(size)}; it can be at "
+                        f"most {most:g}"
                     )
                 )
         for kind, items in (("props", self.props), ("cards", self.cards)):
@@ -523,6 +532,16 @@ class Arena:
                 found.append(Problem(f"{name}'s sizes must be above 0", (thing,)))
             elif not _inside(self, box.x_cm, box.width_cm, box.y_cm, box.depth_cm):
                 found.append(Problem(f"{name} isn't inside the walls", (thing,)))
+        for i, obstacle in enumerate(self.obstacles):
+            if obstacle.height_cm > MAX_HEIGHT_CM:
+                found.append(
+                    Problem(
+                        f"{nth('obstacle', i)}'s height_cm is "
+                        f"{_in_full(obstacle.height_cm)}; it can be at most "
+                        f"{MAX_HEIGHT_CM:g}",
+                        (("obstacles", i),),
+                    )
+                )
         for (name, thing, box), (other_name, other_thing, other) in combinations(
             things, 2
         ):
@@ -614,9 +633,19 @@ def _one_of(values: tuple[str, ...]) -> str:
     return f"{', '.join(quoted[:-1])} or {quoted[-1]}"
 
 
-# How far apart, in cm, two values `Arena.problems` compares are still
-# the same: more than the error in a point worked out with floats, as a
-# card's against a wall is, and far less than anything there measures.
+def _in_full(number: float) -> str:
+    """Returns `number` as `:g` writes it when that's the number itself,
+    and otherwise with every digit, so that one just over a limit
+    doesn't read as the limit.
+    """
+    short = f"{number:g}"
+    return short if float(short) == number else repr(number)
+
+
+# How far apart, in cm, two positions are still the same: more than the
+# error in a point worked out with floats, as a card's against a wall or
+# a turned robot's corner is, and far less than anything an arena
+# measures.
 _SAME_CM = 1e-6
 
 
@@ -667,12 +696,16 @@ def _where_partway(
     shared = set(piece) & set(other)
 
     def side(px, py, qx, qy, rx, ry) -> float:
-        # Twice the signed area of p, q, r: which side of p to q r is.
-        return (qx - px) * (ry - py) - (qy - py) * (rx - px)
+        # Twice the signed area of p, q, r: which side of p to q r is,
+        # and 0 when r is within `_SAME_CM` of their line, as a point
+        # typed with decimals to lie on it is.
+        area = (qx - px) * (ry - py) - (qy - py) * (rx - px)
+        return 0.0 if abs(area) <= _SAME_CM * math.hypot(qx - px, qy - py) else area
 
     def on_piece(px, py, qx, qy, rx, ry) -> bool:
         # Whether r, in line with p to q, is between them.
-        return min(px, qx) <= rx <= max(px, qx) and min(py, qy) <= ry <= max(py, qy)
+        along = (rx - px) * (qx - px) + (ry - py) * (qy - py)
+        return 0 <= along <= (qx - px) ** 2 + (qy - py) ** 2
 
     c_side = side(ax, ay, bx, by, cx, cy)
     d_side = side(ax, ay, bx, by, dx, dy)

@@ -63,7 +63,7 @@ things but not after the last, and no comments.
 | Name | What it is |
 | --- | --- |
 | `width_cm`, `depth_cm` | The floor's size, along x and along y: up to 1000 each. |
-| `wall_height_cm` | How high the walls are. If left out, 15. |
+| `wall_height_cm` | How high the walls are: up to 1000. If left out, 15. |
 | `start` | Where the robot's centre starts, and the direction it faces, `heading_deg`. If `heading_deg` is left out, 0. |
 | `obstacles`, `props`, `tracks`, `cards` | Lists of what's in the arena, below. Any can be left out. |
 
@@ -76,7 +76,7 @@ A box, its sides along the walls:
 ```
 
 `x_cm` and `y_cm` are its centre; `width_cm` is its size along x, and
-`depth_cm` along y.
+`depth_cm` along y. `height_cm` can be up to 1000.
 
 ### Props
 
