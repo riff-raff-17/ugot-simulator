@@ -316,6 +316,19 @@ def test_wheel_turn_from_170_to_minus_170_is_nearly_a_whole_turn():
     assert simulation.snapshot().wheel_deg[0] == pytest.approx(-170)
 
 
+@pytest.mark.parametrize("target_deg", [180, -180])
+def test_wheel_at_its_angle_doesnt_turn_again(target_deg):
+    # As most of the robot's motors did (docs/robot-behaviour.md › Motors).
+    simulation, clock = simulation_in(empty_arena())
+    simulation.turn_wheels_to({0: target_deg, 1: -target_deg}, 1)
+    clock.now_s += 1
+    turned = simulation.snapshot().wheel_deg
+    simulation.turn_wheels_to({0: target_deg, 1: -target_deg}, 1)
+    clock.now_s += 1
+
+    assert simulation.snapshot().wheel_deg == pytest.approx(turned)
+
+
 def test_chassis_command_keeps_its_wheels_from_wheel_commands():
     simulation, clock = simulation_in(empty_arena())
     move = simulation.start_move(mecanum.motion(0, 10, 0), 2)
