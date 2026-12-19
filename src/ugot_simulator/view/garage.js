@@ -34,9 +34,12 @@ const TURNTABLE = { radius: 24, height: 1.2 };
 const CAMERA_START = [42, 30, 42];
 const CAMERA_LOOK = [0, 9, 0];
 const CAMERA_DISTANCE = { min: 22, max: 140 };
-// How fast the robot turns until the student drags it, in turns a
-// minute: OrbitControls' `autoRotateSpeed`, given each frame's time.
+// How fast the robot turns on its own, in turns a minute:
+// OrbitControls' `autoRotateSpeed`, given each frame's time.
 const AUTO_TURN = 3;
+// How long after the student lets go of the view, in seconds, the robot
+// starts turning on its own again.
+const AUTO_TURN_AFTER_S = 3;
 // How fast its wheels roll on the turntable, in degrees a second.
 const WHEEL_DEG_S = 60;
 
@@ -59,6 +62,8 @@ export class Garage {
     this._robot = null;
     this._lastFrameS = null;
     this._wheelDeg = 0;
+    // The `setTimeout` that starts the robot turning again, or `null`.
+    this._autoTurnTimer = null;
 
     this._scene = new THREE.Scene();
     this._scene.background = new THREE.Color(0xdde3ea);
@@ -87,9 +92,19 @@ export class Garage {
     this._controls.maxDistance = CAMERA_DISTANCE.max;
     // Never below the turntable.
     this._controls.maxPolarAngle = 0.48 * Math.PI;
-    // The robot stops turning on its own once the student turns it.
+    // The robot stops turning on its own when the student presses,
+    // touches or scrolls the view, and turns again `AUTO_TURN_AFTER_S`
+    // after they let go: OrbitControls' `start` and `end`.
     this._controls.addEventListener('start', () => {
+      clearTimeout(this._autoTurnTimer);
       this._controls.autoRotate = false;
+    });
+    this._controls.addEventListener('end', () => {
+      clearTimeout(this._autoTurnTimer);
+      this._autoTurnTimer = setTimeout(() => {
+        this._autoTurnTimer = null;
+        this._controls.autoRotate = true;
+      }, AUTO_TURN_AFTER_S * 1000);
     });
 
     this._fillChoices();
