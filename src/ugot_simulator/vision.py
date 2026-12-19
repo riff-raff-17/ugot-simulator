@@ -62,7 +62,7 @@ _NO_FACE = (1, "Can not find face")
 
 # How long after its request each simulated model's answer comes, in
 # seconds: the robot's median over Wi-Fi, for reads 0.05 to 1 s apart, to
-# the nearest 10 ms (docs/robot-behaviour.md › Camera). Answers that run
+# the nearest 10 ms (docs/robot-behaviour.md › Vision). Answers that run
 # no model come at once.
 ANSWER_S = {
     COLOUR_MODEL: 0.1,
@@ -73,7 +73,7 @@ ANSWER_S = {
 }
 # How long after its request a model just loaded answers as not loaded,
 # in seconds, for a program's first load and for the others: the
-# robot's longest over Wi-Fi (docs/robot-behaviour.md › Camera,
+# robot's longest over Wi-Fi (docs/robot-behaviour.md › Vision,
 # ADR-0030).
 FIRST_LOAD_S = 1.6
 LOAD_S = 0.25
@@ -86,7 +86,7 @@ LINE_NEAR_ROW_PX = 445
 LINE_FAR_ROW_PX = 351
 # How far ahead of the camera a junction's centre is seen, in cm:
 # between the farthest the robot saw one and the nearest it didn't
-# (docs/robot-behaviour.md › Camera).
+# (docs/robot-behaviour.md › Line following).
 JUNCTION_SEEN_CM = 22.5
 # The box around a junction, in pixels, and its label by how many
 # straight pieces of track leave it (`arena.Junction`): a Y or a T, and
@@ -98,36 +98,37 @@ _JUNCTION_LABELS = {3: 1, 4: 0}
 # for colour recognition to report it. As `camera` draws them, the robot
 # reported a 4 cm ball 1 m ahead, 18 pixels across, every time; props
 # 12 to 16 pixels across now and then; and props 11 or less, or a
-# quarter of a ball, 9 wide, never (docs/robot-behaviour.md › Camera).
+# quarter of a ball, 9 wide, never
+# (docs/robot-behaviour.md › Colour recognition).
 LEAST_SIZE_PX = 17
 # The shape colour recognition names for each of `arena.PROP_SHAPES`.
 _SHAPE_NAMES = {"ball": "ball", "cube": "square"}
 
 # The black square's sides, in cm, that AprilTag recognition gives a
 # tag's distance for, each as if the tag were that size
-# (docs/robot-behaviour.md › Camera).
+# (docs/robot-behaviour.md › AprilTag recognition).
 _TAG_SIZES_CM = (5, 7, 10)
 # How wide and high, in pixels, a tag's black square must show for
 # AprilTag recognition to report it: as `camera` draws them, enough for
 # the nearer tag the robot reported, and not for the farther one it
-# didn't (docs/robot-behaviour.md › Camera).
+# didn't (docs/robot-behaviour.md › AprilTag recognition).
 LEAST_TAG_PX = 15
 # How far from facing the lens a tag may turn, in degrees: about the
 # most the robot was seen to report one at (docs/robot-behaviour.md ›
-# Camera); past that isn't known.
+# AprilTag recognition); past that isn't known.
 MOST_TAG_TURN_DEG = 70
 # How near, in pixels, a tag's box may come to the picture's left and
 # right sides: between where the robot didn't report one near its
 # right side and where it did. Near its bottom, the robot reported one
 # nearer than this, so there a tag needs only to show whole
-# (docs/robot-behaviour.md › Camera).
+# (docs/robot-behaviour.md › AprilTag recognition).
 TAG_SIDE_PX = 34
 
 # How wide, in pixels, a face's box must be for face recognition and face
 # attributes to report it: as `camera` draws them, enough for the face
 # the robot was tried with 30 cm ahead, where it found it, and not 35 cm,
 # where it didn't; about the least it found alone
-# (docs/robot-behaviour.md › Camera). The robot found a smaller one
+# (docs/robot-behaviour.md › Faces). The robot found a smaller one
 # beside a larger face; here it doesn't. Near the picture's sides a face
 # needs only to show whole: the robot found one whose box was nearer its
 # side than `TAG_SIDE_PX`.
@@ -136,17 +137,17 @@ LEAST_FACE_PX = 51
 # `_turned_deg` measures it, for face recognition: between where the
 # robot found one and where it didn't; and for face attributes: a little
 # past the most the robot was seen to find one at, as a lens above a face
-# turned on the spot adds to its turn (docs/robot-behaviour.md › Camera).
+# turned on the spot adds to its turn (docs/robot-behaviour.md › Faces).
 # Past that isn't known.
 MOST_FACE_TURN_DEG = 37
 MOST_FACE_ATTRIBUTE_TURN_DEG = 50
 # Face recognition's confidence for a registered person's face: within
 # the robot's for a registered face, and for one just registered
-# (docs/robot-behaviour.md › Camera). A stranger's is 0.
+# (docs/robot-behaviour.md › Faces). A stranger's is 0.
 FACE_CONFIDENCE = 0.9
 # Face attributes' codes for each of `arena.PEOPLE`'s genders, and for
 # each of `arena.EMOTIONS` and `arena.MASKS` (docs/robot-behaviour.md ›
-# Camera). Which person is which gender is the simulator's choice: the
+# Faces). Which person is which gender is the simulator's choice: the
 # SDK names 0 a man and 1 a woman. The robot wasn't seen to answer
 # angry: 0 is what the SDK names angry. It answered a mask under the
 # nose 1 or 2: 2 is what the SDK's own comment gives.
@@ -337,7 +338,7 @@ def _faces_shown(
     The box is centred where the middle of `camera.face_box` shows, and
     sized as if it faced the lens: the robot's box for a turned face
     narrowed far less than a flat card's does
-    (docs/robot-behaviour.md › Camera).
+    (docs/robot-behaviour.md › Faces).
     """
     eye, _, _, ahead = camera.lens(pose, camera_)
     shown = []
@@ -377,8 +378,9 @@ def _tag_angles(card, right, up, ahead) -> list[float]:
     """Returns AprilTag recognition's `pose_ypr` for `card`, seen by a
     camera whose picture's right and up, and where it looks, point along
     the unit vectors `right`, `up` and `ahead`, in radians, as the
-    robot's readings show them (docs/robot-behaviour.md › Camera): how
-    far the tag is turned about the line ahead, π when upright; how far
+    robot's readings show them
+    (docs/robot-behaviour.md › AprilTag recognition): how far the tag is
+    turned about the line ahead, π when upright; how far
     its face is turned about the picture's up, positive towards the
     picture's left; and how far it leans about the picture's right,
     positive with its top towards the lens.

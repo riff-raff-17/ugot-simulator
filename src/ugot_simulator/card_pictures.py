@@ -17,7 +17,7 @@ from ugot_simulator.arena import DEFAULT_FACE_CM, FACE_CARD_PER_FACE, Face
 
 # How many pixels a side of a card's picture has. A face card's face then
 # has more pixels than the camera shows it with from as near as the robot
-# found one (docs/robot-behaviour.md › Camera).
+# found one (docs/robot-behaviour.md › Faces).
 PICTURE_PX = 256
 # Drawn this many times larger, then reduced, for smooth edges.
 _SUPERSAMPLE = 4
@@ -46,7 +46,7 @@ _MASK_LINE = (150, 180, 205)
 _HEAD = (80, 88, 42, 52)
 # The box face recognition and face attributes report around a face, in
 # cm, on a face `DEFAULT_FACE_CM` from ear to ear
-# (docs/robot-behaviour.md › Camera). Where the box sat on that face
+# (docs/robot-behaviour.md › Faces). Where the box sat on that face
 # wasn't measured: `face_box` centres it across the head, its bottom at
 # the chin.
 _FACE_BOX_CM = (3.8, 4.7)

@@ -47,7 +47,7 @@ def infer(got, model: str):
 
 
 def test_model_not_loaded_answers_as_the_robots(got, caplog):
-    # As on the robot (docs/robot-behaviour.md › Camera), whether or not
+    # As on the robot (docs/robot-behaviour.md › Vision), whether or not
     # the simulator models it.
     for model in (COLOUR_MODEL, "gesture"):
         response = infer(got, model)
@@ -152,7 +152,7 @@ LENS_Y_CM = POSE.y_cm + mecanum.CAMERA.ahead_cm
     ],
 )
 def test_prop_is_reported_only_if_enough_of_it_shows(things, reported):
-    """As the robot's: docs/robot-behaviour.md › Camera."""
+    """As the robot's: docs/robot-behaviour.md › Colour recognition."""
     arena = replace(
         default_arena(),
         obstacles=tuple(t for t in things if isinstance(t, Obstacle)),
@@ -173,7 +173,7 @@ def line_answer(pose: Pose) -> dict:
 
 
 def test_line_model_answers_failed_until_its_line_type_is_set(got, caplog):
-    """As the robot's: docs/robot-behaviour.md › Camera."""
+    """As the robot's: docs/robot-behaviour.md › Vision."""
 
     def answer():
         response = infer(got, LINE_MODEL)
@@ -221,7 +221,7 @@ def test_single_track_result(pose, expected, start_simulation, connect_sdk, capl
 @pytest.mark.parametrize(
     ("x_cm", "robot_offset"),
     # How the robot's offset changed, slid 2 cm to its left and to its
-    # right (docs/robot-behaviour.md › Camera).
+    # right (docs/robot-behaviour.md › Line following).
     [(148, -42), (152, 49)],
     ids=["2 cm left", "2 cm right"],
 )
@@ -260,7 +260,7 @@ def test_double_track_is_skipped(got, caplog):
 
 
 # The card the robot was tested with: tag 3, its black square 4.1 cm
-# across (docs/robot-behaviour.md › Camera).
+# across (docs/robot-behaviour.md › AprilTag recognition).
 ROBOTS_TAG_CM = 4.1
 
 
@@ -319,9 +319,10 @@ def apriltag_answer(*things, pose: Pose = POSE) -> list[dict]:
     ids=["30 cm", "50 cm"],
 )
 def test_apriltag_reports_a_tag_ahead_as_the_robot_did(ahead_cm, robots):
-    """The robot's readings: docs/robot-behaviour.md › Camera. Across, it
-    showed things straight ahead about 16 pixels right of the middle,
-    which the simulator doesn't copy.
+    """The robot's readings:
+    docs/robot-behaviour.md › AprilTag recognition. Across, it showed
+    things straight ahead about 16 pixels right of the middle, which the
+    simulator doesn't copy.
     """
     [tag] = apriltag_answer(card_ahead(ahead_cm))
     assert tag["id"] == 3
@@ -339,7 +340,7 @@ def test_apriltag_reports_a_tag_ahead_as_the_robot_did(ahead_cm, robots):
 def test_apriltag_bearings_and_turn_are_signed_as_the_robots():
     """Right of the middle and below it, the bearings are positive; a
     tag whose face turns to the picture's left has a positive turn
-    (docs/robot-behaviour.md › Camera).
+    (docs/robot-behaviour.md › AprilTag recognition).
     """
     [tag] = apriltag_answer(card_ahead(30, right_cm=10))
     assert tag["bearingAngle"][0] > 0
@@ -369,7 +370,7 @@ def test_apriltag_bearings_and_turn_are_signed_as_the_robots():
     ids=["1.25 m ahead", "1.5 m ahead", "a corner hidden", "near the side", "cut off"],
 )
 def test_apriltag_is_reported_only_if_whole_large_and_inside_enough(things, reported):
-    """As the robot's: docs/robot-behaviour.md › Camera."""
+    """As the robot's: docs/robot-behaviour.md › AprilTag recognition."""
     assert (apriltag_answer(*things) != []) == reported
 
 
@@ -487,7 +488,7 @@ def facing_turned(card: Card, turn_deg: float, ahead_cm: float = 30) -> Pose:
     ids=["15 cm", "20 cm", "30 cm"],
 )
 def test_face_ahead_is_reported_as_the_robot_did(ahead_cm, robots_width, robots_height):
-    """The robot's boxes: docs/robot-behaviour.md › Camera. An
+    """The robot's boxes: docs/robot-behaviour.md › Faces. An
     unregistered face is a stranger's, named "" with no confidence.
     """
     [named], [attributes] = face_answers(face_card(ahead_cm))
@@ -528,7 +529,7 @@ def test_face_ahead_is_reported_as_the_robot_did(ahead_cm, robots_width, robots_
 def test_face_is_reported_only_if_whole_large_and_facing_enough(
     card, pose, named, attributes
 ):
-    """As the robot's: docs/robot-behaviour.md › Camera. Face attributes
+    """As the robot's: docs/robot-behaviour.md › Faces. Face attributes
     find faces turned farther than face recognition does.
     """
     answers = face_answers(card, pose=pose)
@@ -536,7 +537,7 @@ def test_face_is_reported_only_if_whole_large_and_facing_enough(
 
 
 def test_face_with_its_lower_half_hidden_isnt_reported():
-    """As the robot's: docs/robot-behaviour.md › Camera."""
+    """As the robot's: docs/robot-behaviour.md › Faces."""
     low_box = Obstacle(POSE.x_cm, LENS_Y_CM + 25, 10, 1, 3)
     assert face_answers(face_card(30), low_box) == ([], [])
 
@@ -594,7 +595,7 @@ def register(got, address: str, name: str) -> vision_pb2.SetModelParaResponse:
 def test_registered_face_is_named_until_deleted(
     start_simulation, connect_sdk, simulator_address
 ):
-    """As the robot's: docs/robot-behaviour.md › Camera (ADR-0029)."""
+    """As the robot's: docs/robot-behaviour.md › Faces (ADR-0029)."""
     simulation = start_simulation(arena_with(face_card(25, person="B")))
     got = connect_sdk()
     assert got.load_models([FACE_MODEL])
@@ -627,7 +628,7 @@ def test_picture_with_no_face_or_not_the_cameras_registers_none(
     start_simulation, connect_sdk, simulator_address
 ):
     """As the robot answers a picture with no face in it:
-    docs/robot-behaviour.md › Camera (ADR-0029).
+    docs/robot-behaviour.md › Faces (ADR-0029).
     """
     start_simulation(arena_with())
     got = connect_sdk()

@@ -136,7 +136,7 @@ def test_new_move_ends_the_one_waiting():
 
 
 def test_continuous_drive_keeps_a_move_waiting_until_stopped():
-    """The robot's behaviour: docs/robot-behaviour.md › Requests."""
+    """The robot's behaviour: docs/robot-behaviour.md › Moving."""
     simulation, clock = simulation_in(empty_arena())
     move = simulation.start_move(mecanum.motion(0, 10, 0), 2)
     clock.now_s += 1
@@ -276,7 +276,7 @@ def test_new_arena_whose_start_is_blocked_is_refused_and_changes_nothing():
 
 
 # Wheels turned one by one. The rules are the robot's:
-# docs/robot-behaviour.md › Mecanum robot.
+# docs/robot-behaviour.md › Chassis moves.
 
 
 def test_wheel_command_turns_its_wheel_alone_and_drives_the_robot_by_it():

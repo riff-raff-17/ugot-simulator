@@ -26,7 +26,7 @@ export const COLOURS = {
 };
 
 // Sizes the `arena` event's `robot` leaves out, in cm: measured where
-// docs/robot-behaviour.md › Mecanum robot gives them, otherwise read
+// docs/robot-behaviour.md › Measurements gives them, otherwise read
 // off photos of the robot.
 //
 // The controller block: its lower part, between the motors, and the

@@ -52,7 +52,7 @@ WIDTH_PX = 640
 HEIGHT_PX = 480
 FOCAL_PX = 456
 
-# The robot's JPEG (docs/robot-behaviour.md › Camera), as near as
+# The robot's JPEG (docs/robot-behaviour.md › Pictures), as near as
 # Pillow's settings come: its quality 20 rounds the tables to the
 # nearest rather than down. Copying the robot's tables instead would
 # change nothing a program sees.
@@ -176,7 +176,7 @@ class Pace:
 
 # How long after its request the camera's picture comes, in seconds: the
 # robot's median over Wi-Fi, for reads 0.05 to 1 s apart, to the nearest
-# 10 ms (docs/robot-behaviour.md › Camera).
+# 10 ms (docs/robot-behaviour.md › Pictures).
 PICTURE_S = 0.02
 
 
@@ -862,7 +862,7 @@ def handlers(
 
 class _Handlers:
     """The camera's requests, answered as the robot answers them
-    (docs/robot-behaviour.md › Camera). What the robot does once a
+    (docs/robot-behaviour.md › Pictures). What the robot does once a
     client closes the camera isn't known: here, it can be read while
     any opening isn't closed.
     """

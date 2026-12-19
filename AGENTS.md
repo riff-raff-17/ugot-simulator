@@ -10,7 +10,8 @@ Don't guess what the real robot does. Where the SDK's code doesn't
 show it, it's in [Robot behaviour](docs/robot-behaviour.md). If what
 you need isn't there, stop and ask the person you're working for
 whether they can test it on a robot. If they can, write the test as
-[Robot tests](CONTRIBUTING.md#robot-tests) says, with what to look
+[Robot tests](CONTRIBUTING.md#robot-tests) says, within its limits for
+code someone else runs, even on their own robot, with what to look
 for, for them to run: never run code on a robot yourself. If they
 can't, ask for the test on the issue. Don't build on a guess
 meanwhile: leave that part out of the pull request, or stop.

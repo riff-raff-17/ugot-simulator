@@ -4,7 +4,7 @@ it.
 Positions are in centimetres from the arena's bottom-left corner as seen
 from above, x to the right and y up. Headings are in degrees: 0 faces
 +y, and positive turns left (counter-clockwise), the same sign as the
-robot's `z_speed` (docs/robot-behaviour.md › Requests).
+robot's `z_speed` (docs/robot-behaviour.md › Moving).
 """
 
 import math
@@ -46,11 +46,11 @@ class Obstacle:
 
 
 # The colours colour recognition names, as the robot names them
-# (docs/robot-behaviour.md › Camera).
+# (docs/robot-behaviour.md › Colour recognition).
 PROP_COLOURS = ("red", "orange", "yellow", "green", "blue", "purple")
 PROP_SHAPES = ("ball", "cube")
 # A ball's diameter and a cube's side, as the props the robot was tested
-# with (docs/robot-behaviour.md › Camera).
+# with (docs/robot-behaviour.md › Colour recognition).
 BALL_CM = 4.0
 CUBE_CM = 5.0
 
@@ -90,7 +90,7 @@ class Prop:
 
 
 # How wide a track's tape is: the robot was tested on 2 cm tape
-# (docs/robot-behaviour.md › Camera).
+# (docs/robot-behaviour.md › Line following).
 TRACK_CM = 2.0
 
 
@@ -140,16 +140,18 @@ class Problem:
 
 
 # What a card's tag is printed in: the tag36h11 AprilTag family, which the
-# robot reads (docs/robot-behaviour.md › Camera). A tag's black square is
-# `TAG_CELLS` cells across, a black border a cell wide round its inside,
-# and a card is the tag printed with a white border a cell wide.
+# robot reads (docs/robot-behaviour.md › AprilTag recognition). A tag's
+# black square is `TAG_CELLS` cells across, a black border a cell wide
+# round its inside, and a card is the tag printed with a white border a
+# cell wide.
 TAG_CELLS = 8
 CARD_CELLS = TAG_CELLS + 2
 # How thick a card is.
 CARD_THICKNESS_CM = 0.3
 # The side of the default arena's tags' black squares: the largest the
-# robot gives a distance for (docs/robot-behaviour.md › Camera), so
-# they're seen across the arena.
+# robot gives a distance for
+# (docs/robot-behaviour.md › AprilTag recognition), so they're seen
+# across the arena.
 DEFAULT_TAG_CM = 10.0
 # The longest an arena's side may be, in cm. Longer, the view's mat, a
 # canvas `MAT_PX_PER_CM` times as long in view/arena.js, nears the
@@ -249,7 +251,7 @@ EMOTIONS = ("happy", "calm", "surprised", "angry")
 MASKS = ("none", "worn", "under the nose")
 # A face's emotion and mask unless an arena file gives them, and its
 # width from ear to ear: the printed face's the robot was tried with
-# (docs/robot-behaviour.md › Camera).
+# (docs/robot-behaviour.md › Faces).
 DEFAULT_EMOTION = "calm"
 DEFAULT_MASK = "none"
 DEFAULT_FACE_CM = 5.0
