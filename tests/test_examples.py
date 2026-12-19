@@ -259,14 +259,21 @@ def test_find_faces_greets_the_face_it_registered(
     result = run_example("find_faces.py", simulator_address, tmp_path)
     assert result.returncode == 0, result.stderr
     greetings = [
-        line for line in result.stdout.splitlines() if line.startswith("Hello")
+        line
+        for line in result.stdout.splitlines()
+        if line.startswith(("Hello", "  You look"))
     ]
-    # Turned left from Ada: a stranger, Ada again, a stranger, and Ada.
+    # Turned left from Ada: a stranger, Ada again, a stranger, and Ada,
+    # each card's emotion after it (`examples/arenas/faces.json`).
     assert greetings == [
         "Hello, stranger!",
+        "  You look happy.",
         "Hello, Ada!",
+        "  You look surprised.",
         "Hello, stranger!",
+        "  You look calm.",
         "Hello, Ada!",
+        "  You look calm.",
     ]
     # It deletes the name it registered.
     assert registered_faces.names() == []
