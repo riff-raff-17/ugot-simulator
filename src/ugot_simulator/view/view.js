@@ -373,9 +373,9 @@ function onWarning({ message, from_program: fromProgram }) {
 
 function onState(state) {
   const last = states[states.length - 1];
-  if (last && state.time_s < last.time_s) {
-    // The simulator restarted, or the simulation started again
-    // (`Simulation.reset`, `Simulation.use_arena`).
+  if (last && state.start_id !== last.start_id) {
+    // The simulation started again, or the simulator did
+    // (simulation.py's `Snapshot.start_id`), whatever its time reads.
     states = [];
     arrivalOffsetS = null;
     view?.trail.clear();

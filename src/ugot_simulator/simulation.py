@@ -24,6 +24,7 @@ which the simulation's `Kinematics` gives.
 import math
 import threading
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from enum import Enum, auto
@@ -128,6 +129,9 @@ class Snapshot:
     # Since the simulation was made, or last started again by
     # `Simulation.reset` or `Simulation.use_arena`.
     time_s: float
+    # Which start `time_s` counts from: new and random at each, so it
+    # differs from every other start's, a restarted simulator's too.
+    start_id: str
     pose: Pose
     # What the robot is commanded to do, which it keeps doing while
     # `blocked`.
@@ -207,6 +211,7 @@ class Simulation:
         simulation.
         """
         self._start_s = self._clock()
+        self._start_id = uuid.uuid4().hex
         # The clock time the state below is at.
         self._time_s = self._start_s
         self._pose = self.arena.start
@@ -390,6 +395,7 @@ class Simulation:
             self._advance_to(self._clock())
             return Snapshot(
                 time_s=self._time_s - self._start_s,
+                start_id=self._start_id,
                 pose=self._pose,
                 motion=self._motion,
                 move_left_s=(

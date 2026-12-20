@@ -18,6 +18,7 @@ Needs a Chromium that Playwright can start: its own, once
 `REQUIRED_VARIABLE` is set.
 """
 
+import io
 import json
 import logging
 import os
@@ -466,6 +467,55 @@ def test_trail_is_sent_to_the_graphics_card_only_as_it_grows(page: Page, served)
     page.evaluate(_TWO_FRAMES)
     # What it grew by, and not the whole of what it can hold.
     assert 0 < page.evaluate("window.bufferBytes") < 100_000
+
+
+def scene_picture(page: Page) -> Image.Image:
+    """Returns what the 3D view shows, once the page has drawn two more
+    frames.
+    """
+    page.evaluate(_TWO_FRAMES)
+    picture = page.locator("#scene canvas:not(#editor-overlay)").screenshot()
+    return Image.open(io.BytesIO(picture)).convert("RGB")
+
+
+def test_trail_is_cleared_when_the_simulator_restarts_whatever_its_clock_reads(
+    page: Page, served
+):
+    """The page reconnects to a simulator started again with the same
+    arena, which has run for longer than the last one had: its states'
+    times never go back.
+    """
+    server, simulation, clock, _ = served
+    position = page.locator("#position")
+    expect(position).to_have_text(readings(simulation.snapshot())["#position"])
+    at_start = scene_picture(page)
+
+    simulation.start_move(mecanum.motion(0, 10, 0), 5)
+    clock.now_s += 5
+    expect(position).to_have_text(readings(simulation.snapshot())["#position"])
+    page.evaluate(_TWO_FRAMES)
+    server.close()
+    expect(page.locator("#connection")).not_to_contain_class("connected")
+
+    restarted = mecanum.simulation(default_arena(), clock)
+    clock.now_s += 10
+    again = view_server.ViewServer(
+        "127.0.0.1",
+        server.port,
+        restarted,
+        view_server.WarningLog(),
+        default_arena_json(),
+        None,
+        server.arena_folder,
+    )
+    again.start()
+    try:
+        expect(page.locator("#time")).to_have_text(
+            readings(restarted.snapshot())["#time"]
+        )
+        assert ImageChops.difference(at_start, scene_picture(page)).getbbox() is None
+    finally:
+        again.close()
 
 
 def test_panel_shows_the_state_as_the_robot_moves(page: Page, served):
