@@ -855,7 +855,7 @@ def _to_ball_cm(
 
 
 # How many straight pieces a quarter circle of track is drawn with.
-_QUARTER_PIECES = 8
+QUARTER_PIECES = 8
 # The decimal places of a centimetre a curve's points are rounded to.
 POINT_DECIMALS = 2
 
@@ -867,7 +867,7 @@ def arc_points(
     `centre`, turning `turn_deg`: anticlockwise when positive, as
     `Pose.heading_deg` turns. `start` isn't among them; the last is
     where the curve ends. They're as many as a quarter circle's
-    `_QUARTER_PIECES` straight pieces take, or more, rounded to
+    `QUARTER_PIECES` straight pieces take, or more, rounded to
     `POINT_DECIMALS` places, so another track can share the end by
     listing it to as many. A whole turn ends at `start` exactly.
 
@@ -883,7 +883,7 @@ def arc_points(
     x, y = centre
     radius_cm = math.hypot(start[0] - x, start[1] - y)
     from_rad = math.atan2(start[1] - y, start[0] - x)
-    pieces = math.ceil(abs(turn_deg) / 90 * _QUARTER_PIECES)
+    pieces = math.ceil(abs(turn_deg) / 90 * QUARTER_PIECES)
     points = [
         (
             round(
