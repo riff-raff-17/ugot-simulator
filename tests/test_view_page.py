@@ -29,7 +29,7 @@ from PIL import Image, ImageChops
 from playwright.sync_api import Browser, Locator, Page, expect, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
 
-from ugot_simulator import camera, mecanum
+from ugot_simulator import camera, mecanum, view_server
 from ugot_simulator.arena import Arena, Face, Hand, Junction, Text
 from ugot_simulator.arena_file import (
     arena_from_json,
@@ -1441,6 +1441,63 @@ def test_garage_draws_a_picture_of_each_choice_of_the_part_shown(page: Page):
         page.evaluate(_TWO_FRAMES)
         drawn = page.evaluate(_PICTURES_DRAWN, part)
         assert drawn and all(drawn), f"{part}: {drawn}"
+
+
+# The farthest any point of a topper may reach from the middle of its
+# picture, in shares of the picture's half width or half height: short
+# of its edge.
+TOPPER_REACH_LIMIT = 0.97
+
+# Resolves to the farthest each topper's points reach from the middle of
+# the topper picture, in shares of its half width or half height, for a
+# robot of `shape`, the `arena` event's `robot`. A topper's parts are
+# those `dressedRobot` adds to a robot without a look, as it adds them
+# last when the look has no name.
+_TOPPER_REACH = """async (shape) => {
+  const THREE = await import('three');
+  const { dressedRobot, DEFAULT_LOOK, TOPPERS } = await import('./looks.js');
+  const { PICTURE_ASPECT, PICTURE_VIEWS } = await import('./garage.js');
+  const [position, target, fov] = PICTURE_VIEWS.above(shape);
+  const camera = new THREE.PerspectiveCamera(fov, PICTURE_ASPECT, 1, 500);
+  camera.position.set(...position);
+  camera.lookAt(...target);
+  camera.updateMatrixWorld();
+  const plain = dressedRobot(shape, DEFAULT_LOOK);
+  const plainParts = plain.object.children.length;
+  plain.dispose();
+  const reach = {};
+  const point = new THREE.Vector3();
+  for (const topper of Object.keys(TOPPERS)) {
+    const robot = dressedRobot(shape, { ...DEFAULT_LOOK, topper });
+    robot.object.updateMatrixWorld(true);
+    reach[topper] = 0;
+    for (const part of robot.object.children.slice(plainParts)) {
+      part.traverse((object) => {
+        if (!object.isMesh) return;
+        const corners = object.geometry.getAttribute('position');
+        for (let i = 0; i < corners.count; i++) {
+          point.fromBufferAttribute(corners, i).applyMatrix4(object.matrixWorld).project(camera);
+          reach[topper] = Math.max(reach[topper], Math.abs(point.x), Math.abs(point.y));
+        }
+      });
+    }
+    robot.dispose();
+  }
+  return reach;
+}"""
+
+
+def test_each_topper_is_whole_in_its_picture(page: Page, served):
+    _, simulation, *_ = served
+    shape = view_server.arena_message(simulation)["robot"]
+    reach = page.evaluate(_TOPPER_REACH, shape)
+    assert all(reach[topper] > 0 for topper in reach if topper != "none"), reach
+    too_far = {
+        topper: round(share, 2)
+        for topper, share in reach.items()
+        if share > TOPPER_REACH_LIMIT
+    }
+    assert not too_far
 
 
 def test_pointing_at_a_picture_tries_it_on_and_only_a_click_keeps_it(page: Page):
