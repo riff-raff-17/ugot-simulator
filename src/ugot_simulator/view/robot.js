@@ -2,7 +2,7 @@
 // size, not a copy of UBTECH's design (ADR-0005): the parts it's built
 // from (the controller, four motors on arms, the wheels, the camera and
 // the distance sensor) where they sit on the robot, in flat colours,
-// without its logos, styling or detail. Built as the engineering vehicle,
+// without its logos, styling or detail. Built as the engineer vehicle,
 // it has an arm on top (ADR-0033).
 //
 // In the robot's own frame, as in the scene (arena.js): forward is -z,
@@ -46,7 +46,7 @@ const FRONT_MODULE = { size: 3.4, depth: 2.4 };
 // The distance sensor's beam: its radius, its colour, and how opaque it is.
 const BEAM = { radius: 0.3, color: 0xe5484d, opacity: 0.6 };
 
-// The engineering vehicle's arm (ADR-0033), in cm, standing up as in the
+// The engineer vehicle's arm (ADR-0033), in cm, standing up as in the
 // photos its sizes are read off, against the wheels' measured size, until
 // docs/robot-behaviour.md has them measured. Where its joints and its
 // jaws are is the `robot`'s `arm`, `ArmShape` in simulation.py.
@@ -271,7 +271,7 @@ export class Robot {
 
     // An arrow on the top, pointing forward, to show the heading from
     // above. The robot has none. Its back edge is `arrowBack` behind
-    // the panel's centre. The engineering vehicle's arm stands where
+    // the panel's centre. The engineer vehicle's arm stands where
     // its point would be, and shows the heading itself.
     const arrowBack = 1.5;
     if (shape.model !== 'engineer') {
@@ -363,7 +363,7 @@ export class Robot {
     this.object.add(this._beam);
   }
 
-  // The engineering vehicle's arm, as `ARM` gives it: a column on the
+  // The engineer vehicle's arm, as `ARM` gives it: a column on the
   // controller's top, a bracket out to the shoulder, the upper arm up to
   // the elbow, the wrist, and the clamp's fingers at the top. Each part
   // is in the group of the last joint that moves it.

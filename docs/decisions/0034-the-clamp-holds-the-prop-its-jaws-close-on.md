@@ -4,7 +4,7 @@ Status: Proposed
 
 ## Context
 
-The engineering vehicle's arm ([0033](0033-the-engineering-vehicle-is-the-mecanum-with-an-arm.md))
+The engineer vehicle's arm ([0033](0033-the-engineer-vehicle-is-the-mecanum-with-an-arm.md))
 ends in a clamp, which students pick balls and cubes up with. What is
 known of it is in [Robot behaviour](../robot-behaviour.md): its requests
 return straight away, how far it opens and how fast it closes, and that

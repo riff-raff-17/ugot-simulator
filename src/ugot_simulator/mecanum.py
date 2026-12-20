@@ -3,7 +3,7 @@ velocity and its wheels' speeds, its distance sensor and camera, and
 the handlers for its requests, its wheel motors', distance sensor's,
 camera's, vision models' and controller's gyro and attitude included,
 for the list of its devices, and for the joints and the clamp of the
-engineering vehicle's arm.
+engineer vehicle's arm.
 
 Sizes and directions are the robot's: docs/robot-behaviour.md ›
 Mecanum robot.
@@ -37,18 +37,18 @@ if TYPE_CHECKING:
     from ugot_simulator.registered_faces import RegisteredFaces
 
 # The builds on this chassis, as `getDeviceModel` names them: the
-# mecanum, and the engineering vehicle, a mecanum with an arm on top,
+# mecanum, and the engineer vehicle, a mecanum with an arm on top,
 # which drives as the mecanum does (ADR-0033). The simulator starts as
 # the first; the view chooses another.
 MODELS = ("mecanum", "engineer")
 # The one of `MODELS` with an arm.
 ARM_MODEL = "engineer"
 
-# The robot's length and width overall, without the engineering
+# The robot's length and width overall, without the engineer
 # vehicle's arm, which can reach past it (ADR-0033).
 OUTLINE_CM = (29.0, 21.0)
 HEIGHT_CM = 12.0
-# The engineering vehicle's arm, read off photos of one robot against the
+# The engineer vehicle's arm, read off photos of one robot against the
 # wheels' measured size, until docs/robot-behaviour.md has it measured,
 # as it has `clamp_open_cm` and `clamp_s`.
 ARM = ArmShape(
@@ -372,7 +372,7 @@ class _Handlers:
         )
 
     # Answered straight away, with the joints still turning
-    # (docs/robot-behaviour.md › Engineering vehicle).
+    # (docs/robot-behaviour.md › Engineer vehicle).
     def turn_joints(self, request: Message, context) -> Message | None:
         if self._simulation.model != ARM_MODEL or not request.params:
             return None
@@ -386,7 +386,7 @@ class _Handlers:
         return servo_pb2.ServoCommonResponse()
 
     # Answered straight away, with the clamp still moving
-    # (docs/robot-behaviour.md › Engineering vehicle).
+    # (docs/robot-behaviour.md › Engineer vehicle).
     def move_clamp(self, request: Message, context) -> Message | None:
         if self._simulation.model != ARM_MODEL:
             return None

@@ -32,7 +32,7 @@ const TURNTABLE = { radius: 24, height: 1.2 };
 // The camera: where it starts, and where it looks, in cm from the
 // turntable's centre on the floor, for a robot `CAMERA_FOR_HEIGHT` high;
 // and how near and far it may go. A taller robot, such as the
-// engineering vehicle, is seen from further off, looking higher, so it
+// engineer vehicle, is seen from further off, looking higher, so it
 // all shows.
 const CAMERA_START = [42, 30, 42];
 const CAMERA_LOOK = [0, 9, 0];

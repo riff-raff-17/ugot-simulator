@@ -37,7 +37,7 @@ const FOLLOW_RATE = 4;
 
 // What the Model list calls each of the `arena` event's `models`; any
 // other goes by its own name.
-const MODEL_NAMES = { mecanum: 'Mecanum', engineer: 'Engineering vehicle' };
+const MODEL_NAMES = { mecanum: 'Mecanum', engineer: 'Engineer' };
 
 const elements = Object.fromEntries(
   ['connection', 'doing', 'move-left', 'blocked', 'time', 'position', 'heading',

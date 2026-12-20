@@ -365,7 +365,7 @@ def test_stop_leaves_wheels_only_wheel_commands_turned():
     assert simulation.snapshot().motion.wheel_rpm == WHEELS_STILL
 
 
-# The engineering vehicle's arm.
+# The engineer vehicle's arm.
 
 
 def test_joint_turns_steadily_to_its_angle_and_stays_there():

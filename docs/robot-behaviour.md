@@ -166,7 +166,7 @@ on top. Both faces are 18 ahead of the back of the controller block,
 the camera's centre 7.5 above the floor and the distance sensor's 3.
 The readings above were taken with the distance sensor on top.
 
-## Engineering vehicle
+## Engineer vehicle
 
 The mecanum's chassis, with an arm on top of the controller, in front
 of its screen: a column it turns on, then a shoulder and an elbow that

@@ -1,9 +1,9 @@
-"""Picks things up with the engineering vehicle's clamp: moves a cube to
+"""Picks things up with the engineer vehicle's clamp: moves a cube to
 the left, then carries a ball forward.
 
 Start the simulator with
 `ugot-sim --arena examples/arenas/pick-and-place.json`, choose
-Engineering vehicle in the view's Model list, under Robot, then run this
+Engineer vehicle in the view's Model list, under Robot, then run this
 file.
 
 The clamp takes hold of a cube or a ball when it closes with its jaws

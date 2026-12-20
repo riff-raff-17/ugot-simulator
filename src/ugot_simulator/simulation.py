@@ -73,9 +73,9 @@ WHEELS_STILL = Wheels(0.0, 0.0, 0.0, 0.0)
 
 
 class Arm(NamedTuple):
-    """One value for each joint of the engineering vehicle's arm, in the
+    """One value for each joint of the engineer vehicle's arm, in the
     order of `mechanical_joint_control`'s arguments. Which way each
-    turns: docs/robot-behaviour.md › Engineering vehicle.
+    turns: docs/robot-behaviour.md › Engineer vehicle.
     """
 
     joint1: float
@@ -169,7 +169,7 @@ class DistanceSensor:
 @dataclass(frozen=True)
 class ArmShape:
     """The size of an arm with a clamp at its end, in cm, and how fast the
-    clamp moves. The joints turn as docs/robot-behaviour.md › Engineering
+    clamp moves. The joints turn as docs/robot-behaviour.md › Engineer
     vehicle says.
     """
 

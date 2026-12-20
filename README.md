@@ -73,7 +73,7 @@ This installs UBTECH's `ugot` SDK too, if you don't have it yet.
    start. To keep it where the last program left it, tick "Keep its
    position when a program starts", under Robot in the view's panel.
 
-   The simulated robot starts as the mecanum. If yours is the engineering
+   The simulated robot starts as the mecanum. If yours is the engineer
    vehicle, choose it in the Model list, under Robot too, each time you
    start the simulator.
 
@@ -90,7 +90,7 @@ For now, two of the UGOT models. The mecanum chassis:
   recognition, answering as late as the robot's.
 - **Its list of devices.**
 
-And the engineering vehicle, the mecanum with an arm, which does all of
+And the engineer vehicle, the mecanum with an arm, which does all of
 that too. Its arm's three joints turn, and its clamp picks up balls and
 cubes and puts them down
 ([pick_and_place.py](https://github.com/riff-raff-17/ugot-simulator/blob/main/examples/pick_and_place.py)).
@@ -107,7 +107,7 @@ There you can also:
   decals, a topper and a name. It's only for show, and kept in your
   browser.
 
-Planned: moving the engineering vehicle's arm to a position, and
+Planned: moving the engineer vehicle's arm to a position, and
 resetting it; the other models (balance, transform, wheel-legged,
 spider, dog), the rest of vision, audio, the screen and lights.
 

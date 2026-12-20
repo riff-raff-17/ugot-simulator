@@ -1534,7 +1534,7 @@ def test_model_changed_elsewhere_keeps_the_garages_camera(page: Page, served):
 
 
 @pytest.mark.parametrize("served", ["engineer"], indirect=True)
-def test_engineering_vehicle_is_drawn_in_the_view_and_the_garage(page: Page):
+def test_engineer_vehicle_is_drawn_in_the_view_and_the_garage(page: Page):
     """Its arm (ADR-0033) is drawn without errors, which `page` fails on."""
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
     open_garage(page)
@@ -1558,7 +1558,7 @@ _ARM_REACH = """async ([shape, armDeg]) => {
 
 @pytest.mark.parametrize("served", ["engineer"], indirect=True)
 def test_arm_is_drawn_with_each_joint_turned_the_robots_way(page: Page, served):
-    """docs/robot-behaviour.md › Engineering vehicle."""
+    """docs/robot-behaviour.md › Engineer vehicle."""
     _, simulation, *_ = served
     shape = view_server.arena_message(simulation)["robot"]
 
