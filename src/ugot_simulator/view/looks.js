@@ -56,10 +56,11 @@ export const SCHEMES = {
 // Each wheel's outer face; all but `classic` drawn by `RIM_BUILDERS`.
 export const RIMS = {
   classic: 'Classic',
-  spokes: 'Spokes',
   turbine: 'Turbine',
   disc: 'Disc',
   hypno: 'Hypno',
+  ouroboros: 'Ouroboros',
+  clockwork: 'Clockwork',
 };
 
 // On the controller block; all but `none` drawn by `DECAL_BUILDERS`.
@@ -79,12 +80,15 @@ export const TOPPERS = {
   antenna: 'Buggy whip',
   exhausts: 'Exhausts',
   afterburner: 'Afterburner',
+  wings: 'Dragon wings',
 };
 
 // The most characters a name can have.
 export const MAX_NAME_LENGTH = 12;
+// The largest race number, for the `number` decal.
+export const MAX_RACE_NUMBER = 99;
 
-// The robot as robot.js draws it, with no name.
+// A plain `Robot`'s look, with no name.
 export const DEFAULT_LOOK = Object.freeze({
   scheme: 'classic',
   // `custom`'s colours, kept while another scheme is chosen.
@@ -92,7 +96,7 @@ export const DEFAULT_LOOK = Object.freeze({
   accent: '#c47e5f',
   rim: 'classic',
   decal: 'none',
-  // The race number, from 0 to 99, for the `number` decal.
+  // The race number, from 0 to `MAX_RACE_NUMBER`.
   number: 7,
   topper: 'none',
   // Floats above the robot, the same size on screen in every view, as
@@ -128,7 +132,7 @@ const STAND_OFF = 0.03;
 
 // Returns `value`, as read from storage or anywhere else, as a look:
 // each field that isn't one a look can have is `DEFAULT_LOOK`'s.
-export function checkedLook(value) {
+function checkedLook(value) {
   const look = { ...DEFAULT_LOOK };
   if (!value || typeof value !== 'object') return look;
   const pick = (key, valid) => {
@@ -140,7 +144,7 @@ export function checkedLook(value) {
   pick('accent', (colour) => typeof colour === 'string' && HEX_COLOUR.test(colour));
   pick('rim', oneOf(RIMS));
   pick('decal', oneOf(DECALS));
-  pick('number', (number) => Number.isInteger(number) && number >= 0 && number <= 99);
+  pick('number', (number) => Number.isInteger(number) && number >= 0 && number <= MAX_RACE_NUMBER);
   pick('topper', oneOf(TOPPERS));
   if (typeof value.name === 'string') look.name = cleanName(value.name);
   pick('nameOnRobot', (shown) => typeof shown === 'boolean');
@@ -190,7 +194,7 @@ export function randomLook(look) {
     scheme: any(SCHEMES),
     rim: any(RIMS),
     decal: any(DECALS),
-    number: Math.floor(Math.random() * 100),
+    number: Math.floor(Math.random() * (MAX_RACE_NUMBER + 1)),
     topper: any(TOPPERS),
   };
 }
@@ -264,8 +268,9 @@ function mesh(geometry, material, x = 0, y = 0, z = 0) {
   return part;
 }
 
-// Returns `geometry`, drawn in x, y facing +z, as a part flat on a
-// wheel's face, which faces out to `face.side`, `out` cm off it.
+// Returns `geometry`, drawn in x, y facing +z, as a part on a wheel's
+// face, which faces out to `face.side`: its z = 0 `out` cm off the face,
+// and its +z out from it.
 function onFace(geometry, material, face, out) {
   const part = mesh(geometry, material, face.x + face.side * out, 0, 0);
   part.rotation.y = (face.side * Math.PI) / 2;
@@ -299,31 +304,6 @@ function alongX(shape, width, bevel) {
 // Each rim adds its parts to `wheel`, the group that turns, on `face`, a
 // `Robot.wheelFaces` entry; `parts` is `dressedRobot`'s.
 const RIM_BUILDERS = {
-  // A dark wheel with five spokes in the accent colour: an odd number,
-  // so it never looks the same a half turn on.
-  spokes({ shape, materials }, wheel, face) {
-    const radius = shape.wheel_diameter_cm / 2;
-    wheel.add(onFace(new THREE.CircleGeometry(radius * 0.88, SEGMENTS), materials.panel, face, 0.03));
-    wheel.add(onFace(
-      new THREE.RingGeometry(radius * 0.76, radius * 0.88, SEGMENTS), materials.accent, face, 0.06,
-    ));
-    const spoke = new THREE.BoxGeometry(0.25, radius * 0.6, 0.45);
-    for (let i = 0; i < 5; i++) {
-      const pivot = new THREE.Group();
-      pivot.position.x = face.x + face.side * 0.15;
-      pivot.rotation.x = (i / 5) * 2 * Math.PI;
-      pivot.add(mesh(spoke, materials.accent, 0, radius * 0.47, 0));
-      wheel.add(pivot);
-    }
-    // Standing out as far as the face allows.
-    const hub = mesh(
-      new THREE.CylinderGeometry(radius * 0.2, radius * 0.2, face.depth, SEGMENTS),
-      materials.body, face.x + (face.side * face.depth) / 2, 0, 0,
-    );
-    hub.rotation.z = Math.PI / 2;
-    wheel.add(hub);
-  },
-
   // Six swept blades in the trim colour around a dark hub.
   turbine({ shape, materials }, wheel, face) {
     const radius = shape.wheel_diameter_cm / 2;
@@ -385,12 +365,186 @@ const RIM_BUILDERS = {
     const dot = new THREE.CircleGeometry(HYPNO.halfWidth * 0.7, SEGMENTS).translate(end.x, end.y, 0);
     wheel.add(onFace(dot, materials.trim, face, 0.09));
   },
+
+  // A dragon biting its own tail, painted round the face, with spines in
+  // the trim along its back and scales down its middle. Its head leads
+  // as the wheel rolls forward, on both sides, chasing its tail.
+  ouroboros({ shape, colours }, wheel, face) {
+    const disc = (shape.wheel_diameter_cm / 2) * 0.88;
+    const middle = OUROBOROS.middle * disc;
+    const thickness = OUROBOROS.thickness * disc;
+    // A point on the canvas `r` cm from the face's centre, `angle` round
+    // from where the head's back is. Rolling forward turns the face
+    // towards smaller `angle`; drawn mirrored on the left, as `hypno`'s
+    // spiral is.
+    const at = (angle, r) => {
+      const turned = face.side * (Math.PI / 2 + angle);
+      return [disc + r * Math.cos(turned), disc + r * Math.sin(turned)];
+    };
+    // Along the body, `t` from 0 at the head's back to 1 at the tail's
+    // tip, inside the open jaws.
+    const along = (t) => t * OUROBOROS.length * 2 * Math.PI;
+    const half = (t) => (thickness / 2) * (1 - OUROBOROS.taper * t);
+    // A point on the head, `[f, n]` in body thicknesses: `f` forward of
+    // its back, `n` out from the body's middle.
+    const onHead = ([f, n]) => at((-f * thickness) / middle, middle + n * thickness);
+    const canvas = paintedCanvas({ length: 2 * disc, height: 2 * disc }, (context) => {
+      const fill = (points, colour) => {
+        context.fillStyle = canvasColour(colour);
+        context.beginPath();
+        points.forEach(([x, y], i) => (i ? context.lineTo(x, y) : context.moveTo(x, y)));
+        context.closePath();
+        context.fill();
+      };
+      const circle = (r, colour) => {
+        context.fillStyle = canvasColour(colour);
+        context.beginPath();
+        context.arc(disc, disc, r, 0, 2 * Math.PI);
+        context.fill();
+      };
+      circle(disc, colours.panel);
+      const outer = [];
+      const inner = [];
+      for (let i = 0; i <= OUROBOROS.steps; i++) {
+        const t = i / OUROBOROS.steps;
+        outer.push(at(along(t), middle + half(t)));
+        inner.push(at(along(t), middle - half(t)));
+      }
+      fill([...outer, ...inner.reverse()], colours.accent);
+      const { from, to, every } = OUROBOROS.spines;
+      for (let t = from; t < to; t += every) {
+        const h = half(t);
+        // A spine swept back, its base just inside the body's edge.
+        fill([
+          at(along(t), middle + 0.9 * h), at(along(t + 0.55 * every), middle + 0.9 * h),
+          at(along(t + 0.9 * every), middle + 2.1 * h),
+        ], colours.trim);
+        fill([
+          at(along(t), middle), at(along(t + 0.22 * every), middle + 0.35 * h),
+          at(along(t + 0.44 * every), middle), at(along(t + 0.22 * every), middle - 0.35 * h),
+        ], colours.dark);
+      }
+      fill(OUROBOROS.head.map(onHead), colours.accent);
+      for (const horn of OUROBOROS.horns) fill(horn.map(onHead), colours.trim);
+      for (const fang of OUROBOROS.fangs) fill(fang.map(onHead), PAPER);
+      fill(OUROBOROS.eye.map(onHead), INK);
+      circle(0.3 * disc, colours.accent);
+      circle(0.2 * disc, colours.dark);
+    });
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 4;
+    const material = new THREE.MeshLambertMaterial({ map: texture });
+    wheel.add(onFace(new THREE.CircleGeometry(disc, 2 * SEGMENTS), material, face, 0.03));
+  },
+
+  // A planetary gearset, as in a watch, standing out from the face in
+  // layers: a sun gear in the trim, planets in the accent colour on a
+  // dark carrier, and a ring gear round them in the body's colour, with
+  // a clock's ticks on it, the one at twelve longer, in the trim.
+  clockwork({ shape, materials }, wheel, face) {
+    const radius = shape.wheel_diameter_cm / 2;
+    const disc = radius * 0.88;
+    const { planets } = CLOCKWORK;
+    const teeth = { sun: CLOCKWORK.sunTeeth, planet: CLOCKWORK.planetTeeth };
+    teeth.ring = teeth.sun + 2 * teeth.planet;
+    // Each tooth's size, in cm: a gear's pitch radius is half its teeth
+    // times this.
+    const size = (CLOCKWORK.sunShare * radius) / (teeth.sun / 2);
+    const pitch = (count) => (size * count) / 2;
+    // A gear's outline: `count` teeth, their roots `inward` tooth sizes
+    // in from `pitch(count)` and their tips `outward` out from it.
+    // `gearOutline` says what `phase` is.
+    const gear = (count, inward, outward, phase) =>
+      gearOutline(count, pitch(count) - inward * size, pitch(count) + outward * size, phase);
+    const solid = (outline, depth) =>
+      new THREE.ExtrudeGeometry(outline, { depth, bevelEnabled: false, curveSegments: 6 });
+
+    wheel.add(onFace(new THREE.CircleGeometry(disc, 2 * SEGMENTS), materials.panel, face, 0.03));
+    // The ring's teeth point in, a gap at angle 0, where the first
+    // planet's tooth meets it.
+    const ring = new THREE.Shape();
+    ring.absarc(0, 0, disc, 0, 2 * Math.PI, false);
+    ring.holes.push(new THREE.Path(gear(teeth.ring, -1.25, -1, Math.PI / teeth.ring)));
+    wheel.add(onFace(solid(ring, 0.15), materials.body, face, 0.03));
+    const sun = new THREE.Shape(gear(teeth.sun, 1.25, 1, 0));
+    wheel.add(onFace(solid(sun, 0.25), materials.trim, face, 0.03));
+    // The first planet on +x, a gap facing the sun's tooth at angle 0;
+    // the others turned from it.
+    const arm = pitch(teeth.sun) + pitch(teeth.planet);
+    const planet = new THREE.Shape(gear(teeth.planet, 1.25, 1, Math.PI + Math.PI / teeth.planet));
+    for (let i = 0; i < planets; i++) {
+      const turn = (i / planets) * 2 * Math.PI;
+      const placed = (geometry) => geometry.translate(arm, 0, 0).rotateZ(turn);
+      wheel.add(onFace(placed(solid(planet, 0.22)), materials.accent, face, 0.03));
+      const carrierArm = new THREE.BoxGeometry(arm, 0.45 * pitch(teeth.planet), 0.08).translate(-arm / 2, 0, 0.04);
+      wheel.add(onFace(placed(carrierArm), materials.dark, face, 0.27));
+      const pin = new THREE.CircleGeometry(0.4 * pitch(teeth.planet), SEGMENTS);
+      wheel.add(onFace(placed(pin), materials.trim, face, 0.36));
+    }
+    const hub = new THREE.CircleGeometry(0.55 * pitch(teeth.sun), SEGMENTS);
+    wheel.add(onFace(hub, materials.body, face, 0.36));
+    const tickFrom = pitch(teeth.ring) + 1.25 * size + 0.15;
+    const tickTo = disc - 0.1;
+    for (let i = 0; i < 12; i++) {
+      const twelve = i === 0;
+      const length = (tickTo - tickFrom) * (twelve ? 1 : 0.5);
+      const tick = new THREE.PlaneGeometry(length, twelve ? 0.3 : 0.14)
+        .translate(tickTo - length / 2, 0, 0)
+        .rotateZ(Math.PI / 2 + (i / 12) * 2 * Math.PI);
+      wheel.add(onFace(tick, twelve ? materials.trim : materials.panel, face, 0.19));
+    }
+  },
 };
 
 // The `hypno` rim: its disc's colour; how many turns each arm makes;
 // half an arm's width, in cm; the share of its length over which it
 // widens from its point; and the steps each arm is drawn in.
 const HYPNO = { black: '#141619', turns: 1.5, halfWidth: 0.28, pointShare: 0.25, steps: 64 };
+
+// The `ouroboros` rim: how far out its body's middle runs, and its
+// thickness behind the head, in shares of the face's radius; its length,
+// in turns; the share of its thickness it loses by the tail's tip; and
+// the steps it's drawn in. Its spines run `from` `to` along it, one
+// `every`, in shares of its length. Its head, horns, fangs and eye are
+// outlines of `[f, n]` points, as its `onHead` takes them; the jaws open
+// on the tail's tip, which ends a turn less `length` ahead of the head's
+// back.
+const OUROBOROS = {
+  middle: 0.67, thickness: 0.26, length: 0.9, taper: 0.8, steps: 96,
+  spines: { from: 0.06, to: 0.9, every: 0.055 },
+  head: [
+    [0, 0.55], [0.5, 0.7], [1.1, 0.55], [1.75, 0.32], [1.6, 0.12], [0.75, 0.04],
+    [1.55, -0.18], [1.6, -0.42], [0.9, -0.55], [0, -0.55],
+  ],
+  horns: [[[0.15, 0.5], [0.55, 0.66], [-0.9, 1.05]], [[0.1, 0.3], [0.4, 0.45], [-0.7, 0.75]]],
+  fangs: [[[1.2, 0.08], [1.35, 0.1], [1.27, -0.12]], [[1.0, -0.1], [1.15, -0.12], [1.08, 0.1]]],
+  eye: [[0.65, 0.3], [0.95, 0.38], [1.1, 0.27], [0.8, 0.22]],
+};
+
+// The `clockwork` rim: its planets; the sun's and each planet's teeth;
+// and the sun's pitch radius, in shares of the wheel's radius. For each
+// planet to mesh as the first does, the sun's and the ring's teeth must
+// each be a multiple of `planets`.
+const CLOCKWORK = { planets: 3, sunTeeth: 12, planetTeeth: 9, sunShare: 0.225 };
+
+// Returns a gear's outline: `count` trapezoid teeth, roots at radius
+// `root` and tips at `tip`, in cm, a tooth's middle at angle `phase`. A
+// `tip` inside `root` points the teeth in, as a ring gear's.
+function gearOutline(count, root, tip, phase) {
+  const pitch = (2 * Math.PI) / count;
+  const polar = (angle, r) => new THREE.Vector2(r * Math.cos(angle), r * Math.sin(angle));
+  const points = [];
+  for (let i = 0; i < count; i++) {
+    const middle = phase + i * pitch;
+    points.push(
+      polar(middle - 0.5 * pitch, root), polar(middle - 0.28 * pitch, root),
+      polar(middle - 0.14 * pitch, tip), polar(middle + 0.14 * pitch, tip),
+      polar(middle + 0.28 * pitch, root),
+    );
+  }
+  return points;
+}
 
 // Each decal adds its parts to the robot; `parts` is `dressedRobot`'s.
 // Those painted round the controller block (`paintSides`) cover its
@@ -464,7 +618,7 @@ const DECAL_BUILDERS = {
   flash({ robot, colours }) {
     // Each bolt's points, in shares of the space it's painted on from
     // its front and bottom, and its width in cm.
-    const side = [
+    const sideBolts = [
       {
         // Level across the middle of the front, where the two sides'
         // bolts meet as one.
@@ -478,7 +632,7 @@ const DECAL_BUILDERS = {
       { points: [[0.26, 0.72], [0.36, 0.92], [0.35, 0.84], [0.45, 0.96]], width: 0.28 },
       { points: [[0.58, 0.62], [0.68, 0.86], [0.665, 0.78], [0.78, 0.94]], width: 0.26 },
     ];
-    const arm = [
+    const armBolts = [
       { points: [[0.02, 0.7], [0.42, 0.38], [0.36, 0.62], [0.98, 0.26]], width: 0.5 },
     ];
     const paint = (bolts) => (context, { length, height }) => {
@@ -496,8 +650,8 @@ const DECAL_BUILDERS = {
         }
       }
     };
-    paintSides(robot, paint(side));
-    paintArms(robot, paint(arm));
+    paintSides(robot, paint(sideBolts));
+    paintArms(robot, paint(armBolts));
   },
 
   // A chequered flag's squares round the front, breaking up into squares
@@ -626,7 +780,7 @@ function flameGeometry(tongues, place, size, out) {
   for (const tongue of tongues) {
     const lengthCm = (tongue.to - tongue.from) * size.length;
     const halfCm = (tongue.height * size.height) / 2;
-    const steps = Math.ceil(lengthCm / FLAME_STEP_CM);
+    const steps = Math.ceil(lengthCm / CORNER_STEP_CM);
     let previous = null;
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
@@ -652,10 +806,9 @@ function flameGeometry(tongues, place, size, out) {
   return geometry;
 }
 
-// How far apart, in cm, `flameGeometry` places the rows of a tongue,
-// and `paintedSkin` its columns: near enough to follow the
-// controller's rounded corners.
-const FLAME_STEP_CM = 0.25;
+// How far apart, in cm, rows or columns laid round the controller are:
+// near enough to follow its rounded corners.
+const CORNER_STEP_CM = 0.25;
 
 // Returns `{ place, length, back, across }`: a `place` for
 // `flameGeometry` around `controller`'s side `side` (-1 left, 1 right),
@@ -738,7 +891,7 @@ function paintedSkin(place, size, paint) {
   const positions = [];
   const normals = [];
   const uvs = [];
-  const columns = Math.max(1, Math.ceil(size.length / FLAME_STEP_CM));
+  const columns = Math.max(1, Math.ceil(size.length / CORNER_STEP_CM));
   for (let i = 0; i <= columns; i++) {
     const s = (i / columns) * size.length;
     for (const y of [0, size.height]) {
@@ -1043,14 +1196,14 @@ const TOPPER_BUILDERS = {
     const bottom = controller.bottom + 0.1;
     const frontTop = controller.top;
     const backTop = frontTop - SUPERCAR.drop;
-    const side = new THREE.Shape();
-    side.moveTo(front, bottom);
-    side.lineTo(back, bottom);
-    side.lineTo(back, backTop);
-    side.lineTo(front, frontTop);
-    side.closePath();
-    robot.object.add(mesh(alongX(side, width - 2 * bevel, bevel), materials.body));
-    // The bevel stands the tail's faces `bevel` off its side's shape.
+    const profile = new THREE.Shape();
+    profile.moveTo(front, bottom);
+    profile.lineTo(back, bottom);
+    profile.lineTo(back, backTop);
+    profile.lineTo(front, frontTop);
+    profile.closePath();
+    robot.object.add(mesh(alongX(profile, width - 2 * bevel, bevel), materials.body));
+    // The bevel stands the tail's faces `bevel` off `profile`.
     const backFace = back + bevel;
 
     // Louvres across the engine cover.
@@ -1146,6 +1299,75 @@ const TOPPER_BUILDERS = {
     pylon.closePath();
     robot.object.add(mesh(alongX(pylon, 0.6, 0), materials.dark));
   },
+
+  // A dragon's bat wings, raised in a V from either side of the dark top
+  // and swept back: skin in the accent colour, scalloped between dark
+  // finger bones, with an ivory claw at each wrist: not the trim, which
+  // in some schemes, at the wing's top, looks like a light. Seen from
+  // behind or above, the name on the top shows between them.
+  wings({ robot, shape, materials }) {
+    const { controller, top } = robot.places;
+    const { tilt, joints, fingers, trailing } = WINGS;
+    // Each wing's plane leans `tilt` out from upright, from its root
+    // beside the dark top, up to the robot's outline.
+    const rootX = top.width / 2 + 0.2;
+    const span = (shape.width_cm / 2 - WINGS.margin - rootX) / Math.sin(tilt);
+    const front = top.z - 1;
+    const back = shape.length_cm / 2 - WINGS.margin;
+    const z = (s) => front + s * (back - front);
+    // In the wing's plane: `[s, h]`, as `WINGS` gives them, as cm.
+    const flat = ([s, h]) => new THREE.Vector2(z(s), h * span);
+    const skinMaterial = materials.accent.clone();
+    skinMaterial.side = THREE.DoubleSide;
+    for (const side of [-1, 1]) {
+      // A point of the wing's plane, in cm as `flat` gives it, in the
+      // robot's frame.
+      const lean = (along, up) => new THREE.Vector3(
+        side * (rootX + up * Math.sin(tilt)), controller.top + up * Math.cos(tilt), along,
+      );
+      const place = (point) => lean(...flat(point).toArray());
+
+      const outline = new THREE.Shape();
+      outline.moveTo(...flat(joints.shoulder).toArray());
+      outline.lineTo(...flat(joints.wrist).toArray());
+      const tips = [...fingers, trailing];
+      outline.lineTo(...flat(tips[0]).toArray());
+      // Each scallop sags towards the wrist.
+      for (let i = 1; i < tips.length; i++) {
+        const [from, to] = [flat(tips[i - 1]), flat(tips[i])];
+        const sag = from.clone().add(to).multiplyScalar(0.5).lerp(flat(joints.wrist), WINGS.sag);
+        outline.quadraticCurveTo(sag.x, sag.y, to.x, to.y);
+      }
+      outline.closePath();
+      const skin = new THREE.ShapeGeometry(outline, 10);
+      const position = skin.getAttribute('position');
+      for (let i = 0; i < position.count; i++) {
+        position.setXYZ(i, ...lean(position.getX(i), position.getY(i)).toArray());
+      }
+      skin.computeVertexNormals();
+      robot.object.add(mesh(skin, skinMaterial));
+
+      const bone = (points, radius) => robot.object.add(mesh(
+        new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map(place)), 16, radius, 6),
+        materials.dark,
+      ));
+      bone([joints.shoulder, joints.elbow, joints.wrist], WINGS.armRadius);
+      for (const finger of fingers) bone([joints.wrist, finger], WINGS.fingerRadius);
+      robot.object.add(mesh(
+        new THREE.SphereGeometry(2 * WINGS.armRadius, 10, 8), materials.dark,
+        ...place(joints.shoulder).toArray(),
+      ));
+      const wrist = place(joints.wrist);
+      const thumb = place(joints.thumb);
+      const claw = mesh(
+        new THREE.ConeGeometry(WINGS.armRadius, wrist.distanceTo(thumb), 8),
+        new THREE.MeshLambertMaterial({ color: WINGS.claw }),
+      );
+      claw.position.copy(wrist).lerp(thumb, 0.5);
+      claw.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), thumb.sub(wrist).normalize());
+      robot.object.add(claw);
+    }
+  },
 };
 
 // The `antenna` topper, in cm: its spring's radius, turns, height and
@@ -1240,6 +1462,22 @@ function jetPod(robot, materials, front, back, spin) {
   pod.add(mesh(throat, materials.panel, 0, 0, bodyBack + 0.05));
   return pod;
 }
+
+// The `wings` topper: how far each wing's plane leans out from upright,
+// in radians; how far inside the robot's outline it keeps, in cm; and
+// its points, `[s, h]`: `s` from the wing's front, beside the dark top,
+// to its back, at the robot's outline, and `h` from its root to its
+// tip, in shares. The skin runs from the shoulder to the wrist, out to
+// the fingers' tips and down to `trailing`, each scallop between them
+// sagging `sag` of the way to the wrist. Its arm's and fingers' radii,
+// in cm, and its claws' colour.
+const WINGS = {
+  tilt: 0.7, margin: 0.3, sag: 0.3,
+  joints: { shoulder: [0.25, 0], elbow: [0.5, 0.42], wrist: [0.15, 0.88], thumb: [0.04, 0.98] },
+  fingers: [[0.8, 1], [0.98, 0.6], [0.88, 0.22]],
+  trailing: [0.47, 0],
+  armRadius: 0.22, fingerRadius: 0.1, claw: '#e6dcc3',
+};
 
 // How far the name on the dark top keeps in from its sides, in cm, off
 // its rounded corners.

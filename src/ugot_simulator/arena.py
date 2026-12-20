@@ -4,10 +4,11 @@ it.
 Positions are in centimetres from the arena's bottom-left corner as seen
 from above, x to the right and y up. Headings are in degrees: 0 faces
 +y, and positive turns left (counter-clockwise), the same sign as the
-robot's `z_speed` (docs/robot-behaviour.md › Requests).
+robot's `z_speed` (docs/robot-behaviour.md › Moving).
 """
 
 import math
+import string
 from dataclasses import dataclass
 from itertools import combinations, pairwise
 
@@ -46,11 +47,11 @@ class Obstacle:
 
 
 # The colours colour recognition names, as the robot names them
-# (docs/robot-behaviour.md › Camera).
+# (docs/robot-behaviour.md › Colour recognition).
 PROP_COLOURS = ("red", "orange", "yellow", "green", "blue", "purple")
 PROP_SHAPES = ("ball", "cube")
 # A ball's diameter and a cube's side, as the props the robot was tested
-# with (docs/robot-behaviour.md › Camera).
+# with (docs/robot-behaviour.md › Colour recognition).
 BALL_CM = 4.0
 CUBE_CM = 5.0
 
@@ -90,7 +91,7 @@ class Prop:
 
 
 # How wide a track's tape is: the robot was tested on 2 cm tape
-# (docs/robot-behaviour.md › Camera).
+# (docs/robot-behaviour.md › Line following).
 TRACK_CM = 2.0
 
 
@@ -98,8 +99,9 @@ TRACK_CM = 2.0
 class Track:
     """Black tape on the floor, `TRACK_CM` wide, along straight pieces
     from each of `points` to the next, which line following sees. Tracks
-    meet only at points they share, exactly: `Arena.junctions`. A track
-    whose last point is its first goes round a loop.
+    may meet only at points they share, exactly, as `Arena.problems`
+    checks; `Arena.junctions` finds them. A track whose last point is
+    its first goes round a loop.
     """
 
     # Each point's x and y.
@@ -107,13 +109,16 @@ class Track:
 
     def __post_init__(self) -> None:
         if len(self.points) < 2:
-            raise ValueError(f"a track has at least two points: {self.points!r}")
+            raise ValueError(
+                f"a track has at least two points; this one has {len(self.points)}"
+            )
 
 
 @dataclass(frozen=True)
 class Junction:
     """A point where tracks meet, and how many straight pieces of them
-    leave it: 3 for a Y or a T, 4 for a crossroad.
+    leave it: 3 for a Y or a T, 4 for a crossroad, and more in an arena
+    that `Arena.problems` refuses.
     """
 
     x_cm: float
@@ -138,26 +143,31 @@ class Problem:
 
 
 # What a card's tag is printed in: the tag36h11 AprilTag family, which the
-# robot reads (docs/robot-behaviour.md › Camera). A tag's black square is
-# 8 cells across: a black border round 6 by 6 cells, and a card is the
-# tag printed with a white border a cell wide, so 10 cells across.
+# robot reads (docs/robot-behaviour.md › AprilTag recognition). A tag's
+# black square is `TAG_CELLS` cells across, a black border a cell wide
+# round its inside, and a card is the tag printed with a white border a
+# cell wide.
 TAG_CELLS = 8
-CARD_CELLS = 10
+CARD_CELLS = TAG_CELLS + 2
 # How thick a card is.
 CARD_THICKNESS_CM = 0.3
 # The side of the default arena's tags' black squares: the largest the
-# robot gives a distance for (docs/robot-behaviour.md › Camera), so
-# they're seen across the arena.
+# robot gives a distance for
+# (docs/robot-behaviour.md › AprilTag recognition), so they're seen
+# across the arena.
 DEFAULT_TAG_CM = 10.0
-# The longest an arena's side may be, in cm. Longer, the camera's
-# pictures take a CPU core at the rate the view shows them, drawing the
-# mat's lines (`camera.picture`), and the view's mat, a canvas
-# `MAT_PX_PER_CM` times as long in view/arena.js, nears the largest
-# texture some graphics cards take.
+# The longest an arena's side may be, in cm. Longer, the view's mat, a
+# canvas `MAT_PX_PER_CM` times as long in view/arena.js, nears the
+# largest texture some graphics cards take, and each picture
+# `camera.picture` draws for a program takes longer, drawing the mat's
+# lines.
 MAX_SIDE_CM = 1000.0
+# The highest an arena's walls or an obstacle may be, in cm. Far higher,
+# the floats `camera.draw` places a point with run out of precision.
+MAX_HEIGHT_CM = 1000.0
 # The most props an arena may have, and the most cards: as many as
-# `camera.seen_props` and `camera.seen_tags` can number in an 8-bit
-# picture.
+# `camera.seen_props` and `camera.seen_tags`, `camera.seen_faces` and
+# `camera.seen_hands` can number in an 8-bit picture.
 MAX_PROPS_OR_CARDS = 255
 # The default arena's walls' height, and an arena file's unless it
 # gives one.
@@ -210,37 +220,198 @@ TAG_INSIDES = (
 
 
 @dataclass(frozen=True)
-class Card:
-    """A white card standing upright on the floor, its face towards one
-    of the walls, with an AprilTag printed on it, which AprilTag
-    recognition sees (ADR-0018). The card is the tag and its white
-    border, `CARD_CELLS` cells square, and `CARD_THICKNESS_CM` thick. It
-    blocks the robot as an obstacle does, by its `footprint`.
+class Tag:
+    """An AprilTag printed on a card, which AprilTag recognition sees
+    (ADR-0018). Its card is the tag and its white border, `CARD_CELLS`
+    cells square.
     """
 
-    # The middle of its footprint.
-    x_cm: float
-    y_cm: float
-    # Which way its face looks, as `Pose.heading_deg`: 0, 90, 180 or 270.
-    facing_deg: float
     # The tag's ID, an index into `TAG_INSIDES`, and the side of its black
     # square, `TAG_CELLS` cells.
     tag_id: int
     tag_cm: float
 
     def __post_init__(self) -> None:
-        if self.facing_deg % 90 != 0:
-            raise ValueError(
-                f"a card faces along a wall, at a multiple of 90°: {self.facing_deg!r}"
-            )
         if not 0 <= self.tag_id < len(TAG_INSIDES):
             raise ValueError(
                 f"a card's tag ID is from 0 to {len(TAG_INSIDES) - 1}: {self.tag_id!r}"
             )
 
-    def size_cm(self) -> float:
-        """Returns its width, and its height."""
-        return self.tag_cm * CARD_CELLS / TAG_CELLS
+    def card_cm(self) -> tuple[float, float]:
+        """Returns its card's width and height."""
+        side = self.tag_cm * CARD_CELLS / TAG_CELLS
+        return side, side
+
+    def cells(self) -> tuple[str, ...]:
+        """Returns its `TAG_CELLS` rows of cells, black border included, as
+        `TAG_INSIDES` gives the cells inside it.
+        """
+        border = "#" * TAG_CELLS
+        return (border, *(f"#{row}#" for row in TAG_INSIDES[self.tag_id]), border)
+
+
+# The people a face card can show, and their emotions and masks
+# (ADR-0032).
+PEOPLE = ("A", "B", "C", "D")
+EMOTIONS = ("happy", "calm", "surprised", "angry")
+MASKS = ("none", "worn", "under the nose")
+# A face's emotion and mask unless an arena file gives them, and its
+# width from ear to ear: the printed face's the robot was tried with
+# (docs/robot-behaviour.md › Faces).
+DEFAULT_EMOTION = "calm"
+DEFAULT_MASK = "none"
+DEFAULT_FACE_CM = 5.0
+# A face card's side, in faces' widths: its head, hair and shoulders.
+FACE_CARD_PER_FACE = 1.6
+
+
+@dataclass(frozen=True)
+class Face:
+    """A drawn person's head and shoulders printed on a card, which face
+    recognition and face attributes see (ADR-0032). `card_pictures`
+    draws it.
+    """
+
+    # One of `PEOPLE`, `EMOTIONS` and `MASKS`.
+    person: str
+    emotion: str
+    mask: str
+    # Its width from ear to ear.
+    face_cm: float
+
+    def __post_init__(self) -> None:
+        for name, value, allowed in (
+            ("person", self.person, PEOPLE),
+            ("emotion", self.emotion, EMOTIONS),
+            ("mask", self.mask, MASKS),
+        ):
+            if value not in allowed:
+                raise ValueError(
+                    f'a face\'s {name} is {_one_of(allowed)}, not "{value}"'
+                )
+
+    def card_cm(self) -> tuple[float, float]:
+        """Returns its card's width and height."""
+        side = self.face_cm * FACE_CARD_PER_FACE
+        return side, side
+
+
+# The gestures a hand card can make, by the label gesture recognition
+# answers for each (ADR-0032).
+GESTURES = (
+    "stone",
+    "scissor",
+    "palm",
+    "ok",
+    "good",
+    "chaping",
+    "1",
+    "3",
+    "4",
+    "heart_two",
+    "6",
+    "7",
+    "8",
+)
+# A hand card's side: room for a life-size hand, or two making a heart.
+HAND_CARD_CM = 25.0
+
+
+@dataclass(frozen=True)
+class Hand:
+    """A drawn hand making a gesture, or two making a heart, life-size,
+    printed on a card, which gesture recognition sees (ADR-0032).
+    `card_pictures` draws it.
+    """
+
+    # One of `GESTURES`.
+    gesture: str
+
+    def __post_init__(self) -> None:
+        if self.gesture not in GESTURES:
+            raise ValueError(
+                f'a hand\'s gesture is {_one_of(GESTURES)}, not "{self.gesture}"'
+            )
+
+    def card_cm(self) -> tuple[float, float]:
+        """Returns its card's width and height."""
+        return HAND_CARD_CM, HAND_CARD_CM
+
+
+# What a text card's lines can hold, and how many and how long they can
+# be (ADR-0032).
+TEXT_CHARACTERS = frozenset(string.ascii_letters + string.digits + " ")
+MOST_TEXT_LINES = 3
+MOST_LINE_CHARACTERS = 20
+# A text card's capitals' height unless an arena file gives it: the
+# robot's "Start" card's, which most of its readings were taken with
+# (docs/robot-behaviour.md › Text recognition).
+DEFAULT_TEXT_CM = 1.3
+
+
+@dataclass(frozen=True)
+class Text:
+    """A few lines of text printed on a card, which text recognition sees
+    (ADR-0032). `card_pictures` draws it, and sizes its card.
+    """
+
+    # Top line first, each made of `TEXT_CHARACTERS`, with no space at
+    # either end.
+    lines: tuple[str, ...]
+    # Its capitals' height.
+    text_cm: float
+
+    def __post_init__(self) -> None:
+        if not 1 <= len(self.lines) <= MOST_TEXT_LINES:
+            raise ValueError(
+                f"a card's text is 1 to {MOST_TEXT_LINES} lines, not {len(self.lines)}"
+            )
+        for line in self.lines:
+            if not (
+                set(line) <= TEXT_CHARACTERS
+                and line.strip() == line != ""
+                and len(line) <= MOST_LINE_CHARACTERS
+            ):
+                raise ValueError(
+                    f"a line of a card's text is up to {MOST_LINE_CHARACTERS} "
+                    "letters A to Z or a to z, digits and spaces, with no space "
+                    f'at either end, not "{line}"'
+                )
+
+    def card_cm(self) -> tuple[float, float]:
+        """Returns its card's width and height."""
+        # Imported here: `card_pictures` imports this module.
+        from ugot_simulator.card_pictures import text_card_capitals
+
+        width, height = text_card_capitals(self.lines)
+        return width * self.text_cm, height * self.text_cm
+
+
+@dataclass(frozen=True)
+class Card:
+    """A white card standing upright on the floor, its face towards one
+    of the walls, with `picture` printed on it, `CARD_THICKNESS_CM`
+    thick. It blocks the robot as an obstacle does, by its `footprint`.
+    """
+
+    # The middle of its footprint.
+    x_cm: float
+    y_cm: float
+    # Which way its face looks, as `Pose.heading_deg`: a multiple of 90.
+    facing_deg: float
+    picture: Tag | Face | Hand | Text
+
+    def __post_init__(self) -> None:
+        if self.facing_deg % 90 != 0:
+            raise ValueError(
+                f"a card faces along a wall, at a multiple of 90°: {self.facing_deg!r}"
+            )
+
+    def width_cm(self) -> float:
+        return self.picture.card_cm()[0]
+
+    def height_cm(self) -> float:
+        return self.picture.card_cm()[1]
 
     def facing(self) -> tuple[float, float]:
         """Returns the unit vector its face looks along."""
@@ -249,14 +420,14 @@ class Card:
 
     def footprint(self) -> Obstacle:
         """Returns the box it fills, its sides along the walls."""
-        size = self.size_cm()
+        width = self.width_cm()
         along_x = round(self.facing_deg / 90) % 2 == 0
         return Obstacle(
             self.x_cm,
             self.y_cm,
-            size if along_x else CARD_THICKNESS_CM,
-            CARD_THICKNESS_CM if along_x else size,
-            size,
+            width if along_x else CARD_THICKNESS_CM,
+            CARD_THICKNESS_CM if along_x else width,
+            self.height_cm(),
         )
 
     def face_point(self, right_cm: float, up_cm: float) -> tuple[float, float, float]:
@@ -273,13 +444,6 @@ class Card:
             self.y_cm + front * facing_y + right_cm * right_y,
             up_cm,
         )
-
-    def tag_cells(self) -> tuple[str, ...]:
-        """Returns its tag's `TAG_CELLS` rows of cells, black border
-        included, as `TAG_INSIDES` gives the cells inside it.
-        """
-        border = "#" * TAG_CELLS
-        return (border, *(f"#{row}#" for row in TAG_INSIDES[self.tag_id]), border)
 
 
 @dataclass(frozen=True)
@@ -325,7 +489,10 @@ class Arena:
             for across in (-half_width, half_width):
                 x = pose.x_cm + along * forward_x + across * right_x
                 y = pose.y_cm + along * forward_y + across * right_y
-                if not (0 <= x <= self.width_cm and 0 <= y <= self.depth_cm):
+                if not (
+                    -_SAME_CM <= x <= self.width_cm + _SAME_CM
+                    and -_SAME_CM <= y <= self.depth_cm + _SAME_CM
+                ):
                     return True
 
         # Separating axis test: the robot and a box overlap unless their
@@ -343,7 +510,7 @@ class Arena:
                     (pose.x_cm - obstacle.x_cm) * axis_x
                     + (pose.y_cm - obstacle.y_cm) * axis_y
                 )
-                if gap >= robot_reach + obstacle_reach:
+                if gap >= robot_reach + obstacle_reach - _SAME_CM:
                     break
             else:
                 return True
@@ -397,8 +564,9 @@ class Arena:
     def problems(self) -> list[Problem]:
         """Returns what in it the simulator can't simulate as it should,
         each naming the things it's about as `nth` does: an empty list
-        when nothing is. A size that isn't above 0, or a side longer than
-        `MAX_SIDE_CM`; more props or cards than `MAX_PROPS_OR_CARDS`; an
+        when nothing is. A size that isn't above 0, a side longer than
+        `MAX_SIDE_CM`, or walls or an obstacle higher than
+        `MAX_HEIGHT_CM`; more props or cards than `MAX_PROPS_OR_CARDS`; an
         obstacle, or a prop's or card's footprint, not inside the walls
         or overlapping another, which the camera can't draw in the right
         order (ADR-0022); a track's point outside the walls, or two
@@ -408,20 +576,20 @@ class Arena:
         clear, which takes the robot's outline: `Simulation.blocks_start`.
         """
         found = []
-        for name, size in (
-            ("width_cm", self.width_cm),
-            ("depth_cm", self.depth_cm),
-            ("wall_height_cm", self.wall_height_cm),
+        for name, size, most in (
+            ("width_cm", self.width_cm, MAX_SIDE_CM),
+            ("depth_cm", self.depth_cm, MAX_SIDE_CM),
+            ("wall_height_cm", self.wall_height_cm, MAX_HEIGHT_CM),
         ):
             if not size > 0:
                 found.append(
                     Problem(f"the arena's {name} is {size:g}; it must be above 0")
                 )
-            elif name != "wall_height_cm" and size > MAX_SIDE_CM:
+            elif size > most:
                 found.append(
                     Problem(
-                        f"the arena's {name} is {size:g}; it can be at most "
-                        f"{MAX_SIDE_CM:g}"
+                        f"the arena's {name} is {_in_full(size)}; it can be at "
+                        f"most {most:g}"
                     )
                 )
         for kind, items in (("props", self.props), ("cards", self.cards)):
@@ -456,6 +624,16 @@ class Arena:
                 found.append(Problem(f"{name}'s sizes must be above 0", (thing,)))
             elif not _inside(self, box.x_cm, box.width_cm, box.y_cm, box.depth_cm):
                 found.append(Problem(f"{name} isn't inside the walls", (thing,)))
+        for i, obstacle in enumerate(self.obstacles):
+            if obstacle.height_cm > MAX_HEIGHT_CM:
+                found.append(
+                    Problem(
+                        f"{nth('obstacle', i)}'s height_cm is "
+                        f"{_in_full(obstacle.height_cm)}; it can be at most "
+                        f"{MAX_HEIGHT_CM:g}",
+                        (("obstacles", i),),
+                    )
+                )
         for (name, thing, box), (other_name, other_thing, other) in combinations(
             things, 2
         ):
@@ -547,9 +725,19 @@ def _one_of(values: tuple[str, ...]) -> str:
     return f"{', '.join(quoted[:-1])} or {quoted[-1]}"
 
 
-# How far apart, in cm, two values `Arena.problems` compares are still
-# the same: more than the error in a point worked out with floats, as a
-# card's against a wall is, and far less than anything there measures.
+def _in_full(number: float) -> str:
+    """Returns `number` as `:g` writes it when that's the number itself,
+    and otherwise with every digit, so that one just over a limit
+    doesn't read as the limit.
+    """
+    short = f"{number:g}"
+    return short if float(short) == number else repr(number)
+
+
+# How far apart, in cm, two positions are still the same: more than the
+# error in a point worked out with floats, as a card's against a wall or
+# a turned robot's corner is, and far less than anything an arena
+# measures.
 _SAME_CM = 1e-6
 
 
@@ -600,12 +788,16 @@ def _where_partway(
     shared = set(piece) & set(other)
 
     def side(px, py, qx, qy, rx, ry) -> float:
-        # Twice the signed area of p, q, r: which side of p to q r is.
-        return (qx - px) * (ry - py) - (qy - py) * (rx - px)
+        # Twice the signed area of p, q, r: which side of p to q r is,
+        # and 0 when r is within `_SAME_CM` of their line, as a point
+        # typed with decimals to lie on it is.
+        area = (qx - px) * (ry - py) - (qy - py) * (rx - px)
+        return 0.0 if abs(area) <= _SAME_CM * math.hypot(qx - px, qy - py) else area
 
     def on_piece(px, py, qx, qy, rx, ry) -> bool:
         # Whether r, in line with p to q, is between them.
-        return min(px, qx) <= rx <= max(px, qx) and min(py, qy) <= ry <= max(py, qy)
+        along = (rx - px) * (qx - px) + (ry - py) * (qy - py)
+        return 0 <= along <= (qx - px) ** 2 + (qy - py) ** 2
 
     c_side = side(ax, ay, bx, by, cx, cy)
     d_side = side(ax, ay, bx, by, dx, dy)
@@ -648,24 +840,24 @@ def _to_ball_cm(
     the ray misses it, and 0 from inside it.
     """
     radius = ball.size_cm / 2
-    # The ball's circle at that height.
-    squared = radius**2 - (height_cm - radius) ** 2
-    if squared <= 0:
+    circle_radius_sq = radius**2 - (height_cm - radius) ** 2
+    if circle_radius_sq <= 0:
         return math.inf
     to_x, to_y = ball.x_cm - pose.x_cm, ball.y_cm - pose.y_cm
     along = to_x * dx + to_y * dy
-    # Squared, how far the ray passes from the circle's centre.
-    off = to_x**2 + to_y**2 - along**2
-    if off >= squared:
+    off_ray_sq = to_x**2 + to_y**2 - along**2
+    if off_ray_sq >= circle_radius_sq:
         return math.inf
-    half_chord = math.sqrt(squared - off)
+    half_chord = math.sqrt(circle_radius_sq - off_ray_sq)
     if along + half_chord < 0:
         return math.inf
     return max(0.0, along - half_chord)
 
 
 # How many straight pieces a quarter circle of track is drawn with.
-_QUARTER_PIECES = 8
+QUARTER_PIECES = 8
+# The decimal places of a centimetre a curve's points are rounded to.
+POINT_DECIMALS = 2
 
 
 def arc_points(
@@ -675,9 +867,9 @@ def arc_points(
     `centre`, turning `turn_deg`: anticlockwise when positive, as
     `Pose.heading_deg` turns. `start` isn't among them; the last is
     where the curve ends. They're as many as a quarter circle's
-    `_QUARTER_PIECES` straight pieces take, or more, rounded to 0.01 cm,
-    so another track can share the end by listing it to two decimal
-    places. A whole turn ends at `start` exactly.
+    `QUARTER_PIECES` straight pieces take, or more, rounded to
+    `POINT_DECIMALS` places, so another track can share the end by
+    listing it to as many. A whole turn ends at `start` exactly.
 
     Raises `ValueError` when `centre` is `start`, or `turn_deg` is 0 or
     more than a whole turn either way.
@@ -691,18 +883,18 @@ def arc_points(
     x, y = centre
     radius_cm = math.hypot(start[0] - x, start[1] - y)
     from_rad = math.atan2(start[1] - y, start[0] - x)
-    pieces = math.ceil(abs(turn_deg) / 90 * _QUARTER_PIECES)
+    pieces = math.ceil(abs(turn_deg) / 90 * QUARTER_PIECES)
     points = [
         (
             round(
                 x
                 + radius_cm * math.cos(from_rad + math.radians(turn_deg) * i / pieces),
-                2,
+                POINT_DECIMALS,
             ),
             round(
                 y
                 + radius_cm * math.sin(from_rad + math.radians(turn_deg) * i / pieces),
-                2,
+                POINT_DECIMALS,
             ),
         )
         for i in range(1, pieces + 1)

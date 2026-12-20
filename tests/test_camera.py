@@ -1,15 +1,28 @@
-"""The robot's camera: the pictures it takes of the arena, where props
-and tracks show in them, and its requests through the SDK.
+"""The robot's camera: the pictures it takes of the arena, where props,
+tracks, tags, faces, hands and text show in them, and its requests
+through the SDK.
 """
 
 import io
 from dataclasses import replace
 
 import pytest
-from PIL import Image, JpegImagePlugin
+from PIL import Image, ImageChops, JpegImagePlugin
 
-from ugot_simulator import camera, mecanum
-from ugot_simulator.arena import Card, Obstacle, Pose, Prop, Track
+from ugot_simulator import camera, card_pictures, mecanum
+from ugot_simulator.arena import (
+    GESTURES,
+    Arena,
+    Card,
+    Face,
+    Hand,
+    Obstacle,
+    Pose,
+    Prop,
+    Tag,
+    Text,
+    Track,
+)
 from ugot_simulator.arena_file import default_arena
 
 
@@ -56,6 +69,43 @@ def test_box_is_drawn_over_a_box_it_hides():
     assert seen(tall) != seen(short)
     assert seen(tall, short) == seen(tall)
     assert seen(short, tall) == seen(tall)
+
+
+def test_box_out_of_the_picture_doesnt_change_it():
+    # Four boxes round the lens, each able to hide the next, so no order
+    # suits them all: a low kerb ahead, a wall behind the card the lens
+    # looks at, a wall beside the robot and one behind it.
+    kerb = Obstacle(x_cm=84, y_cm=119.5, width_cm=88, depth_cm=3, height_cm=1)
+    beyond = Obstacle(x_cm=136.5, y_cm=135, width_cm=3, depth_cm=130, height_cm=30)
+    beside = Obstacle(x_cm=116, y_cm=63.5, width_cm=88, depth_cm=3, height_cm=30)
+    behind = Obstacle(x_cm=67.5, y_cm=77.5, width_cm=3, depth_cm=75, height_cm=30)
+    card = Card(130.15, 140, 90, Tag(3, 20))
+    # The lens at (100, 100), looking at the card's middle.
+    pose = Pose(93.4, 91.2, -36.87)
+    arena = Arena(240, 240, 15, (kerb, beyond, beside, behind), pose, cards=(card,))
+    assert arena.problems() == []
+
+    whole = camera.draw(arena, pose, mecanum.CAMERA)
+    in_view = replace(arena, obstacles=(kerb, beyond, beside))
+    without = camera.draw(in_view, pose, mecanum.CAMERA)
+    assert ImageChops.difference(whole, without).getbbox() is None
+    # The tag's middle, black, rather than the wall beyond drawn over it.
+    middle = camera.where_shown(
+        pose, mecanum.CAMERA, card.face_point(0, card.height_cm() / 2)
+    )
+    assert max(whole.getpixel(tuple(round(c) for c in middle))) < 50
+
+
+def test_box_that_ends_a_pixels_part_past_the_pictures_edge_is_drawn_there():
+    # Its side falls a fifth of a pixel left of the picture, and is
+    # drawn in the pixels it rounds to: the picture's first column.
+    box = Obstacle(x_cm=80, y_cm=95, width_cm=3, depth_cm=60, height_cm=1)
+    pose = Pose(140.42886, 75.8125, 19.70614)
+    empty = Arena(240, 240, 15, (), pose)
+    without = camera.draw(empty, pose, mecanum.CAMERA)
+    with_box = camera.draw(replace(empty, obstacles=(box,)), pose, mecanum.CAMERA)
+    assert with_box.getpixel((0, 281)) != without.getpixel((0, 281))
+    assert with_box.getpixel((1, 281)) == without.getpixel((1, 281))
 
 
 # A robot at the bottom of the default arena, facing up it, its camera's
@@ -109,10 +159,11 @@ def test_prop_partly_out_of_the_picture_shows_to_its_edge():
     assert height / 2 < width < height
 
 
-# The robot's answers in docs/robot-behaviour.md › Camera, for the props
-# it was tested with, straight ahead, by distance from the camera's face
-# to their nearest side: each a prop, the height in the picture of its
-# boxes' centre, and their least and greatest sizes, in pixels.
+# The robot's answers in docs/robot-behaviour.md › Colour recognition,
+# for the props it was tested with, straight ahead, by distance from the
+# camera's face to their nearest side: each a prop, the height in the
+# picture of its boxes' centre, and their least and greatest sizes, in
+# pixels.
 ROBOT_BOXES = [
     (Prop("ball", "red", 120, LENS_Y_CM + 30 + 2, 4), 303, (60, 71), (60, 71)),
     (Prop("ball", "red", 120, LENS_Y_CM + 60 + 2, 4), 260, (40, 41), (37, 40)),
@@ -162,8 +213,54 @@ def test_track_shows_only_where_nothing_hides_it():
     assert runs == [0, 255, 0, 255]
 
 
+class FakeTime:
+    """A clock and a sleep for `camera.Pace`, which take no real time."""
+
+    def __init__(self) -> None:
+        self.now_s = 100.0
+        self.slept_s: list[float] = []
+
+    def clock(self) -> float:
+        return self.now_s
+
+    def sleep(self, seconds: float) -> None:
+        self.slept_s.append(seconds)
+        self.now_s += seconds
+
+
+@pytest.mark.parametrize(
+    ("paced", "took_s", "slept_s"),
+    [
+        # What's left of its time once the answer was worked out.
+        (True, 0.03, [pytest.approx(0.07)]),
+        # Worked out after its time had passed: at once.
+        (True, 0.15, []),
+        (False, 0.03, []),
+    ],
+    ids=["paced", "late", "unpaced"],
+)
+def test_answer_goes_out_its_time_after_its_request(paced, took_s, slept_s):
+    fake = FakeTime()
+    pace = camera.Pace(paced, fake.clock, fake.sleep)
+    came_s = pace.now()
+    fake.now_s += took_s
+    pace.answer(came_s, 0.1)
+    assert fake.slept_s == slept_s
+
+
+def test_model_is_ready_later_on_a_programs_first_load():
+    # ADR-0030. The simulator's first load counts as a program's first.
+    fake = FakeTime()
+    pace = camera.Pace(True, fake.clock, fake.sleep)
+    assert pace.ready_s(100, 2, 1) == 102
+    assert pace.ready_s(100, 2, 1) == 101
+    pace.start_program()
+    assert pace.ready_s(100, 2, 1) == 102
+    assert camera.Pace(False, fake.clock, fake.sleep).ready_s(100, 2, 1) == 100
+
+
 def test_camera_is_read_once_it_is_opened(got, caplog):
-    # As on the robot (docs/robot-behaviour.md › Camera).
+    # As on the robot (docs/robot-behaviour.md › Pictures).
     assert got.read_camera_data() is None
 
     got.open_camera()
@@ -172,13 +269,68 @@ def test_camera_is_read_once_it_is_opened(got, caplog):
     assert not caplog.records
 
 
+def test_camera_left_open_is_read_until_closed(robot, connect_sdk):
+    # As on the robot (docs/robot-behaviour.md › Pictures): a program
+    # killed before the SDK's cleanup leaves the camera open.
+    killed = connect_sdk()
+    killed.open_camera()
+    got = connect_sdk()
+    assert got.read_camera_data() is not None
+
+    got.VISION.closeCamera(killed.VISION.camera_client_id)
+    assert got.read_camera_data() is None
+
+
+def test_face_card_reaching_behind_the_lens_is_drawn_without_its_picture():
+    # Along the robot's right side, facing it, from behind the lens at
+    # (100, 100) to where the picture's right side takes it in: its
+    # picture can't be placed, so its white shows.
+    card = Card(110.65, 106.6, 90, Face("A", "calm", "none", 12))
+    arena = replace(default_arena(), obstacles=(), props=(), cards=(card,))
+    without = replace(arena, cards=())
+    pose = Pose(100, 100 - mecanum.CAMERA.ahead_cm, 0)
+    assert camera.draw(arena, pose, mecanum.CAMERA) != camera.draw(
+        without, pose, mecanum.CAMERA
+    )
+
+
+@pytest.mark.parametrize(
+    ("pose", "facing_deg", "card_x_cm", "card_y_cm"),
+    [(Pose(100, 50, 0), 180, 100, 80), (Pose(100, 50, 90), 270, 70, 50)],
+    ids=["facing down", "facing right"],
+)
+def test_face_card_shows_its_picture_upright_where_it_stands(
+    pose, facing_deg, card_x_cm, card_y_cm
+):
+    # Person C, as `card_pictures` draws them: yellow hair above, skin in
+    # the middle, a green shirt below.
+    card = Card(card_x_cm, card_y_cm, facing_deg, Face("C", "calm", "none", 10))
+    arena = replace(default_arena(), obstacles=(), props=(), tracks=(), cards=(card,))
+    image = camera.draw(arena, pose, mecanum.CAMERA)
+
+    def colour(across: float, down: float) -> tuple[int, int, int]:
+        # `across` and `down` are shares of the card's face from its top
+        # left, as seen from in front.
+        point = card.face_point(
+            (across - 0.5) * card.width_cm(), (1 - down) * card.height_cm()
+        )
+        x, y = camera.where_shown(pose, mecanum.CAMERA, point)
+        return image.getpixel((round(x), round(y)))
+
+    hair, skin, shirt = colour(0.5, 0.17), colour(0.5, 0.5), colour(0.5, 0.97)
+    assert min(hair[:2]) > 1.6 * hair[2]
+    assert skin[0] > skin[1] > skin[2] and skin[1] < 1.6 * skin[2]
+    assert shirt[1] > 1.4 * max(shirt[0], shirt[2])
+    assert camera.seen_tags(arena, pose, mecanum.CAMERA) == []
+
+
 @pytest.mark.parametrize(
     ("pose", "card"),
     [
         # Facing up the arena, and a card facing back down it.
-        (Pose(100, 50, 0), Card(100, 100, 180, 3, 4)),
+        (Pose(100, 50, 0), Card(100, 100, 180, Tag(3, 4))),
         # Facing left, and a card facing right.
-        (Pose(100, 50, 90), Card(50, 50, 270, 7, 4)),
+        (Pose(100, 50, 90), Card(50, 50, 270, Tag(7, 4))),
     ],
     ids=["facing down", "facing right"],
 )
@@ -189,7 +341,7 @@ def test_card_shows_its_tags_cells_as_seen_from_in_front(pose, card):
         camera.where_shown(pose, mecanum.CAMERA, c) for c in camera.tag_square(card)
     ]
     (left, top), _, (right, bottom), _ = corners
-    cells = len(card.tag_cells())
+    cells = len(card.picture.cells())
 
     def cell(row: int, column: int) -> str:
         x = left + (column + 0.5) * (right - left) / cells
@@ -199,5 +351,79 @@ def test_card_shows_its_tags_cells_as_seen_from_in_front(pose, card):
     shown = tuple(
         "".join(cell(row, column) for column in range(cells)) for row in range(cells)
     )
-    assert shown == card.tag_cells()
+    assert shown == card.picture.cells()
     assert camera.seen_tags(arena, pose, mecanum.CAMERA) == [card]
+
+
+def test_hand_card_shows_its_picture_where_it_stands():
+    # An open hand, 45 cm ahead of the lens, facing it.
+    pose = Pose(100, 50, 0)
+    card = Card(100, 50 + mecanum.CAMERA.ahead_cm + 45, 180, Hand("palm"))
+    arena = replace(default_arena(), obstacles=(), props=(), tracks=(), cards=(card,))
+    image = camera.draw(arena, pose, mecanum.CAMERA)
+    [keypoints] = camera.hand_keypoints(card)
+
+    def colour(point: tuple[float, float, float]) -> tuple[int, int, int]:
+        x, y = camera.where_shown(pose, mecanum.CAMERA, point)
+        return image.getpixel((round(x), round(y)))
+
+    # Skin at its middle finger's middle joint, the card's white above
+    # its tip.
+    skin, above = colour(keypoints[10]), colour(card.face_point(0, card.height_cm()))
+    assert skin[0] > skin[1] > skin[2]
+    assert min(above) > 200
+    assert camera.seen_hands(arena, pose, mecanum.CAMERA) == [card]
+    assert camera.seen_faces(arena, pose, mecanum.CAMERA) == []
+
+
+@pytest.mark.parametrize("gesture", GESTURES)
+def test_hands_key_points_are_on_the_drawn_hands_in_their_box(gesture):
+    """ADR-0032: key points from where the drawing puts them; the box
+    round all of them, as the robot's.
+    """
+    picture = card_pictures.picture(Hand(gesture))
+    left, top, right, bottom = card_pictures.hand_box(gesture)
+    hands = card_pictures.hand_keypoints(gesture)
+    assert [len(hand) for hand in hands] == [21] * (2 if gesture == "heart_two" else 1)
+    for hand in hands:
+        for across, down in hand:
+            assert left <= across <= right
+            assert top <= down <= bottom
+            pixel = picture.getpixel(
+                (
+                    int(across * card_pictures.PICTURE_PX),
+                    int(down * card_pictures.PICTURE_PX),
+                )
+            )
+            assert pixel != (255, 255, 255)
+
+
+def test_text_card_shows_its_text_where_it_stands():
+    # Two lines, 30 cm ahead of the lens, facing it.
+    pose = Pose(100, 50, 0)
+    text = Text(("HI", "LO"), 2)
+    card = Card(100, 50 + mecanum.CAMERA.ahead_cm + 30, 180, text)
+    arena = replace(default_arena(), obstacles=(), props=(), tracks=(), cards=(card,))
+    image = camera.draw(arena, pose, mecanum.CAMERA).convert("L")
+    corners = camera.text_box(card)
+
+    def darkest(capitals: list[tuple[float, float, float]]) -> int:
+        points = [camera.where_shown(pose, mecanum.CAMERA, c) for c in capitals]
+        xs, ys = [round(x) for x, _ in points], [round(y) for _, y in points]
+        return image.crop((min(xs), min(ys), max(xs), max(ys))).getextrema()[0]
+
+    # Ink in each line's capitals; the card's white round the text.
+    assert all(darkest(line) < 100 for line in camera.text_capitals(card))
+    left, top = camera.where_shown(pose, mecanum.CAMERA, corners[0])
+    assert image.getpixel((round(left) - 3, round(top) - 3)) > 200
+    assert camera.seen_texts(arena, pose, mecanum.CAMERA) == [card]
+    assert camera.seen_hands(arena, pose, mecanum.CAMERA) == []
+
+
+@pytest.mark.parametrize("lines", [("Start",), ("Turn left", "at the", "GATE 3")])
+def test_text_cards_picture_is_its_cards_shape(lines):
+    picture = card_pictures.picture(Text(lines, 1))
+    width_cm, height_cm = Text(lines, 1).card_cm()
+    assert picture.width / picture.height == pytest.approx(
+        width_cm / height_cm, rel=0.01
+    )

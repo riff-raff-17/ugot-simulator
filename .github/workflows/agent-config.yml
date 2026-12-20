@@ -1,6 +1,6 @@
 # Runs on GitHub's runners for every pull request: fails if the tree
 # holds Claude Code configuration, which each contributor keeps in
-# their own checkout (see AGENTS.md). Blocks merging only while it's a
+# their own checkout (AGENTS.md › Claude Code). Blocks merging only while it's a
 # required status check on main.
 
 name: Agent config

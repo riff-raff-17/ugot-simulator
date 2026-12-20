@@ -18,24 +18,41 @@ Needs a Chromium that Playwright can start: its own, once
 `REQUIRED_VARIABLE` is set.
 """
 
+import io
 import json
 import logging
 import os
+import random
 import time
+from dataclasses import replace
 
 import pytest
-from playwright.sync_api import Browser, Page, expect, sync_playwright
+from PIL import Image, ImageChops
+from playwright.sync_api import Browser, Locator, Page, expect, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
 
-from ugot_simulator import camera, mecanum
-from ugot_simulator.arena import Arena, Junction
+from ugot_simulator import camera, mecanum, view_server
+from ugot_simulator.arena import (
+    POINT_DECIMALS,
+    QUARTER_PIECES,
+    Arena,
+    Face,
+    Hand,
+    Junction,
+    Text,
+    arc_points,
+)
 from ugot_simulator.arena_file import (
     arena_from_json,
-    arena_to_json,
     default_arena,
+    default_arena_json,
     load_arena,
 )
 from ugot_simulator.simulation import Snapshot
+
+# Drawing in software takes all the CPU there is, so beside other tests
+# these would gain nothing, and would delay tests that run in real time.
+pytestmark = pytest.mark.serial
 
 # Environment variables. Set to anything, a browser that can't start
 # fails the tests rather than skipping them, as in CI, where a skip
@@ -49,6 +66,13 @@ CHROMIUM_ARGS_VARIABLE = "VIEW_TEST_CHROMIUM_ARGS"
 # The longest the page may take to show what a test expects, in seconds:
 # longer than a page drawing in software on a busy machine takes.
 TIMEOUT_S = 10
+
+# The size of every page a test opens, in CSS pixels: smaller than
+# Playwright's own, and the size of the notebook frame in
+# README.md › Quickstart, which students watch the view in. `frame`, in
+# view/view.js, draws every animation frame, which in software costs
+# time with each pixel drawn.
+PAGE_SIZE = {"width": 800, "height": 500}
 
 # Resolves once the page has drawn two more frames, so with every state
 # it had received.
@@ -115,7 +139,7 @@ def page(browser: Browser, served):
     field the `arena` event hasn't (`_MISSING_FIELDS_LOGGED`).
     """
     server, *_ = served
-    page = browser.new_page()
+    page = browser.new_page(viewport=PAGE_SIZE)
     page.add_init_script(_MISSING_FIELDS_LOGGED)
     errors: list[str] = []
     page.on(
@@ -217,6 +241,16 @@ def test_panel_shows_the_robots_camera_until_unticked(page: Page):
     assert picture_stays_blank(page)
 
 
+def test_camera_picture_isnt_drawn_with_the_panel_closed(page: Page):
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+    toggle = page.locator("#toggle-panel")
+    toggle.click()
+    expect(page.locator("#panel")).to_be_hidden()
+    assert picture_stays_blank(page)
+    toggle.click()
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+
+
 # Run in the page before its own scripts: holds back every animation
 # frame until `window.framesHeld` is set to false, as a page loading
 # slowly may not draw until the arena and states have arrived.
@@ -235,11 +269,11 @@ def test_first_frame_after_the_arena_and_state_draws_without_webgl_errors(
 ):
     """The page's first frame can come after the arena and the robot are
     there, as when it loads slowly: the robot camera's pass then draws
-    before anything else has, which once left the mat undrawn. The page
-    fixture's frames always come first, so this test opens its own.
+    before anything else has. The page fixture's frames always come
+    first, so this test opens its own.
     """
     server, simulation, *_ = served
-    page = browser.new_page()
+    page = browser.new_page(viewport=PAGE_SIZE)
     page.add_init_script(_HOLD_FRAMES)
     messages: list[str] = []
     page.on("console", lambda message: messages.append(message.text))
@@ -319,17 +353,196 @@ def test_camera_picture_shows_a_tag_where_the_simulators_camera_does(
 
     width = page.evaluate(_DARK_BOX, [0, 0, 0, 0])["width"]
     scale = width / camera.WIDTH_PX
-    margin = 10  # Pixels around the square that it's looked for in.
+    margin_px = 10  # Around the square, where it's looked for.
     area = [
-        round(expected[0] * scale) - margin,
-        round(expected[1] * scale) - margin,
-        round(expected[2] * scale) + margin,
-        round(expected[3] * scale) + margin,
+        round(expected[0] * scale) - margin_px,
+        round(expected[1] * scale) - margin_px,
+        round(expected[2] * scale) + margin_px,
+        round(expected[3] * scale) + margin_px,
     ]
     found = page.evaluate(_DARK_BOX, area)["box"]
     assert found is not None
     # Each edge within 2 of the picture's pixels, for its edges' smoothing.
     assert found == [pytest.approx(edge * scale, abs=2) for edge in expected]
+
+
+def test_camera_picture_shows_a_face_card_where_the_simulators_camera_does(
+    page: Page, served
+):
+    """As for a tag: the dark of person B's hair, brows and eyes, from the
+    picture the view server serves, falls in the same place in the
+    view's camera as in camera.py's (ADR-0032).
+    """
+    _, simulation, *_ = served
+    arena = arena_from_json(
+        {
+            "width_cm": 100,
+            "depth_cm": 80,
+            "start": {"x_cm": 50, "y_cm": 30},
+            "cards": [
+                {
+                    "face": "B",
+                    "x_cm": 50,
+                    "y_cm": 79.85,
+                    "facing_deg": 180,
+                    "face_cm": 10,
+                }
+            ],
+        }
+    )
+    simulation.use_arena(arena)
+    # The new arena's state, which the stream sends after its arena.
+    expect(page.locator("#position")).to_have_text(
+        readings(simulation.snapshot())["#position"]
+    )
+    page.evaluate(_TWO_FRAMES)
+    picture = camera.draw(arena, arena.start, mecanum.CAMERA)
+    # As `_DARK_BOX` finds it.
+    dark = Image.eval(picture, lambda value: 255 if value < 80 else 0)
+    red, green, blue = dark.split()
+    expected = ImageChops.multiply(ImageChops.multiply(red, green), blue).getbbox()
+    assert expected is not None
+
+    width = page.evaluate(_DARK_BOX, [0, 0, 0, 0])["width"]
+    scale = width / camera.WIDTH_PX
+    margin_px = 10
+    area = [
+        round(expected[0] * scale) - margin_px,
+        round(expected[1] * scale) - margin_px,
+        round(expected[2] * scale) + margin_px,
+        round(expected[3] * scale) + margin_px,
+    ]
+    # Once the arena and the picture have come.
+    page.wait_for_function(f"(area) => ({_DARK_BOX})(area).box !== null", arg=area)
+    page.evaluate(_TWO_FRAMES)
+    found = page.evaluate(_DARK_BOX, area)["box"]
+    # Each edge within 3 of the picture's pixels, for the picture's
+    # filtering as well as its edges' smoothing.
+    assert found == [pytest.approx(edge * scale, abs=3) for edge in expected]
+
+
+def test_card_picture_that_failed_to_load_is_asked_for_again(page: Page, served):
+    _, simulation, *_ = served
+    asked = []
+
+    def answer(route) -> None:
+        asked.append(route.request.url)
+        if len(asked) == 1:
+            # No picture, as from a simulator stopped partway.
+            route.fulfill(status=200, content_type="image/png", body=b"")
+        else:
+            route.continue_()
+
+    page.route("**/card-picture*", answer)
+    arena = arena_from_json(
+        {
+            "width_cm": 100,
+            "depth_cm": 80,
+            "start": {"x_cm": 50, "y_cm": 30},
+            "cards": [{"face": "B", "x_cm": 50, "y_cm": 79.85, "facing_deg": 180}],
+        }
+    )
+    simulation.use_arena(arena)
+    page.wait_for_function(
+        "performance.getEntriesByType('resource').some((e) => e.name.includes('card-picture'))",
+        timeout=TIMEOUT_S * 1000,
+    )
+    assert len(asked) == 1
+    # The same arena again, as when it's saved.
+    simulation.use_arena(replace(arena))
+    page.wait_for_function(
+        "performance.getEntriesByType('resource').filter((e) => e.name.includes('card-picture')).length === 2",
+        timeout=TIMEOUT_S * 1000,
+    )
+    assert asked == [asked[0]] * 2
+
+
+# Run in the page before its own scripts: adds up the bytes WebGL takes
+# into its buffers, in `window.bufferBytes`.
+_COUNT_BUFFER_BYTES = """(() => {
+  window.bufferBytes = 0;
+  const gl = WebGL2RenderingContext.prototype;
+  const part = gl.bufferSubData;
+  gl.bufferSubData = function (target, offset, data, from, length) {
+    window.bufferBytes += length ? length * data.BYTES_PER_ELEMENT : data.byteLength;
+    return part.apply(this, arguments);
+  };
+  const whole = gl.bufferData;
+  gl.bufferData = function (target, data) {
+    if (data?.byteLength) window.bufferBytes += data.byteLength;
+    return whole.apply(this, arguments);
+  };
+})();"""
+
+
+def test_trail_is_sent_to_the_graphics_card_only_as_it_grows(page: Page, served):
+    _, simulation, clock, _ = served
+    page.add_init_script(_COUNT_BUFFER_BYTES)
+    page.reload()
+    position = page.locator("#position")
+    expect(position).to_have_text(readings(simulation.snapshot())["#position"])
+    page.evaluate(_TWO_FRAMES)
+
+    # Still, at its start: nothing of the trail has changed.
+    page.evaluate("window.bufferBytes = 0")
+    page.evaluate(_TWO_FRAMES)
+    assert page.evaluate("window.bufferBytes") == 0
+
+    simulation.start_move(mecanum.motion(0, 10, 0), 5)
+    clock.now_s += 2
+    expect(position).to_have_text(readings(simulation.snapshot())["#position"])
+    page.evaluate(_TWO_FRAMES)
+    # What it grew by, and not the whole of what it can hold.
+    assert 0 < page.evaluate("window.bufferBytes") < 100_000
+
+
+def scene_picture(page: Page) -> Image.Image:
+    """Returns what the 3D view shows, once the page has drawn two more
+    frames.
+    """
+    page.evaluate(_TWO_FRAMES)
+    picture = page.locator("#scene canvas:not(#editor-overlay)").screenshot()
+    return Image.open(io.BytesIO(picture)).convert("RGB")
+
+
+def test_trail_is_cleared_when_the_simulator_restarts_whatever_its_clock_reads(
+    page: Page, served
+):
+    """The page reconnects to a simulator started again with the same
+    arena, which has run for longer than the last one had: its states'
+    times never go back.
+    """
+    server, simulation, clock, _ = served
+    position = page.locator("#position")
+    expect(position).to_have_text(readings(simulation.snapshot())["#position"])
+    at_start = scene_picture(page)
+
+    simulation.start_move(mecanum.motion(0, 10, 0), 5)
+    clock.now_s += 5
+    expect(position).to_have_text(readings(simulation.snapshot())["#position"])
+    page.evaluate(_TWO_FRAMES)
+    server.close()
+    expect(page.locator("#connection")).not_to_contain_class("connected")
+
+    restarted = mecanum.simulation(default_arena(), clock)
+    clock.now_s += 10
+    again = view_server.ViewServer(
+        "127.0.0.1",
+        server.port,
+        restarted,
+        view_server.WarningLog(),
+        default_arena_json(),
+        None,
+        server.arena_folder,
+    )
+    again.start()
+    try:
+        expect(page.locator("#time")).to_have_text(
+            readings(restarted.snapshot())["#time"]
+        )
+        assert ImageChops.difference(at_start, scene_picture(page)).getbbox() is None
+    finally:
+        again.close()
 
 
 def test_panel_shows_the_state_as_the_robot_moves(page: Page, served):
@@ -380,6 +593,31 @@ def test_warnings_are_listed_until_a_program_starts(page: Page, served):
         warning_log.program_started()
         expect(warnings).to_have_text(["the simulator's"])
         expect(skipped_note).to_be_hidden()
+    finally:
+        logger.removeHandler(warning_log)
+
+
+def test_warnings_stay_listed_when_the_arena_changes(page: Page, served):
+    _, simulation, _, warning_log = served
+    warnings = page.locator("#warnings li:not(.none)")
+    logger = logging.getLogger("test_view_page")
+    logger.addHandler(warning_log)
+    try:
+        logger.warning("the simulator's")
+        logger.warning("a program's", extra={"from_program": True})
+        expect(warnings).to_have_text(["the simulator's", "a program's"])
+
+        simulation.use_arena(
+            arena_from_json(
+                {"width_cm": 100, "depth_cm": 80, "start": {"x_cm": 50, "y_cm": 30}}
+            )
+        )
+        # The new arena's state, which the stream sends after its arena.
+        expect(page.locator("#position")).to_have_text(
+            readings(simulation.snapshot())["#position"]
+        )
+        expect(warnings).to_have_text(["the simulator's", "a program's"])
+        expect(page.locator("#skipped-note")).to_be_visible()
     finally:
         logger.removeHandler(warning_log)
 
@@ -500,6 +738,22 @@ def test_mat_is_drawn_again_only_when_its_size_or_tracks_change(page: Page):
         f"window.canvasesUploaded.filter((px) => px === {wider_px}).length === 2",
         timeout=TIMEOUT_S * 1000,
     )
+
+
+def test_mat_of_an_arena_over_the_size_limit_is_drawn_no_larger(page: Page):
+    page.add_init_script(_LIST_CANVAS_UPLOADS)
+    page.reload()
+    start_editing(page)
+    width = page.locator("#editor-width")
+    width.fill("3000")
+    width.dispatch_event("change")
+    expect(page.locator("#editor-problems")).to_contain_text("at most")
+    # arena.js's `MAT_MOST_PX`, which the mat's width is drawn at.
+    page.wait_for_function(
+        "window.canvasesUploaded.includes(4096)", timeout=TIMEOUT_S * 1000
+    )
+    page.evaluate(_TWO_FRAMES)
+    assert max(page.evaluate("window.canvasesUploaded")) == 4096
 
 
 def test_editor_shows_the_simulators_problems_and_saves_only_without_them(
@@ -709,6 +963,121 @@ def test_chosen_things_fields_keep_the_focus_and_what_is_typed(page: Page, serve
     assert (box.x_cm, box.y_cm, box.height_cm) == (40, 200, 50)
 
 
+def chosen_field(page: Page, label: str):
+    """Returns the field, of what's chosen, whose label has `label`."""
+    field = page.locator("#editor-selected label.field", has_text=label)
+    return field.locator("select, input, textarea")
+
+
+def test_card_is_placed_and_what_it_shows_set_in_its_fields(page: Page, served):
+    _, simulation, *_ = served
+    start_editing(page)
+    page.locator("[data-tool=card]").click()
+    page.mouse.click(*on_page(page, simulation.arena, 60, 120))
+    expect(page.locator("#editor-selected-title")).to_have_text("Card 5")
+    expect(chosen_field(page, "Tag ID")).to_have_value("4")
+
+    chosen_field(page, "Shows").select_option("face")
+    chosen_field(page, "Person").select_option("B")
+    chosen_field(page, "Emotion").select_option("happy")
+    chosen_field(page, "Mask").select_option("worn")
+    chosen_field(page, "Facing").select_option("90")
+    face_width = chosen_field(page, "Face width")
+    face_width.fill("8")
+    face_width.dispatch_event("change")
+
+    page.locator("#editor-name").fill("faces")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    card = simulation.arena.cards[4]
+    assert (card.x_cm, card.y_cm, card.facing_deg) == (60, 120, 90)
+    assert card.picture == Face("B", "happy", "worn", 8)
+
+
+def test_hand_card_shows_a_gesture_chosen_by_its_students_name(page: Page, served):
+    _, simulation, *_ = served
+    start_editing(page)
+    page.locator("[data-tool=card]").click()
+    page.mouse.click(*on_page(page, simulation.arena, 60, 120))
+    chosen_field(page, "Shows").select_option("hand")
+    # A heart, as gesture recognition names it: "heart_two".
+    chosen_field(page, "Gesture").select_option(label="heart")
+    chosen_field(page, "Facing").select_option("90")
+    expect(chosen_field(page, "size")).to_have_count(0)
+    expect(chosen_field(page, "width")).to_have_count(0)
+
+    page.locator("#editor-name").fill("hands")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    assert simulation.arena.cards[4].picture == Hand("heart_two")
+
+
+def test_text_card_keeps_the_lines_a_text_card_can_have(page: Page, served):
+    _, simulation, *_ = served
+    start_editing(page)
+    page.locator("[data-tool=card]").click()
+    page.mouse.click(*on_page(page, simulation.arena, 60, 120))
+    chosen_field(page, "Shows").select_option("text")
+    lines = chosen_field(page, "Lines")
+    expect(lines).to_have_value("Start")
+    # Letters with accents and marks dropped, spaces at either end and
+    # empty lines too.
+    lines.fill(" Turn left! \n\nat Café 3\nfourth\nfifth")
+    lines.dispatch_event("change")
+    expect(lines).to_have_value("Turn left\nat Caf 3\nfourth")
+    capitals = chosen_field(page, "Capitals")
+    capitals.fill("2")
+    capitals.dispatch_event("change")
+
+    page.locator("#editor-name").fill("signs")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    assert simulation.arena.cards[4].picture == Text(
+        ("Turn left", "at Caf 3", "fourth"), 2
+    )
+
+
+def test_undo_and_redo_of_what_a_card_shows_bring_its_own_fields(page: Page, served):
+    _, simulation, *_ = served
+    start_editing(page)
+    # The 1st card, against the far wall.
+    page.mouse.click(*on_page(page, simulation.arena, 150, 238))
+    expect(page.locator("#editor-selected-title")).to_have_text("Card 1")
+    chosen_field(page, "Shows").select_option("face")
+    expect(chosen_field(page, "Person")).to_have_value("A")
+
+    page.locator("#editor-undo").click()
+    expect(chosen_field(page, "Shows")).to_have_value("tag")
+    expect(chosen_field(page, "Tag ID")).to_have_value("0")
+    expect(chosen_field(page, "Person")).to_have_count(0)
+
+    page.locator("#editor-redo").click()
+    expect(chosen_field(page, "Shows")).to_have_value("face")
+    expect(chosen_field(page, "Person")).to_have_value("A")
+    expect(chosen_field(page, "Tag ID")).to_have_count(0)
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+
+
+def test_card_facing_a_whole_turn_from_the_menus_is_shown_in_it(
+    page: Page, served, tmp_path
+):
+    _, simulation, *_ = served
+    value = default_arena_json()
+    # The 4th card, against the left wall: -90 for the menu's 270.
+    value["cards"][3]["facing_deg"] = -90
+    (tmp_path / "turned.json").write_text(json.dumps(value), encoding="utf-8")
+    choice = page.locator("#arena-file")
+    choice.focus()
+    choice.select_option("turned.json")
+    page.locator("#use-arena").click()
+    expect(page.locator("#arena-status")).to_contain_text("Using turned.json")
+
+    start_editing(page)
+    page.mouse.click(*on_page(page, simulation.arena, 2, 120))
+    expect(page.locator("#editor-selected-title")).to_have_text("Card 4")
+    expect(chosen_field(page, "Facing")).to_have_value("270")
+
+
 def test_chosen_wall_moves_when_dragged(page: Page, served):
     _, simulation, *_ = served
     arena = simulation.arena
@@ -802,11 +1171,174 @@ def test_track_end_dragged_onto_another_tracks_straight_piece_joins_it(
     assert Junction(220, 110, 3) in simulation.arena.junctions()
 
 
+def test_typed_point_moves_the_tracks_that_join_there(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    # The end of the default arena's track from (150, 140), where it
+    # joins the loop at (175, 180).
+    page.mouse.click(*on_page(page, arena, 175, 180))
+    expect(page.locator("#editor-selected-title")).to_have_text("Track 4")
+    x = chosen_field(page, "Point 2 x")
+    x.fill("180")
+    x.dispatch_event("change")
+
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+    page.locator("#editor-name").fill("typed")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    assert Junction(180, 180, 3) in simulation.arena.junctions()
+
+
+def test_curve_end_dragged_moves_the_tracks_that_join_there(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    page.locator("[data-tool=track]").click()
+    for point in ((40, 80), (40, 120)):
+        page.mouse.click(*on_page(page, arena, *point))
+    page.keyboard.press("Escape")
+    # Up from (60, 40), then a quarter turn left round (40, 60), ending
+    # at the first track's first point.
+    for point in ((60, 40), (60, 60)):
+        page.mouse.click(*on_page(page, arena, *point))
+    page.keyboard.press("c")
+    page.mouse.click(*on_page(page, arena, 40, 80))
+    page.keyboard.press("Escape")
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+
+    # To an eighth of a turn.
+    page.locator("[data-tool=select]").click()
+    page.mouse.move(*on_page(page, arena, 40, 80))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 54.14, 74.14), steps=5)
+    page.mouse.up()
+
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+    page.locator("#editor-name").fill("curve")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    straight, curved = simulation.arena.tracks[-2:]
+    assert straight.points[0] == curved.points[-1] == (54.14, 74.14)
+
+
+# Resolves to `curveEnd`'s answer for each of `curves`, as
+# `[start, centre, turn_deg]`, with `rules`.
+_CURVE_ENDS = """async ([curves, rules]) => {
+  const { curveEnd } = await import('./editor.js');
+  return curves.map(([start, centre, turn]) => curveEnd(start, centre, turn, rules));
+}"""
+
+
+def test_editor_works_out_a_curves_end_as_the_simulator_does(page: Page):
+    rng = random.Random(75)
+    curves = [
+        [
+            [round(rng.uniform(0, 300), 2), round(rng.uniform(0, 300), 2)],
+            [round(rng.uniform(0, 300), 1), round(rng.uniform(0, 300), 1)],
+            rng.choice([round(rng.uniform(-360, 360), 1), rng.randrange(-360, 361, 5)]),
+        ]
+        for _ in range(2000)
+    ]
+    # Ends exactly halfway between two hundredths, which round to even.
+    curves += [
+        [[70.125, 50.375], [70.125, 80.375], 90],
+        [[70.375, 50.125], [70.375, 80.125], 90],
+    ]
+    # Curves the simulator refuses.
+    curves += [
+        [[10, 10], [10, 10], 90],
+        [[10, 10], [20, 10], 0],
+        [[10, 10], [20, 10], 400],
+    ]
+
+    ends = page.evaluate(
+        _CURVE_ENDS,
+        [
+            curves,
+            {"curve_quarter_pieces": QUARTER_PIECES, "point_decimals": POINT_DECIMALS},
+        ],
+    )
+
+    for (start, centre, turn), end in zip(curves, ends, strict=True):
+        try:
+            expected = list(arc_points(tuple(start), tuple(centre), turn)[-1])
+        except ValueError:
+            expected = None
+        assert end == expected, (start, centre, turn)
+
+
+def test_turned_card_stays_against_its_wall(page: Page, served):
+    _, simulation, *_ = served
+    start_editing(page)
+    # The 4th card, against the left wall, facing right.
+    page.mouse.click(*on_page(page, simulation.arena, 2, 120))
+    expect(page.locator("#editor-selected-title")).to_have_text("Card 4")
+    page.keyboard.press("r")
+
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+    page.locator("#editor-name").fill("turned")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    card = simulation.arena.cards[3]
+    footprint = card.footprint()
+    assert (card.facing_deg, card.y_cm) == (0, 120)
+    assert footprint.x_cm - footprint.width_cm / 2 == pytest.approx(0)
+
+
+def test_undo_keeps_what_is_chosen_where_it_has_moved_to(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    title = page.locator("#editor-selected-title")
+    page.mouse.click(*on_page(page, arena, 35, 210))  # The 1st box.
+    page.keyboard.press("Delete")
+    page.mouse.click(*on_page(page, arena, 265, 30))  # The 2nd, now the 1st.
+    expect(title).to_have_text("Box 1")
+
+    page.keyboard.press("Control+z")
+    expect(title).to_have_text("Box 2")
+    expect(chosen_field(page, "x, cm")).to_have_value("265")
+    page.keyboard.press("Control+y")
+    expect(title).to_have_text("Box 1")
+    expect(chosen_field(page, "x, cm")).to_have_value("265")
+
+
+def test_shift_drag_while_editing_leaves_the_view_where_it_is(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    page.keyboard.down("Shift")
+    page.mouse.move(*on_page(page, arena, 60, 150))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 60, 60), steps=5)
+    page.mouse.up()
+    page.keyboard.up("Shift")
+
+    page.mouse.click(*on_page(page, arena, 35, 210))
+    expect(page.locator("#editor-selected-title")).to_have_text("Box 1")
+
+
+def test_size_field_emptied_shows_the_size_kept(page: Page, served):
+    _, simulation, *_ = served
+    start_editing(page)
+    width = page.locator("#editor-width")
+    width.fill("")
+    width.press("Enter")
+    expect(width).to_have_value("300")
+
+    page.mouse.click(*on_page(page, simulation.arena, 35, 210))  # The 1st box.
+    box_width = chosen_field(page, "Width")
+    box_width.fill("")
+    box_width.press("Enter")
+    expect(box_width).to_have_value(f"{simulation.arena.obstacles[0].width_cm:g}")
+
+
 def test_arena_files_are_used_saved_as_and_deleted_from_the_page(
     page: Page, served, tmp_path
 ):
     _, simulation, *_ = served
-    small = arena_to_json(default_arena()) | {"width_cm": 310}
+    small = default_arena_json() | {"width_cm": 310}
     for name in ("small.json", "other.json"):
         (tmp_path / name).write_text(json.dumps(small), encoding="utf-8")
     choice = page.locator("#arena-file")
@@ -847,17 +1379,22 @@ def test_arena_files_are_used_saved_as_and_deleted_from_the_page(
     assert simulation.arena == default_arena()
 
 
-# Where looks.js keeps the robot's look, in `localStorage`.
+# looks.js's `STORAGE_KEY`: where it keeps the robot's look, in
+# `localStorage`.
 LOOK_KEY = "ugot-simulator.robot-look"
 
-# The garage's choices, by its fields' selectors, as `DEFAULT_LOOK` in
-# looks.js has them.
+# The parts the garage has pictures of, by a look's field, as its tabs'
+# `data-part` names them.
+PARTS = ("scheme", "rim", "decal", "topper")
+
+# The garage's choices, by a look's field, as `DEFAULT_LOOK` in looks.js
+# has them.
 CLASSIC_LOOK = {
-    "#garage-scheme": "classic",
-    "#garage-rim": "classic",
-    "#garage-decal": "none",
-    "#garage-topper": "none",
-    "#garage-name": "",
+    "scheme": "classic",
+    "rim": "classic",
+    "decal": "none",
+    "topper": "none",
+    "name": "",
 }
 
 
@@ -865,6 +1402,33 @@ def open_garage(page: Page) -> None:
     page.locator("#open-garage").click()
     expect(page.locator("#garage")).to_be_visible()
     expect(page.locator("#watching")).to_be_hidden()
+
+
+def show_part(page: Page, part: str) -> None:
+    """Shows the garage's pictures of `part`, one of `PARTS`."""
+    page.locator(f'#garage-parts [data-part="{part}"]').click()
+
+
+def tile(page: Page, part: str, value: str) -> Locator:
+    """Returns the garage's picture of `value` for `part`."""
+    return page.locator(f'#garage-tiles [data-part="{part}"] [data-value="{value}"]')
+
+
+def choose(page: Page, part: str, value: str) -> None:
+    show_part(page, part)
+    tile(page, part, value).click()
+
+
+def expect_look_shown(page: Page, look: dict[str, str]) -> None:
+    """Expects the garage's panel to show `look`, as `CLASSIC_LOOK` gives
+    one: one chosen picture of each part, and the name.
+    """
+    for part in PARTS:
+        chosen = page.locator(
+            f'#garage-tiles [data-part="{part}"] [aria-pressed="true"]'
+        )
+        expect(chosen).to_have_attribute("data-value", look[part])
+    expect(page.locator("#garage-name")).to_have_value(look["name"])
 
 
 def warnings_logged(page: Page) -> list[str]:
@@ -1044,17 +1608,17 @@ def test_every_look_is_built_without_giving_way(page: Page):
     warnings = warnings_logged(page)
     open_garage(page)
     page.locator("#garage-name").fill("Rover 7")
-    for field in ("#garage-scheme", "#garage-rim", "#garage-decal", "#garage-topper"):
-        select = page.locator(field)
-        for value in select.locator("option").evaluate_all(
-            "options => options.map((option) => option.value)"
-        ):
-            select.select_option(value)
+    for part in PARTS:
+        show_part(page, part)
+        for value in page.locator(
+            f'#garage-tiles [data-part="{part}"] [data-value]'
+        ).evaluate_all("tiles => tiles.map((tile) => tile.dataset.value)"):
+            tile(page, part, value).click()
             page.evaluate(_TWO_FRAMES)
-    page.locator("#garage-scheme").select_option("custom")
+    choose(page, "scheme", "custom")
     page.locator("#garage-body").fill("#ffffff")
     page.locator("#garage-accent").fill("#123456")
-    page.locator("#garage-topper").select_option("spoiler")
+    choose(page, "topper", "spoiler")
     page.evaluate(_TWO_FRAMES)
     page.locator("#garage-done").click()
     page.evaluate(_TWO_FRAMES)
@@ -1063,8 +1627,8 @@ def test_every_look_is_built_without_giving_way(page: Page):
 
 def test_robot_look_is_kept_after_a_reload(page: Page):
     open_garage(page)
-    page.locator("#garage-scheme").select_option("lava")
-    page.locator("#garage-decal").select_option("number")
+    choose(page, "scheme", "lava")
+    choose(page, "decal", "number")
     page.locator("#garage-number").fill("42")
     page.locator("#garage-number").dispatch_event("change")
     page.locator("#garage-name").fill("Zippy")
@@ -1072,10 +1636,11 @@ def test_robot_look_is_kept_after_a_reload(page: Page):
 
     page.reload()
     open_garage(page)
-    expect(page.locator("#garage-scheme")).to_have_value("lava")
-    expect(page.locator("#garage-decal")).to_have_value("number")
+    expect_look_shown(
+        page, CLASSIC_LOOK | {"scheme": "lava", "decal": "number", "name": "Zippy"}
+    )
+    show_part(page, "decal")
     expect(page.locator("#garage-number")).to_have_value("42")
-    expect(page.locator("#garage-name")).to_have_value("Zippy")
 
 
 @pytest.mark.parametrize(
@@ -1086,7 +1651,7 @@ def test_robot_look_is_kept_after_a_reload(page: Page):
             json.dumps(
                 {"scheme": "lava", "rim": "square", "topper": 3, "name": "Z" * 20}
             ),
-            CLASSIC_LOOK | {"#garage-scheme": "lava", "#garage-name": "Z" * 12},
+            CLASSIC_LOOK | {"scheme": "lava", "name": "Z" * 12},
         ),
     ],
     ids=["unreadable", "some-fields-wrong"],
@@ -1099,8 +1664,116 @@ def test_kept_look_takes_the_classic_choice_for_what_it_gets_wrong(
     )
     page.reload()
     open_garage(page)
-    for selector, value in shown.items():
-        expect(page.locator(selector)).to_have_value(value)
+    expect_look_shown(page, shown)
+
+
+# Returns, for each of the garage's pictures of `part`, whether it's
+# drawn: more than one colour.
+_PICTURES_DRAWN = """(part) => [...document.querySelectorAll(
+  `#garage-tiles [data-part="${part}"] canvas`)].map((canvas) => {
+  const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+  for (let i = 4; i < data.length; i += 4) {
+    if (data[i] !== data[0] || data[i + 1] !== data[1] || data[i + 2] !== data[2]) return true;
+  }
+  return false;
+})"""
+
+
+def test_garage_draws_a_picture_of_each_choice_of_the_part_shown(page: Page):
+    """Each picture is drawn into a corner of the view's canvas and copied
+    out (`Garage._drawPictures`): copied from anywhere else, it would be
+    one colour.
+    """
+    open_garage(page)
+    for part in PARTS:
+        show_part(page, part)
+        page.evaluate(_TWO_FRAMES)
+        drawn = page.evaluate(_PICTURES_DRAWN, part)
+        assert drawn and all(drawn), f"{part}: {drawn}"
+
+
+# The farthest any point of a topper may reach from the middle of its
+# picture, in shares of the picture's half width or half height: short
+# of its edge.
+TOPPER_REACH_LIMIT = 0.97
+
+# Resolves to the farthest each topper's points reach from the middle of
+# the topper picture, in shares of its half width or half height, for a
+# robot of `shape`, the `arena` event's `robot`. A topper's parts are
+# those `dressedRobot` adds to a robot without a look, as it adds them
+# last when the look has no name.
+_TOPPER_REACH = """async (shape) => {
+  const THREE = await import('three');
+  const { dressedRobot, DEFAULT_LOOK, TOPPERS } = await import('./looks.js');
+  const { PICTURE_ASPECT, PICTURE_VIEWS } = await import('./garage.js');
+  const [position, target, fov] = PICTURE_VIEWS.above(shape);
+  const camera = new THREE.PerspectiveCamera(fov, PICTURE_ASPECT, 1, 500);
+  camera.position.set(...position);
+  camera.lookAt(...target);
+  camera.updateMatrixWorld();
+  const plain = dressedRobot(shape, DEFAULT_LOOK);
+  const plainParts = plain.object.children.length;
+  plain.dispose();
+  const reach = {};
+  const point = new THREE.Vector3();
+  for (const topper of Object.keys(TOPPERS)) {
+    const robot = dressedRobot(shape, { ...DEFAULT_LOOK, topper });
+    robot.object.updateMatrixWorld(true);
+    reach[topper] = 0;
+    for (const part of robot.object.children.slice(plainParts)) {
+      part.traverse((object) => {
+        if (!object.isMesh) return;
+        const corners = object.geometry.getAttribute('position');
+        for (let i = 0; i < corners.count; i++) {
+          point.fromBufferAttribute(corners, i).applyMatrix4(object.matrixWorld).project(camera);
+          reach[topper] = Math.max(reach[topper], Math.abs(point.x), Math.abs(point.y));
+        }
+      });
+    }
+    robot.dispose();
+  }
+  return reach;
+}"""
+
+
+def test_each_topper_is_whole_in_its_picture(page: Page, served):
+    _, simulation, *_ = served
+    shape = view_server.arena_message(simulation)["robot"]
+    reach = page.evaluate(_TOPPER_REACH, shape)
+    assert all(reach[topper] > 0 for topper in reach if topper != "none"), reach
+    too_far = {
+        topper: round(share, 2)
+        for topper, share in reach.items()
+        if share > TOPPER_REACH_LIMIT
+    }
+    assert not too_far
+
+
+def test_pointing_at_a_picture_tries_it_on_and_only_a_click_keeps_it(page: Page):
+    open_garage(page)
+    show_part(page, "rim")
+    note = page.locator("#garage-trying")
+    tile(page, "rim", "hypno").hover()
+    expect(note).to_have_text("Trying on Hypno rims · click to keep it")
+    page.locator("#garage-name").hover()
+    expect(note).to_be_hidden()
+    assert page.evaluate(f"localStorage.getItem({json.dumps(LOOK_KEY)})") is None
+
+    tile(page, "rim", "hypno").click()
+    expect(note).to_be_hidden()
+    expect_look_shown(page, CLASSIC_LOOK | {"rim": "hypno"})
+    kept = page.evaluate(f"localStorage.getItem({json.dumps(LOOK_KEY)})")
+    assert json.loads(kept)["rim"] == "hypno"
+
+
+def test_garage_buttons_stay_in_view_while_the_panel_scrolls(page: Page):
+    open_garage(page)
+    panel = page.locator("#panel")
+    assert panel.evaluate("(panel) => panel.scrollHeight > panel.clientHeight")
+    for end in ("0", "panel.scrollHeight"):
+        panel.evaluate(f"(panel) => panel.scrollTo(0, {end})")
+        for button in ("#garage-random", "#garage-reset", "#garage-done"):
+            expect(page.locator(button)).to_be_in_viewport(ratio=1)
 
 
 def test_look_that_fails_to_build_gives_way_to_the_robot_without_one(page: Page):

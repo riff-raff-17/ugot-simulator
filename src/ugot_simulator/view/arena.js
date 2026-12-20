@@ -10,10 +10,20 @@ import * as THREE from 'three';
 
 // How thick the walls are, outside the arena's floor.
 export const WALL_THICKNESS_CM = 2;
-// Pixels per centimetre in the mat's texture.
+// Pixels per centimetre in the mat's texture, and the longest the
+// texture's side may be, in pixels: longer, some graphics cards draw
+// it black. A mat that would be longer gets fewer pixels per
+// centimetre.
 const MAT_PX_PER_CM = 4;
+const MAT_MOST_PX = 4096;
 // How wide a track's tape is: arena.py's `TRACK_CM`.
 const TRACK_CM = 2;
+// The mat's lines: one every `MAT_LINE_STEP_CM`, and every
+// `MAT_MAJOR_EVERY`th heavier, as camera.py's `_LINE_STEP_CM` and
+// `_MAJOR_EVERY`.
+export const MAT_LINE_STEP_CM = 10;
+const MAT_MAJOR_EVERY = 5;
+const MAT_MAJOR_STEP_CM = MAT_LINE_STEP_CM * MAT_MAJOR_EVERY;
 
 const COLOURS = {
   mat: '#f4f1e8',
@@ -41,10 +51,10 @@ const PROP_COLOURS = {
 const BALL_SEGMENTS = [24, 16];
 // Pixels per cell of a card's tag in its texture.
 const TAG_PX_PER_CELL = 8;
-// A card's ID label: how far its middle is above the card's top, in
+// A card's label: how far its bottom is above the card's top, in
 // centimetres; its height, as a share of the view's; and its texture's
-// size.
-const LABEL_ABOVE_CM = 6;
+// least width and its height, in pixels.
+const LABEL_ABOVE_CM = 2;
 const LABEL_SCREEN_SHARE = 0.05;
 const LABEL_PX = [128, 56];
 
@@ -58,12 +68,12 @@ export function sceneZ(arena, yCm) {
 
 // Returns a group holding `arena`, as the `arena` event sends one, with
 // the cards' ID labels in a group of their own, its
-// `userData.tagLabels`. `maxAnisotropy` is the renderer's, for a mat
+// `userData.cardLabels`. `maxAnisotropy` is the renderer's, for a mat
 // that stays sharp seen at a low angle. `shown`, a group this returned
 // that the new one replaces, if any, lends it its mat's picture when
 // the arena's size and tracks are the same, as drawing and uploading a
-// new one is slow for some computers' GPUs, at each change in the
-// editor. Pass the new group to `disposeArena` with `shown`.
+// new one is slow for some computers' GPUs. Pass the new group to
+// `disposeArena` with `shown`.
 export function buildArena(arena, maxAnisotropy, shown = null) {
   const group = new THREE.Group();
 
@@ -148,24 +158,38 @@ export function buildArena(arena, maxAnisotropy, shown = null) {
     labels.add(buildCardLabel(arena, card));
   }
   group.add(labels);
-  group.userData.tagLabels = labels;
+  group.userData.cardLabels = labels;
   return group;
 }
 
+// Returns a hand card's gesture, as gesture recognition names it, in a
+// student's words.
+export function gestureName(gesture) {
+  return gesture === 'heart_two' ? 'heart' : gesture;
+}
+
+// Returns a text card's `lines`, top first, as its label names them: its
+// top line in quotes, and an ellipsis if there are more.
+export function textName(lines) {
+  return `"${lines[0]}"${lines.length > 1 ? ' …' : ''}`;
+}
+
 // Returns a mesh for one of the `arena` event's cards, as camera.py's
-// `_draw_things` draws it: white, with its tag on its face.
+// `_draw_things` draws it: white, with its tag or picture on its face.
 function buildCard(arena, card) {
   const plain = new THREE.MeshLambertMaterial({ color: COLOURS.card });
-  const face = new THREE.MeshLambertMaterial({ map: tagTexture(card) });
+  const tag = 'cells' in card;
+  const face = new THREE.MeshLambertMaterial({ map: tag ? tagTexture(card) : blankTexture() });
+  if (!tag) showPicture(face, card);
   // BoxGeometry's sides, in order: +x, -x, +y, -y, +z and -z; +z, the
   // face, is turned to where the card faces.
   const mesh = new THREE.Mesh(
-    new THREE.BoxGeometry(card.size_cm, card.size_cm, card.thickness_cm),
+    new THREE.BoxGeometry(card.width_cm, card.height_cm, card.thickness_cm),
     [plain, plain, plain, plain, face, plain],
   );
   mesh.position.set(
     sceneX(arena, card.x_cm),
-    card.size_cm / 2,
+    card.height_cm / 2,
     sceneZ(arena, card.y_cm),
   );
   mesh.rotation.y = (card.facing_deg * Math.PI) / 180 + Math.PI;
@@ -174,11 +198,23 @@ function buildCard(arena, card) {
   return mesh;
 }
 
-// Returns a label above a card naming its tag's ID, the same size on
+// Returns a label above a card naming its tag's ID, the person on a face
+// card, a hand card's gesture or a text card's text, the same size on
 // screen however far away, and never hidden. The view's alone: the
 // robot's camera doesn't see it.
 function buildCardLabel(arena, card) {
-  const [width, height] = LABEL_PX;
+  const { picture } = card;
+  let text;
+  if ('tag_id' in picture) text = `ID ${picture.tag_id}`;
+  else if ('gesture' in picture) text = `Hand ${gestureName(picture.gesture)}`;
+  else if ('lines' in picture) text = `Text ${textName(picture.lines)}`;
+  else text = `Face ${picture.person}`;
+  const [leastWidth, height] = LABEL_PX;
+  const font = `600 ${Math.round(height * 0.6)}px system-ui, sans-serif`;
+  const measure = document.createElement('canvas').getContext('2d');
+  measure.font = font;
+  // As wide as its text needs, with a margin of half its height.
+  const width = Math.max(leastWidth, Math.ceil(measure.measureText(text).width + height / 2));
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -191,10 +227,10 @@ function buildCardLabel(arena, card) {
   context.fill();
   context.stroke();
   context.fillStyle = COLOURS.tag;
-  context.font = `600 ${Math.round(height * 0.6)}px system-ui, sans-serif`;
+  context.font = font;
   context.textAlign = 'center';
   context.textBaseline = 'middle';
-  context.fillText(`ID ${card.tag_id}`, width / 2, height / 2);
+  context.fillText(text, width / 2, height / 2);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   const label = new THREE.Sprite(
@@ -210,9 +246,12 @@ function buildCardLabel(arena, card) {
     label.scale.set((scale * width) / height, scale, 1);
     label.updateMatrixWorld();
   };
+  // Its bottom at its position, so it grows up from above the card,
+  // however small the card shows, rather than down over it.
+  label.center.set(0.5, 0);
   label.position.set(
     sceneX(arena, card.x_cm),
-    card.size_cm + LABEL_ABOVE_CM,
+    card.height_cm + LABEL_ABOVE_CM,
     sceneZ(arena, card.y_cm),
   );
   // Drawn after the scene, so nothing drawn later covers it.
@@ -220,12 +259,13 @@ function buildCardLabel(arena, card) {
   return label;
 }
 
-// Returns a card's face: its tag's `cells` in the middle of a white
-// square `size_cm` across.
+// Returns a tag card's face: its tag's `cells` in the middle of a white
+// square `width_cm` across.
 function tagTexture(card) {
   const cells = card.cells.length;
-  const cellCm = card.tag_cm / cells;
-  const border = Math.round((card.size_cm - card.tag_cm) / 2 / cellCm);
+  const tagCm = card.picture.tag_cm;
+  const cellCm = tagCm / cells;
+  const border = Math.round((card.width_cm - tagCm) / 2 / cellCm);
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = (cells + 2 * border) * TAG_PX_PER_CELL;
   const context = canvas.getContext('2d');
@@ -249,6 +289,46 @@ function tagTexture(card) {
   return texture;
 }
 
+// Each card picture's image, by its URL: loaded once, as an arena is
+// built again each time the editor changes it.
+const pictures = new Map();
+
+// Returns a texture of one pixel, the colour of a card.
+function blankTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  const context = canvas.getContext('2d');
+  context.fillStyle = COLOURS.card;
+  context.fillRect(0, 0, 1, 1);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+// Has `material`, a card's face, show the picture at the card's
+// `picture_url`, as camera.py's `_paste` does, once it has loaded: a texture
+// of its own, as one keeps the size it was first drawn at. The
+// material keeps a map meanwhile, so the picture compiles no shader
+// again.
+function showPicture(material, card) {
+  let image = pictures.get(card.picture_url);
+  // One that failed to load is asked for again.
+  if (!image || (image.complete && !image.naturalWidth)) {
+    image = new Image();
+    image.src = card.picture_url;
+    pictures.set(card.picture_url, image);
+  }
+  const show = () => {
+    const texture = new THREE.Texture(image);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.needsUpdate = true;
+    material.map.dispose();
+    material.map = texture;
+  };
+  if (image.complete && image.naturalWidth) show();
+  else image.addEventListener('load', show, { once: true });
+}
+
 // Frees the GPU memory of a group `buildArena` returned, except its
 // mat's picture if `successor`, the group that replaces it, took it.
 export function disposeArena(group, successor = null) {
@@ -270,16 +350,18 @@ export function disposeArena(group, successor = null) {
   });
 }
 
-// A mat like a competition one: a line every 10 cm, a heavier one every
-// 50 cm, labelled in centimetres from the arena's origin, its bottom
-// left corner seen from above; and the arena's tracks on it, as
+// A mat like a competition one: lines as `MAT_LINE_STEP_CM` says, the
+// heavier ones labelled in centimetres from the arena's origin, its
+// bottom left corner seen from above; and the arena's tracks on it, as
 // camera.py's `_track_shapes` draws them.
 function matTexture(arena, maxAnisotropy) {
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(arena.width_cm * MAT_PX_PER_CM);
-  canvas.height = Math.round(arena.depth_cm * MAT_PX_PER_CM);
+  const longestCm = Math.max(arena.width_cm, arena.depth_cm);
+  const pxPerCm = Math.min(MAT_PX_PER_CM, MAT_MOST_PX / Math.max(longestCm, 1));
+  canvas.width = Math.round(arena.width_cm * pxPerCm);
+  canvas.height = Math.round(arena.depth_cm * pxPerCm);
   const context = canvas.getContext('2d');
-  const px = (cm) => cm * MAT_PX_PER_CM;
+  const px = (cm) => cm * pxPerCm;
   // Canvas rows go down from the arena's far side, y = depth.
   const row = (yCm) => px(arena.depth_cm - yCm);
 
@@ -290,13 +372,13 @@ function matTexture(arena, maxAnisotropy) {
     context.strokeStyle = major ? COLOURS.majorLine : COLOURS.minorLine;
     context.lineWidth = major ? 3 : 1.5;
     context.beginPath();
-    for (let x = 10; x < arena.width_cm; x += 10) {
-      if ((x % 50 === 0) !== major) continue;
+    for (let x = MAT_LINE_STEP_CM; x < arena.width_cm; x += MAT_LINE_STEP_CM) {
+      if ((x % MAT_MAJOR_STEP_CM === 0) !== major) continue;
       context.moveTo(px(x), 0);
       context.lineTo(px(x), canvas.height);
     }
-    for (let y = 10; y < arena.depth_cm; y += 10) {
-      if ((y % 50 === 0) !== major) continue;
+    for (let y = MAT_LINE_STEP_CM; y < arena.depth_cm; y += MAT_LINE_STEP_CM) {
+      if ((y % MAT_MAJOR_STEP_CM === 0) !== major) continue;
       context.moveTo(0, row(y));
       context.lineTo(canvas.width, row(y));
     }
@@ -311,12 +393,12 @@ function matTexture(arena, maxAnisotropy) {
   context.textAlign = 'left';
   context.fillText('0 cm', px(1), row(0) - px(1));
   context.textAlign = 'center';
-  for (let x = 50; x < arena.width_cm; x += 50) {
+  for (let x = MAT_MAJOR_STEP_CM; x < arena.width_cm; x += MAT_MAJOR_STEP_CM) {
     context.fillText(String(x), px(x), row(0) - px(1));
   }
   context.textAlign = 'left';
   context.textBaseline = 'middle';
-  for (let y = 50; y < arena.depth_cm; y += 50) {
+  for (let y = MAT_MAJOR_STEP_CM; y < arena.depth_cm; y += MAT_MAJOR_STEP_CM) {
     context.fillText(String(y), px(1), row(y) - px(2.5));
   }
 

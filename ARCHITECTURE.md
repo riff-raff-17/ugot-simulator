@@ -31,46 +31,60 @@ student program
 └─────────────────────────────────────────────┘
 ```
 
-One process, started by one command, holds three parts:
-
-- **Fake robot**: a catch-all gRPC handler built from the service
-  definitions in the installed SDK, so every request has a handler
-  (invariant: every-request-answered). Requests the simulation models
-  go to it; the rest get a default response. It also refuses the SDK's
-  picture uploads on port 7000. A program's
-  `initialize()` starts the simulation again, unless the view's Keep
-  position box is ticked
-  ([0021](docs/decisions/0021-keep-position-box-in-the-view.md)).
-- **Simulation**: steps the robot and arena on a clock that keeps to
-  wall-clock time (invariant: real-time). Motion is ideal: see
-  [0003](docs/decisions/0003-ideal-motion-no-physics-engine.md). One
-  lock guards its state, which commands change as they arrive rather
-  than on a tick, and a move's request waits until the move ends
-  (invariant: moves-answer-when-done); why is in `simulation.py`.
-- **View server**: serves the view on port 8050, at the fake robot's
-  address or, with `--watch-from-network`, at every address, and
-  streams it the simulation's state as server-sent events
-  ([0026](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)).
-  The view draws it in 3D with three.js
-  ([0005](docs/decisions/0005-low-poly-3d-view-with-three-js.md)),
-  copied into the package
-  ([0006](docs/decisions/0006-three-js-in-the-package-no-js-build.md)),
-  and the robot's camera picture in its panel the same way; programs
-  get the simulator's own picture
-  ([0022](docs/decisions/0022-the-view-draws-the-robots-camera-picture.md)).
-  It changes nothing but the arena, which its editor and arena list
-  change through the view server
-  ([0026](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)),
-  the Keep position box
-  ([0021](docs/decisions/0021-keep-position-box-in-the-view.md)), and
-  the robot's model
-  ([0027](docs/decisions/0027-the-engineering-vehicle-is-the-mecanum-with-an-arm.md)),
-  so it can change without changing the rest of the simulation.
-
 Why a fake robot rather than a replacement SDK:
 [0001](docs/decisions/0001-fake-robot-behind-real-sdk.md). Why Python
 and a browser view:
 [0005](docs/decisions/0005-low-poly-3d-view-with-three-js.md).
+
+One process, started by one command, holds three parts:
+
+### Fake robot
+
+A catch-all gRPC handler built from the service definitions in the
+installed SDK, so every request has a handler
+(invariant: every-request-answered). Requests the simulation models go
+to it; the rest get a default response. It also takes the SDK's
+picture uploads on port 7000, to register faces
+([0029](docs/decisions/0029-faces-registered-from-the-simulators-pictures.md)).
+
+A program's `initialize()` starts the simulation again, unless the
+view's Keep position box is ticked
+([0021](docs/decisions/0021-keep-position-box-in-the-view.md)). Its
+camera's pictures and vision's answers come as late as the robot's
+([0027](docs/decisions/0027-vision-answers-as-late-as-the-robots.md)),
+and a model just loaded is ready as late
+([0030](docs/decisions/0030-a-model-just-loaded-is-ready-as-late-as-the-robots.md)).
+
+### Simulation
+
+Steps the robot and arena on a clock that keeps to wall-clock time
+(invariant: real-time). Motion is ideal: see
+[0003](docs/decisions/0003-ideal-motion-no-physics-engine.md). One
+lock guards its state, which commands change as they arrive rather
+than on a tick, and a move's request waits until the move ends
+(invariant: moves-answer-when-done); why is in `simulation.py`.
+
+### View server
+
+Serves the view on port 8050, at the fake robot's address or, with
+`--watch-from-network`, at every address, and streams it the
+simulation's state as server-sent events
+([0026](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)).
+The view draws it in 3D with three.js
+([0005](docs/decisions/0005-low-poly-3d-view-with-three-js.md)),
+copied into the package
+([0006](docs/decisions/0006-three-js-in-the-package-no-js-build.md)),
+and the robot's camera picture in its panel the same way; programs get
+the simulator's own picture
+([0022](docs/decisions/0022-the-view-draws-the-robots-camera-picture.md)).
+It changes nothing but the arena, which its editor and arena list
+change through the view server
+([0026](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)),
+the Keep position box
+([0021](docs/decisions/0021-keep-position-box-in-the-view.md)), and
+the robot's model
+([0027](docs/decisions/0027-the-engineering-vehicle-is-the-mecanum-with-an-arm.md)),
+so it can change without changing the rest of the simulation.
 
 ## Platforms and SDK versions
 
@@ -143,14 +157,16 @@ and a browser view:
   and which blocks the robot as an obstacle does.
 - **Track**: black tape on the arena's floor, as straight pieces
   between points, which line following follows
-  ([0017](docs/decisions/0017-line-following-measures-tracks-from-a-picture.md)).
+  ([0031](docs/decisions/0031-line-following-sees-tracks-from-the-near-row.md)).
   Not the mat's lines, which only mark distances.
 - **Junction**: a point where tracks meet, and 3 straight pieces of
   them (a Y or a T) or 4 (a crossroad) leave.
-- **Card**: an upright card in the arena with a picture on it, for now
-  an AprilTag, which AprilTag recognition sees
+- **Card**: an upright card in the arena with a picture on it: an
+  AprilTag, which AprilTag recognition sees
   ([0018](docs/decisions/0018-apriltag-recognition-reports-tags-that-show-whole.md)),
-  and which blocks the robot as an obstacle does.
+  or a drawn face, a drawn hand or text
+  ([0032](docs/decisions/0032-hands-make-the-robots-gestures-with-limits-by-gesture.md)).
+  It blocks the robot as an obstacle does.
 - **Simulation**: the arena, the simulated robot in it and the clock
   that moves it.
 - **View**: the web page that shows the simulation.
@@ -178,7 +194,7 @@ and a browser view:
 - [0014: Skipped-call warnings name SDK methods, once for each program](docs/decisions/0014-skipped-call-warnings-once-for-each-program.md)
 - [0015: Camera pictures are drawn in Python](docs/decisions/0015-camera-pictures-drawn-in-python.md) (superseded by 0022)
 - [0016: Colour recognition measures props from a picture of their own](docs/decisions/0016-colour-recognition-measures-props-from-a-picture.md)
-- [0017: Line following measures tracks from a picture of their own](docs/decisions/0017-line-following-measures-tracks-from-a-picture.md)
+- [0017: Line following measures tracks from a picture of their own](docs/decisions/0017-line-following-measures-tracks-from-a-picture.md) (superseded by 0031)
 - [0018: AprilTag recognition reports tags that show whole](docs/decisions/0018-apriltag-recognition-reports-tags-that-show-whole.md)
 - [0019: Arenas are JSON files, read when the simulator starts](docs/decisions/0019-arenas-are-json-files-read-at-start.md) (superseded by 0020)
 - [0020: Arenas are designed in the view, and the simulator checks, saves and uses them](docs/decisions/0020-arenas-designed-in-the-view-saved-by-the-simulator.md) (superseded by 0023)
@@ -188,4 +204,10 @@ and a browser view:
 - [0024: Robot looks are only for show, and kept in each browser](docs/decisions/0024-robot-looks-kept-in-each-browser.md)
 - [0025: `scan_device()` doesn't find the simulator](docs/decisions/0025-scan-device-doesnt-find-the-simulator.md)
 - [0026: Arenas are designed in the view, which other computers can watch alone, within limits](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)
+- [0027: Vision answers and pictures come as late as the robot's](docs/decisions/0027-vision-answers-as-late-as-the-robots.md)
+- [0028: Faces, hands and text are cards, reported when they show whole](docs/decisions/0028-faces-hands-and-text-are-cards-reported-whole.md) (superseded by 0032)
+- [0029: Faces are registered from the simulator's pictures, until it stops](docs/decisions/0029-faces-registered-from-the-simulators-pictures.md)
+- [0030: A model just loaded is ready as late as the robot's](docs/decisions/0030-a-model-just-loaded-is-ready-as-late-as-the-robots.md)
+- [0031: Line following measures tracks from a picture of their own, from the near row](docs/decisions/0031-line-following-sees-tracks-from-the-near-row.md)
+- [0032: Faces, hands and text are cards reported whole; hands make the robot's thirteen gestures, with limits by gesture](docs/decisions/0032-hands-make-the-robots-gestures-with-limits-by-gesture.md)
 - [0027: The engineering vehicle is the mecanum with an arm, chosen in the view](docs/decisions/0027-the-engineering-vehicle-is-the-mecanum-with-an-arm.md)

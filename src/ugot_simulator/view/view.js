@@ -42,7 +42,7 @@ const MODEL_NAMES = { mecanum: 'Mecanum', engineer: 'Engineer' };
 const elements = Object.fromEntries(
   ['connection', 'doing', 'move-left', 'blocked', 'time', 'position', 'heading',
     'wheels', 'distance', 'skipped-note', 'warnings', 'trail', 'clear-trail', 'beam',
-    'tag-ids', 'robot-camera', 'camera-picture', 'no-webgl', 'scene', 'watching',
+    'card-labels', 'robot-camera', 'camera-picture', 'no-webgl', 'scene', 'watching',
     'edit-arena', 'edit-arena-note', 'arena-files', 'arena-file', 'use-arena',
     'delete-arena', 'delete-arena-check', 'delete-arena-question', 'delete-arena-yes',
     'delete-arena-no', 'arena-status', 'arena-folder', 'keep-position', 'open-garage', 'toggle-panel', 'panel',
@@ -89,7 +89,7 @@ function start() {
       view.setCamera(button.dataset.camera);
     });
   }
-  for (const id of ['trail', 'clear-trail', 'beam', 'tag-ids', 'robot-camera', 'name-tag']) {
+  for (const id of ['trail', 'clear-trail', 'beam', 'card-labels', 'robot-camera', 'name-tag']) {
     elements[id].disabled = !view;
   }
   elements.trail.addEventListener('change', () => view.trail.setShown(elements.trail.checked));
@@ -97,8 +97,8 @@ function start() {
   elements.beam.addEventListener('change', () => {
     view.beamShown = elements.beam.checked;
   });
-  elements['tag-ids'].addEventListener('change', () => {
-    view.setTagIdsShown(elements['tag-ids'].checked);
+  elements['card-labels'].addEventListener('change', () => {
+    view.setCardLabelsShown(elements['card-labels'].checked);
   });
   elements['name-tag'].addEventListener('change', () => {
     view.setNameTagShown(elements['name-tag'].checked);
@@ -135,7 +135,7 @@ function leaveEditing() {
   elements.watching.hidden = false;
   showViewButtons();
   view.trail.setShown(elements.trail.checked);
-  view.setTagIdsShown(elements['tag-ids'].checked);
+  view.setCardLabelsShown(elements['card-labels'].checked);
   view.setArena(arenaMessage);
 }
 
@@ -354,6 +354,9 @@ function connect() {
   source.addEventListener('open', () => {
     elements.connection.textContent = 'Connected to the simulator.';
     elements.connection.classList.add('connected');
+    // Each stream starts with every warning kept (view_server.py's
+    // `_stream`).
+    clearWarnings();
   });
   source.addEventListener('error', () => {
     elements.connection.textContent = atLoopback
@@ -387,8 +390,6 @@ function onArena(message) {
   // is back.
   editor?.checkAgainIfFailed();
   refreshArenaFiles();
-  // The server sends every warning again after this.
-  clearWarnings();
 }
 
 function onProgram() {
@@ -412,8 +413,9 @@ function onWarning({ message, from_program: fromProgram }) {
 
 function onState(state) {
   const last = states[states.length - 1];
-  if (last && state.time_s < last.time_s) {
-    // The simulator restarted, or a program started (`Simulation.reset`).
+  if (last && state.start_id !== last.start_id) {
+    // The simulation started again, or the simulator did
+    // (simulation.py's `Snapshot.start_id`), whatever its time reads.
     states = [];
     arrivalOffsetS = null;
     view?.trail.clear();
@@ -444,7 +446,9 @@ function frame(nowMs) {
     }
   }
   const picture = elements['camera-picture'];
-  view.render(drawnAt(nowMs / 1000), nowMs / 1000, picture.hidden ? null : picture);
+  // Closed, the panel is out of sight with its picture not `hidden`.
+  const seen = !picture.hidden && !elements.panel.classList.contains('closed');
+  view.render(drawnAt(nowMs / 1000), nowMs / 1000, seen ? picture : null);
 }
 
 // Returns the robot `DRAW_DELAY_S` behind the simulation's time at
@@ -555,13 +559,13 @@ class View {
     // Whether the distance sensor's beam is drawn.
     this.beamShown = true;
     // Whether the cards' ID labels are drawn.
-    this._tagIdsShown = true;
+    this._cardLabelsShown = true;
     // Whether the robot's name tag is drawn, if its look has one.
     this._nameTagShown = true;
     this._renderer = new THREE.WebGLRenderer({ antialias: true });
     this._renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this._renderer.shadowMap.enabled = true;
-    // Not `PCFSoftShadowMap`, which this three.js no longer draws: it
+    // Not `PCFSoftShadowMap`, which this three.js doesn't draw: it
     // swaps it for this when it first draws a shadow, and doesn't
     // rebuild materials drawn before then, whose shaders then read the
     // shadow wrongly and draw nothing.
@@ -607,8 +611,8 @@ class View {
     // catching up.
     this._followJumps = true;
 
-    // Returns the robot for the `arena` event's `robot`, or throws, for
-    // `_newRobot` to draw the robot as robot.js does instead.
+    // Returns the robot for the `arena` event's `robot`. May throw: see
+    // `_newRobot`.
     this.makeRobot = (shape) => new Robot(shape);
     this._robotShape = null;
 
@@ -633,10 +637,10 @@ class View {
     this.showArena(arena);
     this._robotShape = message.robot;
     this.dressRobot();
-    const shape = message.robot.camera;
-    this._robotCameraShape = shape;
-    this._robotCamera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(shape.height_px / 2 / shape.focal_px));
-    this._robotCamera.aspect = shape.width_px / shape.height_px;
+    const cameraShape = message.robot.camera;
+    this._robotCameraShape = cameraShape;
+    this._robotCamera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(cameraShape.height_px / 2 / cameraShape.focal_px));
+    this._robotCamera.aspect = cameraShape.width_px / cameraShape.height_px;
     this._robotCamera.updateProjectionMatrix();
 
     // A reconnection to the same arena keeps the cameras and the trail.
@@ -670,7 +674,7 @@ class View {
       this._renderer.capabilities.getMaxAnisotropy(),
       shown,
     );
-    this._arenaGroup.userData.tagLabels.visible = this._tagIdsShown;
+    this._arenaGroup.userData.cardLabels.visible = this._cardLabelsShown;
     // Before the shown arena's materials are disposed, so the new ones
     // take their shader programs: three.js deletes a program once no
     // material uses it, and compiling it again is slow on Windows, where
@@ -707,8 +711,8 @@ class View {
     this._scene.add(this._robot.object);
   }
 
-  // Returns `makeRobot`'s robot for `shape`, or, if it throws, the robot
-  // as robot.js draws it.
+  // Returns `makeRobot`'s robot for `shape`, or, if it throws, a plain
+  // `Robot`.
   _newRobot(shape) {
     try {
       return this.makeRobot(shape);
@@ -730,6 +734,9 @@ class View {
       this.onFrame = null;
     }
     this._editing = editing;
+    // A left drag is the editor's while editing: with Shift, Ctrl or ⌘
+    // held, the controls would also move the view.
+    this._topControls.mouseButtons.LEFT = editing ? null : THREE.MOUSE.ROTATE;
     this._sun.castShadow = !editing;
     if (this._robot) this._robot.object.visible = false;
   }
@@ -783,9 +790,9 @@ class View {
   }
 
   // Draws the cards' ID labels or hides them, in this arena and the next.
-  setTagIdsShown(shown) {
-    this._tagIdsShown = shown;
-    if (this._arenaGroup) this._arenaGroup.userData.tagLabels.visible = shown;
+  setCardLabelsShown(shown) {
+    this._cardLabelsShown = shown;
+    if (this._arenaGroup) this._arenaGroup.userData.cardLabels.visible = shown;
   }
 
   // Draws the robot's name tag or hides it, on this robot and the next.
@@ -853,10 +860,10 @@ class View {
     const source = renderer.domElement;
     // As large as the panel shows it, but no larger than the robot's.
     const shownWidth = Math.round(picture.clientWidth * window.devicePixelRatio);
-    const shape = this._robotCameraShape;
-    const width = Math.min(shape.width_px, shownWidth, source.width);
+    const cameraShape = this._robotCameraShape;
+    const width = Math.min(cameraShape.width_px, shownWidth, source.width);
     const height = Math.min(
-      Math.round((width * shape.height_px) / shape.width_px),
+      Math.round((width * cameraShape.height_px) / cameraShape.width_px),
       source.height,
     );
     if (width <= 0 || height <= 0) return;
@@ -869,13 +876,13 @@ class View {
     const heading = robot.rotation.y;
     const lens = this._robotCamera;
     lens.position.set(
-      robot.position.x - Math.sin(heading) * shape.ahead_cm,
-      shape.height_cm,
-      robot.position.z - Math.cos(heading) * shape.ahead_cm,
+      robot.position.x - Math.sin(heading) * cameraShape.ahead_cm,
+      cameraShape.height_cm,
+      robot.position.z - Math.cos(heading) * cameraShape.ahead_cm,
     );
-    lens.rotation.set(-THREE.MathUtils.degToRad(shape.tilt_down_deg), heading, 0);
+    lens.rotation.set(-THREE.MathUtils.degToRad(cameraShape.tilt_down_deg), heading, 0);
 
-    const labels = this._arenaGroup.userData.tagLabels;
+    const labels = this._arenaGroup.userData.cardLabels;
     const hidden = [robot, this.trail.mesh, labels].map((object) => [object, object.visible]);
     for (const [object] of hidden) object.visible = false;
     renderer.setViewport(0, 0, width / ratio, height / ratio);
@@ -918,8 +925,8 @@ class View {
   // Fits the canvas and the cameras to the container, if its size has
   // changed. Requires a frame drawn straight after: resizing clears the
   // canvas, and the page would show it blank, as on every frame while the
-  // panel slides. So each frame, the view's or a mode's, calls this
-  // first; a `ResizeObserver`'s callbacks run after the frame is drawn.
+  // panel slides. Not a `ResizeObserver`, whose callbacks run after the
+  // frame is drawn.
   fit() {
     const size = [this._container.clientWidth, this._container.clientHeight];
     if (size[0] === this._size[0] && size[1] === this._size[1]) return;
@@ -1003,21 +1010,24 @@ class Trail {
       this._positions.copyWithin(0, dropped * this._floats, this._segments * this._floats);
       this._segments -= dropped;
       this._attribute.addUpdateRange(0, this._segments * this._floats);
+      this._attribute.needsUpdate = true;
     }
     this._write(this._segments, this._last, [x, z]);
     this._segments += 1;
     this._last = [x, z];
   }
 
-  // Draws the trail on to the robot at `x`, `z`.
+  // Draws the trail on to the robot at `x`, `z`. Not while it's hidden:
+  // what's written is sent when the trail is next drawn, and until
+  // then each frame's would wait its turn.
   setTip(x, z) {
     let segments = this._segments;
-    if (this._last !== null && (x !== this._last[0] || z !== this._last[1])) {
+    if (this.mesh.visible && this._last !== null
+      && (x !== this._last[0] || z !== this._last[1])) {
       this._write(segments, this._last, [x, z]);
       segments += 1;
     }
     this._geometry.setDrawRange(0, segments * 6);
-    this._attribute.needsUpdate = true;
   }
 
   _write(segment, [x0, z0], [x1, z1]) {
@@ -1036,6 +1046,7 @@ class Trail {
       x1 - acrossX, y, z1 - acrossZ,
     ], start);
     this._attribute.addUpdateRange(start, this._floats);
+    this._attribute.needsUpdate = true;
   }
 }
 

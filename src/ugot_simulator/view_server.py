@@ -22,7 +22,8 @@ Each page holds one `/state` stream, which sends, in this order:
   `SEND_INTERVAL_S`.
 
 A browser reconnects a stream that ends, such as when the simulator
-restarts, and gets the arena, warnings and state again.
+restarts, and is sent the arena, `keep-position`, the warnings and the
+state again.
 
 The requests that read or change arena files, `keep_position` or the
 robot's model are taken only from a page this server served, on this
@@ -30,7 +31,7 @@ computer (invariant: edits-from-this-computer):
 
 - `GET /arenas`: the arena folder, the arena files in it
   (`ViewServer.arena_files`), and the one in use, `null` for the
-  simulator's own.
+  default arena.
 - `POST /arena/check`, with an arena file's JSON: answers with its
   problems, as `ViewServer.check` finds them, and the arena as the
   `arena` event sends it, with each track's `track_ends`. Changes
@@ -43,6 +44,11 @@ computer (invariant: edits-from-this-computer):
   `ViewServer.set_keep_position`, answered with it.
 - `POST /model`, with `{"model": "engineer"}`, one of `mecanum.MODELS`:
   `ViewServer.set_model`.
+
+Any page may also `GET /card-picture`, with a face card's `face`,
+`emotion` and `mask`, a hand card's `hand`, or a text card's lines, top
+first, each as a `text`: its picture, as
+`card_pictures.png` draws it (ADR-0032), at the URL `arena_json` gives.
 """
 
 import ipaddress
@@ -60,23 +66,41 @@ from importlib import resources
 from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
-from ugot_simulator import camera, mecanum
+from ugot_simulator import camera, card_pictures, mecanum
 from ugot_simulator.arena import (
     BALL_CM,
     CARD_CELLS,
     CARD_THICKNESS_CM,
     CUBE_CM,
+    DEFAULT_EMOTION,
+    DEFAULT_FACE_CM,
+    DEFAULT_MASK,
     DEFAULT_TAG_CM,
+    DEFAULT_TEXT_CM,
     DEFAULT_WALL_HEIGHT_CM,
+    EMOTIONS,
+    FACE_CARD_PER_FACE,
+    GESTURES,
+    HAND_CARD_CM,
+    MASKS,
     MAX_SIDE_CM,
+    MOST_LINE_CHARACTERS,
+    MOST_TEXT_LINES,
+    PEOPLE,
+    POINT_DECIMALS,
     PROP_COLOURS,
     PROP_SHAPES,
+    QUARTER_PIECES,
     TAG_CELLS,
     TAG_INSIDES,
     Arena,
+    Face,
+    Hand,
     Problem,
+    Tag,
+    Text,
 )
 from ugot_simulator.arena_file import (
     ArenaFileError,
@@ -114,7 +138,8 @@ _CONTENT_TYPES = {
 }
 
 # The largest request the view server reads, and arena file it lists,
-# in bytes: many times an arena at the limits `Arena.problems` sets.
+# in bytes: many times an arena with `MAX_PROPS_OR_CARDS` props and
+# cards. `Arena.problems` sets no limit on tracks or obstacles.
 _MAX_REQUEST_BYTES = 2_000_000
 
 # The most connections from other computers the view server holds open
@@ -139,7 +164,7 @@ _WRITE_TIMEOUT_S = 60
 # A name for a new arena file, without `.json`: letters, digits, spaces,
 # - and _, neither starting nor ending with a space, which Windows
 # drops.
-_FILE_NAME = re.compile(r"[\w-]([\w -]*[\w-])?")
+_FILE_NAME = re.compile(r"\w([\w -]*[\w-])?")
 # Names Windows keeps for devices, whatever follows them.
 _WINDOWS_DEVICES = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)", re.IGNORECASE)
 _LONGEST_FILE_NAME = 100
@@ -212,16 +237,33 @@ def arena_message(simulation: Simulation) -> dict:
 
 
 def arena_json(arena: Arena) -> dict:
-    """Returns `arena` for the view. Each card also has its `size_cm` and
-    `thickness_cm`, and its tag's cells, as `Card.tag_cells` gives them.
+    """Returns `arena` for the view. Each card also has its `width_cm`,
+    `height_cm` and `thickness_cm`; a tag card its tag's cells, as
+    `Tag.cells` gives them, and another its picture's URL, from the
+    page's, as `picture_url`.
     """
     sent = asdict(arena)
     for card, sent_card in zip(arena.cards, sent["cards"], strict=True):
         sent_card.update(
-            size_cm=card.size_cm(),
+            width_cm=card.width_cm(),
+            height_cm=card.height_cm(),
             thickness_cm=CARD_THICKNESS_CM,
-            cells=card.tag_cells(),
         )
+        printed = card.picture
+        if isinstance(printed, Tag):
+            sent_card["cells"] = printed.cells()
+            continue
+        if isinstance(printed, Text):
+            query = {"text": printed.lines}
+        elif isinstance(printed, Hand):
+            query = {"hand": printed.gesture}
+        else:
+            query = {
+                "face": printed.person,
+                "emotion": printed.emotion,
+                "mask": printed.mask,
+            }
+        sent_card["picture_url"] = f"card-picture?{urlencode(query, doseq=True)}"
     return sent
 
 
@@ -233,13 +275,32 @@ _EDITING = {
         "ball_cm": BALL_CM,
         "cube_cm": CUBE_CM,
         "tag_cm": DEFAULT_TAG_CM,
+        "face_cm": DEFAULT_FACE_CM,
+        "emotion": DEFAULT_EMOTION,
+        "mask": DEFAULT_MASK,
+        "text_cm": DEFAULT_TEXT_CM,
     },
     "card_cm_per_tag_cm": CARD_CELLS / TAG_CELLS,
+    "card_cm_per_face_cm": FACE_CARD_PER_FACE,
+    "hand_card_cm": HAND_CARD_CM,
+    "most_text_lines": MOST_TEXT_LINES,
+    "most_line_characters": MOST_LINE_CHARACTERS,
+    # What a text card's width is worked out from, in its capitals'
+    # heights, as `card_pictures.text_card_capitals` works it out.
+    "text_advances": card_pictures.text_advances(),
+    "text_margin": card_pictures.TEXT_MARGIN,
     "card_thickness_cm": CARD_THICKNESS_CM,
     "prop_shapes": PROP_SHAPES,
     "prop_colours": PROP_COLOURS,
     "tag_ids": len(TAG_INSIDES),
+    "people": PEOPLE,
+    "emotions": EMOTIONS,
+    "masks": MASKS,
+    "gestures": GESTURES,
     "max_side_cm": MAX_SIDE_CM,
+    # What a curve's end is worked out with, as `arc_points` works it out.
+    "curve_quarter_pieces": QUARTER_PIECES,
+    "point_decimals": POINT_DECIMALS,
 }
 
 
@@ -408,15 +469,19 @@ class ViewServer(ThreadingHTTPServer):
 
     def arena_files(self) -> list[str]:
         """Returns the names of the arena files in the arena folder, in
-        alphabetical order: the files that end in `.json` and
-        `_looks_like_an_arena`, so nothing else there is used or deleted.
+        alphabetical order: the files that end in `.json`, and the one
+        in use whatever it's called, that `_looks_like_an_arena`, so
+        nothing else there is used or deleted.
         """
         try:
             paths = list(self.arena_folder.glob("*.json"))
         except OSError:
             return []
+        in_use = self.arena_path
+        if in_use is not None:
+            paths.append(in_use)
         return sorted(
-            (path.name for path in paths if _looks_like_an_arena(path)),
+            {path.name for path in paths if _looks_like_an_arena(path)},
             key=str.casefold,
         )
 
@@ -567,7 +632,7 @@ def _looks_like_an_arena(path: Path) -> bool:
         return False
     try:
         value = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return all(f'"{name}"' in text for name in names)
     return isinstance(value, dict) and set(names) <= value.keys()
 
@@ -580,7 +645,7 @@ def _changed_since(path: Path, base: Any) -> bool:
         return json.loads(path.read_text(encoding="utf-8-sig")) != base
     except FileNotFoundError:
         return False
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return True
 
 
@@ -610,7 +675,7 @@ def _file_name_error(name: Any) -> str | None:
     if not _FILE_NAME.fullmatch(name):
         return (
             "A file's name can have letters, digits, spaces, - and _, and "
-            "can't start or end with a space."
+            "can't start with - or a space, or end with a space."
         )
     if _WINDOWS_DEVICES.fullmatch(name):
         return f"Windows keeps the name {name} for itself. Give the arena another name."
@@ -641,10 +706,7 @@ def _is_loopback(client_address) -> bool:
     """Returns whether a connection's `client_address`, as
     `socket.accept` gives it, is this computer's loopback address.
     """
-    address = ipaddress.ip_address(client_address[0].split("%")[0])
-    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
-        address = address.ipv4_mapped
-    return address.is_loopback
+    return ipaddress.ip_address(client_address[0]).is_loopback
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -680,6 +742,9 @@ class _Handler(BaseHTTPRequestHandler):
                     "current": None if current is None else current.name,
                 },
             )
+            return
+        if path == "/card-picture":
+            self._send_card_picture()
             return
         file = self.server.files.get("/index.html" if path == "/" else path)
         if file is None:
@@ -749,9 +814,9 @@ class _Handler(BaseHTTPRequestHandler):
         )
 
     def _from_this_computer(self) -> bool:
-        """Returns whether the request comes from this computer, to an
-        address rather than a name, which a web page could have pointed
-        here.
+        """Returns whether the request comes from this computer, to
+        `localhost` or an address rather than another name, which a web
+        page could have pointed here.
 
         A forwarder on this computer (`socat`, a proxy) in front of the
         view would make every request it passes on come from this
@@ -760,19 +825,19 @@ class _Handler(BaseHTTPRequestHandler):
         """
         if not _is_loopback(self.client_address):
             return False
-        hostname = urlsplit(f"//{self.headers.get('Host', '')}").hostname
-        if hostname == "localhost":
-            return True
         try:
-            ipaddress.ip_address(hostname or "")
+            hostname = urlsplit(f"//{self.headers.get('Host', '')}").hostname
+            if hostname != "localhost":
+                ipaddress.ip_address(hostname or "")
         except ValueError:
             return False
         return True
 
     def _read_edit(self) -> Any:
         """Returns the JSON in the body of an editor's request, or
-        `_REFUSED`, having answered it, when it isn't from a page this
-        server served, on this computer, or isn't JSON.
+        `_REFUSED`, having answered it, when it's larger than
+        `_MAX_REQUEST_BYTES`, isn't from a page this server served, on this
+        computer, or isn't JSON.
         """
         try:
             length = int(self.headers.get("Content-Length", ""))
@@ -792,7 +857,7 @@ class _Handler(BaseHTTPRequestHandler):
             return _REFUSED
         try:
             return json.loads(body)
-        except ValueError:
+        except (ValueError, RecursionError):
             self._send_json(400, {"error": "The request isn't JSON."})
             return _REFUSED
 
@@ -804,6 +869,24 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         self.wfile.write(body)
+
+    def _send_card_picture(self) -> None:
+        query = parse_qs(urlsplit(self.path).query)
+        printed: Face | Hand | Text
+        try:
+            if "text" in query:
+                printed = Text(tuple(query["text"]), DEFAULT_TEXT_CM)
+            elif "hand" in query:
+                printed = Hand(query["hand"][0])
+            else:
+                printed = Face(
+                    *(query.get(key, [""])[0] for key in ("face", "emotion", "mask")),
+                    DEFAULT_FACE_CM,
+                )
+        except ValueError:
+            self.send_error(404)
+            return
+        self._send_body(card_pictures.png(printed), "image/png")
 
     def _send_body(self, body: bytes, content_type: str) -> None:
         self.send_response(200)
@@ -865,7 +948,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send("state", state_message(server.simulation.snapshot()))
                 server.closed.wait(SEND_INTERVAL_S)
         except OSError:
-            pass  # The page has closed.
+            pass  # The page has closed, or took nothing for `_WRITE_TIMEOUT_S`.
 
     def _send(self, event: str, data: dict) -> None:
         self.wfile.write(f"event: {event}\ndata: {json.dumps(data)}\n\n".encode())

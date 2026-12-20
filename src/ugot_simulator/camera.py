@@ -1,12 +1,14 @@
 """The robot's camera: where it sits, the pictures it takes of the arena,
-where props, tracks and tags show in them, and the handlers for its
-requests.
+where props, tracks, tags, faces, hands and text show in them, and the
+handlers for its requests.
 
 The pictures programs get are drawn in Python, by the simulator; the
-view draws its own (ADR-0022). Flat-shaded polygons, far ones first,
+view draws its own (ADR-0022). Flat-shaded polygons, and the pictures
+on cards (`card_pictures`), far ones first,
 in the robot's picture size and JPEG format, through its calibration
 (docs/robot-behaviour.md › Camera). The camera is ideal, as motion is
-(ADR-0003): no noise, blur or lens distortion.
+(ADR-0003): no noise, blur or lens distortion. Its answers, and vision's,
+come as late as the robot's (`Pace`).
 """
 
 from __future__ import annotations
@@ -16,6 +18,8 @@ import io
 import itertools
 import math
 import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -23,19 +27,25 @@ from google.protobuf.message import Message
 from PIL import Image, ImageDraw
 from ugot.grpc_pb import vision_pb2
 
+from ugot_simulator import card_pictures
 from ugot_simulator.arena import (
     CARD_CELLS,
     TAG_CELLS,
     TRACK_CM,
     Arena,
     Card,
+    Face,
+    Hand,
     Obstacle,
     Pose,
     Prop,
+    Tag,
+    Text,
 )
 
 if TYPE_CHECKING:
     from ugot_simulator.fake_robot import Handler
+    from ugot_simulator.registered_faces import RegisteredFaces
     from ugot_simulator.simulation import Simulation
 
 # The robot's picture, in pixels, and its focal length, in pixels, with
@@ -44,13 +54,12 @@ WIDTH_PX = 640
 HEIGHT_PX = 480
 FOCAL_PX = 456
 
-# The robot's JPEG (docs/robot-behaviour.md › Camera), as near as
-# Pillow's settings come: 4:2:2 chroma subsampling is Pillow's 1, and
-# Pillow's quality 20 rounds the tables to the nearest rather than
-# down. Copying the robot's tables instead would change nothing a
-# program sees.
+# The robot's JPEG (docs/robot-behaviour.md › Pictures), as near as
+# Pillow's settings come: its quality 20 rounds the tables to the
+# nearest rather than down. Copying the robot's tables instead would
+# change nothing a program sees.
 _JPEG_QUALITY = 20
-_JPEG_SUBSAMPLING = 1
+_JPEG_SUBSAMPLING = "4:2:2"
 
 # Pictures are drawn this many times larger, then scaled down, which
 # smooths the edges Pillow leaves jagged.
@@ -89,9 +98,10 @@ _MAJOR_EVERY = 5
 _MINOR_LINE_CM = 0.375
 _MAJOR_LINE_CM = 0.75
 
-# Light falling on the arena, from above, towards +x and -y, as a unit
-# vector; and the share of a colour lit whichever way a side faces.
-_LIGHT = (0.35, -0.5, 0.79)
+# The direction towards the light on the arena: from above, on the +x
+# and -y side, as a unit vector; and the share of a colour lit
+# whichever way a side faces.
+_LIGHT = (0.3506, -0.5009, 0.7913)
 _AMBIENT = 0.7
 
 _SERVICE = "/AIVisionPackage.AIVisionServiceGrpc"
@@ -107,6 +117,69 @@ class Camera:
     height_cm: float
     # How far below level it points, in degrees.
     tilt_down_deg: float
+
+
+class Pace:
+    """Holds back the camera's and vision's answers so each goes out its
+    time after its request came, as the robot's do, however long working
+    it out took (ADR-0027), and a model just loaded until it's ready
+    (ADR-0030). Unpaced, they go out at once, and models are ready at
+    once.
+
+    `clock` and `sleep` are in seconds, as `time.perf_counter` and
+    `time.sleep` are. Not `time.monotonic`, which on Windows before
+    Python 3.13 moves in 15.6 ms steps and would send answers up to that
+    much early.
+    """
+
+    def __init__(
+        self,
+        paced: bool = True,
+        clock: Callable[[], float] = time.perf_counter,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._paced = paced
+        self._clock = clock
+        self._sleep = sleep
+        # Whether the next load is a program's first: the simulator's
+        # first load counts as one.
+        self._first_load = True
+        self._lock = threading.Lock()
+
+    def now(self) -> float:
+        """Returns when a request comes, for `answer` and `ready_s`."""
+        return self._clock()
+
+    def answer(self, came_s: float, answer_s: float) -> None:
+        """Returns `answer_s` after `came_s`, a time from `now`, or at
+        once if that's past or this is unpaced.
+        """
+        left_s = came_s + answer_s - self._clock()
+        if self._paced and left_s > 0:
+            self._sleep(left_s)
+
+    def start_program(self) -> None:
+        """Makes the next `ready_s` a program's first load's."""
+        with self._lock:
+            self._first_load = True
+
+    def ready_s(self, came_s: float, first_s: float, later_s: float) -> float:
+        """Returns when a model loaded by a request that came at `came_s`,
+        a time from `now`, is ready: `first_s` after it for the first
+        load since `start_program`, `later_s` for the others, or
+        `came_s` itself if this is unpaced.
+        """
+        with self._lock:
+            first, self._first_load = self._first_load, False
+        if not self._paced:
+            return came_s
+        return came_s + (first_s if first else later_s)
+
+
+# How long after its request the camera's picture comes, in seconds: the
+# robot's median over Wi-Fi, for reads 0.05 to 1 s apart, to the nearest
+# 10 ms (docs/robot-behaviour.md › Pictures).
+PICTURE_S = 0.02
 
 
 def picture(arena: Arena, pose: Pose, camera: Camera) -> bytes:
@@ -132,6 +205,9 @@ def draw(arena: Arena, pose: Pose, camera: Camera) -> Image.Image:
     canvas = ImageDraw.Draw(image)
 
     def fill(corners: list[tuple[float, float, float]], colour) -> None:
+        if isinstance(colour, Image.Image):
+            _paste(image, view, corners, colour)
+            return
         points = view.polygon(corners)
         if len(points) >= 3:
             canvas.polygon(points, fill=colour)
@@ -160,9 +236,18 @@ def draw(arena: Arena, pose: Pose, camera: Camera) -> Image.Image:
         return _lit(_CARD if isinstance(thing, Card) else _BOX, normal)
 
     def face(card: Card):
-        black = _lit(_TAG, (*card.facing(), 0))
-        for corners in _tag_shapes(card):
-            yield corners, black
+        normal = (*card.facing(), 0)
+        if isinstance(card.picture, Tag):
+            black = _lit(_TAG, normal)
+            for corners in _tag_shapes(card):
+                yield corners, black
+        else:
+            # Its white lit as a plain card's is.
+            share = _lit(_CARD, normal)[0] / 255
+            shown = card_pictures.picture(card.picture).point(
+                lambda value: round(value * share)
+            )
+            yield picture_corners(card), shown
 
     _draw_things(fill, view, arena, colour, face)
     return image.reduce(_SUPERSAMPLE)
@@ -181,9 +266,9 @@ class Seen:
 
 def seen_props(arena: Arena, pose: Pose, camera: Camera) -> list[Seen]:
     """Returns each prop of `arena` that shows in the picture `camera`
-    takes on a robot at `pose`, past the boxes, props and cards that hide
-    parts of it, in the order of `arena.props` (ADR-0016). Requires what
-    `draw` requires, and at most 255 props.
+    takes on a robot at `pose`, past the obstacles, props and cards that
+    hide parts of it, in the order of `arena.props` (ADR-0016). Requires what
+    `draw` requires, and at most `arena.MAX_PROPS_OR_CARDS` props.
     """
     view = _View(pose, camera, 1)
     # Each pixel is the number of the prop it shows, from 1, or 0.
@@ -208,8 +293,8 @@ def seen_props(arena: Arena, pose: Pose, camera: Camera) -> list[Seen]:
 
 
 def seen_tracks(arena: Arena, pose: Pose, camera: Camera, scale: float) -> Image.Image:
-    """Returns where `arena`'s tracks show, past the boxes, props and
-    cards that hide parts of them, in the picture `camera` takes on a robot at
+    """Returns where `arena`'s tracks show, past the obstacles, props
+    and cards that hide parts of them, in the picture `camera` takes on a robot at
     `pose`, `scale` times the robot's size: an image, each pixel 255
     where a track shows and 0 elsewhere. Requires what `draw` requires.
     """
@@ -229,21 +314,64 @@ def seen_tracks(arena: Arena, pose: Pose, camera: Camera, scale: float) -> Image
 
 
 def seen_tags(arena: Arena, pose: Pose, camera: Camera) -> list[Card]:
-    """Returns each card of `arena` whose tag's black square shows whole
-    in the picture `camera` takes on a robot at `pose`: its face towards
-    the lens, all of it in the picture, and nothing in front of any of
-    it. In the order of `arena.cards`. Requires what `draw` requires,
-    and at most 255 cards.
+    """Returns each tag card of `arena` whose tag's black square
+    (`tag_square`) shows whole in the picture `camera` takes on a robot
+    at `pose`, as `_seen_whole` takes it, in the order of `arena.cards`.
+    Requires what `_seen_whole` requires.
+    """
+    return _seen_whole(arena, pose, camera, Tag, tag_square)
+
+
+def seen_faces(arena: Arena, pose: Pose, camera: Camera) -> list[Card]:
+    """Returns each face card of `arena` whose face's box (`face_box`)
+    shows whole in the picture `camera` takes on a robot at `pose`, as
+    `_seen_whole` takes it, in the order of `arena.cards`. Requires what
+    `_seen_whole` requires.
+    """
+    return _seen_whole(arena, pose, camera, Face, face_box)
+
+
+def seen_hands(arena: Arena, pose: Pose, camera: Camera) -> list[Card]:
+    """Returns each hand card of `arena` whose hands' box (`hand_box`)
+    shows whole in the picture `camera` takes on a robot at `pose`, as
+    `_seen_whole` takes it, in the order of `arena.cards`. Requires what
+    `_seen_whole` requires.
+    """
+    return _seen_whole(arena, pose, camera, Hand, hand_box)
+
+
+def seen_texts(arena: Arena, pose: Pose, camera: Camera) -> list[Card]:
+    """Returns each text card of `arena` whose text's box (`text_box`)
+    shows whole in the picture `camera` takes on a robot at `pose`, as
+    `_seen_whole` takes it, in the order of `arena.cards`. Requires what
+    `_seen_whole` requires.
+    """
+    return _seen_whole(arena, pose, camera, Text, text_box)
+
+
+def _seen_whole(
+    arena: Arena,
+    pose: Pose,
+    camera: Camera,
+    kind: type[Tag | Face | Hand | Text],
+    box: Callable[[Card], list[tuple[float, float, float]]],
+) -> list[Card]:
+    """Returns each card of `arena` showing a `kind` whose `box`, a
+    rectangle on its face, shows whole in the picture `camera` takes on
+    a robot at `pose`: its face towards the lens, all of it in the
+    picture, and nothing in front of any of it. In the order of
+    `arena.cards`. Requires what `draw` requires, and at most
+    `arena.MAX_PROPS_OR_CARDS` cards.
     """
     view = _View(pose, camera, 1)
     numbers = {id(card): number for number, card in enumerate(arena.cards, 1)}
-    # Each card whose black square is all in the picture, with how many
-    # pixels it fills drawn alone.
+    # Each card whose box is all in the picture, with how many pixels it
+    # fills drawn alone.
     whole: dict[int, tuple[Card, int]] = {}
     for card in arena.cards:
-        if not _faces(card, view.eye):
+        if not (isinstance(card.picture, kind) and _faces(card, view.eye)):
             continue
-        points = [view.point(corner) for corner in tag_square(card)]
+        points = [view.point(corner) for corner in box(card)]
         if not all(
             point is not None
             and 0 <= point[0] <= WIDTH_PX
@@ -265,7 +393,8 @@ def seen_tags(arena: Arena, pose: Pose, camera: Camera) -> list[Card]:
             canvas.polygon(points, fill=number)
 
     def face(card: Card):
-        yield tag_square(card), numbers[id(card)]
+        if isinstance(card.picture, kind):
+            yield box(card), numbers[id(card)]
 
     _draw_things(fill, view, arena, lambda thing, normal: 0, face)
     shown = ids.histogram()
@@ -328,10 +457,12 @@ def _track_shapes(arena: Arena):
 def tag_square(card: Card) -> list[tuple[float, float, float]]:
     """Returns the corners of `card`'s tag's black square, in the arena's
     x and y and the height above the floor, in cm: top left, top right,
-    bottom right and bottom left, as seen from in front.
+    bottom right and bottom left, as seen from in front. Requires a tag
+    card.
     """
-    half = card.tag_cm / 2
-    middle = card.size_cm() / 2
+    assert isinstance(card.picture, Tag)
+    half = card.picture.tag_cm / 2
+    middle = card.height_cm() / 2
     return [
         card.face_point(-half, middle + half),
         card.face_point(half, middle + half),
@@ -340,16 +471,108 @@ def tag_square(card: Card) -> list[tuple[float, float, float]]:
     ]
 
 
+def face_box(card: Card) -> list[tuple[float, float, float]]:
+    """Returns the corners of the box around `card`'s face, on its face
+    (`card_pictures.face_box`), ordered as `tag_square`'s. Requires a
+    face card.
+    """
+    assert isinstance(card.picture, Face)
+    left, top, right, bottom = card_pictures.face_box()
+    return [
+        _on_picture(card, left, top),
+        _on_picture(card, right, top),
+        _on_picture(card, right, bottom),
+        _on_picture(card, left, bottom),
+    ]
+
+
+def hand_box(card: Card) -> list[tuple[float, float, float]]:
+    """Returns the corners of the box around `card`'s hands, on its face
+    (`card_pictures.hand_box`), ordered as `tag_square`'s. Requires a
+    hand card.
+    """
+    assert isinstance(card.picture, Hand)
+    left, top, right, bottom = card_pictures.hand_box(card.picture.gesture)
+    return [
+        _on_picture(card, left, top),
+        _on_picture(card, right, top),
+        _on_picture(card, right, bottom),
+        _on_picture(card, left, bottom),
+    ]
+
+
+def hand_keypoints(card: Card) -> list[list[tuple[float, float, float]]]:
+    """Returns where the key points of each of `card`'s hands are on its
+    face, in the order `card_pictures.hand_keypoints` gives them, in the
+    arena's x and y and the height above the floor, in cm. Requires a
+    hand card.
+    """
+    assert isinstance(card.picture, Hand)
+    return [
+        [_on_picture(card, across, down) for across, down in hand]
+        for hand in card_pictures.hand_keypoints(card.picture.gesture)
+    ]
+
+
+def text_box(card: Card) -> list[tuple[float, float, float]]:
+    """Returns the corners of the box around `card`'s text, on its face
+    (`card_pictures.text_box`), ordered as `tag_square`'s. Requires a
+    text card.
+    """
+    assert isinstance(card.picture, Text)
+    return _rectangle(card, card_pictures.text_box(card.picture.lines))
+
+
+def text_capitals(card: Card) -> list[list[tuple[float, float, float]]]:
+    """Returns the corners of each of `card`'s lines' capitals, from their
+    tops to the baseline and from the line's first letter to its last, on
+    its face (`card_pictures.text_lines`), top line first, each ordered as
+    `tag_square`'s. Requires a text card.
+    """
+    assert isinstance(card.picture, Text)
+    return [
+        _rectangle(card, (line.box[0], line.capitals[0], line.box[2], line.capitals[1]))
+        for line in card_pictures.text_lines(card.picture.lines)
+    ]
+
+
+def _rectangle(
+    card: Card, box: tuple[float, float, float, float]
+) -> list[tuple[float, float, float]]:
+    """Returns the corners of `box` on `card`'s face, its left, top, right
+    and bottom as shares of its picture's width and height, ordered as
+    `tag_square`'s.
+    """
+    left, top, right, bottom = box
+    return [
+        _on_picture(card, left, top),
+        _on_picture(card, right, top),
+        _on_picture(card, right, bottom),
+        _on_picture(card, left, bottom),
+    ]
+
+
+def _on_picture(card: Card, across: float, down: float) -> tuple[float, float, float]:
+    """Returns the point on `card`'s face `across` its picture's width
+    from its left and `down` its height from its top, as seen from in
+    front, in the arena's x and y and the height above the floor, in cm.
+    """
+    return card.face_point(
+        (across - 0.5) * card.width_cm(), (1 - down) * card.height_cm()
+    )
+
+
 def _tag_shapes(card: Card):
     """Yields the corners of each rectangle `card`'s tag's black cells
-    are drawn with, a run of them along a row.
+    are drawn with, a run of them along a row. Requires a tag card.
     """
-    cell = card.tag_cm / TAG_CELLS
-    size = card.size_cm()
+    tag = card.picture
+    assert isinstance(tag, Tag)
+    cell = tag.tag_cm / TAG_CELLS
     # The black square's left edge, from the face's middle, and its top.
-    left = -card.tag_cm / 2
-    top = size - (CARD_CELLS - TAG_CELLS) / 2 * cell
-    for row, cells in enumerate(card.tag_cells()):
+    left = -tag.tag_cm / 2
+    top = card.height_cm() - (CARD_CELLS - TAG_CELLS) / 2 * cell
+    for row, cells in enumerate(tag.cells()):
         upper, lower = top - row * cell, top - (row + 1) * cell
         column = 0
         for colour, run in itertools.groupby(cells):
@@ -365,6 +588,85 @@ def _tag_shapes(card: Card):
             column += length
 
 
+def picture_corners(card: Card) -> list[tuple[float, float, float]]:
+    """Returns the corners of `card`'s face, all of which its picture
+    fills, in the arena's x and y and the height above the floor, in cm:
+    top left, top right, bottom right and bottom left, as seen from in
+    front.
+    """
+    half = card.width_cm() / 2
+    top = card.height_cm()
+    return [
+        card.face_point(-half, top),
+        card.face_point(half, top),
+        card.face_point(half, 0),
+        card.face_point(-half, 0),
+    ]
+
+
+def _paste(
+    image: Image.Image,
+    view: _View,
+    corners: list[tuple[float, float, float]],
+    picture: Image.Image,
+) -> None:
+    """Pastes `picture` into `image`, which `view` projects to, warped to
+    fill the flat rectangle with `corners`, ordered as `picture_corners`
+    orders them. Pastes nothing if a corner is less than `_NEAR_CM` ahead
+    of the lens: what's drawn under it shows instead.
+    """
+    points = [view.point(corner) for corner in corners]
+    if any(point is None for point in points):
+        return
+    xs = [x for x, _ in points]
+    ys = [y for _, y in points]
+    left, top = max(0, math.floor(min(xs))), max(0, math.floor(min(ys)))
+    right = min(image.width, math.ceil(max(xs)))
+    bottom = min(image.height, math.ceil(max(ys)))
+    if right <= left or bottom <= top:
+        return
+    placed = [(x - left, y - top) for x, y in points]
+    width, height = picture.size
+    warped = picture.transform(
+        (right - left, bottom - top),
+        Image.Transform.PERSPECTIVE,
+        _perspective(placed, [(0, 0), (width, 0), (width, height), (0, height)]),
+        Image.Resampling.BILINEAR,
+        # Edge pixels blend in what's past the picture's edge: its own
+        # border's colour, not the default black, which would line it.
+        fillcolor=picture.getpixel((0, 0)),
+    )
+    mask = Image.new("L", warped.size, 0)
+    ImageDraw.Draw(mask).polygon(placed, fill=255)
+    image.paste(warped, (left, top), mask)
+
+
+def _perspective(
+    to: list[tuple[float, float]], source: list[tuple[float, float]]
+) -> tuple[float, ...]:
+    """Returns the 8 coefficients `Image.Transform.PERSPECTIVE` takes to
+    map each of the 4 points in `to` to the one in `source` at its index.
+    """
+    # Each pair of points gives two rows of x' (g x + h y + 1) = a x + b y
+    # + c, and the same for y', solved by Gauss-Jordan elimination.
+    rows = []
+    for (x, y), (u, v) in zip(to, source, strict=True):
+        rows.append([x, y, 1, 0, 0, 0, -u * x, -u * y, u])
+        rows.append([0, 0, 0, x, y, 1, -v * x, -v * y, v])
+    for column in range(8):
+        pivot = max(range(column, 8), key=lambda row: abs(rows[row][column]))
+        rows[column], rows[pivot] = rows[pivot], rows[column]
+        divisor = rows[column][column]
+        rows[column] = [value / divisor for value in rows[column]]
+        for row in range(8):
+            if row != column:
+                factor = rows[row][column]
+                rows[row] = [
+                    a - factor * b for a, b in zip(rows[row], rows[column], strict=True)
+                ]
+    return tuple(row[8] for row in rows)
+
+
 def _faces(card: Card, eye: tuple[float, float, float]) -> bool:
     """Returns whether `card`'s face is towards a lens at `eye`."""
     facing_x, facing_y = card.facing()
@@ -373,19 +675,24 @@ def _faces(card: Card, eye: tuple[float, float, float]) -> bool:
 
 
 def _draw_things(fill, view: _View, arena: Arena, colour, face=None) -> None:
-    """Draws `arena`'s boxes, props and cards, far ones first, with
-    `fill(corners, value)`, which `_View.polygon` projects. Each side's
+    """Draws those of `arena`'s obstacles, props and cards that
+    `_may_show`, far ones first, with `fill(corners, value)`, which
+    `_View.polygon` projects. Each side's
     value is `colour(thing, normal)`, for the thing and the unit vector
     its side faces along. When a card's face is towards the lens, `face`,
     if given, yields what's drawn over it: corners on the face and their
     value.
     """
     eye_x, eye_y, eye_z = view.eye
-    things = (
-        [(box, box) for box in arena.obstacles]
-        + [(prop, prop.footprint()) for prop in arena.props]
-        + [(card, card.footprint()) for card in arena.cards]
-    )
+    things = [
+        (thing, box)
+        for thing, box in (
+            [(box, box) for box in arena.obstacles]
+            + [(prop, prop.footprint()) for prop in arena.props]
+            + [(card, card.footprint()) for card in arena.cards]
+        )
+        if _may_show(view, box)
+    ]
     for thing, box in _far_to_near(things, eye_x, eye_y):
         if isinstance(thing, Prop) and thing.shape == "ball":
             fill(_ball_outline(thing, view.eye), colour(thing, (0, 0, 1)))
@@ -502,6 +809,23 @@ class _View:
                 )
         return [self._projected(seen) for seen in kept]
 
+    def reaches(self, points: list[tuple[float, float]]) -> bool:
+        """Returns whether the least rectangle round `points`, as
+        `polygon` returns them, reaches into the picture, or to within
+        a pixel of it: a polygon's edge is drawn in the pixels it
+        rounds to.
+        """
+        if not points:
+            return False
+        xs, ys = zip(*points, strict=True)
+        width_px, height_px = (2 * centre for centre in self._centre_px)
+        return (
+            max(xs) >= -1
+            and min(xs) <= width_px + 1
+            and max(ys) >= -1
+            and min(ys) <= height_px + 1
+        )
+
     def point(self, point: tuple[float, float, float]) -> tuple[float, float] | None:
         """Returns where `point` falls in the picture, as `polygon` does,
         or `None` if it's less than `_NEAR_CM` ahead of the lens.
@@ -579,6 +903,28 @@ def _bounds(box: Obstacle) -> tuple[float, float, float, float]:
     )
 
 
+def _may_show(view: _View, box: Obstacle) -> bool:
+    """Returns whether any of `box`, or of what's inside it, may fall in
+    `view`'s picture: whether its sides, as `_View.polygon` places them,
+    do as `_View.reaches` says. It errs towards `True`: a box that
+    doesn't show may pass.
+    """
+    x0, x1, y0, y1 = _bounds(box)
+    h = box.height_cm
+    return view.reaches(
+        [
+            point
+            for corners in (
+                _side(x0, y1, x0, y0, h),
+                _side(x1, y0, x1, y1, h),
+                _side(x0, y0, x1, y0, h),
+                _side(x1, y1, x0, y1, h),
+            )
+            for point in view.polygon(corners)
+        ]
+    )
+
+
 def _hides(a: Obstacle, b: Obstacle, eye_x: float, eye_y: float) -> bool:
     """Returns whether box `a` can hide part of box `b` from a lens at
     (`eye_x`, `eye_y`). Boxes that overlap are taken by which is nearer.
@@ -615,13 +961,15 @@ def _far_to_near(things: list[tuple], eye_x: float, eye_y: float) -> list[tuple]
     """Returns `things`, each a thing and the box that holds it, in an
     order to draw them in, so none is drawn before one whose box can
     hide its box (`_hides`). What's inside a box can hide only what its
-    box can, so this holds for balls in their footprints too.
+    box can, so this holds for balls in their footprints too. Requires
+    `things` that `_may_show`: boxes ringed round the lens each hide the
+    next, and no order suits them all.
     """
     left = sorted(things, key=lambda thing: -_distance(thing[1], eye_x, eye_y))
     ordered = []
     while left:
-        # The farthest box that hides none of those left; boxes that
-        # overlap could leave none, and then the farthest goes first.
+        # The farthest box that hides none of those left, or the
+        # farthest, should each hide another.
         thing = next(
             (
                 thing
@@ -639,11 +987,14 @@ def _far_to_near(things: list[tuple], eye_x: float, eye_y: float) -> list[tuple]
     return ordered
 
 
-def handlers(simulation: Simulation, camera: Camera) -> dict[str, Handler]:
+def handlers(
+    simulation: Simulation, camera: Camera, pace: Pace, faces: RegisteredFaces
+) -> dict[str, Handler]:
     """Returns the handlers for the camera's requests, by gRPC path, for
-    `camera` on the robot `simulation` moves.
+    `camera` on the robot `simulation` moves, answering pictures at `pace`,
+    each kept in `faces` (`RegisteredFaces.sent`).
     """
-    requests = _Handlers(simulation, camera)
+    requests = _Handlers(simulation, camera, pace, faces)
     return {
         f"{_SERVICE}/openCamera": requests.open_camera,
         f"{_SERVICE}/closeCamera": requests.close_camera,
@@ -653,14 +1004,22 @@ def handlers(simulation: Simulation, camera: Camera) -> dict[str, Handler]:
 
 class _Handlers:
     """The camera's requests, answered as the robot answers them
-    (docs/robot-behaviour.md › Camera). What the robot does once a
+    (docs/robot-behaviour.md › Pictures). What the robot does once a
     client closes the camera isn't known: here, it can be read while
     any opening isn't closed.
     """
 
-    def __init__(self, simulation: Simulation, camera: Camera) -> None:
+    def __init__(
+        self,
+        simulation: Simulation,
+        camera: Camera,
+        pace: Pace,
+        faces: RegisteredFaces,
+    ) -> None:
         self._simulation = simulation
         self._camera = camera
+        self._pace = pace
+        self._faces = faces
         # The robot numbers each opening, from 1.
         self._client_ids = itertools.count(1)
         # The openings not yet closed.
@@ -679,13 +1038,16 @@ class _Handlers:
         return vision_pb2.CommonResponse()
 
     def read_camera_data(self, request: Message, context) -> Message:
+        came_s = self._pace.now()
         with self._lock:
             is_open = bool(self._open)
         if not is_open:
             return vision_pb2.ReadCameraDataResponse(code=-1, msg="failed")
-        jpeg = picture(
-            self._simulation.arena, self._simulation.snapshot().pose, self._camera
-        )
+        arena = self._simulation.arena
+        pose = self._simulation.snapshot().pose
+        jpeg = picture(arena, pose, self._camera)
+        self._faces.sent(jpeg, arena, pose)
+        self._pace.answer(came_s, PICTURE_S)
         return vision_pb2.ReadCameraDataResponse(
             code=0,
             msg="success",

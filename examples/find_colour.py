@@ -22,7 +22,7 @@ CLOSE_WIDTH = 90
 got = ugot.UGOT()
 got.initialize("127.0.0.1")
 got.load_models(["color_recognition"])
-time.sleep(1)  # The robot needs a moment before a model answers.
+time.sleep(2)  # The robot needs a moment before a model answers.
 
 
 def red_ball_x():

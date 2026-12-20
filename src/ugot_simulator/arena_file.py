@@ -19,13 +19,21 @@ from ugot_simulator.arena import (
     BALL_CM,
     CARD_THICKNESS_CM,
     CUBE_CM,
+    DEFAULT_EMOTION,
+    DEFAULT_FACE_CM,
+    DEFAULT_MASK,
     DEFAULT_TAG_CM,
+    DEFAULT_TEXT_CM,
     DEFAULT_WALL_HEIGHT_CM,
     Arena,
     Card,
+    Face,
+    Hand,
     Obstacle,
     Pose,
     Prop,
+    Tag,
+    Text,
     Track,
     arc_points,
     nth,
@@ -45,10 +53,9 @@ class _NotAsDescribed(ValueError):
     """
 
 
-# Python's messages for the mistakes JSON is most often written with, in
-# a student's terms, by how each starts. Python 3.13 and later name a
-# comma after the last thing; earlier ones expect a name or a value
-# after it.
+# Python's messages for some mistakes in JSON, in a student's terms, by
+# how each starts. Python 3.13 and later name a comma after the last
+# thing; earlier ones expect a name or a value after it.
 _JSON_MISTAKES = {
     "Illegal trailing comma before end of object": "there's a comma after "
     "the last thing in { }",
@@ -81,6 +88,8 @@ def load_arena(path: Path) -> tuple[Arena, Any]:
         raise ArenaFileError(f"can't read {path}: {error.strerror}") from None
     except UnicodeDecodeError:
         raise ArenaFileError(f"{path} isn't a text file saved as UTF-8") from None
+    if not text.strip():
+        raise ArenaFileError(f"{path} is empty")
     try:
         value = json.loads(text, parse_constant=_refuse_constant)
     except json.JSONDecodeError as error:
@@ -97,6 +106,10 @@ def load_arena(path: Path) -> tuple[Arena, Any]:
         ) from None
     except ValueError as error:
         raise ArenaFileError(f"{path}: {error}") from None
+    except RecursionError:
+        raise ArenaFileError(
+            f"{path} has more brackets inside each other than an arena has"
+        ) from None
     try:
         arena = arena_from_json(value)
     except ValueError as error:
@@ -149,7 +162,12 @@ def _number(value: Any, name: str) -> float:
     # `bool` is an `int` in Python, but `true` isn't a number in JSON.
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise _NotAsDescribed(f"{name} is {json.dumps(value)}; it must be a number")
-    if not math.isfinite(value):
+    try:
+        finite = math.isfinite(value)
+    except OverflowError:
+        # A whole number too large to be a float.
+        finite = False
+    if not finite:
         raise _NotAsDescribed(f"{name} is too large a number")
     return value
 
@@ -318,24 +336,64 @@ def _point(value: Any, name: str) -> tuple[float, float]:
     return x, y
 
 
+# What a card can have printed on it, by the name that says so in an
+# arena file.
+_PICTURES = ("tag_id", "face", "hand", "text")
+
+
 def _card(value: Any, name: str) -> Card:
-    fields = _fields(
-        value,
-        name,
-        required={
-            "tag_id": _whole_number,
-            "x_cm": _number,
-            "y_cm": _number,
-            "facing_deg": _number,
-        },
-        optional={"tag_cm": _number},
-    )
-    return Card(
-        fields["x_cm"],
-        fields["y_cm"],
-        fields["facing_deg"],
-        fields["tag_id"],
-        fields.get("tag_cm", DEFAULT_TAG_CM),
+    place = {"x_cm": _number, "y_cm": _number, "facing_deg": _number}
+    pictures = [key for key in _PICTURES if key in _object(value, name)]
+    if len(pictures) != 1:
+        quoted = [json.dumps(key) for key in _PICTURES]
+        named = f"{', '.join(quoted[:-1])} or {quoted[-1]}"
+        raise _NotAsDescribed(
+            f"{name} needs one of {named}, for what's printed on it"
+            if not pictures
+            else f"{name} has {' and '.join(json.dumps(key) for key in pictures)}; "
+            f"it can have only one of {named}"
+        )
+    picture: Tag | Face | Hand | Text
+    if pictures == ["tag_id"]:
+        fields = _fields(
+            value,
+            name,
+            required={"tag_id": _whole_number, **place},
+            optional={"tag_cm": _number},
+        )
+        picture = Tag(fields["tag_id"], fields.get("tag_cm", DEFAULT_TAG_CM))
+    elif pictures == ["hand"]:
+        fields = _fields(value, name, required={"hand": _string, **place}, optional={})
+        picture = Hand(fields["hand"])
+    elif pictures == ["text"]:
+        fields = _fields(
+            value,
+            name,
+            required={"text": _text_lines, **place},
+            optional={"text_cm": _number},
+        )
+        picture = Text(fields["text"], fields.get("text_cm", DEFAULT_TEXT_CM))
+    else:
+        fields = _fields(
+            value,
+            name,
+            required={"face": _string, **place},
+            optional={"emotion": _string, "mask": _string, "face_cm": _number},
+        )
+        picture = Face(
+            fields["face"],
+            fields.get("emotion", DEFAULT_EMOTION),
+            fields.get("mask", DEFAULT_MASK),
+            fields.get("face_cm", DEFAULT_FACE_CM),
+        )
+    return Card(fields["x_cm"], fields["y_cm"], fields["facing_deg"], picture)
+
+
+def _text_lines(value: Any, name: str) -> tuple[str, ...]:
+    """Returns a text card's lines, `value`, named `name`, as a tuple."""
+    return tuple(
+        _string(line, f"{name}, line {number},")
+        for number, line in enumerate(_list(value, name), 1)
     )
 
 
@@ -358,8 +416,7 @@ def default_arena_json() -> dict:
     clear of a robot following any track.
     """
     width, depth = 300, 240
-    # How far a card's middle is from the wall it stands against.
-    off_wall = CARD_THICKNESS_CM / 2
+    card_off_wall_cm = CARD_THICKNESS_CM / 2
     return {
         "width_cm": width,
         "depth_cm": depth,
@@ -401,77 +458,24 @@ def default_arena_json() -> dict:
             {
                 "tag_id": 0,
                 "x_cm": width / 2,
-                "y_cm": depth - off_wall,
+                "y_cm": depth - card_off_wall_cm,
                 "facing_deg": 180,
             },
             {
                 "tag_id": 1,
-                "x_cm": width - off_wall,
+                "x_cm": width - card_off_wall_cm,
                 "y_cm": depth / 2,
                 "facing_deg": 90,
             },
-            {"tag_id": 2, "x_cm": width / 2, "y_cm": off_wall, "facing_deg": 0},
-            {"tag_id": 3, "x_cm": off_wall, "y_cm": depth / 2, "facing_deg": 270},
+            {"tag_id": 2, "x_cm": width / 2, "y_cm": card_off_wall_cm, "facing_deg": 0},
+            {
+                "tag_id": 3,
+                "x_cm": card_off_wall_cm,
+                "y_cm": depth / 2,
+                "facing_deg": 270,
+            },
         ],
     }
-
-
-def arena_to_json(arena: Arena) -> dict:
-    """Returns `arena` as an arena file's JSON, which `arena_from_json`
-    reads, leaving out values that take their default. Each number is
-    rounded to 0.01, as a curve's points are (`arc_points`), so a track's
-    points are, and it may differ from `arena`'s by that much.
-    """
-    value: dict[str, Any] = {
-        "width_cm": _tidy(arena.width_cm),
-        "depth_cm": _tidy(arena.depth_cm),
-    }
-    if arena.wall_height_cm != DEFAULT_WALL_HEIGHT_CM:
-        value["wall_height_cm"] = _tidy(arena.wall_height_cm)
-    start = arena.start
-    value["start"] = {"x_cm": _tidy(start.x_cm), "y_cm": _tidy(start.y_cm)}
-    if start.heading_deg != 0:
-        value["start"]["heading_deg"] = _tidy(start.heading_deg)
-    value["obstacles"] = [
-        {
-            key: _tidy(getattr(box, key))
-            for key in ("x_cm", "y_cm", "width_cm", "depth_cm", "height_cm")
-        }
-        for box in arena.obstacles
-    ]
-    value["props"] = []
-    for prop in arena.props:
-        written = {
-            "shape": prop.shape,
-            "colour": prop.colour,
-            "x_cm": _tidy(prop.x_cm),
-            "y_cm": _tidy(prop.y_cm),
-        }
-        if prop.size_cm != (CUBE_CM if prop.shape == "cube" else BALL_CM):
-            written["size_cm"] = _tidy(prop.size_cm)
-        value["props"].append(written)
-    value["tracks"] = [
-        {"points": [[_tidy(x), _tidy(y)] for x, y in track.points]}
-        for track in arena.tracks
-    ]
-    value["cards"] = []
-    for card in arena.cards:
-        written = {
-            "tag_id": card.tag_id,
-            "x_cm": _tidy(card.x_cm),
-            "y_cm": _tidy(card.y_cm),
-            "facing_deg": _tidy(card.facing_deg),
-        }
-        if card.tag_cm != DEFAULT_TAG_CM:
-            written["tag_cm"] = _tidy(card.tag_cm)
-        value["cards"].append(written)
-    return value
-
-
-def _tidy(number: float) -> float:
-    """Returns `number` rounded to 0.01, as an `int` when it's whole."""
-    rounded = round(number, 2)
-    return int(rounded) if rounded == int(rounded) else rounded
 
 
 # The longest line `arena_text` writes a track on, before it puts each
@@ -529,32 +533,44 @@ def save_arena(path: Path, value: Any, new: bool) -> None:
     """Writes `value`, an arena file's JSON, to `path`, laid out by
     `arena_text`. A `new` file mustn't be there yet: `FileExistsError`
     if it is. Otherwise the file is replaced whole, so one that can't be
-    written stays as it was. Raises `OSError` when it can't be written.
+    written stays as it was. Raises `OSError` when it can't be written,
+    leaving no file it made.
     """
     text = arena_text(value)
     if new:
-        with path.open("x", encoding="utf-8", newline="\n") as file:
-            file.write(text)
+        file = path.open("x", encoding="utf-8", newline="\n")
+        try:
+            with file:
+                file.write(text)
+        except OSError:
+            path.unlink()
+            raise
         return
     # Written beside it, so the rename stays on one drive.
-    with tempfile.NamedTemporaryFile(
-        "w",
-        encoding="utf-8",
-        newline="\n",
-        dir=path.parent,
-        prefix=f".{path.name}.",
-        suffix=".saving",
-        delete=False,
-    ) as file:
-        file.write(text)
+    saving = None
     try:
+        with tempfile.NamedTemporaryFile(
+            "w",
+            encoding="utf-8",
+            newline="\n",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".saving",
+            delete=False,
+        ) as file:
+            saving = file.name
+            file.write(text)
         # As the file it replaces, rather than the temporary file's own,
         # which only its owner can read.
         try:
-            os.chmod(file.name, stat.S_IMODE(path.stat().st_mode))
+            os.chmod(saving, stat.S_IMODE(path.stat().st_mode))
         except FileNotFoundError:
             pass
-        os.replace(file.name, path)
+        os.replace(saving, path)
     except OSError:
-        os.unlink(file.name)
+        if saving is not None:
+            # Windows won't delete a read-only file, as `saving` is once
+            # it has a read-only `path`'s mode.
+            os.chmod(saving, stat.S_IREAD | stat.S_IWRITE)
+            os.unlink(saving)
         raise

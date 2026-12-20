@@ -1,10 +1,12 @@
 """The simulation on a clock the tests set, with no SDK and no waiting."""
 
+import inspect
 import math
+import time
 
 import pytest
 
-from ugot_simulator import mecanum
+from ugot_simulator import camera, mecanum
 from ugot_simulator.arena import Arena, Obstacle, Pose
 from ugot_simulator.simulation import WHEELS_STILL, Simulation, Wheels
 
@@ -134,7 +136,7 @@ def test_new_move_ends_the_one_waiting():
 
 
 def test_continuous_drive_keeps_a_move_waiting_until_stopped():
-    """The robot's behaviour: docs/robot-behaviour.md › Requests."""
+    """The robot's behaviour: docs/robot-behaviour.md › Moving."""
     simulation, clock = simulation_in(empty_arena())
     move = simulation.start_move(mecanum.motion(0, 10, 0), 2)
     clock.now_s += 1
@@ -274,7 +276,7 @@ def test_new_arena_whose_start_is_blocked_is_refused_and_changes_nothing():
 
 
 # Wheels turned one by one. The rules are the robot's:
-# docs/robot-behaviour.md › Mecanum robot.
+# docs/robot-behaviour.md › Chassis moves.
 
 
 def test_wheel_command_turns_its_wheel_alone_and_drives_the_robot_by_it():
@@ -314,6 +316,19 @@ def test_wheel_turn_from_170_to_minus_170_is_nearly_a_whole_turn():
     assert simulation.snapshot().wheel_deg[0] == pytest.approx(-170)
 
 
+@pytest.mark.parametrize("target_deg", [180, -180])
+def test_wheel_at_its_angle_doesnt_turn_again(target_deg):
+    # As most of the robot's motors did (docs/robot-behaviour.md › Motors).
+    simulation, clock = simulation_in(empty_arena())
+    simulation.turn_wheels_to({0: target_deg, 1: -target_deg}, 1)
+    clock.now_s += 1
+    turned = simulation.snapshot().wheel_deg
+    simulation.turn_wheels_to({0: target_deg, 1: -target_deg}, 1)
+    clock.now_s += 1
+
+    assert simulation.snapshot().wheel_deg == pytest.approx(turned)
+
+
 def test_chassis_command_keeps_its_wheels_from_wheel_commands():
     simulation, clock = simulation_in(empty_arena())
     move = simulation.start_move(mecanum.motion(0, 10, 0), 2)
@@ -342,3 +357,11 @@ def test_stop_leaves_wheels_only_wheel_commands_turned():
     simulation.turn_wheels({1: 30})
     simulation.stop()
     assert simulation.snapshot().motion.wheel_rpm == WHEELS_STILL
+
+
+@pytest.mark.parametrize("takes_a_clock", [Simulation, mecanum.simulation, camera.Pace])
+def test_clock_is_precise_on_every_system(takes_a_clock):
+    # Not `time.monotonic`, as `camera.Pace` says: other tests catch that
+    # on one system alone.
+    clock = inspect.signature(takes_a_clock).parameters["clock"]
+    assert clock.default is time.perf_counter

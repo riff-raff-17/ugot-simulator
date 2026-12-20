@@ -21,6 +21,7 @@ from ugot_simulator.arena_file import (
     default_arena_json,
     load_arena,
 )
+from ugot_simulator.registered_faces import RegisteredFaces
 
 log = logging.getLogger("ugot_simulator")
 
@@ -47,9 +48,7 @@ def _require_no_listener(host: str, port: int) -> None:
     `fake_robot.PORT`; if it picks the port being connected to, and
     nothing listens there, the socket connects to itself.
     """
-    # Every address has none to connect to; this computer's own is the
-    # one a student's program and browser use.
-    address = "127.0.0.1" if host == "0.0.0.0" else host
+    address = _reached_at(host)
     try:
         connection = socket.create_connection((address, port), _CONNECT_TIMEOUT_S)
     except OSError:
@@ -64,6 +63,14 @@ def _require_no_listener(host: str, port: int) -> None:
             connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
     if not to_itself:
         raise OSError(f"a program already listens on {address}:{port}")
+
+
+def _reached_at(host: str) -> str:
+    """Returns the address a program or browser on this computer reaches
+    a server listening at `host` by: `host`, or this computer's own for
+    every address, which has none to connect to.
+    """
+    return "127.0.0.1" if host == "0.0.0.0" else host
 
 
 def _as_on_disk(path: Path) -> Path:
@@ -144,15 +151,22 @@ def main() -> None:
     except ArenaFileError as error:
         sys.exit(f"Can't start the simulator: {error}")
     except ValueError as error:
-        # Only an arena file's start can be blocked: `Simulation` says so.
+        # `Simulation` refuses an arena file whose start is blocked
+        # (`START_BLOCKED`).
         sys.exit(f"Can't start the simulator: {args.arena}: {error}")
-    # The view's Keep position box: set, a program starting leaves the
-    # robot where it is.
+    # The view's Keep position box (ADR-0021).
     keep_position = threading.Event()
+    # Shared by the fake robot and the picture port, until the simulator
+    # stops (ADR-0029).
+    faces = RegisteredFaces()
     try:
         _require_no_listener(args.host, fake_robot.PORT)
         server = fake_robot.serve(
-            args.host, simulation, keep_position, warning_log.program_started
+            args.host,
+            simulation,
+            keep_position,
+            warning_log.program_started,
+            faces=faces,
         )
     except OSError:
         sys.exit(
@@ -163,6 +177,7 @@ def main() -> None:
     # picture port stay at `--host`, or anyone on the network could run
     # programs. ADR-0026.
     view_host = "0.0.0.0" if args.watch_from_network else args.host
+    arena_folder = Path.cwd() if arena_path is None else arena_path.parent
     try:
         _require_no_listener(view_host, view_server.PORT)
         view = view_server.ViewServer(
@@ -172,9 +187,7 @@ def main() -> None:
             warning_log,
             arena_value,
             arena_path,
-            # Where a student keeps the arena they start with, or starts
-            # the simulator, and finds the files they save.
-            Path.cwd() if arena_path is None else arena_path.parent,
+            arena_folder,
             keep_position,
         )
     except OSError:
@@ -189,7 +202,7 @@ def main() -> None:
     # checked with `_require_no_listener`: on a Mac, AirPlay Receiver
     # listens on it at every address, and a server at 127.0.0.1 still
     # opens it and gets the connections made to 127.0.0.1.
-    pictures = fake_robot.serve_pictures(args.host)
+    pictures = fake_robot.serve_pictures(args.host, faces)
     simulation.start()
     view.start()
     watching = (
@@ -198,13 +211,14 @@ def main() -> None:
         if args.watch_from_network
         else ""
     )
+    address = _reached_at(args.host)
     # The address ends its line, so a terminal that makes it a link
     # doesn't take in what follows.
     print(
         "The simulator is running. Watch it in your browser: "
-        f"http://127.0.0.1:{view_server.PORT}\n"
+        f"http://{address}:{view_server.PORT}\n"
         f"{watching}"
-        "In your program, use got.initialize('127.0.0.1'). "
+        f"In your program, use got.initialize('{address}'). "
         "Press Ctrl+C to stop it.",
         flush=True,
     )

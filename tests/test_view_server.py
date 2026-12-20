@@ -8,12 +8,15 @@ import re
 import socket
 import struct
 import sys
+import threading
+import time
+from dataclasses import replace
 
 import pytest
 
-from ugot_simulator import mecanum, view_server
+from ugot_simulator import card_pictures, mecanum, view_server
+from ugot_simulator.arena import Card, Face, Hand, Text
 from ugot_simulator.arena_file import (
-    arena_to_json,
     default_arena,
     default_arena_json,
     load_arena,
@@ -57,7 +60,7 @@ def edit(
 
 
 def default_value() -> dict:
-    return arena_to_json(default_arena())
+    return default_arena_json()
 
 
 def next_event(stream: http.client.HTTPResponse, name: str) -> dict:
@@ -126,6 +129,17 @@ def test_every_module_the_page_loads_is_served(served):
     } <= loaded
 
 
+def wait_for_connections_to_end() -> None:
+    """Waits until every connection's thread has ended. `ViewServer.close`
+    doesn't: they're daemon threads, which it leaves running.
+    """
+    deadline = time.monotonic() + TIMEOUT_S
+    # As `socketserver.ThreadingMixIn` names the threads it starts.
+    while any("process_request_thread" in t.name for t in threading.enumerate()):
+        assert time.monotonic() < deadline, "a connection's thread didn't end"
+        time.sleep(0.01)
+
+
 def test_a_page_closing_mid_response_prints_nothing(served, capsys):
     server, *_ = served
     page = socket.create_connection(("127.0.0.1", server.port), TIMEOUT_S)
@@ -139,7 +153,7 @@ def test_a_page_closing_mid_response_prints_nothing(served, capsys):
     # The server takes connections in order, so it has taken the closed
     # page's by the time this one is answered.
     get(server, "/three/three.core.js").read()
-    server.close()  # Waits for each connection's thread to end.
+    wait_for_connections_to_end()
     assert capsys.readouterr().err == ""
 
 
@@ -173,7 +187,7 @@ def test_a_request_that_stops_arriving_is_closed_and_prints_nothing(
     page.sendall(sent)
     assert page.recv(1) == b""
     page.close()
-    server.close()  # Waits for each connection's thread to end.
+    wait_for_connections_to_end()
     assert capsys.readouterr().err == ""
 
 
@@ -191,6 +205,50 @@ def test_arena_message_names_the_robots_model(model):
     assert view_server.arena_message(simulation)["robot"]["model"] == model
 
 
+def test_face_cards_picture_is_served_at_the_url_the_arena_gives(served):
+    server, *_ = served
+    face = Face("D", "happy", "under the nose", 5)
+    arena = replace(default_arena(), cards=(Card(50, 2, 0, face),))
+    [sent] = view_server.arena_json(arena)["cards"]
+    answer = get(server, f"/{sent['picture_url']}")
+    assert answer.status == 200
+    assert answer.getheader("Content-Type") == "image/png"
+    assert answer.read() == card_pictures.png(face)
+    assert get(server, "/card-picture?face=E&emotion=calm&mask=none").status == 404
+
+
+def test_hand_cards_picture_is_served_at_the_url_the_arena_gives(served):
+    server, *_ = served
+    hand = Hand("heart_two")
+    arena = replace(default_arena(), cards=(Card(50, 2, 0, hand),))
+    [sent] = view_server.arena_json(arena)["cards"]
+    answer = get(server, f"/{sent['picture_url']}")
+    assert answer.status == 200
+    assert answer.read() == card_pictures.png(hand)
+    assert get(server, "/card-picture?hand=wave").status == 404
+
+
+def test_text_cards_picture_is_served_at_the_url_the_arena_gives(served):
+    server, *_ = served
+    text = Text(("Turn left", "at 3"), 2)
+    arena = replace(default_arena(), cards=(Card(50, 2, 0, text),))
+    [sent] = view_server.arena_json(arena)["cards"]
+    answer = get(server, f"/{sent['picture_url']}")
+    assert answer.status == 200
+    assert answer.read() == card_pictures.png(text)
+    assert get(server, "/card-picture?text=Caf%C3%A9").status == 404
+
+
+def test_editor_works_out_a_text_cards_width_as_the_simulator_does(served):
+    """As editor.js's `_footprint` does, from what the stream sends it."""
+    server, *_ = served
+    editing = next_event(get(server, "/state"), "arena")["editing"]
+    text = Text(("Turn left", "at the", "GATE 3"), 2)
+    longest = max(sum(editing["text_advances"][c] for c in line) for line in text.lines)
+    width = (longest + 2 * editing["text_margin"]) * text.text_cm
+    assert width == pytest.approx(text.card_cm()[0])
+
+
 def test_stream_sends_the_arena_then_the_state(served):
     server, simulation, clock, _ = served
     simulation.drive(mecanum.motion(0, 10, 0))
@@ -202,8 +260,8 @@ def test_stream_sends_the_arena_then_the_state(served):
     assert arena["arena"]["wall_height_cm"] == default_arena().wall_height_cm
     assert arena["arena"]["obstacles"][0]["height_cm"] == 30
     card = default_arena().cards[0]
-    assert arena["arena"]["cards"][0]["cells"] == list(card.tag_cells())
-    assert arena["arena"]["cards"][0]["size_cm"] == card.size_cm()
+    assert arena["arena"]["cards"][0]["cells"] == list(card.picture.cells())
+    assert arena["arena"]["cards"][0]["width_cm"] == card.width_cm()
     assert arena["robot"]["height_cm"] == mecanum.HEIGHT_CM
     assert arena["robot"]["distance_sensor"]["ahead_cm"] == (
         mecanum.DISTANCE_SENSOR.ahead_cm
@@ -427,7 +485,7 @@ def test_arena_with_problems_isnt_saved(served, tmp_path):
 
 @pytest.mark.parametrize(
     "name",
-    ["", " maze", "maze ", "../maze", "a/b", "maze.json", "NUL", "x" * 101],
+    ["", " maze", "maze ", "-maze", "../maze", "a/b", "maze.json", "NUL", "x" * 101],
 )
 def test_new_file_with_a_name_it_cant_have_isnt_saved(served, tmp_path, name):
     server, *_ = served
@@ -458,6 +516,8 @@ def test_new_file_isnt_saved_over_one_already_there(served, tmp_path):
         (None, "http://example.com"),
         # A web page at a name it has pointed at this computer.
         ("example.com:8050", None),
+        # No address or name at all.
+        ("[", None),
     ],
 )
 @pytest.mark.parametrize(
@@ -472,6 +532,26 @@ def test_edit_from_another_web_page_is_refused(
     assert status == 403
     assert list(tmp_path.iterdir()) == []
     assert simulation.arena == default_arena()
+
+
+# invariant: edits-from-this-computer
+def test_edit_at_localhost_is_taken(served):
+    # As a page opened at `localhost`, rather than an address, sends it.
+    server, *_ = served
+    status, answer = edit(
+        server, "POST", "/arena/check", default_value(), f"localhost:{server.port}"
+    )
+    assert (status, answer["problems"]) == (200, [])
+
+
+def test_request_larger_than_the_most_read_is_refused_unread(served):
+    server, *_ = served
+    sent = http.client.HTTPConnection("127.0.0.1", server.port, TIMEOUT_S)
+    sent.putrequest("PUT", "/arena")
+    sent.putheader("Content-Length", str(view_server._MAX_REQUEST_BYTES + 1))
+    sent.endheaders()
+    assert sent.getresponse().status == 413
+    sent.close()
 
 
 def this_computers_other_address() -> str | None:
@@ -565,6 +645,27 @@ def write_arena(folder, name: str, value) -> None:
 
 
 SMALL = {"width_cm": 100, "depth_cm": 80, "start": {"x_cm": 50, "y_cm": 40}}
+
+
+def test_arena_file_in_use_is_listed_and_used_whatever_its_name(tmp_path):
+    # As `ugot-sim --arena maze.txt` starts with it.
+    write_arena(tmp_path, "maze.txt", SMALL)
+    write_arena(tmp_path, "notes.txt", SMALL)
+    arena, value = load_arena(tmp_path / "maze.txt")
+    server = view_server.ViewServer(
+        "127.0.0.1",
+        0,
+        mecanum.simulation(arena),
+        view_server.WarningLog(),
+        value,
+        tmp_path / "maze.txt",
+        tmp_path,
+    )
+    try:
+        assert server.arena_files() == ["maze.txt"]
+        assert server.use("maze.txt") == (200, {"name": "maze.txt"})
+    finally:
+        server.server_close()
 
 
 def test_arena_files_are_listed_and_used_by_name(served, tmp_path, capsys):

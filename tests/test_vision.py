@@ -1,29 +1,45 @@
-"""The vision models through the SDK: loading and releasing them, and
-the answers of colour recognition, single-track line following and
-AprilTag recognition.
+"""The vision models through the SDK: loading and releasing them, the
+answers of colour recognition, single-track line following, AprilTag
+recognition, face recognition and face attributes, gesture and text
+recognition, and registering faces.
 """
 
+import base64
 import json
 import math
+import time
 from dataclasses import replace
 
 import pytest
+import requests
 from ugot.grpc_pb import vision_pb2
 
-from ugot_simulator import camera, mecanum, vision
+from ugot_simulator import camera, fake_robot, mecanum, vision
 from ugot_simulator.arena import (
     CARD_THICKNESS_CM,
+    DEFAULT_FACE_CM,
+    Arena,
     Card,
+    Face,
+    Hand,
     Obstacle,
     Pose,
     Prop,
+    Tag,
+    Text,
+    Track,
 )
 from ugot_simulator.arena_file import default_arena
+from ugot_simulator.registered_faces import RegisteredFaces
 from ugot_simulator.vision import (
     APRILTAG_MODEL,
     COLOUR_MODEL,
+    FACE_ATTRIBUTE_MODEL,
+    FACE_MODEL,
+    GESTURE_MODEL,
     LINE_MODEL,
     SINGLE_TRACK,
+    TEXT_MODEL,
 )
 
 
@@ -37,7 +53,7 @@ def infer(got, model: str):
 
 
 def test_model_not_loaded_answers_as_the_robots(got, caplog):
-    # As on the robot (docs/robot-behaviour.md › Camera), whether or not
+    # As on the robot (docs/robot-behaviour.md › Vision), whether or not
     # the simulator models it.
     for model in (COLOUR_MODEL, "gesture"):
         response = infer(got, model)
@@ -86,11 +102,32 @@ def test_released_model_answers_as_not_loaded(got):
     assert infer(got, "gesture").code == 1006
 
 
+def test_model_just_loaded_answers_as_not_loaded_until_ready(
+    start_simulation, connect_sdk
+):
+    # Paced, as students' programs get it (ADR-0030).
+    start_simulation(paced=True)
+    got = connect_sdk()
+    got.load_models([COLOUR_MODEL])
+    assert infer(got, COLOUR_MODEL).code == 1006
+    # A later load in the program is ready sooner.
+    got.release_models()
+    got.load_models([COLOUR_MODEL])
+    time.sleep(vision.LOAD_S)
+    assert infer(got, COLOUR_MODEL).code == 0
+    # A program starting makes its first load wait again.
+    got.release_models()
+    got = connect_sdk()
+    got.load_models([COLOUR_MODEL])
+    time.sleep(vision.LOAD_S)
+    assert infer(got, COLOUR_MODEL).code == 1006
+
+
 def test_loaded_model_not_simulated_is_skipped(got, caplog):
-    got.load_models(["gesture"])
-    got.get_gesture_result()
+    got.load_models(["traffic_sign"])
+    got.get_traffic_total_info()
     [record] = caplog.records
-    assert "get_gesture_result" in record.getMessage()
+    assert "get_traffic_total_info" in record.getMessage()
 
 
 # A robot facing up the default arena, its camera's lens at `LENS_Y_CM`.
@@ -121,7 +158,7 @@ LENS_Y_CM = POSE.y_cm + mecanum.CAMERA.ahead_cm
     ],
 )
 def test_prop_is_reported_only_if_enough_of_it_shows(things, reported):
-    """As the robot's: docs/robot-behaviour.md › Camera."""
+    """As the robot's: docs/robot-behaviour.md › Colour recognition."""
     arena = replace(
         default_arena(),
         obstacles=tuple(t for t in things if isinstance(t, Obstacle)),
@@ -142,7 +179,7 @@ def line_answer(pose: Pose) -> dict:
 
 
 def test_line_model_answers_failed_until_its_line_type_is_set(got, caplog):
-    """As the robot's: docs/robot-behaviour.md › Camera."""
+    """As the robot's: docs/robot-behaviour.md › Vision."""
 
     def answer():
         response = infer(got, LINE_MODEL)
@@ -161,6 +198,52 @@ def test_line_model_answers_failed_until_its_line_type_is_set(got, caplog):
         got.set_track_recognition_line(SINGLE_TRACK)
         assert answer()[0] == 0
     assert not caplog.records
+
+
+def test_line_type_and_registering_need_their_model_loaded(got):
+    """As the robot's: docs/robot-behaviour.md › Vision."""
+    line_type = vision_pb2.SetModelParaRequest(
+        model=LINE_MODEL,
+        invoke="setTrackingColorAndLineType",
+        para=json.dumps({"color": 0, "line_type": SINGLE_TRACK}),
+    )
+    response = got.VISION.client.setModelPara(line_type)
+    assert (response.code, response.msg) == (1007, "Model has not been loaded!")
+    response = got.VISION.face_recognition_insert_data("Ada.jpg", "Ada")
+    assert (response.code, response.msg) == (1007, "Model is not loaded!")
+    # The line type wasn't kept.
+    got.load_models([LINE_MODEL])
+    assert infer(got, LINE_MODEL).code == 1
+
+
+def test_load_puts_models_loaded_before_out_of_use(got):
+    """As the robot's: docs/robot-behaviour.md › Vision."""
+    got.load_models([FACE_MODEL, FACE_ATTRIBUTE_MODEL])
+    # As `face_recognition_add_name` loads it.
+    got.load_models([FACE_MODEL])
+    assert infer(got, FACE_MODEL).code == 0
+    response = infer(got, FACE_ATTRIBUTE_MODEL)
+    assert (response.code, response.msg) == (1, "failed")
+    got.load_models([COLOUR_MODEL])
+    assert infer(got, FACE_MODEL).code == 1
+    # Releasing any model leaves them not loaded.
+    got.release_models([COLOUR_MODEL])
+    assert infer(got, FACE_MODEL).code == 1006
+    assert infer(got, FACE_ATTRIBUTE_MODEL).code == 1006
+    # Loaded again, a model put out of use answers.
+    got.load_models([FACE_ATTRIBUTE_MODEL])
+    assert infer(got, FACE_ATTRIBUTE_MODEL).code == 0
+
+
+def test_line_model_put_out_of_use_forgets_its_line_type(got):
+    """As the robot's: docs/robot-behaviour.md › Vision."""
+    got.load_models([LINE_MODEL])
+    got.set_track_recognition_line(SINGLE_TRACK)
+    got.load_models([COLOUR_MODEL])
+    got.load_models([LINE_MODEL])
+    assert infer(got, LINE_MODEL).code == 1
+    got.set_track_recognition_line(SINGLE_TRACK)
+    assert infer(got, LINE_MODEL).code == 0
 
 
 @pytest.mark.parametrize(
@@ -190,7 +273,7 @@ def test_single_track_result(pose, expected, start_simulation, connect_sdk, capl
 @pytest.mark.parametrize(
     ("x_cm", "robot_offset"),
     # How the robot's offset changed, slid 2 cm to its left and to its
-    # right (docs/robot-behaviour.md › Camera).
+    # right (docs/robot-behaviour.md › Line following).
     [(148, -42), (152, 49)],
     ids=["2 cm left", "2 cm right"],
 )
@@ -207,7 +290,7 @@ def test_row_across_a_ys_branches_reads_between_them():
     # The Y 20 cm ahead: the far row, about 26 cm ahead, crosses both its
     # branches, and none of the track shows on it in between.
     answer = line_answer(Pose(150, 109, 0))
-    assert answer["single_end"] == [320, vision.LINE_ROWS_PX[1]]
+    assert answer["single_end"] == [320, vision.LINE_FAR_ROW_PX]
 
 
 def test_row_past_a_tracks_end_takes_the_others_x():
@@ -216,8 +299,37 @@ def test_row_past_a_tracks_end_takes_the_others_x():
     answer = line_answer(Pose(152, 50, 180))
     near, far = answer["single_start"], answer["single_end"]
     assert near[0] != 320
-    assert far == [near[0], vision.LINE_ROWS_PX[1]]
+    assert far == [near[0], vision.LINE_FAR_ROW_PX]
     assert answer["offset"] == 320 - near[0]
+
+
+def test_track_starting_past_the_near_row_isnt_seen():
+    # As on the robot (ADR-0031): a track whose end is 20 cm ahead of the
+    # camera crosses the far row alone.
+    def answer(ahead_cm: float) -> dict:
+        start = Pose(150, 100, 0)
+        end_y_cm = start.y_cm + mecanum.CAMERA.ahead_cm + ahead_cm
+        track = Track(((150, end_y_cm), (150, end_y_cm + 60)))
+        arena = replace(default_arena(), tracks=(track,), start=start)
+        simulation = mecanum.simulation(arena)
+        return json.loads(vision.line_answer(simulation, mecanum.CAMERA))
+
+    assert answer(10)["single_start"] == [320, vision.LINE_NEAR_ROW_PX]
+    assert answer(20) == {
+        "offset": -1,
+        "single_end": [-1, -1],
+        "single_start": [-1, -1],
+    }
+
+
+def test_junction_hidden_behind_a_box_isnt_reported():
+    def seen(*obstacles: Obstacle) -> dict:
+        arena = replace(default_arena(), obstacles=obstacles, start=Pose(150, 109, 0))
+        return json.loads(vision.line_answer(mecanum.simulation(arena), mecanum.CAMERA))
+
+    assert "traffic_sign" in seen()
+    # Across the track, between the lens and the Y 20 cm ahead of it.
+    assert "traffic_sign" not in seen(Obstacle(150, 134, 10, 3, 5))
 
 
 def test_double_track_is_skipped(got, caplog):
@@ -229,7 +341,7 @@ def test_double_track_is_skipped(got, caplog):
 
 
 # The card the robot was tested with: tag 3, its black square 4.1 cm
-# across (docs/robot-behaviour.md › Camera).
+# across (docs/robot-behaviour.md › AprilTag recognition).
 ROBOTS_TAG_CM = 4.1
 
 
@@ -241,8 +353,7 @@ def card_ahead(ahead_cm: float, right_cm: float = 0, tag_id: int = 3) -> Card:
         POSE.x_cm + right_cm,
         LENS_Y_CM + ahead_cm + CARD_THICKNESS_CM / 2,
         180,
-        tag_id,
-        ROBOTS_TAG_CM,
+        Tag(tag_id, ROBOTS_TAG_CM),
     )
 
 
@@ -289,9 +400,10 @@ def apriltag_answer(*things, pose: Pose = POSE) -> list[dict]:
     ids=["30 cm", "50 cm"],
 )
 def test_apriltag_reports_a_tag_ahead_as_the_robot_did(ahead_cm, robots):
-    """The robot's readings: docs/robot-behaviour.md › Camera. Across, it
-    showed things straight ahead about 16 pixels right of the middle,
-    which the simulator doesn't copy.
+    """The robot's readings:
+    docs/robot-behaviour.md › AprilTag recognition. Across, it showed
+    things straight ahead about 16 pixels right of the middle, which the
+    simulator doesn't copy.
     """
     [tag] = apriltag_answer(card_ahead(ahead_cm))
     assert tag["id"] == 3
@@ -309,7 +421,7 @@ def test_apriltag_reports_a_tag_ahead_as_the_robot_did(ahead_cm, robots):
 def test_apriltag_bearings_and_turn_are_signed_as_the_robots():
     """Right of the middle and below it, the bearings are positive; a
     tag whose face turns to the picture's left has a positive turn
-    (docs/robot-behaviour.md › Camera).
+    (docs/robot-behaviour.md › AprilTag recognition).
     """
     [tag] = apriltag_answer(card_ahead(30, right_cm=10))
     assert tag["bearingAngle"][0] > 0
@@ -331,15 +443,23 @@ def test_apriltag_bearings_and_turn_are_signed_as_the_robots():
         ((card_ahead(150),), False),
         # Its bottom left corner behind a 3 cm box.
         ((card_ahead(30), Obstacle(POSE.x_cm - 2, LENS_Y_CM + 25, 3, 3, 3)), False),
-        # All of it in the picture, near its right side.
+        # All of it in the picture, near its right side, and its left.
         ((card_ahead(30, right_cm=17),), False),
+        ((card_ahead(30, right_cm=-17),), False),
         # Its right edge past the picture's.
         ((card_ahead(30, right_cm=21),), False),
     ],
-    ids=["1.25 m ahead", "1.5 m ahead", "a corner hidden", "near the side", "cut off"],
+    ids=[
+        "1.25 m ahead",
+        "1.5 m ahead",
+        "a corner hidden",
+        "near the right side",
+        "near the left side",
+        "cut off",
+    ],
 )
 def test_apriltag_is_reported_only_if_whole_large_and_inside_enough(things, reported):
-    """As the robot's: docs/robot-behaviour.md › Camera."""
+    """As the robot's: docs/robot-behaviour.md › AprilTag recognition."""
     assert (apriltag_answer(*things) != []) == reported
 
 
@@ -365,3 +485,547 @@ def test_apriltag_reports_tags_largest_first(got, caplog):
     assert got.get_qrcode_total_info() == []
     assert got.get_qrcode_apriltag_total_info()[:2] == ["", 0]
     assert not caplog.records
+
+
+def test_answers_come_as_late_as_the_robots(start_simulation, connect_sdk):
+    # Paced, as students' programs get it (ADR-0027).
+    start_simulation(paced=True)
+    got = connect_sdk()
+
+    def took_s(call) -> float:
+        # As `camera.Pace`'s clock, which says why.
+        start = time.perf_counter()
+        call()
+        return time.perf_counter() - start
+
+    got.load_models(list(vision.ANSWER_S))
+    time.sleep(vision.FIRST_LOAD_S)
+    got.set_track_recognition_line(SINGLE_TRACK)
+    for model, answer_s in vision.ANSWER_S.items():
+        assert took_s(lambda model=model: infer(got, model)) >= answer_s
+    got.open_camera()
+    assert took_s(got.read_camera_data) >= camera.PICTURE_S
+
+
+def face_card(
+    ahead_cm: float,
+    right_cm: float = 0,
+    person: str = "A",
+    emotion: str = "calm",
+    mask: str = "none",
+) -> Card:
+    """Returns a card with `person`'s face, as big as the robot was tested
+    with, `ahead_cm` ahead of `POSE`'s lens, face to face, and
+    `right_cm` to its right, facing it.
+    """
+    return Card(
+        POSE.x_cm + right_cm,
+        LENS_Y_CM + ahead_cm + CARD_THICKNESS_CM / 2,
+        180,
+        Face(person, emotion, mask, DEFAULT_FACE_CM),
+    )
+
+
+def arena_with(*things, pose: Pose = POSE) -> Arena:
+    """Returns the default arena with `things` alone in it, and the robot
+    starting at `pose`.
+    """
+    return replace(
+        default_arena(),
+        start=pose,
+        obstacles=tuple(t for t in things if isinstance(t, Obstacle)),
+        props=tuple(t for t in things if isinstance(t, Prop)),
+        cards=tuple(t for t in things if isinstance(t, Card)),
+        tracks=(),
+    )
+
+
+def face_answers(
+    *things, pose: Pose = POSE, faces: RegisteredFaces | None = None
+) -> tuple[list[dict], list[dict]]:
+    """Returns face recognition's and face attributes' faces from `pose`,
+    with `things` alone in the default arena and the people registered
+    in `faces`, each [] for its `null`.
+    """
+    simulation = mecanum.simulation(arena_with(*things, pose=pose))
+    named = json.loads(
+        vision.face_answer(simulation, mecanum.CAMERA, faces or RegisteredFaces())
+    )
+    attributes = json.loads(vision.face_attribute_answer(simulation, mecanum.CAMERA))
+    return named or [], attributes or []
+
+
+def facing_turned(card: Card, turn_deg: float, ahead_cm: float = 30) -> Pose:
+    """Returns where a robot looks straight at `card` from `ahead_cm`
+    ahead of its lens, with the card's face turned `turn_deg` from facing
+    it, as the robot's prints were turned on the spot.
+    """
+    heading = math.radians(turn_deg)
+    forward_x, forward_y = -math.sin(heading), math.cos(heading)
+    back_cm = mecanum.CAMERA.ahead_cm + ahead_cm
+    face_x, face_y, _ = card.face_point(0, 0)
+    return Pose(face_x - back_cm * forward_x, face_y - back_cm * forward_y, turn_deg)
+
+
+def test_apriltag_is_reported_turned_no_farther_than_the_robot_reported_one():
+    """`MOST_TAG_TURN_DEG`: docs/robot-behaviour.md › AprilTag
+    recognition. Near enough to show large either way.
+    """
+    card = card_ahead(15)
+    assert apriltag_answer(card, pose=facing_turned(card, 65, ahead_cm=15)) != []
+    assert apriltag_answer(card, pose=facing_turned(card, 75, ahead_cm=15)) == []
+
+
+@pytest.mark.parametrize(
+    ("ahead_cm", "robots_width", "robots_height"),
+    [
+        (15, (105, 118), (139, 148)),
+        (20, (82, 90), (101, 116)),
+        (30, (54, 61), (64, 75)),
+    ],
+    ids=["15 cm", "20 cm", "30 cm"],
+)
+def test_face_ahead_is_reported_as_the_robot_did(ahead_cm, robots_width, robots_height):
+    """The robot's boxes: docs/robot-behaviour.md › Faces. An
+    unregistered face is a stranger's, named "" with no confidence.
+    """
+    [named], [attributes] = face_answers(face_card(ahead_cm))
+    left, _, width, height = named["position"]
+    assert robots_width[0] <= width <= robots_width[1]
+    assert robots_height[0] <= height <= robots_height[1]
+    assert left + width / 2 == pytest.approx(camera.WIDTH_PX / 2, abs=1)
+    assert named["name"] == ""
+    assert named["confidence"] == 0
+    assert attributes["position"] == named["position"]
+
+
+@pytest.mark.parametrize(
+    ("card", "pose", "named", "attributes"),
+    [
+        (face_card(33), POSE, True, True),
+        (face_card(35), POSE, False, False),
+        # All of it in the picture, near its right side.
+        (face_card(30, right_cm=19), POSE, True, True),
+        # Its box's right edge past the picture's.
+        (face_card(30, right_cm=20), POSE, False, False),
+        (face_card(30), facing_turned(face_card(30), 30), True, True),
+        (face_card(30), facing_turned(face_card(30), 45), False, True),
+        (face_card(30), facing_turned(face_card(30), 60), False, False),
+        (replace(face_card(30), facing_deg=0), POSE, False, False),
+    ],
+    ids=[
+        "33 cm ahead",
+        "35 cm ahead",
+        "near the side",
+        "cut off",
+        "turned 30°",
+        "turned 45°",
+        "turned 60°",
+        "from behind",
+    ],
+)
+def test_face_is_reported_only_if_whole_large_and_facing_enough(
+    card, pose, named, attributes
+):
+    """As the robot's: docs/robot-behaviour.md › Faces. Face attributes
+    find faces turned farther than face recognition does.
+    """
+    answers = face_answers(card, pose=pose)
+    assert [answer != [] for answer in answers] == [named, attributes]
+
+
+def test_face_with_its_lower_half_hidden_isnt_reported():
+    """As the robot's: docs/robot-behaviour.md › Faces."""
+    low_box = Obstacle(POSE.x_cm, LENS_Y_CM + 25, 10, 1, 3)
+    assert face_answers(face_card(30), low_box) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("face", "codes"),
+    [
+        (("A", "happy", "none"), (0, 1, 1)),
+        (("B", "calm", "worn"), (0, 2, 0)),
+        (("C", "surprised", "under the nose"), (1, 3, 2)),
+        (("D", "angry", "none"), (1, 0, 1)),
+    ],
+)
+def test_face_attributes_are_the_robots_codes(face, codes):
+    """Gender, emotion and mask, as `vision`'s tables give them."""
+    person, emotion, mask = face
+    _, [attributes] = face_answers(face_card(25, 0, person, emotion, mask))
+    assert (attributes["gender"], attributes["emotion"], attributes["mask"]) == codes
+
+
+def test_faces_are_listed_largest_first():
+    nearer = face_card(20, right_cm=-6, person="A")
+    farther = face_card(30, right_cm=6, person="B")
+    named, attributes = face_answers(farther, nearer)
+    assert [answer["position"][2] for answer in named] == [86, 58]
+    assert [answer["gender"] for answer in attributes] == [0, 0]
+    assert named[0]["position"][0] < named[1]["position"][0]
+
+
+def upload(address: str, file_name: str, picture: bytes) -> dict:
+    """Uploads `picture` as `file_name` to the picture port at `address`,
+    as `face_recognition_add_name` does, and returns the answer.
+    """
+    response = requests.post(
+        f"http://{address}:{fake_robot.PICTURE_PORT}/vision/picture",
+        files={"file": (file_name, picture)},
+        timeout=5,
+    )
+    return response.json()
+
+
+def register(got, address: str, name: str) -> vision_pb2.SetModelParaResponse:
+    """Registers the face in the camera's picture now under `name`, by
+    the picture port at `address`, as
+    `face_recognition_add_name` does, without its countdown or the file
+    it writes beside the SDK.
+    """
+    got.load_models([FACE_MODEL])
+    got.open_camera()
+    picture = base64.b64decode(got.VISION.readCameraData().pdata)
+    assert upload(address, f"{name}.jpg", picture) == {"code": 0, "msg": "success."}
+    return got.VISION.face_recognition_insert_data(f"{name}.jpg", name)
+
+
+@pytest.mark.usefixtures("picture_server")
+def test_registered_face_is_named_until_deleted(
+    start_simulation, connect_sdk, simulator_address
+):
+    """As the robot's: docs/robot-behaviour.md › Faces (ADR-0029)."""
+    simulation = start_simulation(arena_with(face_card(25, person="B")))
+    got = connect_sdk()
+    assert got.load_models([FACE_MODEL])
+    assert got.face_recognition_get_all_names() == []
+
+    response = register(got, simulator_address, "Ada")
+    [stranger] = json.loads(
+        vision.face_answer(simulation, mecanum.CAMERA, RegisteredFaces())
+    )
+    assert (response.code, response.msg) == (0, "success")
+    assert json.loads(response.data) == {"position": stranger["position"]}
+    assert got.face_recognition_get_all_names() == ["Ada"]
+    [[name, *_]] = got.get_face_recognition_total_info()
+    assert name == "Ada"
+    # Another program starting keeps the names.
+    got = connect_sdk()
+    assert got.face_recognition_get_all_names() == ["Ada"]
+    assert got.load_models([FACE_MODEL])
+    [named] = json.loads(infer(got, FACE_MODEL).data.inference[0].data)
+    assert named["confidence"] == vision.FACE_CONFIDENCE
+
+    got.face_recognition_delete_name("Ada")
+    assert got.face_recognition_get_all_names() == []
+    [[name, *_]] = got.get_face_recognition_total_info()
+    assert name != "Ada"
+
+
+@pytest.mark.usefixtures("picture_server")
+def test_picture_with_no_face_or_not_the_cameras_registers_none(
+    start_simulation, connect_sdk, simulator_address
+):
+    """As the robot answers a picture with no face in it:
+    docs/robot-behaviour.md › Faces (ADR-0029).
+    """
+    start_simulation(arena_with())
+    got = connect_sdk()
+    response = register(got, simulator_address, "Ada")
+    assert (response.code, response.msg, response.data) == (
+        1,
+        "Can not find face",
+        "null",
+    )
+    # A photo of the student's own, say, which the camera didn't take.
+    assert upload(simulator_address, "Bo.jpg", b"not the camera's picture")["code"] == 0
+    response = got.VISION.face_recognition_insert_data("Bo.jpg", "Bo")
+    assert response.code == 1
+    assert got.face_recognition_get_all_names() == []
+
+
+@pytest.mark.usefixtures("picture_server")
+@pytest.mark.parametrize("name", ["a\\b", " Ada"], ids=["backslash", "leading space"])
+def test_face_is_registered_under_its_name_as_typed(
+    name, start_simulation, connect_sdk, simulator_address
+):
+    """As the robot's: docs/robot-behaviour.md › Faces."""
+    start_simulation(arena_with(face_card(25)))
+    got = connect_sdk()
+    assert register(got, simulator_address, name).code == 0
+    assert got.face_recognition_get_all_names() == [name]
+
+
+@pytest.mark.usefixtures("picture_server")
+def test_empty_name_and_one_with_a_quote_are_turned_down(
+    start_simulation, connect_sdk, simulator_address
+):
+    """As the robot's: docs/robot-behaviour.md › Faces."""
+    start_simulation(arena_with(face_card(25)))
+    got = connect_sdk()
+    answers = [register(got, simulator_address, name) for name in ['a"b', ""]]
+    assert [(answer.code, answer.msg) for answer in answers] == [
+        (1, "Pic file is not exist"),
+        (1008, "Name  is empty"),
+    ]
+    assert got.face_recognition_get_all_names() == []
+    answers = [got.VISION.face_recognition_delete_name(name) for name in ['a"b', ""]]
+    assert [(answer.code, answer.msg) for answer in answers] == [
+        (1, "delFace operate database failed!"),
+        (1008, "There is no name!"),
+    ]
+
+
+@pytest.mark.usefixtures("picture_server")
+def test_face_isnt_registered_under_a_name_that_isnt_text(
+    start_simulation, connect_sdk, simulator_address
+):
+    # As `face_recognition_add_name(5)` sends it.
+    start_simulation(arena_with(face_card(25)))
+    got = connect_sdk()
+    got.load_models([FACE_MODEL])
+    got.open_camera()
+    picture = base64.b64decode(got.VISION.readCameraData().pdata)
+    assert upload(simulator_address, "5.jpg", picture)["code"] == 0
+    assert got.VISION.face_recognition_insert_data("5.jpg", 5).code == 1
+    assert got.face_recognition_get_all_names() == []
+
+
+def hand_card(ahead_cm: float, right_cm: float = 0, gesture: str = "palm") -> Card:
+    """Returns a hand card making `gesture`, `ahead_cm` ahead of `POSE`'s
+    lens, face to face, and `right_cm` to its right, facing it.
+    """
+    return Card(
+        POSE.x_cm + right_cm,
+        LENS_Y_CM + ahead_cm + CARD_THICKNESS_CM / 2,
+        180,
+        Hand(gesture),
+    )
+
+
+def gesture_answer(*things, pose: Pose = POSE) -> dict:
+    """Returns gesture recognition's answer from `pose`, with `things`
+    alone in the default arena.
+    """
+    simulation = mecanum.simulation(arena_with(*things, pose=pose))
+    return json.loads(vision.gesture_answer(simulation, mecanum.CAMERA))
+
+
+def test_no_hand_is_answered_as_the_robot_did():
+    """docs/robot-behaviour.md › Gestures."""
+    assert gesture_answer() == {
+        "confidence": 0,
+        "gesture": "",
+        "position": [0, 0, 0, 0],
+    }
+
+
+def test_hand_is_reported_with_its_key_points_in_its_box():
+    """As the robot's: docs/robot-behaviour.md › Gestures. The open
+    hand's box is as long as the robot's for an open hand 60 cm ahead,
+    there held sideways, was wide.
+    """
+    answer = gesture_answer(hand_card(60))
+    assert list(answer) == ["confidence", "gesture", "keypoints", "position"]
+    assert answer["gesture"] == "palm"
+    assert answer["confidence"] == vision.HAND_CONFIDENCE
+    left, top, width, height = answer["position"]
+    assert height == pytest.approx(134, abs=6)
+    assert left + width / 2 == pytest.approx(camera.WIDTH_PX / 2, abs=width / 4)
+    assert len(answer["keypoints"]) == 21
+    for point in answer["keypoints"]:
+        assert left <= point["x"] <= left + width
+        assert top <= point["y"] <= top + height
+    # Its wrist, the first, at the box's bottom, as the robot's.
+    assert answer["keypoints"][0]["y"] == pytest.approx(top + height, abs=2)
+
+
+@pytest.mark.parametrize(
+    ("card", "pose", "reported"),
+    [
+        (hand_card(140), POSE, True),
+        (hand_card(150), POSE, False),
+        (hand_card(140, gesture="heart_two"), POSE, True),
+        (hand_card(75, gesture="6"), POSE, True),
+        (hand_card(85, gesture="6"), POSE, False),
+        # Its fingertips above the picture.
+        (hand_card(30), POSE, False),
+        (hand_card(60), facing_turned(hand_card(60), 40, ahead_cm=60), True),
+        (hand_card(60), facing_turned(hand_card(60), 50, ahead_cm=60), False),
+        (
+            hand_card(60, gesture="8"),
+            facing_turned(hand_card(60), 10, ahead_cm=60),
+            True,
+        ),
+        (
+            hand_card(60, gesture="8"),
+            facing_turned(hand_card(60), 20, ahead_cm=60),
+            False,
+        ),
+        (replace(hand_card(60), facing_deg=0), POSE, False),
+    ],
+    ids=[
+        "1.4 m",
+        "1.5 m",
+        "heart 1.4 m",
+        "6 at 75 cm",
+        "6 at 85 cm",
+        "30 cm",
+        "turned 40°",
+        "turned 50°",
+        "8 turned 10°",
+        "8 turned 20°",
+        "from behind",
+    ],
+)
+def test_hand_is_reported_only_if_whole_and_within_its_gestures_limits(
+    card, pose, reported
+):
+    """`LEAST_HAND_PX`, `MOST_HAND_TURN_DEG` and `vision._HAND_LIMITS`:
+    docs/robot-behaviour.md › Gestures.
+    """
+    answer = gesture_answer(card, pose=pose)
+    assert answer["gesture"] == (card.picture.gesture if reported else "")
+
+
+def test_heart_is_one_answer_for_both_hands_the_right_one_first():
+    """As the robot's mostly were: docs/robot-behaviour.md › Gestures."""
+    answer = gesture_answer(hand_card(50, gesture="heart_two"))
+    assert list(answer) == [
+        "confidence",
+        "gesture",
+        "keypoints",
+        "keypoints_2",
+        "position",
+    ]
+    assert answer["gesture"] == "heart_two"
+    right, left = answer["keypoints"], answer["keypoints_2"]
+    assert len(right) == len(left) == 21
+    assert right[0]["x"] > camera.WIDTH_PX / 2 > left[0]["x"]
+
+
+def test_largest_hand_card_alone_is_reported(start_simulation, connect_sdk):
+    nearer = hand_card(40, right_cm=-14, gesture="stone")
+    farther = hand_card(70, right_cm=14, gesture="palm")
+    assert gesture_answer(farther, nearer)["gesture"] == "stone"
+    # Through the SDK, which names it.
+    start_simulation(arena_with(farther, nearer))
+    got = connect_sdk()
+    assert got.load_models([GESTURE_MODEL])
+    assert got.get_gesture_result() == "Stone"
+
+
+def text_card(
+    ahead_cm: float,
+    right_cm: float = 0,
+    lines: tuple[str, ...] = ("Start",),
+    text_cm: float = 1.3,
+) -> Card:
+    """Returns a card with `lines`, its capitals `text_cm` high, as the
+    robot's "Start" card's were by default, `ahead_cm` ahead of `POSE`'s
+    lens, face to face, and `right_cm` to its right, facing it.
+    """
+    return Card(
+        POSE.x_cm + right_cm,
+        LENS_Y_CM + ahead_cm + CARD_THICKNESS_CM / 2,
+        180,
+        Text(lines, text_cm),
+    )
+
+
+def text_answer(*things, pose: Pose = POSE) -> dict:
+    """Returns text recognition's answer from `pose`, with `things` alone
+    in the default arena.
+    """
+    simulation = mecanum.simulation(arena_with(*things, pose=pose))
+    return json.loads(vision.text_answer(simulation, mecanum.CAMERA))
+
+
+def words(*things, pose: Pose = POSE) -> list[str]:
+    """Returns text recognition's `words` from `pose`, with `things` alone
+    in the default arena, [] for none.
+    """
+    answer = text_answer(*things, pose=pose)
+    return answer.get("words", [])
+
+
+def test_no_text_is_answered_as_the_robot_did():
+    """docs/robot-behaviour.md › Text recognition."""
+    assert text_answer() == {"score": 0}
+
+
+def test_text_is_reported_with_its_score():
+    assert text_answer(text_card(30)) == {
+        "score": vision.TEXT_SCORE,
+        "words": ["Start"],
+    }
+
+
+@pytest.mark.parametrize(
+    ("card", "pose", "reported"),
+    [
+        (text_card(15), POSE, True),
+        (text_card(50), POSE, True),
+        (text_card(55), POSE, False),
+        (text_card(90, text_cm=2.3), POSE, True),
+        (text_card(100, text_cm=2.3), POSE, False),
+        (text_card(30, right_cm=-18), POSE, True),
+        # Partly past the picture's left side.
+        (text_card(30, right_cm=-21), POSE, False),
+        (text_card(30), facing_turned(text_card(30), 45), True),
+        (text_card(30), facing_turned(text_card(30), 60), False),
+        (replace(text_card(30), facing_deg=0), POSE, False),
+    ],
+    ids=[
+        "15 cm",
+        "50 cm",
+        "55 cm",
+        "2.3 cm at 90 cm",
+        "2.3 cm at 1 m",
+        "18 cm left",
+        "21 cm left",
+        "turned 45°",
+        "turned 60°",
+        "from behind",
+    ],
+)
+def test_text_is_reported_only_if_whole_and_within_its_limits(card, pose, reported):
+    """`LEAST_TEXT_PX` and `MOST_TEXT_TURN_DEG`: docs/robot-behaviour.md ›
+    Text recognition.
+    """
+    assert words(card, pose=pose) == (["Start"] if reported else [])
+
+
+def test_text_partly_hidden_isnt_reported():
+    """ADR-0032: whole or nothing, where the robot read what showed."""
+    card = text_card(40)
+    # A box just in front, about as high as the letters' middle.
+    box = Obstacle(card.x_cm, LENS_Y_CM + 38, 10, 2, 2)
+    assert words(card) == ["Start"]
+    assert words(card, box) == []
+
+
+def test_lines_come_bottom_first_and_at_one_height_right_first():
+    """As the robot's: docs/robot-behaviour.md › Text recognition."""
+    assert words(text_card(40, lines=("Turn left", "at the", "GATE 3"))) == [
+        "GATE 3",
+        "at the",
+        "Turn left",
+    ]
+    left, right = (
+        text_card(30, right_cm=-5, lines=("Left",)),
+        text_card(30, right_cm=5, lines=("Right",)),
+    )
+    assert words(left, right) == ["Right", "Left"]
+    # Farther, so higher in the picture.
+    assert words(left, replace(right, y_cm=right.y_cm + 15)) == ["Left", "Right"]
+    assert words(replace(left, y_cm=left.y_cm + 15), right) == ["Right", "Left"]
+
+
+def test_text_comes_through_the_sdk_as_the_robots_does(start_simulation, connect_sdk):
+    start_simulation(arena_with(text_card(40, lines=("Left", "Right"))))
+    got = connect_sdk()
+    assert got.load_models([TEXT_MODEL])
+    time.sleep(vision.FIRST_LOAD_S)
+    # Joined by the SDK, bottom line first.
+    assert got.get_words_result() == "Right,Left"

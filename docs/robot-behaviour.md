@@ -7,10 +7,13 @@ here is tested on one before it's relied on.
 
 ## Requests
 
+### Moving
+
 - Every movement method whose name ends in `_times` (by time or by
   distance) doesn't return until the move has ended.
 - In the `_times` methods, `unit` 0 is seconds, 1 centimetres and 2
-  degrees. A distance or angle move at speed 0 returns at once.
+  degrees. A distance or angle move at speed 0 returns at once; a
+  timed one waits its time, its wheels still.
 - A timed, distance or angle move ends early, and its request is
   answered, when a stop, another such move or `mecanum_motor_control`
   is sent. A continuous move or `mecanum_move_xyz` takes over its
@@ -26,15 +29,15 @@ here is tested on one before it's relied on.
   program ends, the SDK's cleanup sends stop requests and the robot
   stops; a notebook's program doesn't end when its cells finish, so the
   robot keeps moving.
-- `turn_motor_angle` and `turn_servo_angle` return straight away when
-  `wait` is false; with `wait` true, the SDK itself sleeps for
-  `duration_ms`.
 - Linear speeds are in centimetres per second.
 - `mecanum_move_xyz`: positive `y_speed` drives forward, positive
   `x_speed` strafes right, and `z_speed` is in degrees per second,
   positive turning left.
 - `mecanum_translate_speed`'s angle is 0° straight ahead and positive
   to the right: 90° strafes right.
+
+### Distance sensor
+
 - The distance sensor reads centimetres to one decimal place, from 0
   to 250.0, and reads 250.0 with nothing in range; an ID with no
   distance sensor reads -1. It reads along the line straight ahead of
@@ -43,6 +46,9 @@ here is tested on one before it's relied on.
   an angle reads the distance along that line, to 60° at least. A 7 cm
   bottle 50 cm ahead was seen with its centre 10 cm off that line, and
   not at 15.
+
+### Gyro and attitude
+
 - `read_gyro_data`'s yaw is in degrees from -180 to 180, rising as the
   robot turns left. It starts at 0 when the robot is switched on and
   follows every turn since, by hand too; a program connecting doesn't
@@ -52,10 +58,12 @@ here is tested on one before it's relied on.
 - `get_attitude`, flat and still, reports only screen up, except its
   first reading after switch-on, which reports nothing. Turning and
   driving don't count as shaking.
-- `get_peripheral_devices_list` reports each device's type, ID,
-  firmware version and serial number.
-- A device's ID is its port number followed by its place in the chain
-  on that port: 12 is the second device on port 1.
+
+### Motors
+
+- `turn_motor_angle` and `turn_servo_angle` return straight away when
+  `wait` is false; with `wait` true, the SDK itself sleeps for
+  `duration_ms`.
 - `turn_motor_speed` and `mecanum_motor_control` speeds are in RPM.
   `read_motor_speed` reports the speed the motor measures, about 10%
   under the speed set: 17 to 18 RPM at 20.
@@ -65,10 +73,24 @@ here is tested on one before it's relied on.
   -180 to 180, wrapping with each whole turn, from wherever the motor
   was at power-on. A motor's angle rises as it turns at a positive
   speed.
+- Turned to 180 from 0, the front wheels read 179, and the same call
+  again didn't turn them. Turned to -180, they read -180, once 179;
+  the same call again turned the front left a whole turn and not the
+  front right. Each was the same in two runs: a motor stops a little
+  short of its angle or a little past it.
+
+### Devices and model
+
+- `get_peripheral_devices_list` reports each device's type, ID,
+  firmware version and serial number.
+- A device's ID is its port number followed by its place in the chain
+  on that port: 12 is the second device on port 1.
 - A robot built as a mecanum answers `getDeviceModel` with the name
   `mecanum`, and `getLanguage` with code 0 and language `Global`.
 
 ## Mecanum robot
+
+### Wheels
 
 Wheel motors, seen from above with the front at the top:
 
@@ -87,10 +109,25 @@ Strafing right turns the front left and back right wheels forwards and
 the others backwards. Turning left turns the left wheels backwards and
 the right ones forwards.
 
+On the floor, all four wheels at 20 RPM forwards for 2 s drove the
+robot 17.5 cm; the front left alone mostly slipped, turning the robot
+slightly right.
+
+### Chassis moves
+
 During a chassis move, `read_motor_speed` reports each wheel motor in
 its own sign, below what 8 cm wheels need for the commanded speed: 18
 to 21 RPM at 10 cm/s, where they need 23.9. Distance and angle moves
 take about 0.5 s longer than distance over speed.
+
+Below 5 cm/s, the least the SDK's docs give, in two runs: lifted, at
+1 cm/s one wheel barely turned and every wheel read 0 RPM; from 2 cm/s
+all four turned, reading 1 to 4 RPM at 2 cm/s, 3 to 6 at 3, 5 to 8 at 4
+and 8 to 9 at 5. On the floor, 1 cm/s for 3 s didn't move the robot,
+and its move returned after 3.9 s; 4 cm/s for 3 s moved it 8.8 cm.
+
+`mecanum_turn_speed` at 45°/s turned at about 38.5°/s, by the gyro and
+by eye; angle moves still turn the whole angle.
 
 A chassis move (any `mecanum_` move but `mecanum_motor_control`)
 holds all four wheels until `mecanum_stop`, even once a timed move has
@@ -109,22 +146,20 @@ leaves wheels `turn_motor_speed` set turning. Reading a wheel's angle
 stops it, and a `turn_motor_angle` in progress on it. A chassis move
 takes over every wheel.
 
+### Devices
+
 Its devices, in the order it lists them: the battery (type `power`,
 ID 71, firmware `1.0.17`), the wheel motors (type `motor`, IDs 41, 31,
 11 and 61, firmware `V2.1.7_S_20230529`), and an infrared distance
 sensor (type `Infrared`, ID 21, firmware `V1.1.8`).
 
-`mecanum_turn_speed` at 45°/s turned at about 38.5°/s, by the gyro and
-by eye; angle moves still turn the whole angle.
-
-On the floor, all four wheels at 20 RPM forwards for 2 s drove the
-robot 17.5 cm; the front left alone mostly slipped, turning the robot
-slightly right.
+### Measurements
 
 Measurements, in centimetres: 29 long, 21 wide and 12 high overall,
 wheels 8 in diameter and 3 wide, wheel centres 18 apart side to side
 and 21 apart front to back. The controller block is 14 long, 9.5 wide
-and 7.5 high, 4 above the floor, and the motors are 4 in diameter. The
+and 7.5 high, 4 above the floor, centred between the wheel centres
+front to back, and the motors are 4 in diameter. The
 camera and the distance sensor, the same size, are stacked on the
 front; the two modules can swap places, and this build has the camera
 on top. Both faces are 18 ahead of the back of the controller block,
@@ -143,14 +178,25 @@ and how it moves aren't measured yet.
 
 On robot software V1.15.2.1.
 
+### Pictures
+
 - Before `open_camera`, `readCameraData` answers code -1, `failed`, and
   `read_camera_data` returns `None`. `open_camera` gives a client ID,
   counting up across programs (1, later 17). Then `readCameraData`
   answers code 0, `success`, with `nDataLen` the JPEG's size in bytes.
   Right after `open_camera`, a read sometimes brings nothing.
+- A program that ends closes the camera, through the SDK's cleanup.
+  One killed first leaves it open: the next program's reads bring
+  pictures without `open_camera`, until `closeCamera` with the killed
+  program's client ID closes it (seen once).
 - Pictures are 640 by 480 colour JPEGs, 4:2:2, with quality 20's
   quantization tables rounded down, 12 to 14 KB. A read takes 11 to
-  50 ms, the first after opening about 0.3 s, and brings a new picture.
+  82 ms over Wi-Fi, a median of 23 ms with reads 0.05 to 1 s apart and
+  about 78 ms 3 s apart; the first after opening about 0.3 s. Each read
+  brings a new picture, even back to back.
+
+### Calibration
+
 - Its calibration, from the AprilTag bearings below: a focal length of
   456 pixels, centred at (320, 240), so it sees 70° across and 56° up
   and down. On top of this build it points about 2° below level, and
@@ -158,19 +204,63 @@ On robot software V1.15.2.1.
   straight ahead, from 30 cm to 1.5 m, showed at x 335 to 349, as if
   it pointed about 2.5° left.
 
+### Vision
+
 Vision, by `doModelInference`, whose `data` is JSON, with boxes as
 `[x, y, width, height]` in the picture's pixels, and `null` when
 nothing is seen:
 
 - A model that isn't loaded answers code 1006, `get pic failed!`, and
-  the SDK returns its empty result; so does one just loaded, for up to
-  about 1 s. The line model answers code 1, `failed`, with data
+  the SDK returns its empty result; so does one just loaded, whichever
+  model it is. A program's first load did for 0.58 to 1.62 s in 9 runs
+  of 13, and for 0.11 to 0.19 s in the others; every later load, for
+  0.09 to 0.25 s. The line model answers code 1, `failed`, with data
   `null`, until `set_track_recognition_line` sets its line type, and
   again once it's released, by name or with every model, and loaded
-  again. Twice, line and text
+  again. Set with the line model not loaded, the line type answered
+  code 1007, `Model has not been loaded!`, and wasn't kept: loaded, the
+  model answered code 1. Twice, line and text
   recognition answered 1006 for minutes while the program also read
   pictures; released, loaded again and read without pictures, they
   worked.
+- An answer takes its model's time every time, not just what's left of
+  it since the last. Answers that run no model took the network's time
+  alone, 15 to 45 ms. Over Wi-Fi from a Mac, medians in milliseconds,
+  by the time between reads:
+
+  | Model             | Back to back | 0.05 to 1 s | 3 s |
+  |-------------------|--------------|-------------|-----|
+  | AprilTag          | 174          | 195         | 256 |
+  | Colour            | 79           | 99          | 154 |
+  | Single-track line | 42           | 63          | 109 |
+  | Face              | 88           | 127         | 189 |
+  | Face attributes   | 91           | 132         | 177 |
+  | Gestures          | 93           | 134         | 202 |
+  | Text              | 176          | 185         | 241 |
+
+- Two requests for one model at once both answered code 103 after
+  166 ms. After that, every inference and every model load answered
+  107, `Call not found.`, in that program and the next, until the robot
+  was restarted; pictures still came (seen once). With colour loaded
+  and then AprilTag by a second `load_models`, colour answered code 1
+  at once (seen once).
+- Models loaded in one `load_models` call all answered, and loading a
+  model already loaded didn't make it wait again. A `load_models` call
+  put the models loaded before it but not in it out of use: they
+  answered code 1, `failed`, with data `null`. Face attributes did
+  after a load of face recognition alone, as
+  `face_recognition_add_name` sends, and both face models after a load
+  of colour (each seen once). A model out of use answered again once
+  it was loaded again; the line model, though, had forgotten its line
+  type, and answered code 1 until it was set again. Releasing colour
+  left the line model, out of use, answering 1006 (seen twice). With
+  face recognition not loaded,
+  `getAllFace` and `deleteFeature` still answered, and
+  `extractionFeatureAndSave` answered code 1007, `Model is not
+  loaded!`.
+
+### Colour recognition
+
 - Colour recognition reports every object it sees, each with its
   `color`, its `shape` (`ball` or `square`), its box (`position`) and
   `area`, without `open_camera`, in no order of size; the SDK keeps
@@ -196,6 +286,8 @@ nothing is seen:
   | Blue cube, 5 cm side| 1.5 m  | 19 to 21 | 20       | about 238    | 2 reads in 4 |
   | Blue cube, 5 cm side| 2 m    |          |          |              | never        |
 
+### AprilTag recognition
+
 - AprilTag (`apriltag_qrcode`) reads tag36h11 tags. For each, it
   reports `id`; `center`; `position`, the black square's box;
   `bearingAngle`, atan((centre − 320) / 456) across and
@@ -213,12 +305,19 @@ nothing is seen:
   the middle or the black edge) it wasn't. All of it showing, it wasn't
   within 26 pixels of the picture's right side, and was at 42; it was
   at 75 pixels from the left side, and at 22 from the bottom.
+
+### Line following
+
 - Single-track line following, on black tape 2 cm wide, reports the
   line's points on rows about 445 and 351, about 15 and 26 cm ahead of
   the camera, and an `offset` of 320 less their mean x; every x was
   even. On a row across a Y's two branches, the point is between them.
   With the line ending before the far row, or turning a right angle,
-  the far point took the near one's x. Now and then both rows were
+  the far point took the near one's x. With the line starting past the
+  near row, 20 cm ahead, across the far row alone, no line was
+  reported at all, straight or turned 20°, in every read of two runs.
+  On a grey concrete floor, a line from 10 cm ahead, across both rows,
+  was found in 5 reads of 9. Now and then both rows were
   about 15 pixels lower. With no line, the points are `[-1, -1]` and
   the offset -1. Slid 2 cm to its left, the offset fell by 42; 2 cm to
   its right, it rose by 49.
@@ -231,5 +330,119 @@ nothing is seen:
   junction.
 - Set to a double track, line following reports a single line as a
   double one, with `double_start` and `double_end`.
-- Text recognition reports the words, bottom line first, with a
-  score.
+
+### Faces
+
+- Face recognition (`face_recognition`) reports each face with its
+  `name`, `confidence` and `position`. Two came in no order of size or
+  place; the SDK sorts them largest first. A registered face came with
+  its name at 0.81 to 0.96; another came with `""` and 0, which the SDK
+  calls a stranger. A different face came as a registered one at 0.75
+  to 0.80, up close, and as a stranger from farther.
+- On a printed face 5 cm from ear to ear and 6 cm from chin to the top
+  of its hair, the box was about 3.8 cm across and 4.7 high: 54 to 61
+  by 64 to 75 pixels at 30 cm, 82 to 90 by 101 to 116 at 20, and 105
+  to 118 by 139 to 148 at 15; none was found at 35 cm or farther. On a
+  print 10 cm by 14 cm, it was about 8.5 cm across: 95 by 118 pixels
+  at 40 cm, 64 by 74 at 60 and 51 by 60 at 75; none at 80. The least
+  found alone was 50 pixels across, and 43 beside a larger face. One
+  with its box at x 43 was found, but not 3 cm farther left, past the
+  picture's side. Turned 30° it was found, its box as wide as square on
+  (58 to 61 pixels at 30 cm); turned 45° or more, or with
+  its lower half, its left half or its eyes hidden, it wasn't.
+- Face attributes (`face_attribute`) report each face's `gender`,
+  `mask`, `emotion` and `position`. Faces were found as far away as
+  face recognition finds them, and still turned 45°, the printed face's
+  box then 50 to 52 pixels across at 30 cm.
+  - `mask`: 0 with a mask over nose and mouth; 1 without one, with
+    glasses, or with a hand over the mouth. With it under the nose, 2,
+    and on the chin, 1, in two runs of a test; in another, each the
+    other way round. The SDK names 1 "not worn properly" and 2 "no
+    mask", which these answers read the other way round.
+  - `emotion`: 0 for angry faces, 1 for smiling, 2 for calm and 3 for
+    surprised, every read, each face held until it was read; faces
+    changing while they were read came out wrong.
+  - `gender`: 0 or 1, which stayed the same for one face, but not
+    always.
+- `face_recognition_add_name` uploads its picture to `vision/picture`
+  on port 7000, answered `{"code": 0, "msg": "success."}`. It then
+  sends `setModelPara`, invoke `extractionFeatureAndSave`, with
+  `{"img", "name"}`: code 0 and the face's box as
+  `{"position": [...]}`, or with no face in the picture code 1,
+  `Can not find face`, data `null`. Just registered, the face came by
+  its name at 0.87 to 0.96. `getAllFace` lists the names, which stay on
+  the robot. `deleteFeature` removes one, answering code 0 also for a
+  name that isn't there; the deleted face came as a stranger.
+- Names with `\` or a leading space registered, and were listed and
+  recognised as typed. For a name with `"`, the SDK's upload sends the
+  file name with `%22` in its place, which the robot keeps, so
+  `extractionFeatureAndSave` answered code 1, `Pic file is not exist`,
+  as it does for any picture not uploaded. `""` answered code 1008,
+  `Name  is empty` (two spaces), and wasn't registered. `deleteFeature`
+  answered `""` with code 1008, `There is no name!`, and a name with
+  `"`, not registered, with code 1, `delFace operate database failed!`
+  (each seen once).
+
+### Gestures
+
+- Gesture recognition (`gesture`) reports one hand: `gesture`,
+  `confidence`, `position` in fractions of a pixel, and 21
+  `keypoints`. With none: `gesture` `""`, confidence 0, position
+  zeros, and no key points.
+  - Labels: `stone`, `scissor`, `palm`, `ok`, `good` (thumbs up),
+    `chaping` (thumbs down), `1`, `3`, `4`, and the UGOT app's
+    gesture chart's `6`, `7`, `8` and heart, as `heart_two`; plus
+    `" "` for hands it wasn't sure of. The SDK names the first five and
+    returns `''` for the rest. The chart's 9, the index finger up and
+    hooked, came as nothing, once as `1`. A scissors hand once came as
+    `8`.
+  - An open hand came as `palm` from the front, from the back and
+    turned 30°; turned 60°, as `" "`. Pointing down, or making the
+    phone sign, nothing.
+  - The chart's 6 (thumb and little finger out), upright or tipped as
+    the chart shows it, came as `6` at 30 cm; at 60 cm as `6` at 0.5
+    to 0.72 or `" "`, and at 1 m mostly `" "`, once `8`. 7 (thumb,
+    index and middle fingertips pinched, seen from the side) came as
+    `7` at 30 cm and at 1 m every read, and at 60 cm in 1 read of 3.
+    8 (index pointing sideways, either way, thumb up) came as `8` at
+    30 cm, 60 cm and 1 m every read, its box 124 by 112 pixels at
+    60 cm and 72 by 65 at 1 m. Turned about 30°, still in view, none
+    of 6, 7 and 8 was found at all (each seen once).
+  - Both hands making a heart, fingers touching at the top and thumbs
+    at the bottom, came as one answer, `heart_two` at 1.0, with
+    `keypoints_2` and a box around both: about 355 by 170 pixels at
+    30 cm, 170 by 91 at 60 cm and 105 by 64 at 1 m, every read, and
+    still turned 30°. `keypoints` was the hand on the picture's right
+    in 10 reads of 16 and the left in 3; in the other 3, both were the
+    left hand. One hand's half of it came as `chaping`.
+- An open hand's box, held with its fingers to the picture's left, as
+  its key points show, was about 18 cm across and 15 high: 265 by 219
+  pixels at 30 cm, 134 by 119 at 60 and 82 by 73 at 1 m, every read.
+  At 1.5 m, 51 to 57 pixels across, it came as `palm` or `ok` in one
+  run, and not at all in another. Cut off at the picture's side, it
+  still came, from x 0; mostly cut off, as `good`. Half hidden, it was
+  still `palm`. Two hands came as one answer with one hand's gesture,
+  sometimes with `keypoints_2` and a box around both.
+
+### Text recognition
+
+- Text recognition (`word_recognition`) reports `words`, one entry for
+  each line, and a `score` of 0.76 to 1. With none, `{"score": 0}`,
+  which the SDK returns as `''`. It reads any text in view, such as a
+  sign in the background.
+- Lines came bottom line first: on one card; on two cards one above
+  another, either way round, touching or 3 cm apart; on two side by
+  side at different heights, either way round; and on three one above
+  another in two orders. "Left" over "Right" over "Start" came as
+  "Start", "Left", "Right" (seen once). Words on two cards side by side
+  at one height came as one entry, joined by a space; on two cards
+  8.7 cm wide, as two, the right one first (each seen once).
+- "Start", in capitals 1.3 cm high and 3.7 cm wide in all, was read
+  from 15 to 50 cm. At 55 cm it was read partly (`Star`, `Stan`), in
+  another run not even at 50 cm, and never at 60 or farther. In
+  capitals 2.3 cm high and 7 cm wide, it was read every time at 80 and
+  90 cm, and in 5 reads of 9 from 1 to 1.2 m, some as `Star` or
+  `start`. It was read 21 cm to the left at 30 cm, near the picture's
+  side, and turned 45°; not turned 60°, upside down or on its side.
+  With its last two letters hidden, it read `Sta`; with their lower
+  half hidden, nothing.

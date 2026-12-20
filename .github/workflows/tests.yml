@@ -3,6 +3,11 @@
 # those of the view's page in a browser, on Linux; and weekly, the tests
 # with the newest release of every dependency, `ugot` included
 # (ADR-0004). Start any of them by hand from the Actions tab.
+#
+# The `main` ruleset requires the jobs that run on pull requests by
+# name, with their matrix values: renaming a job or changing the matrix
+# needs the ruleset changed too, or pull requests wait for a check that
+# never runs.
 
 name: Tests
 
@@ -55,11 +60,45 @@ jobs:
             python: "3.15"
     runs-on: ${{ matrix.os }}
     steps:
+      # 50051, the fake robot's port, is inside the range each system
+      # gives an outgoing connection its own port from: a connection
+      # given it keeps the tests from listening on it until it's closed
+      # (issue #79). First, so no connection made after can be given it;
+      # a port the tests listen on themselves isn't affected.
+      - if: runner.os == 'Windows'
+        run: |
+          netsh int ipv4 set dynamicport tcp start=50052 num=15484
+          netsh int ipv6 set dynamicport tcp start=50052 num=15484
+      - if: runner.os == 'macOS'
+        run: sudo sysctl -w net.inet.ip.portrange.first=50052 net.inet.ip.portrange.hifirst=50052
+      - if: runner.os == 'Linux'
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=50051
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: ${{ matrix.python }}
-      - run: uv run --locked pytest
+      # macOS has only 127.0.0.1 on its loopback, and each pytest-xdist
+      # worker needs an address of its own (`simulator_address` in
+      # tests/conftest.py). `-n auto` starts no more workers than
+      # `hw.ncpu`.
+      - if: runner.os == 'macOS'
+        run: |
+          for i in $(seq 2 $(( $(sysctl -n hw.ncpu) + 1 ))); do
+            sudo ifconfig lo0 alias "127.0.0.$i" up
+          done
+      - run: uv run --locked pytest -n auto --durations=20
+      # The tests that can't run beside others, which `-n` leaves out.
+      # Run even when the others fail, so the job shows every failure.
+      - if: ${{ !cancelled() }}
+        run: uv run --locked pytest -m serial --durations=20
+      # What holds 50051 now, for issue #79 if a test couldn't listen on it.
+      - if: failure() && runner.os == 'Windows'
+        run: |
+          Get-NetTCPConnection -LocalPort 50051 -ErrorAction SilentlyContinue |
+            Format-Table LocalAddress, RemoteAddress, RemotePort, State, OwningProcess,
+              @{ n = 'Process'; e = { (Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).ProcessName } }
+      - if: failure() && runner.os != 'Windows'
+        run: sudo lsof -nP -iTCP:50051 || true
 
   # The tests that open the view's page in a browser, which the other
   # jobs skip for want of one. On Linux alone: the page's JavaScript is
@@ -79,7 +118,7 @@ jobs:
       # The headless Chromium that the locked Playwright drives, and the
       # system's libraries it needs.
       - run: uv run --locked playwright install --with-deps --only-shell chromium
-      - run: uv run --locked pytest tests/test_view_page.py
+      - run: uv run --locked pytest tests/test_view_page.py --durations=20
 
   newest-dependencies:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

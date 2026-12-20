@@ -11,20 +11,20 @@ keeps the state fresh and bounds how much catching up one call does.
 Stepping on the tick alone would end moves up to a tick late, with
 distances that depend on thread scheduling.
 
-Motion is ideal (ADR-0003): the robot moves at exactly the velocity
-commanded, and walls, obstacles, props and cards cut short the part of
-a step that would go into them.
+Motion is ideal (ADR-0003): walls, obstacles, props and cards cut
+short the part of a step that would go into them.
 
 What wheel commands (`turn_wheels`, `turn_wheels_to`) and `stop` do
 to the wheels depends on what set them last, as on the robot
-(docs/robot-behaviour.md › Mecanum robot): see `_Chassis`. Wheels
+(docs/robot-behaviour.md › Chassis moves): see `_Chassis`. Wheels
 turned one by one move the robot at the motion their speeds drive,
-which the simulation's kinematics give.
+which the simulation's `Kinematics` gives.
 """
 
 import math
 import threading
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from enum import Enum, auto
@@ -40,7 +40,6 @@ TICK_S = 0.02
 MAX_STEP_CM = 1.0
 MAX_STEP_DEG = 2.0
 
-# Degrees a wheel turns in a second, per RPM.
 _DEG_S_PER_RPM = 360 / 60
 
 # Halvings that find how far a blocked step can go; each halves the gap
@@ -64,8 +63,8 @@ WHEELS_STILL = Wheels(0.0, 0.0, 0.0, 0.0)
 
 @dataclass(frozen=True)
 class Motion:
-    """A velocity in the robot's own frame, which it keeps until another
-    replaces it.
+    """A velocity in the robot's own frame, and the wheel speeds that go
+    with it.
     """
 
     right_cm_s: float = 0.0
@@ -74,7 +73,7 @@ class Motion:
     # Turns the wheels; the velocity above moves the robot, whichever
     # gave the other (`Kinematics`). Positive rolls the robot forward, on
     # every wheel. The wheel motors' own sign isn't this on every wheel
-    # (docs/robot-behaviour.md › Mecanum robot), so whatever reports a
+    # (docs/robot-behaviour.md › Wheels), so whatever reports a
     # motor's speed, such as an answer to `getMotionInfo`, converts.
     wheel_rpm: Wheels = WHEELS_STILL
 
@@ -112,7 +111,7 @@ class _Chassis(Enum):
 class DistanceSensor:
     """Where a distance sensor sits on the robot, facing straight ahead,
     and the most it reads. It reads along the line straight ahead of its
-    face (docs/robot-behaviour.md › Requests), and ideally (ADR-0011).
+    face (docs/robot-behaviour.md › Distance sensor), and ideally (ADR-0011).
     """
 
     # Its face's centre: how far ahead of the robot's centre, and how
@@ -125,10 +124,14 @@ class DistanceSensor:
 
 @dataclass(frozen=True)
 class Snapshot:
-    """The simulation's state at one moment, as the view reads it."""
+    """The simulation's state at one moment."""
 
-    # Since the simulation was made, or its last `Simulation.reset`.
+    # Since the simulation was made, or last started again by
+    # `Simulation.reset` or `Simulation.use_arena`.
     time_s: float
+    # Which start `time_s` counts from: new and random at each, so it
+    # differs from every other start's, a restarted simulator's too.
+    start_id: str
     pose: Pose
     # What the robot is commanded to do, which it keeps doing while
     # `blocked`.
@@ -160,12 +163,12 @@ class Simulation:
     A move is a motion that ends on its own after a time; its request
     waits with `wait` until the move is over (invariant:
     moves-answer-when-done). Which commands end a move is the robot's
-    behaviour: docs/robot-behaviour.md › Requests.
+    behaviour: docs/robot-behaviour.md › Moving.
 
     A move blocked by a wall, obstacle, prop or card still ends at its time,
     with its wheels turning. The robot's wheels turn against a wall
     too, but when its blocked moves end follows no rule we know
-    (docs/robot-behaviour.md › Requests), so ideal motion (ADR-0003)
+    (docs/robot-behaviour.md › Moving), so ideal motion (ADR-0003)
     keeps the time the move would take unblocked.
     """
 
@@ -174,15 +177,16 @@ class Simulation:
         arena: Arena,
         outline_cm: tuple[float, float],
         kinematics: Kinematics,
-        clock: Callable[[], float] = time.monotonic,
+        clock: Callable[[], float] = time.perf_counter,
         distance_sensor: DistanceSensor | None = None,
         model: str = "mecanum",
     ) -> None:
         """`outline_cm` is the robot's length and width. `kinematics`
         gives the motion the wheels drive when they're turned one by one.
-        `clock` returns seconds and never goes back. `distance_sensor` is
-        the robot's, if it has one. `model` is the robot's build, as
-        `getDeviceModel` names it.
+        `clock` returns seconds and never goes back; by default
+        `time.perf_counter`, as `camera.Pace`'s, which says why.
+        `distance_sensor` is the robot's, if it has one. `model` is the
+        robot's build, as `getDeviceModel` names it.
 
         Raises `ValueError` when the arena's start overlaps a wall, an
         obstacle, or a prop's or card's footprint.
@@ -212,6 +216,7 @@ class Simulation:
         simulation.
         """
         self._start_s = self._clock()
+        self._start_id = uuid.uuid4().hex
         # The clock time the state below is at.
         self._time_s = self._start_s
         self._pose = self.arena.start
@@ -329,7 +334,8 @@ class Simulation:
         in `Wheels`, to its angle from -180 to 180, at the speed that
         gets it there in `duration_s`, then stops it. Each turns by its
         angle less the `wrap_deg` of its own, as the robot's motors do,
-        so 170 to -170 is nearly a whole turn. The other wheels keep
+        so 170 to -170 is nearly a whole turn; a wheel already at its
+        angle doesn't turn, so 180 to 180 isn't one. The other wheels keep
         their speeds. Does nothing while a chassis command holds the
         wheels.
         """
@@ -341,6 +347,11 @@ class Simulation:
             speeds = list(self._motion.wheel_rpm)
             for wheel, target_deg in wheel_deg.items():
                 turn_deg = target_deg - wrap_deg(self._wheel_deg[wheel])
+                # The robot's motors stop a little short of 180 or past it,
+                # and turned again a whole turn only from past it
+                # (docs/robot-behaviour.md › Motors): exactly on it, no turn.
+                if turn_deg % 360 == 0:
+                    turn_deg = 0.0
                 if duration_s == 0:
                     self._wheel_deg[wheel] += turn_deg
                     self._wheel_turns.pop(wheel, None)
@@ -389,6 +400,7 @@ class Simulation:
             self._advance_to(self._clock())
             return Snapshot(
                 time_s=self._time_s - self._start_s,
+                start_id=self._start_id,
                 pose=self._pose,
                 motion=self._motion,
                 move_left_s=(

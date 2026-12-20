@@ -1,0 +1,11 @@
+{
+  "width_cm": 140,
+  "depth_cm": 140,
+  "start": { "x_cm": 70, "y_cm": 70, "heading_deg": 0 },
+  "cards": [
+    { "hand": "stone", "x_cm": 70, "y_cm": 121.15, "facing_deg": 180 },
+    { "hand": "scissor", "x_cm": 18.85, "y_cm": 70, "facing_deg": 270 },
+    { "hand": "palm", "x_cm": 70, "y_cm": 18.85, "facing_deg": 0 },
+    { "hand": "good", "x_cm": 121.15, "y_cm": 70, "facing_deg": 90 }
+  ]
+}

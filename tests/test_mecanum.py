@@ -6,10 +6,12 @@ import threading
 import time
 from dataclasses import replace
 
+import grpc
 import pytest
 from ugot import ugot
+from ugot.grpc_pb import model_pb2, model_pb2_grpc
 
-from ugot_simulator import mecanum
+from ugot_simulator import fake_robot, mecanum
 from ugot_simulator.arena import Arena, Obstacle, Pose
 from ugot_simulator.simulation import WHEELS_STILL, Simulation, Wheels
 
@@ -67,9 +69,21 @@ def test_forward_turns_every_wheel_at_the_speed_over_its_circumference():
 
 
 def test_wheel_directions_match_the_robot():
-    """docs/robot-behaviour.md › Mecanum robot."""
+    """docs/robot-behaviour.md › Wheels."""
     assert signs(mecanum.motion(10, 0, 0).wheel_rpm) == (1, -1, -1, 1)
     assert signs(mecanum.motion(0, 0, 45).wheel_rpm) == (-1, 1, -1, 1)
+
+
+def test_robot_fills_its_outline():
+    """29 cm long and 21 wide: docs/robot-behaviour.md › Measurements."""
+    simulation = mecanum.simulation(OPEN_ARENA)
+
+    def blocked(x_cm: float, y_cm: float) -> bool:
+        return simulation.blocks_start(replace(OPEN_ARENA, start=Pose(x_cm, y_cm, 0)))
+
+    assert not blocked(10.5, 14.5)
+    assert blocked(10.4, 14.5)
+    assert blocked(10.5, 14.4)
 
 
 @pytest.mark.parametrize("velocity", [(10, 0, 0), (0, 10, 0), (0, 0, 45), (3, -7, 20)])
@@ -109,10 +123,11 @@ def test_distance_and_angle_moves_end_exactly(simulator, move, x_cm, y_cm, headi
 def test_timed_move_answers_when_done(simulator):
     """Guards invariant: moves-answer-when-done."""
     simulation, got = simulator()
-    started = time.monotonic()
+    # The simulation's clock, as `Simulation` says.
+    started = time.perf_counter()
     got.mecanum_move_speed_times(0, 10, 1, 0)
 
-    assert 1 <= time.monotonic() - started < 1 + MOVE_TIMEOUT_S
+    assert 1 <= time.perf_counter() - started < 1 + MOVE_TIMEOUT_S
     assert_pose(simulation.snapshot().pose, 200, 210, 0)
 
 
@@ -164,7 +179,7 @@ def test_continuous_move_keeps_going_until_stopped(simulator, drive, stop, wheel
 
 
 def test_motor_control_drives_at_the_wheels_speed(simulator):
-    """The robot's speed at 60 RPM: docs/robot-behaviour.md › Mecanum robot."""
+    """The robot's speed at 60 RPM: docs/robot-behaviour.md › Wheels."""
     simulation, got = simulator()
     got.mecanum_motor_control(60, 60, 60, 60)
 
@@ -173,6 +188,42 @@ def test_motor_control_drives_at_the_wheels_speed(simulator):
         pytest.approx((0, 25.1, 0), abs=0.05)
     )
     got.mecanum_stop()
+
+
+def test_motor_control_turns_the_robot_as_its_wheels_stand(simulator):
+    """8 cm wheels, their centres 18 cm apart side to side and 21 front
+    to back: docs/robot-behaviour.md › Measurements. At 60 RPM they run
+    8π cm/s along the floor, each 19.5 cm of lever from the middle.
+    """
+    simulation, got = simulator()
+    got.mecanum_motor_control(-60, 60, -60, 60)
+
+    motion = simulation.snapshot().motion
+    assert (motion.right_cm_s, motion.forward_cm_s, motion.left_turn_deg_s) == (
+        pytest.approx((0, 0, 73.85), abs=0.05)
+    )
+    got.mecanum_stop()
+
+
+def test_move_whose_program_has_gone_lets_its_worker_go(
+    start_simulation, simulator_address, monkeypatch
+):
+    # One worker, which a handler still waiting for the move would keep
+    # from the next request.
+    monkeypatch.setattr(fake_robot, "MAX_WORKERS", 1)
+    simulation = start_simulation(OPEN_ARENA)
+    with grpc.insecure_channel(f"{simulator_address}:{fake_robot.PORT}") as channel:
+        robot = model_pb2_grpc.ModelServiceGrpcStub(channel)
+        move = model_pb2.ModelControlRequest(type="mecanum")
+        move.params.linear_speed = 5
+        move.params.time = 60
+        waiting = robot.modelCommonControl.future(move)
+        wait_for_move(simulation)
+        # As Ctrl+C stops a program mid-move.
+        waiting.cancel()
+        robot.mecanumStop(
+            model_pb2.MecanumStopRequest(type="all"), timeout=MOVE_TIMEOUT_S
+        )
 
 
 @pytest.mark.parametrize(
@@ -185,7 +236,7 @@ def test_motor_control_drives_at_the_wheels_speed(simulator):
     ids=["stop", "distance move", "motor control"],
 )
 def test_command_ends_a_timed_move_in_progress(simulator, command):
-    """These answer the move's request at once: docs/robot-behaviour.md › Requests."""
+    """These answer the move's request at once: docs/robot-behaviour.md › Moving."""
     simulation, got = simulator()
     timed = in_thread(lambda: got.mecanum_move_speed_times(0, 10, 10, 0))
     wait_for_move(simulation)
@@ -197,7 +248,7 @@ def test_command_ends_a_timed_move_in_progress(simulator, command):
 
 
 def test_continuous_move_keeps_a_timed_move_waiting(simulator):
-    """The move's request waits past its time: docs/robot-behaviour.md › Requests."""
+    """The move's request waits past its time: docs/robot-behaviour.md › Moving."""
     simulation, got = simulator()
     timed = in_thread(lambda: got.mecanum_move_speed_times(0, 10, 1, 0))
     wait_for_move(simulation)
@@ -331,7 +382,7 @@ def test_motor_request_naming_another_device_is_skipped_with_a_warning(
 
 
 def test_devices_are_listed_with_the_robots_types_and_ids(simulator):
-    """docs/robot-behaviour.md › Mecanum robot."""
+    """docs/robot-behaviour.md › Devices."""
     _, got = simulator()
     devices = got.get_peripheral_devices_list()
 
@@ -346,10 +397,12 @@ def test_devices_are_listed_with_the_robots_types_and_ids(simulator):
     assert all(device["firmware"] and not device["serial"] for device in devices)
 
 
-# The distance sensor through the SDK: docs/robot-behaviour.md › Requests.
+# The distance sensor through the SDK:
+# docs/robot-behaviour.md › Distance sensor.
 
 # The robot's, written out so that the simulator's are checked against
-# them: docs/robot-behaviour.md › Mecanum robot.
+# them: docs/robot-behaviour.md › Devices, and its range
+# docs/robot-behaviour.md › Distance sensor.
 SENSOR_ID = 21
 SENSOR_RANGE_CM = 250
 # From the robot's centre to the sensor's face.
@@ -388,8 +441,8 @@ def test_distance_sensor_with_another_id_reads_minus_1(simulator):
     assert got.read_distance_data(SENSOR_ID + 1) == -1
 
 
-# The gyro and attitude through the SDK: docs/robot-behaviour.md ›
-# Requests.
+# The gyro and attitude through the SDK:
+# docs/robot-behaviour.md › Gyro and attitude.
 
 # In `read_gyro_data`'s list.
 YAW, GYRO_Z = 2, 5

@@ -63,7 +63,7 @@ things but not after the last, and no comments.
 | Name | What it is |
 | --- | --- |
 | `width_cm`, `depth_cm` | The floor's size, along x and along y: up to 1000 each. |
-| `wall_height_cm` | How high the walls are. If left out, 15. |
+| `wall_height_cm` | How high the walls are: up to 1000. If left out, 15. |
 | `start` | Where the robot's centre starts, and the direction it faces, `heading_deg`. If `heading_deg` is left out, 0. |
 | `obstacles`, `props`, `tracks`, `cards` | Lists of what's in the arena, below. Any can be left out. |
 
@@ -76,7 +76,7 @@ A box, its sides along the walls:
 ```
 
 `x_cm` and `y_cm` are its centre; `width_cm` is its size along x, and
-`depth_cm` along y.
+`depth_cm` along y. `height_cm` can be up to 1000.
 
 ### Props
 
@@ -114,19 +114,43 @@ whose last point is its first goes round a loop.
 
 ### Cards
 
-A card standing on the floor with an AprilTag printed on it, which
-AprilTag recognition sees:
+A card standing on the floor, with an AprilTag, a drawn face, a drawn
+hand or text printed on it:
 
 ```json
 { "tag_id": 0, "x_cm": 50, "y_cm": 148, "facing_deg": 180 }
+{ "face": "A", "x_cm": 150, "y_cm": 148, "facing_deg": 180, "emotion": "happy" }
+{ "hand": "palm", "x_cm": 250, "y_cm": 148, "facing_deg": 180 }
+{ "text": ["Turn left", "at 3"], "x_cm": 100, "y_cm": 148, "facing_deg": 180 }
 ```
 
-`tag_id` is the tag's ID, from 0 to 9. `x_cm` and `y_cm` are the card's
-middle, on the floor. `facing_deg` is the direction its face looks, one
-of 0, 90, 180 or 270: a card against the top wall looks down, 180. The
-card is 0.3 cm thick, so against a wall its middle is 0.15 cm from it.
-`tag_cm`, the side of the tag's black square, can be left out: it's
-10 cm. The card is a quarter wider than that, for its white border.
+`x_cm` and `y_cm` are the card's middle, on the floor. `facing_deg` is
+the direction its face looks, one of 0, 90, 180 or 270: a card against
+the top wall looks down, 180. The card is 0.3 cm thick, so against a
+wall its middle is 0.15 cm from it. A card has one of `tag_id`,
+`face`, `hand` or `text`:
+
+- `tag_id` is an AprilTag's ID, from 0 to 9, which AprilTag recognition
+  sees. `tag_cm`, the side of the tag's black square, can be left out:
+  it's 10 cm. The card is a quarter wider than that, for its white
+  border.
+- `face` is one of four drawn people, `"A"` to `"D"`, which face
+  recognition and face attributes see. `emotion` is
+  `"happy"`, `"calm"`, `"surprised"` or `"angry"`, and `mask` is
+  `"none"`, `"worn"` or `"under the nose"`; left out, they're `"calm"`
+  and `"none"`. `face_cm`, the face's width from ear to ear, can be left
+  out: it's 5 cm. The card is square, 1.6 times that.
+- `hand` is the gesture a life-size hand makes, which gesture
+  recognition sees, named as it names them: `"stone"`, `"scissor"`,
+  `"palm"`, `"ok"`, `"good"` (thumbs up), `"chaping"` (thumbs down),
+  `"1"`, `"3"`, `"4"`, `"6"`, `"7"`, `"8"`, or `"heart_two"`, two hands
+  making a heart. The card is 25 cm square.
+- `text` is 1 to 3 lines, top first, which text recognition reads, each
+  up to 20 letters A to Z or a to z, digits and spaces, with no space
+  at either end. `text_cm`, the height of its capitals, can be left
+  out: it's 1.3 cm, which the robot reads from up to about 50 cm. The
+  card is as wide as its longest line and as tall as its lines, with a
+  margin round them.
 
 ## What the simulator checks
 

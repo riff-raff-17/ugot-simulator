@@ -27,7 +27,7 @@ export const COLOURS = {
 };
 
 // Sizes the `arena` event's `robot` leaves out, in cm: measured where
-// docs/robot-behaviour.md › Mecanum robot gives them, otherwise read
+// docs/robot-behaviour.md › Measurements gives them, otherwise read
 // off photos of the robot.
 //
 // The controller block: its lower part, between the motors, and the
@@ -120,7 +120,7 @@ export class Robot {
     this._buildBody(shape);
     this._buildFront(shape);
     if (shape.model === 'engineer') this._buildArm(shape);
-    // In the order of `Wheels` in simulation.py: lf, rf, lb, rb.
+    // In the order of `Wheels` in simulation.py.
     const corners = [
       [-1, -1],
       [1, -1],
@@ -542,31 +542,31 @@ export class Robot {
       new THREE.CylinderGeometry(radius * 0.6, radius * 0.6, faceWidth - plateWidth, SEGMENTS),
       'dark', 0, 0, 0,
     ));
-    for (const face of [-1, 1]) {
+    for (const plateSide of [-1, 1]) {
       axial(this._mesh(
         new THREE.CylinderGeometry(radius * 0.92, radius * 0.92, plateWidth, ROLLERS),
-        'body', face * (faceWidth / 2 - plateWidth / 2), 0, 0,
+        'body', plateSide * (faceWidth / 2 - plateWidth / 2), 0, 0,
       ));
     }
     // On the outer face: a dark centre, rings, and a bar across it that
     // shows the wheel turning.
-    const face = side * (faceWidth / 2);
+    const faceX = side * (faceWidth / 2);
     const faceGroup = new THREE.Group();
     const centre = this._mesh(
       new THREE.CylinderGeometry(radius * 0.44, radius * 0.44, 0.1, SEGMENTS),
-      'panel', face, 0, 0,
+      'panel', faceX, 0, 0,
     );
     centre.rotation.z = Math.PI / 2;
     faceGroup.add(centre);
-    faceGroup.add(this._ring(radius * 0.66, radius * 0.72, 'trim', side, face + side * 0.06));
-    faceGroup.add(this._ring(radius * 0.28, radius * 0.34, 'trim', side, face + side * 0.06));
+    faceGroup.add(this._ring(radius * 0.66, radius * 0.72, 'trim', side, faceX + side * 0.06));
+    faceGroup.add(this._ring(radius * 0.28, radius * 0.34, 'trim', side, faceX + side * 0.06));
     const bar = this._mesh(
-      new THREE.BoxGeometry(0.3, radius * 1.3, 0.45), 'body', face + side * 0.15, 0, 0,
+      new THREE.BoxGeometry(0.3, radius * 1.3, 0.45), 'body', faceX + side * 0.15, 0, 0,
     );
     bar.rotation.x = Math.PI / 4;
     faceGroup.add(bar);
     wheel.add(faceGroup);
-    this.wheelFaces.push({ group: faceGroup, side, x: face, depth: FACE_RECESS });
+    this.wheelFaces.push({ group: faceGroup, side, x: faceX, depth: FACE_RECESS });
 
     // Rollers at 45°, the wheels on one diagonal mirroring the other's,
     // as mecanum wheels are. Seen from above, the top rollers of the

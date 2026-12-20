@@ -17,6 +17,7 @@ from ugot_simulator.arena import (
     Obstacle,
     Pose,
     Prop,
+    Tag,
     Track,
     arc_points,
     nth,
@@ -99,6 +100,22 @@ def test_turned_robot_is_blocked_by_its_corner():
     assert with_box.blocks(Pose(100, 100, 45), *mecanum.OUTLINE_CM)
 
 
+@pytest.mark.parametrize("heading_deg", [0, 90, 180, 270, -90, 450])
+def test_robot_touching_walls_or_a_box_isnt_blocked(heading_deg):
+    # At a quarter turn, a corner worked out from the heading's sine and
+    # cosine lands a rounding error past the wall it touches.
+    sideways = round(heading_deg / 90) % 2 == 1
+    half_x = HALF_LENGTH_CM if sideways else HALF_WIDTH_CM
+    half_y = HALF_WIDTH_CM if sideways else HALF_LENGTH_CM
+    for x_cm, y_cm in itertools.product((half_x, 200 - half_x), (half_y, 200 - half_y)):
+        in_corner = Pose(x_cm, y_cm, heading_deg)
+        assert not arena().blocks(in_corner, *mecanum.OUTLINE_CM)
+    touching = arena(Obstacle(100 + half_x + 10, 100, 20, 20, 30))
+    assert not touching.blocks(Pose(100, 100, heading_deg), *mecanum.OUTLINE_CM)
+    assert touching.blocks(Pose(100.01, 100, heading_deg), *mecanum.OUTLINE_CM)
+    assert arena().blocks(Pose(half_x - 0.01, 100, heading_deg), *mecanum.OUTLINE_CM)
+
+
 @pytest.mark.parametrize(
     ("off_line_cm", "expected_cm"),
     [(0, 50 - math.sqrt(3)), (1.5, 50 - math.sqrt(0.75)), (1.8, 100)],
@@ -110,6 +127,13 @@ def test_ball_is_met_where_the_ray_meets_it(off_line_cm, expected_cm):
     ball = Prop("ball", "red", 100 + off_line_cm, 150, 4)
     distance = arena(props=(ball,)).distance_ahead_cm(Pose(100, 100, 0), 3)
     assert distance == pytest.approx(expected_cm)
+
+
+def test_ball_behind_the_point_isnt_met():
+    # On the line ahead, 40 cm back along it.
+    ball = Prop("ball", "red", 100, 60, 4)
+    distance = arena(props=(ball,)).distance_ahead_cm(Pose(100, 100, 0), 3)
+    assert distance == pytest.approx(100)
 
 
 def test_prop_blocks_the_robot():
@@ -134,13 +158,13 @@ def test_prop_of_a_colour_or_shape_not_recognised_is_refused(shape, colour):
 )
 def test_card_not_along_a_wall_or_with_a_tag_not_known_is_refused(facing_deg, tag_id):
     with pytest.raises(ValueError):
-        Card(100, 150, facing_deg, tag_id, 5)
+        Card(100, 150, facing_deg, Tag(tag_id, 5))
 
 
 @pytest.mark.parametrize("facing_deg", [0, 90, 180, 270])
 def test_card_blocks_the_robot_and_the_distance_sensor_sees_it(facing_deg):
-    # A 6.25 cm card, its face 50 cm ahead of a robot's centre.
-    card = Card(100, 150, facing_deg, 0, 5)
+    # A card for a 5 cm tag, its middle 50 cm ahead of a robot's centre.
+    card = Card(100, 150, facing_deg, Tag(0, 5))
     with_card = Arena(200, 200, 15, (), Pose(100, 100, 0), cards=(card,))
     half_thick = card.footprint().depth_cm / 2
     assert with_card.distance_ahead_cm(Pose(100, 100, 0), 3) == pytest.approx(
@@ -211,6 +235,15 @@ def with_things(**things) -> Arena:
             Arena(1001, 200, 15, (), Pose(100, 100, 0)),
             "the arena's width_cm is 1001; it can be at most 1000",
         ),
+        # Higher than `camera.draw` can place a point: the walls, and a box.
+        (
+            Arena(200, 200, 1e300, (), Pose(100, 100, 0)),
+            "the arena's wall_height_cm is 1e+300; it can be at most 1000",
+        ),
+        (
+            with_things(obstacles=(box(50, 50, height_cm=1000.5),)),
+            "the 1st obstacle's height_cm is 1000.5; it can be at most 1000",
+        ),
         (
             with_things(props=(Prop("ball", "red", 50, 50, 4),) * 256),
             "the arena has 256 props; it can have at most 255",
@@ -229,7 +262,7 @@ def with_things(**things) -> Arena:
             "the 1st prop isn't inside the walls",
         ),
         (
-            with_things(obstacles=(box(50, 50),), cards=(Card(55, 55, 0, 0, 5),)),
+            with_things(obstacles=(box(50, 50),), cards=(Card(55, 55, 0, Tag(0, 5)),)),
             "the 1st obstacle overlaps the 1st card",
         ),
         (
@@ -252,6 +285,27 @@ def with_things(**things) -> Arena:
                 tracks=(Track(((10, 50), (90, 50))), Track(((50, 50), (50, 90))))
             ),
             f"the 1st track meets the 2nd track at (50, 50), {MEET_PARTWAY}",
+        ),
+        # The same on a slanted piece, at a point that floats put a
+        # rounding error off its line.
+        (
+            with_things(
+                tracks=(
+                    Track(((10.1, 10.3), (40.7, 71.5))),
+                    Track(((20.3, 30.7), (90, 30.7))),
+                )
+            ),
+            f"the 1st track meets the 2nd track at (20.3, 30.7), {MEET_PARTWAY}",
+        ),
+        # Running along the other from a point both list, likewise.
+        (
+            with_things(
+                tracks=(
+                    Track(((10.1, 10.3), (40.7, 71.5))),
+                    Track(((10.1, 10.3), (20.3, 30.7))),
+                )
+            ),
+            f"the 1st track meets the 2nd track at (20.3, 30.7), {MEET_PARTWAY}",
         ),
         # Doubling back along itself.
         (
@@ -284,7 +338,7 @@ def test_problem_is_found(arena, problem):
     [
         (Arena(0, 200, 15, (), Pose(100, 100, 0)), (), None),
         (
-            with_things(obstacles=(box(50, 50),), cards=(Card(55, 55, 0, 0, 5),)),
+            with_things(obstacles=(box(50, 50),), cards=(Card(55, 55, 0, Tag(0, 5)),)),
             (("obstacles", 0), ("cards", 0)),
             None,
         ),
@@ -337,7 +391,7 @@ def test_things_touching_each_other_or_the_walls_arent_problems():
         # Against the left wall, and each other.
         obstacles=(box(10, 50), box(30, 50)),
         # A card's footprint against the top wall, as the default arena's.
-        cards=(Card(100, 200 - CARD_THICKNESS_CM / 2, 180, 0, 5),),
+        cards=(Card(100, 200 - CARD_THICKNESS_CM / 2, 180, Tag(0, 5)),),
         # Meeting at points they share: a corner, and a crossroad.
         tracks=(
             Track(((60, 100), (100, 100), (100, 140))),

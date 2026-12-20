@@ -24,8 +24,9 @@ from ugot_simulator import fake_robot, mecanum, view_server
 from ugot_simulator.arena_file import default_arena
 
 # These tests start simulators on the simulator's ports, or listen on
-# them.
-pytestmark = pytest.mark.usefixtures("simulator_ports")
+# them, at 127.0.0.1 as students' programs connect to, or at every
+# address, which no worker's fake robot may hold meanwhile.
+pytestmark = [pytest.mark.usefixtures("simulator_ports"), pytest.mark.serial]
 
 # Both ways a student can start the simulator.
 COMMANDS = [
@@ -264,6 +265,25 @@ def test_serves_the_view_at_the_address_it_prints():
         [address] = re.findall(r"http://\S+$", first_line.rstrip("\n"))
         with urllib.request.urlopen(address, timeout=10) as page:
             assert "<title>UGOT Simulator</title>" in page.read().decode()
+
+
+def test_says_the_address_host_names_for_the_view_and_for_programs():
+    address = "127.0.0.2"
+    with socket.socket() as probe:
+        try:
+            probe.bind((address, 0))
+        except OSError:
+            # As macOS, unless it's given one.
+            pytest.skip(f"this computer has no address {address}")
+    with running([*COMMANDS[0], "--host", address]) as (simulator, first_line):
+        assert first_line.rstrip("\n").endswith(f"http://{address}:{view_server.PORT}")
+        assert f"got.initialize('{address}')" in simulator.stdout.readline()
+        view = http.client.HTTPConnection(address, view_server.PORT, timeout=10)
+        try:
+            view.request("GET", "/")
+            assert view.getresponse().status == 200
+        finally:
+            view.close()
 
 
 def network_address() -> str | None:
