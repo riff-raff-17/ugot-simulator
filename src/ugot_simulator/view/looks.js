@@ -1472,7 +1472,7 @@ function jetPod(robot, materials, front, back, spin) {
 // sagging `sag` of the way to the wrist. Its arm's and fingers' radii,
 // in cm, and its claws' colour.
 const WINGS = {
-  tilt: 1.0, margin: 0.3, sag: 0.3,
+  tilt: 0.7, margin: 0.3, sag: 0.3,
   joints: { shoulder: [0.25, 0], elbow: [0.5, 0.42], wrist: [0.15, 0.88], thumb: [0.04, 0.98] },
   fingers: [[0.8, 1], [0.98, 0.6], [0.88, 0.22]],
   trailing: [0.47, 0],

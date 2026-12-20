@@ -58,15 +58,16 @@ const PARTS = {
   topper: { choices: TOPPERS, noun: 'topper', view: 'above' },
 };
 // A picture's width over its height.
-const PICTURE_ASPECT = 4 / 3;
+export const PICTURE_ASPECT = 4 / 3;
 // Where pictures are taken from, for a robot of `shape`, in cm in the
 // robot's frame (robot.js's header), on the turntable: the camera's
 // position, the point it looks at, and its vertical field of view in
 // degrees. All look from the front left; `wheel` looks at the front
 // left wheel's outer face, square on. `above` looks at the robot's top
-// and back, where toppers go, taking in the `antenna` topper's whip and
-// letting the wheels run off its edges.
-const PICTURE_VIEWS = {
+// and back, where toppers go, taking in each topper whole
+// (`test_each_topper_is_whole_in_its_picture`) and letting the wheels
+// run off its edges.
+export const PICTURE_VIEWS = {
   whole: () => [[-45, 40, -45], [0, 4, 0], 20],
   above: () => [[-45, 55, -40], [0, 14, 5], 17],
   block: () => [[-30, 26, -30], [0, 8, 0], 18],
