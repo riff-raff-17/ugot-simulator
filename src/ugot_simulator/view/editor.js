@@ -1561,21 +1561,10 @@ export class Editor {
   }
 
   _addBox(gesture, p, free) {
-    const start = gesture.start;
     let obstacle;
     if (gesture.dragged) {
-      const x0 = this._snapGrid(Math.min(start[0], p[0]), free);
-      const x1 = this._snapGrid(Math.max(start[0], p[0]), free);
-      const y0 = this._snapGrid(Math.min(start[1], p[1]), free);
-      const y1 = this._snapGrid(Math.max(start[1], p[1]), free);
-      if (x1 - x0 < 1 || y1 - y0 < 1) return;
-      obstacle = {
-        x_cm: rounded((x0 + x1) / 2),
-        y_cm: rounded((y0 + y1) / 2),
-        width_cm: rounded(x1 - x0),
-        depth_cm: rounded(y1 - y0),
-        height_cm: NEW_BOX_CM,
-      };
+      obstacle = this._draggedBox(gesture.start, p, free);
+      if (!obstacle) return;
     } else {
       obstacle = {
         x_cm: this._snapAxis(p[0], NEW_BOX_CM, 0, [p[1], NEW_BOX_CM], null, free, false),
@@ -1587,6 +1576,23 @@ export class Editor {
     }
     this._change(() => this._draft.obstacles.push(obstacle));
     this._select({ kind: 'obstacles', index: this._draft.obstacles.length - 1 });
+  }
+
+  // Returns the box a drag from `start` to `end` fills, its sides on the
+  // grid unless `free`; `null` when it's under 1 cm across either way.
+  _draggedBox(start, end, free) {
+    const x0 = this._snapGrid(Math.min(start[0], end[0]), free);
+    const x1 = this._snapGrid(Math.max(start[0], end[0]), free);
+    const y0 = this._snapGrid(Math.min(start[1], end[1]), free);
+    const y1 = this._snapGrid(Math.max(start[1], end[1]), free);
+    if (x1 - x0 < 1 || y1 - y0 < 1) return null;
+    return {
+      x_cm: rounded((x0 + x1) / 2),
+      y_cm: rounded((y0 + y1) / 2),
+      width_cm: rounded(x1 - x0),
+      depth_cm: rounded(y1 - y0),
+      height_cm: NEW_BOX_CM,
+    };
   }
 
   // Returns the box a wall drawn from `start` to `end` fills: along x
@@ -1973,15 +1979,13 @@ export class Editor {
       context.fillStyle = 'rgba(47, 128, 237, 0.08)';
       context.fillRect(x0, y0, x1 - x0, y1 - y0);
       context.strokeRect(x0, y0, x1 - x0, y1 - y0);
-    } else if (this._tool === 'box' && gesture?.dragged) {
-      const [x0, y0] = at(Math.min(gesture.start[0], p[0]), Math.max(gesture.start[1], p[1]));
-      const [x1, y1] = at(Math.max(gesture.start[0], p[0]), Math.min(gesture.start[1], p[1]));
-      context.strokeRect(x0, y0, x1 - x0, y1 - y0);
-    } else if (this._tool === 'wall' && gesture?.dragged) {
-      const wall = this._wall(gesture.start, p, this._free);
-      if (wall) {
-        const [x0, y0] = at(wall.x_cm - wall.width_cm / 2, wall.y_cm + wall.depth_cm / 2);
-        const [x1, y1] = at(wall.x_cm + wall.width_cm / 2, wall.y_cm - wall.depth_cm / 2);
+    } else if ((this._tool === 'box' || this._tool === 'wall') && gesture?.dragged) {
+      const box = this._tool === 'box'
+        ? this._draggedBox(gesture.start, p, this._free)
+        : this._wall(gesture.start, p, this._free);
+      if (box) {
+        const [x0, y0] = at(box.x_cm - box.width_cm / 2, box.y_cm + box.depth_cm / 2);
+        const [x1, y1] = at(box.x_cm + box.width_cm / 2, box.y_cm - box.depth_cm / 2);
         context.strokeRect(x0, y0, x1 - x0, y1 - y0);
       }
     } else if (this._tool === 'track' && this._drawing) {
