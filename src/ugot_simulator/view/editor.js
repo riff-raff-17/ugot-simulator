@@ -437,9 +437,6 @@ export class Editor {
     container.replaceChildren();
     if (this._group.length) {
       title.textContent = `${this._group.length} things chosen`;
-      const note = document.createElement('p');
-      note.className = 'note';
-      note.textContent = 'Drag one to move them all.';
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.textContent = 'Delete';
@@ -447,7 +444,7 @@ export class Editor {
       const buttons = document.createElement('div');
       buttons.className = 'buttons';
       buttons.append(remove);
-      container.append(note, buttons);
+      container.append(buttons);
       return;
     }
     if (!selected) {
@@ -587,7 +584,7 @@ export class Editor {
       const count = document.createElement('p');
       count.className = 'note';
       const showCount = () => {
-        count.textContent = `${item().points.length} points. Click one to choose it.`;
+        count.textContent = `${item().points.length} points.`;
       };
       showCount();
       this._selectedUpdates.push(showCount);
