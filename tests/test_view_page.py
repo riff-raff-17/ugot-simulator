@@ -22,6 +22,7 @@ import io
 import json
 import logging
 import os
+import random
 import time
 from dataclasses import replace
 
@@ -31,7 +32,16 @@ from playwright.sync_api import Browser, Locator, Page, expect, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
 
 from ugot_simulator import camera, mecanum, view_server
-from ugot_simulator.arena import Arena, Face, Hand, Junction, Text
+from ugot_simulator.arena import (
+    POINT_DECIMALS,
+    QUARTER_PIECES,
+    Arena,
+    Face,
+    Hand,
+    Junction,
+    Text,
+    arc_points,
+)
 from ugot_simulator.arena_file import (
     arena_from_json,
     default_arena,
@@ -936,8 +946,8 @@ def test_chosen_things_fields_keep_the_focus_and_what_is_typed(page: Page, serve
     assert (box.x_cm, box.y_cm, box.height_cm) == (40, 200, 50)
 
 
-def card_field(page: Page, label: str):
-    """Returns the chosen card's field whose label has `label`."""
+def chosen_field(page: Page, label: str):
+    """Returns the field, of what's chosen, whose label has `label`."""
     field = page.locator("#editor-selected label.field", has_text=label)
     return field.locator("select, input, textarea")
 
@@ -948,14 +958,14 @@ def test_card_is_placed_and_what_it_shows_set_in_its_fields(page: Page, served):
     page.locator("[data-tool=card]").click()
     page.mouse.click(*on_page(page, simulation.arena, 60, 120))
     expect(page.locator("#editor-selected-title")).to_have_text("Card 5")
-    expect(card_field(page, "Tag ID")).to_have_value("4")
+    expect(chosen_field(page, "Tag ID")).to_have_value("4")
 
-    card_field(page, "Shows").select_option("face")
-    card_field(page, "Person").select_option("B")
-    card_field(page, "Emotion").select_option("happy")
-    card_field(page, "Mask").select_option("worn")
-    card_field(page, "Facing").select_option("90")
-    face_width = card_field(page, "Face width")
+    chosen_field(page, "Shows").select_option("face")
+    chosen_field(page, "Person").select_option("B")
+    chosen_field(page, "Emotion").select_option("happy")
+    chosen_field(page, "Mask").select_option("worn")
+    chosen_field(page, "Facing").select_option("90")
+    face_width = chosen_field(page, "Face width")
     face_width.fill("8")
     face_width.dispatch_event("change")
 
@@ -972,12 +982,12 @@ def test_hand_card_shows_a_gesture_chosen_by_its_students_name(page: Page, serve
     start_editing(page)
     page.locator("[data-tool=card]").click()
     page.mouse.click(*on_page(page, simulation.arena, 60, 120))
-    card_field(page, "Shows").select_option("hand")
+    chosen_field(page, "Shows").select_option("hand")
     # A heart, as gesture recognition names it: "heart_two".
-    card_field(page, "Gesture").select_option(label="heart")
-    card_field(page, "Facing").select_option("90")
-    expect(card_field(page, "size")).to_have_count(0)
-    expect(card_field(page, "width")).to_have_count(0)
+    chosen_field(page, "Gesture").select_option(label="heart")
+    chosen_field(page, "Facing").select_option("90")
+    expect(chosen_field(page, "size")).to_have_count(0)
+    expect(chosen_field(page, "width")).to_have_count(0)
 
     page.locator("#editor-name").fill("hands")
     page.locator("#editor-save-new").click()
@@ -990,15 +1000,15 @@ def test_text_card_keeps_the_lines_a_text_card_can_have(page: Page, served):
     start_editing(page)
     page.locator("[data-tool=card]").click()
     page.mouse.click(*on_page(page, simulation.arena, 60, 120))
-    card_field(page, "Shows").select_option("text")
-    lines = card_field(page, "Lines")
+    chosen_field(page, "Shows").select_option("text")
+    lines = chosen_field(page, "Lines")
     expect(lines).to_have_value("Start")
     # Letters with accents and marks dropped, spaces at either end and
     # empty lines too.
     lines.fill(" Turn left! \n\nat Café 3\nfourth\nfifth")
     lines.dispatch_event("change")
     expect(lines).to_have_value("Turn left\nat Caf 3\nfourth")
-    capitals = card_field(page, "Capitals")
+    capitals = chosen_field(page, "Capitals")
     capitals.fill("2")
     capitals.dispatch_event("change")
 
@@ -1016,18 +1026,18 @@ def test_undo_and_redo_of_what_a_card_shows_bring_its_own_fields(page: Page, ser
     # The 1st card, against the far wall.
     page.mouse.click(*on_page(page, simulation.arena, 150, 238))
     expect(page.locator("#editor-selected-title")).to_have_text("Card 1")
-    card_field(page, "Shows").select_option("face")
-    expect(card_field(page, "Person")).to_have_value("A")
+    chosen_field(page, "Shows").select_option("face")
+    expect(chosen_field(page, "Person")).to_have_value("A")
 
     page.locator("#editor-undo").click()
-    expect(card_field(page, "Shows")).to_have_value("tag")
-    expect(card_field(page, "Tag ID")).to_have_value("0")
-    expect(card_field(page, "Person")).to_have_count(0)
+    expect(chosen_field(page, "Shows")).to_have_value("tag")
+    expect(chosen_field(page, "Tag ID")).to_have_value("0")
+    expect(chosen_field(page, "Person")).to_have_count(0)
 
     page.locator("#editor-redo").click()
-    expect(card_field(page, "Shows")).to_have_value("face")
-    expect(card_field(page, "Person")).to_have_value("A")
-    expect(card_field(page, "Tag ID")).to_have_count(0)
+    expect(chosen_field(page, "Shows")).to_have_value("face")
+    expect(chosen_field(page, "Person")).to_have_value("A")
+    expect(chosen_field(page, "Tag ID")).to_have_count(0)
     expect(page.locator("#editor-problems")).to_contain_text("None")
 
 
@@ -1048,7 +1058,7 @@ def test_card_facing_a_whole_turn_from_the_menus_is_shown_in_it(
     start_editing(page)
     page.mouse.click(*on_page(page, simulation.arena, 2, 120))
     expect(page.locator("#editor-selected-title")).to_have_text("Card 4")
-    expect(card_field(page, "Facing")).to_have_value("270")
+    expect(chosen_field(page, "Facing")).to_have_value("270")
 
 
 def test_chosen_wall_moves_when_dragged(page: Page, served):
@@ -1142,6 +1152,169 @@ def test_track_end_dragged_onto_another_tracks_straight_piece_joins_it(
     page.locator("#editor-save-new").click()
     expect(page.locator("#editor-save-status")).to_contain_text("Saved")
     assert Junction(220, 110, 3) in simulation.arena.junctions()
+
+
+def test_typed_point_moves_the_tracks_that_join_there(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    # The end of the default arena's track from (150, 140), where it
+    # joins the loop at (175, 180).
+    page.mouse.click(*on_page(page, arena, 175, 180))
+    expect(page.locator("#editor-selected-title")).to_have_text("Track 4")
+    x = chosen_field(page, "Point 2 x")
+    x.fill("180")
+    x.dispatch_event("change")
+
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+    page.locator("#editor-name").fill("typed")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    assert Junction(180, 180, 3) in simulation.arena.junctions()
+
+
+def test_curve_end_dragged_moves_the_tracks_that_join_there(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    page.locator("[data-tool=track]").click()
+    for point in ((40, 80), (40, 120)):
+        page.mouse.click(*on_page(page, arena, *point))
+    page.keyboard.press("Escape")
+    # Up from (60, 40), then a quarter turn left round (40, 60), ending
+    # at the first track's first point.
+    for point in ((60, 40), (60, 60)):
+        page.mouse.click(*on_page(page, arena, *point))
+    page.keyboard.press("c")
+    page.mouse.click(*on_page(page, arena, 40, 80))
+    page.keyboard.press("Escape")
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+
+    # To an eighth of a turn.
+    page.locator("[data-tool=select]").click()
+    page.mouse.move(*on_page(page, arena, 40, 80))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 54.14, 74.14), steps=5)
+    page.mouse.up()
+
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+    page.locator("#editor-name").fill("curve")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    straight, curved = simulation.arena.tracks[-2:]
+    assert straight.points[0] == curved.points[-1] == (54.14, 74.14)
+
+
+# Resolves to `curveEnd`'s answer for each of `curves`, as
+# `[start, centre, turn_deg]`, with `rules`.
+_CURVE_ENDS = """async ([curves, rules]) => {
+  const { curveEnd } = await import('./editor.js');
+  return curves.map(([start, centre, turn]) => curveEnd(start, centre, turn, rules));
+}"""
+
+
+def test_editor_works_out_a_curves_end_as_the_simulator_does(page: Page):
+    rng = random.Random(75)
+    curves = [
+        [
+            [round(rng.uniform(0, 300), 2), round(rng.uniform(0, 300), 2)],
+            [round(rng.uniform(0, 300), 1), round(rng.uniform(0, 300), 1)],
+            rng.choice([round(rng.uniform(-360, 360), 1), rng.randrange(-360, 361, 5)]),
+        ]
+        for _ in range(2000)
+    ]
+    # Ends exactly halfway between two hundredths, which round to even.
+    curves += [
+        [[70.125, 50.375], [70.125, 80.375], 90],
+        [[70.375, 50.125], [70.375, 80.125], 90],
+    ]
+    # Curves the simulator refuses.
+    curves += [
+        [[10, 10], [10, 10], 90],
+        [[10, 10], [20, 10], 0],
+        [[10, 10], [20, 10], 400],
+    ]
+
+    ends = page.evaluate(
+        _CURVE_ENDS,
+        [
+            curves,
+            {"curve_quarter_pieces": QUARTER_PIECES, "point_decimals": POINT_DECIMALS},
+        ],
+    )
+
+    for (start, centre, turn), end in zip(curves, ends, strict=True):
+        try:
+            expected = list(arc_points(tuple(start), tuple(centre), turn)[-1])
+        except ValueError:
+            expected = None
+        assert end == expected, (start, centre, turn)
+
+
+def test_turned_card_stays_against_its_wall(page: Page, served):
+    _, simulation, *_ = served
+    start_editing(page)
+    # The 4th card, against the left wall, facing right.
+    page.mouse.click(*on_page(page, simulation.arena, 2, 120))
+    expect(page.locator("#editor-selected-title")).to_have_text("Card 4")
+    page.keyboard.press("r")
+
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+    page.locator("#editor-name").fill("turned")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    card = simulation.arena.cards[3]
+    footprint = card.footprint()
+    assert (card.facing_deg, card.y_cm) == (0, 120)
+    assert footprint.x_cm - footprint.width_cm / 2 == pytest.approx(0)
+
+
+def test_undo_keeps_what_is_chosen_where_it_has_moved_to(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    title = page.locator("#editor-selected-title")
+    page.mouse.click(*on_page(page, arena, 35, 210))  # The 1st box.
+    page.keyboard.press("Delete")
+    page.mouse.click(*on_page(page, arena, 265, 30))  # The 2nd, now the 1st.
+    expect(title).to_have_text("Box 1")
+
+    page.keyboard.press("Control+z")
+    expect(title).to_have_text("Box 2")
+    expect(chosen_field(page, "x, cm")).to_have_value("265")
+    page.keyboard.press("Control+y")
+    expect(title).to_have_text("Box 1")
+    expect(chosen_field(page, "x, cm")).to_have_value("265")
+
+
+def test_shift_drag_while_editing_leaves_the_view_where_it_is(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    page.keyboard.down("Shift")
+    page.mouse.move(*on_page(page, arena, 60, 150))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 60, 60), steps=5)
+    page.mouse.up()
+    page.keyboard.up("Shift")
+
+    page.mouse.click(*on_page(page, arena, 35, 210))
+    expect(page.locator("#editor-selected-title")).to_have_text("Box 1")
+
+
+def test_size_field_emptied_shows_the_size_kept(page: Page, served):
+    _, simulation, *_ = served
+    start_editing(page)
+    width = page.locator("#editor-width")
+    width.fill("")
+    width.press("Enter")
+    expect(width).to_have_value("300")
+
+    page.mouse.click(*on_page(page, simulation.arena, 35, 210))  # The 1st box.
+    box_width = chosen_field(page, "Width")
+    box_width.fill("")
+    box_width.press("Enter")
+    expect(box_width).to_have_value(f"{simulation.arena.obstacles[0].width_cm:g}")
 
 
 def test_arena_files_are_used_saved_as_and_deleted_from_the_page(

@@ -694,6 +694,9 @@ class View {
       this.onFrame = null;
     }
     this._editing = editing;
+    // A left drag is the editor's while editing: with Shift, Ctrl or ⌘
+    // held, the controls would also move the view.
+    this._topControls.mouseButtons.LEFT = editing ? null : THREE.MOUSE.ROTATE;
     this._sun.castShadow = !editing;
     if (this._robot) this._robot.object.visible = false;
   }

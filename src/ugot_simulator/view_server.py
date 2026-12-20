@@ -85,8 +85,10 @@ from ugot_simulator.arena import (
     MOST_LINE_CHARACTERS,
     MOST_TEXT_LINES,
     PEOPLE,
+    POINT_DECIMALS,
     PROP_COLOURS,
     PROP_SHAPES,
+    QUARTER_PIECES,
     TAG_CELLS,
     TAG_INSIDES,
     Arena,
@@ -289,6 +291,9 @@ _EDITING = {
     "masks": MASKS,
     "gestures": GESTURES,
     "max_side_cm": MAX_SIDE_CM,
+    # What a curve's end is worked out with, as `arc_points` works it out.
+    "curve_quarter_pieces": QUARTER_PIECES,
+    "point_decimals": POINT_DECIMALS,
 }
 
 

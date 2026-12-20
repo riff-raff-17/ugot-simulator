@@ -26,6 +26,9 @@ const HANDLE_PX = 5;
 const NEW_BOX_CM = 20;
 // How far from a wall, in cm, a new card stands against it.
 const CARD_TO_WALL_CM = 15;
+// How near, in cm, a thing's side is to an edge when it stands against
+// it: under half of what `rounded` rounds positions to.
+const AGAINST_CM = 0.005;
 // How far apart, in pixels, the pointer must move for a press to be a
 // drag rather than a click.
 const DRAG_PX = 3;
@@ -149,6 +152,55 @@ function nearestOnSegment(p, a, b) {
   return { point, distance: Math.hypot(p[0] - point[0], p[1] - point[1]) };
 }
 
+// Returns `value` rounded to `places` decimal places as Python's `round`
+// rounds a float: to the nearest, from its exact value, and a tie to
+// even. Requires `value` finite and under 1e21 either way, where
+// `toFixed` gives its exact digits.
+function pythonRound(value, places) {
+  const magnitude = Math.abs(value);
+  const exact = magnitude.toFixed(100);
+  const cut = exact.indexOf('.') + 1 + places;
+  const kept = exact.slice(0, cut).replace(/\.$/, '');
+  // `toFixed` takes a tie away from zero.
+  const tie = /^50*$/.test(exact.slice(cut));
+  const digits = tie && Number(kept.at(-1)) % 2 === 0 ? kept : magnitude.toFixed(places);
+  return Math.sign(value) * Number(digits);
+}
+
+// Returns where a curve of track from `start`, round `centre`, turning
+// `turnDeg`, ends, as arena.py's `arc_points` works out its last point,
+// with `rules.curve_quarter_pieces` and `rules.point_decimals`; `null`
+// for a curve it refuses. The same sums in the same order, so the same
+// point, but where `Math.hypot`, `Math.atan2`, `Math.cos` or `Math.sin`
+// differ from Python's in the last place and that changes the rounding.
+export function curveEnd(start, centre, turnDeg, rules) {
+  const turn = Math.abs(turnDeg);
+  if (samePoint(start, centre) || !(turn > 0 && turn <= 360)) return null;
+  if (turn === 360) return [...start];
+  const [x, y] = centre;
+  const radius = Math.hypot(start[0] - x, start[1] - y);
+  const from = Math.atan2(start[1] - y, start[0] - x);
+  const pieces = Math.ceil((turn / 90) * rules.curve_quarter_pieces);
+  const angle = from + (turnDeg * (Math.PI / 180) * pieces) / pieces;
+  return [
+    pythonRound(x + radius * Math.cos(angle), rules.point_decimals),
+    pythonRound(y + radius * Math.sin(angle), rules.point_decimals),
+  ];
+}
+
+// Returns where each of a track's `points`, as an arena file gives them,
+// ends: a straight point where it is, and a curve's end as `curveEnd`
+// works it out, or `null` where it can't.
+function trackEnds(points, rules) {
+  const ends = [];
+  for (const point of points) {
+    const last = ends.at(-1);
+    if (Array.isArray(point)) ends.push(point);
+    else ends.push(last ? curveEnd(last, point.centre, point.turn_deg, rules) : null);
+  }
+  return ends;
+}
+
 // The editing mode. Calls `onStop` once it has stopped.
 export class Editor {
   constructor(view, onStop) {
@@ -192,6 +244,9 @@ export class Editor {
     this._drawing = null;
     this._gesture = null;
     this._pointer = null;
+    // Whether Alt was held at the last key or pointer move: the preview
+    // then snaps to nothing, as what's added then doesn't.
+    this._free = false;
     // The newest answer from `/arena/check`, with the draft it's about.
     this._answer = null;
     this._checking = false;
@@ -250,6 +305,8 @@ export class Editor {
           if (optional && element.value === '') delete this._draft[key];
           else if (element.value !== '' && Number.isFinite(value)) this._draft[key] = value;
         });
+        // What's kept, though the field may still have the focus.
+        element.value = this._draft[key] ?? '';
       });
     };
     arenaField(e['editor-width'], 'width_cm', false);
@@ -291,6 +348,11 @@ export class Editor {
       if (this.editing && this._drawing) this._endDrawing();
     });
     window.addEventListener('keydown', (event) => this._onKey(event));
+    for (const type of ['keydown', 'keyup']) {
+      window.addEventListener(type, (event) => {
+        this._free = event.altKey;
+      });
+    }
     window.addEventListener('beforeunload', (event) => {
       if (this.editing && this._dirty()) event.preventDefault();
     });
@@ -406,18 +468,28 @@ export class Editor {
       update();
       this._selectedUpdates.push(update);
     };
-    const number = (label, key, { optional = false, placeholder = '', target = item } = {}) => {
+    // `joined`, for a field of the chosen track's point: tracks that
+    // join it there still do (`_followJoins`).
+    const number = (label, key, {
+      optional = false, placeholder = '', target = item, joined = false,
+    } = {}) => {
       const input = document.createElement('input');
       input.type = 'number';
       input.step = 'any';
       input.placeholder = placeholder;
       shown(input, () => target()[key] ?? '');
-      input.addEventListener('change', () => this._change(() => {
-        if (input.value === '' && optional) delete target()[key];
-        else if (input.value !== '' && Number.isFinite(Number(input.value))) {
-          target()[key] = Number(input.value);
-        }
-      }));
+      input.addEventListener('change', () => {
+        this._change(() => {
+          const before = joined ? copy(this._draft) : null;
+          if (input.value === '' && optional) delete target()[key];
+          else if (input.value !== '' && Number.isFinite(Number(input.value))) {
+            target()[key] = Number(input.value);
+          }
+          if (joined) this._followJoins(before, selected.index, selected.point);
+        });
+        // What's kept, though the field may still have the focus.
+        input.value = target()[key] ?? '';
+      });
       container.append(field(label, input));
     };
     const choice = (
@@ -523,12 +595,12 @@ export class Editor {
       if (selected.point !== undefined) {
         const point = () => item().points[selected.point];
         if (Array.isArray(point())) {
-          number(`Point ${selected.point + 1} x`, 0, { target: point });
-          number(`Point ${selected.point + 1} y`, 1, { target: point });
+          number(`Point ${selected.point + 1} x`, 0, { target: point, joined: true });
+          number(`Point ${selected.point + 1} y`, 1, { target: point, joined: true });
         } else {
-          number('Centre x', 0, { target: () => point().centre });
-          number('Centre y', 1, { target: () => point().centre });
-          number('Turn, °', 'turn_deg', { target: point });
+          number('Centre x', 0, { target: () => point().centre, joined: true });
+          number('Centre y', 1, { target: () => point().centre, joined: true });
+          number('Turn, °', 'turn_deg', { target: point, joined: true });
         }
       }
     }
@@ -603,13 +675,21 @@ export class Editor {
     this._committed(before);
   }
 
-  // Keeps `before`, the draft's JSON before a change, for undoing it.
+  // Keeps `before`, the draft's JSON before a change, for undoing it,
+  // with what's chosen (`_step`), which requires it to be in `before`
+  // too.
   _committed(before) {
     if (JSON.stringify(this._draft) !== before) {
-      this._history.push(before);
+      this._history.push(this._step(before));
       this._future = [];
     }
     this._changed();
+  }
+
+  // Returns a step of `_history` or `_future`: the draft's JSON `json`,
+  // with what's chosen now.
+  _step(json) {
+    return { json, selected: this._selected, group: this._group };
   }
 
   // Shows the draft as it now is, and checks it.
@@ -635,20 +715,43 @@ export class Editor {
 
   _undo() {
     if (this._drawing) this._endDrawing();
-    this._group = [];
     if (!this._history.length) return;
-    this._future.push(JSON.stringify(this._draft));
-    this._draft = JSON.parse(this._history.pop());
-    this._changed();
+    this._future.push(this._step(JSON.stringify(this._draft)));
+    this._goTo(this._history.pop());
   }
 
   _redo() {
     if (this._drawing) this._endDrawing();
-    this._group = [];
     if (!this._future.length) return;
-    this._history.push(JSON.stringify(this._draft));
-    this._draft = JSON.parse(this._future.pop());
+    this._history.push(this._step(JSON.stringify(this._draft)));
+    this._goTo(this._future.pop());
+  }
+
+  // Takes the draft from `step`, from `_step`. What's chosen stays
+  // chosen where it's found unchanged in it, at its index or another;
+  // otherwise what was chosen with `step` is.
+  _goTo(step) {
+    const chosen = this._selected ? [this._selected] : this._group;
+    const items = chosen.map((thing) => JSON.stringify(this._item(thing)));
+    this._draft = JSON.parse(step.json);
+    const found = chosen.map((thing, i) => this._findAgain(thing, items[i]));
+    if (chosen.length && found.every(Boolean)) {
+      if (this._selected) this._selected = found[0];
+      else this._group = found;
+    } else {
+      this._selected = step.selected;
+      this._group = step.group;
+    }
     this._changed();
+  }
+
+  // Returns `thing`, as `_selected` names one, at the index where the
+  // draft has `json`, its item's JSON: its own index if that has it, or
+  // the first that does; or `null`. The start is always found.
+  _findAgain(thing, json) {
+    if (thing.kind === 'start' || JSON.stringify(this._item(thing)) === json) return thing;
+    const index = this._draft[thing.kind].findIndex((item) => JSON.stringify(item) === json);
+    return index < 0 ? null : { ...thing, index };
   }
 
   _empty() {
@@ -758,13 +861,19 @@ export class Editor {
   }
 
   // Turns the chosen card, or the start, a quarter turn left, or right
-  // when `right`.
+  // when `right`. A card turns about its middle, and one that stood
+  // against a wall or a thing then moves to stand against it again.
   _turnSelected(right) {
     const selected = this._selected;
     if (selected?.kind === 'cards') {
       this._change(() => {
         const card = this._item(selected);
+        const was = this._footprint('cards', card);
+        const against = [0, 1].map((axis) => this._against(axis, was, selected));
         card.facing_deg = (((card.facing_deg + (right ? -90 : 90)) % 360) + 360) % 360;
+        const box = this._footprint('cards', card);
+        if (against[0]) card.x_cm = rounded(against[0].edge - (against[0].side * box.w) / 2);
+        if (against[1]) card.y_cm = rounded(against[1].edge - (against[1].side * box.d) / 2);
       });
     } else if (selected?.kind === 'start') {
       this._change(() => {
@@ -1033,8 +1142,8 @@ export class Editor {
   // --- Snapping ---
 
   // Returns the edges along `axis` (0 for x, 1 for y) that a thing snaps
-  // to: the walls', and those of the obstacles, props and cards beside
-  // it, but those in `except`, a list of things as `_selected` names
+  // to or stands against: the walls', and those of the obstacles, props
+  // and cards beside it, but those in `except`, a list of things as `_selected` names
   // one. `across` is the thing's centre and size along the other axis;
   // a thing is beside it when it reaches within `SNAP_PX` of that.
   _edges(axis, except, [acrossCentre, acrossSize]) {
@@ -1052,6 +1161,22 @@ export class Editor {
       });
     }
     return edges;
+  }
+
+  // Returns which side of `thing`, whose footprint is `box`
+  // (`_footprint`), stands against an edge along `axis` (`_edges`, but
+  // its own), and that edge: `{ side, edge }`, `side` -1 for its low
+  // side and 1 for its high one; or `null`.
+  _against(axis, box, thing) {
+    const [centre, size, across] = axis === 0
+      ? [box.x, box.w, [box.y, box.d]]
+      : [box.y, box.d, [box.x, box.w]];
+    for (const edge of this._edges(axis, [thing], across)) {
+      for (const side of [-1, 1]) {
+        if (Math.abs(centre + (side * size) / 2 - edge) < AGAINST_CM) return { side, edge };
+      }
+    }
+    return null;
   }
 
   // Returns `centre` moved along `axis` so that one side of a thing
@@ -1187,6 +1312,7 @@ export class Editor {
     if (!this.editing) return;
     const p = this._at(event);
     this._pointer = p;
+    this._free = event.altKey;
     const gesture = this._gesture;
     if (!gesture) {
       if (this._tool === 'select') {
@@ -1368,13 +1494,15 @@ export class Editor {
     item[sizeKey] = rounded(to - from);
   }
 
-  // Moves a track's point, and every point of every track that's the
-  // same point, so tracks that share it still do. A curve's point is
-  // its end: moving it changes how far the curve turns.
+  // Moves a track's point, and every straight point of every track
+  // that's the same point, so tracks that share it still do. A curve's
+  // point is its end: moving it changes how far the curve turns.
   _dragTrackPoint(hit, original, p, free) {
     const track = this._draft.tracks[hit.index];
     const element = track.points[hit.point];
     const originalElement = original.points[hit.point];
+    // The draft before the drag.
+    const before = JSON.parse(this._gesture?.before ?? JSON.stringify(this._draft));
     if (!Array.isArray(element)) {
       // A curve first in a track isn't one the simulator reads.
       if (hit.point === 0) return;
@@ -1390,6 +1518,7 @@ export class Editor {
       turn = Math.round(turn / step) * step;
       if (turn === 0) turn = originalElement.turn_deg > 0 ? step : -step;
       element.turn_deg = turn;
+      this._followJoins(before, hit.index, hit.point);
       return;
     }
     const { point: target, insert } = this._snapTrackPoint(p, free, [hit.index, hit.point]);
@@ -1400,11 +1529,32 @@ export class Editor {
     }
     const was = originalElement;
     // Every point that was the same point, from the draft before the drag.
-    const before = JSON.parse(this._gesture?.before ?? JSON.stringify(this._draft));
     before.tracks.forEach((other, index) => {
       other.points.forEach((point, at) => {
         if (Array.isArray(point) && samePoint(point, was)) {
           this._draft.tracks[index].points[at] = [...target];
+        }
+      });
+    });
+  }
+
+  // Moves every straight point of every track that was where point
+  // `element` of track `index` ended in `before`, a copy of the draft
+  // before that point changed, to where it ends now, so tracks that
+  // joined it there still do. Not that point itself, nor, for a curve's
+  // end, the straight point the curve is worked out from (`trackEnds`):
+  // moving that would move the end again.
+  _followJoins(before, index, element) {
+    const points = this._draft.tracks[index].points;
+    const was = trackEnds(before.tracks[index].points, this._rules)[element];
+    const now = trackEnds(points, this._rules)[element];
+    if (!was || !now) return;
+    let from = element;
+    while (from > 0 && !Array.isArray(points[from])) from--;
+    before.tracks.forEach((track, other) => {
+      track.points.forEach((point, at) => {
+        if (Array.isArray(point) && samePoint(point, was) && !(other === index && at === from)) {
+          this._draft.tracks[other].points[at] = [...now];
         }
       });
     });
@@ -1828,7 +1978,7 @@ export class Editor {
       const [x1, y1] = at(Math.max(gesture.start[0], p[0]), Math.min(gesture.start[1], p[1]));
       context.strokeRect(x0, y0, x1 - x0, y1 - y0);
     } else if (this._tool === 'wall' && gesture?.dragged) {
-      const wall = this._wall(gesture.start, p, false);
+      const wall = this._wall(gesture.start, p, this._free);
       if (wall) {
         const [x0, y0] = at(wall.x_cm - wall.width_cm / 2, wall.y_cm + wall.depth_cm / 2);
         const [x1, y1] = at(wall.x_cm + wall.width_cm / 2, wall.y_cm - wall.depth_cm / 2);
@@ -1840,7 +1990,7 @@ export class Editor {
         ? drawing.first
         : this._trackPoints(drawing.index).points.at(-1);
       const curve = drawing.curve && drawing.index !== null
-        ? this._curveTo(drawing.index, p, false) : null;
+        ? this._curveTo(drawing.index, p, this._free) : null;
       context.beginPath();
       context.moveTo(...at(...from));
       if (curve) {
@@ -1853,7 +2003,7 @@ export class Editor {
           context.lineTo(...at(cx + radius * Math.cos(angle), cy + radius * Math.sin(angle)));
         }
       } else {
-        context.lineTo(...at(...this._snapTrackPoint(p, false).point));
+        context.lineTo(...at(...this._snapTrackPoint(p, this._free).point));
       }
       context.stroke();
     }
