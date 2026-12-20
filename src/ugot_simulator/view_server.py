@@ -5,7 +5,7 @@ simulation's state to the page as server-sent events (ADR-0026).
 `Simulation.arena`, and changes only its arena, when a page saves one,
 or uses or deletes an arena file (ADR-0026), whether a program
 starting leaves the robot where it is (`keep_position`, ADR-0021), and
-the robot's model (ADR-0027).
+the robot's model (ADR-0033).
 Each page holds one `/state` stream, which sends, in this order:
 
 - `arena`: the arena and the robot's shape, as `arena_message` returns

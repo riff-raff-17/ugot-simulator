@@ -35,12 +35,12 @@ if TYPE_CHECKING:
 
 # The builds on this chassis, as `getDeviceModel` names them: the
 # mecanum, and the engineering vehicle, a mecanum with an arm on top,
-# which drives as the mecanum does (ADR-0027). The simulator starts as
+# which drives as the mecanum does (ADR-0033). The simulator starts as
 # the first; the view chooses another.
 MODELS = ("mecanum", "engineer")
 
 # The robot's length and width overall. The engineering vehicle's arm
-# stays inside it (ADR-0027).
+# stays inside it (ADR-0033).
 OUTLINE_CM = (29.0, 21.0)
 HEIGHT_CM = 12.0
 WHEEL_DIAMETER_CM = 8.0

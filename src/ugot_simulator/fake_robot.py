@@ -518,7 +518,7 @@ class FakeRobot(grpc.GenericRpcHandler):
     def _get_device_model(self, request: Message, context) -> Message:
         # The mecanum's answer is the robot's (docs/robot-behaviour.md ›
         # Devices and model); the engineering vehicle's is the name the
-        # SDK checks for (ADR-0027).
+        # SDK checks for (ADR-0033).
         return device_pb2.DeviceModelResponse(name=self._simulation.model)
 
     def _warn_once(self, path: str, request: Message) -> None:

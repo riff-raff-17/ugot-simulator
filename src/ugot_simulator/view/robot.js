@@ -3,7 +3,7 @@
 // from (the controller, four motors on arms, the wheels, the camera and
 // the distance sensor) where they sit on the robot, in flat colours,
 // without its logos, styling or detail. Built as the engineering vehicle,
-// it has an arm on top (ADR-0027).
+// it has an arm on top (ADR-0033).
 //
 // In the robot's own frame, as in the scene (arena.js): forward is -z,
 // right is +x and up is +y, with its centre on the floor at the origin.
@@ -46,7 +46,7 @@ const FRONT_MODULE = { size: 3.4, depth: 2.4 };
 // The distance sensor's beam: its radius, its colour, and how opaque it is.
 const BEAM = { radius: 0.3, color: 0xe5484d, opacity: 0.6 };
 
-// The engineering vehicle's arm (ADR-0027), in cm, standing up as in the
+// The engineering vehicle's arm (ADR-0033), in cm, standing up as in the
 // photos its sizes are read off, against the wheels' measured size, until
 // docs/robot-behaviour.md has them measured. It doesn't move yet: how its
 // joints turn waits on a robot test.

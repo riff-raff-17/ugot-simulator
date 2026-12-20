@@ -197,7 +197,7 @@ class Simulation:
         # Read without the lock: `use_arena` replaces it whole.
         self.arena = arena
         # Read without the lock: the view server replaces it whole, and
-        # the robot stays where it is (ADR-0027).
+        # the robot stays where it is (ADR-0033).
         self.model = model
         self._kinematics = kinematics
         self._clock = clock

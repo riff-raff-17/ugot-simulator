@@ -1455,7 +1455,7 @@ def test_garage_opens_on_the_robot_and_closes_back_to_the_view(page: Page):
 
 @pytest.mark.parametrize("served", ["engineer"], indirect=True)
 def test_engineering_vehicle_is_drawn_in_the_view_and_the_garage(page: Page):
-    """Its arm (ADR-0027) is drawn without errors, which `page` fails on."""
+    """Its arm (ADR-0033) is drawn without errors, which `page` fails on."""
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
     open_garage(page)
     page.locator("#garage-done").click()

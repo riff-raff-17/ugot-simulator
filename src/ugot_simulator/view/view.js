@@ -300,7 +300,7 @@ async function changeKeepPosition() {
 }
 
 // Has the simulator build the robot as the model the Model list now
-// says, where it is (ADR-0027). Every page's list follows the `arena`
+// says, where it is (ADR-0033). Every page's list follows the `arena`
 // event; this one's goes back if the change fails.
 async function changeModel() {
   const list = elements['robot-model'];
