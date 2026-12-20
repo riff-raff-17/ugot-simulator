@@ -10,8 +10,9 @@ Each page holds one `/state` stream, which sends, in this order:
 
 - `arena`: the arena and the robot's shape, as `arena_message` returns
   them, with the arena file's JSON and name (`file`) and what the
-  editor needs (`editing`); then again each time the arena or the
-  robot's model changes.
+  editor needs (`editing`); then again each time the arena changes.
+- `model`: the robot's model, `{"model": "mecanum"}`, then again each
+  time `ViewServer.set_model` changes it.
 - `keep-position`: whether `keep_position` is set, `{"keep": true}`,
   then again each time `ViewServer.set_keep_position` is called.
 - `warning`: every warning `WarningLog` keeps, then each new one, with
@@ -22,8 +23,8 @@ Each page holds one `/state` stream, which sends, in this order:
   `SEND_INTERVAL_S`.
 
 A browser reconnects a stream that ends, such as when the simulator
-restarts, and is sent the arena, `keep-position`, the warnings and the
-state again.
+restarts, and is sent the arena, `model`, `keep-position`, the warnings
+and the state again.
 
 The requests that read or change arena files, `keep_position` or the
 robot's model are taken only from a page this server served, on this
@@ -463,7 +464,7 @@ class ViewServer(ThreadingHTTPServer):
 
     def set_model(self, model: Any) -> tuple[int, dict]:
         """Builds the robot as `model`, one of `mecanum.MODELS`, where it
-        is, and tells every page, with the `arena` event. Returns the
+        is, and tells every page, with the `model` event. Returns the
         status and JSON to answer with: the model, or an error.
         """
         if not isinstance(model, str) or model not in mecanum.MODELS:
@@ -922,14 +923,9 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(f"retry: {_RETRY_MS}\n\n".encode())
             while not server.closed.is_set():
                 simulation = server.simulation
-                if (
-                    simulation.arena is not arena_sent
-                    or server.model_changes != model_changes_sent
-                ):
-                    # Read first: a newer arena or model than this is sent
-                    # again.
+                if simulation.arena is not arena_sent:
+                    # Read first: a newer arena than this is sent again.
                     arena_sent = simulation.arena
-                    model_changes_sent = server.model_changes
                     path = server.arena_path
                     self._send(
                         "arena",
@@ -942,6 +938,10 @@ class _Handler(BaseHTTPRequestHandler):
                             "editing": editing,
                         },
                     )
+                if server.model_changes != model_changes_sent:
+                    # Read first: a newer change than this is sent again.
+                    model_changes_sent = server.model_changes
+                    self._send("model", {"model": simulation.model})
                 if server.keep_position_changes != keep_changes_sent:
                     # Read first: a newer change than this is sent again.
                     keep_changes_sent = server.keep_position_changes

@@ -372,7 +372,7 @@ class _Handlers:
         )
 
     # Answered straight away, with the joints still turning
-    # (docs/robot-behaviour.md › Engineer vehicle).
+    # (docs/robot-behaviour.md › Engineering vehicle).
     def turn_joints(self, request: Message, context) -> Message | None:
         if self._simulation.model != ARM_MODEL or not request.params:
             return None
@@ -386,7 +386,7 @@ class _Handlers:
         return servo_pb2.ServoCommonResponse()
 
     # Answered straight away, with the clamp still moving
-    # (docs/robot-behaviour.md › Engineer vehicle).
+    # (docs/robot-behaviour.md › Engineering vehicle).
     def move_clamp(self, request: Message, context) -> Message | None:
         if self._simulation.model != ARM_MODEL:
             return None

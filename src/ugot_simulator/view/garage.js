@@ -195,6 +195,15 @@ export class Garage {
     this._controls.update();
   }
 
+  // Builds the robot again as `shape`, the `arena` event's `robot`,
+  // unless it's that model already, keeping the camera where the student
+  // has it. Requires the garage open.
+  changeShape(shape) {
+    const changed = shape.model !== this._shape.model;
+    this._shape = shape;
+    if (changed) this._build();
+  }
+
   // Closes the garage. Safe to call while closed, or after a failure.
   stop() {
     if (!this.open) return;
@@ -250,7 +259,7 @@ export class Garage {
       if (look.scheme !== 'custom') {
         Object.assign(look, { body: DEFAULT_LOOK.body, accent: DEFAULT_LOOK.accent });
       }
-      const key = JSON.stringify(look);
+      const key = JSON.stringify([this._shape.model, look]);
       if (tile.drawn === key) continue;
       const width = Math.min(Math.round(tile.canvas.clientWidth * window.devicePixelRatio), source.width);
       const height = Math.min(Math.round(width / PICTURE_ASPECT), source.height);

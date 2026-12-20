@@ -83,7 +83,7 @@ change through the view server
 the Keep position box
 ([0021](docs/decisions/0021-keep-position-box-in-the-view.md)), and
 the robot's model
-([0033](docs/decisions/0033-the-engineer-vehicle-is-the-mecanum-with-an-arm.md)),
+([0033](docs/decisions/0033-the-engineering-vehicle-is-the-mecanum-with-an-arm.md)),
 so it can change without changing the rest of the simulation.
 
 ## Platforms and SDK versions
@@ -140,7 +140,7 @@ so it can change without changing the rest of the simulation.
   the view's Model list chooses among those simulated.
 - **Engineering vehicle**: the model `engineer`, the mecanum with an
   arm and a clamp on top
-  ([0033](docs/decisions/0033-the-engineer-vehicle-is-the-mecanum-with-an-arm.md)).
+  ([0033](docs/decisions/0033-the-engineering-vehicle-is-the-mecanum-with-an-arm.md)).
 - **Arena**: the simulated floor with its walls, obstacles, props,
   tracks and cards.
 - **Arena file**: an arena written as JSON, which `ugot-sim --arena`
@@ -212,5 +212,5 @@ so it can change without changing the rest of the simulation.
 - [0030: A model just loaded is ready as late as the robot's](docs/decisions/0030-a-model-just-loaded-is-ready-as-late-as-the-robots.md)
 - [0031: Line following measures tracks from a picture of their own, from the near row](docs/decisions/0031-line-following-sees-tracks-from-the-near-row.md)
 - [0032: Faces, hands and text are cards reported whole; hands make the robot's thirteen gestures, with limits by gesture](docs/decisions/0032-hands-make-the-robots-gestures-with-limits-by-gesture.md)
-- [0033: The engineer vehicle is the mecanum with an arm, chosen in the view](docs/decisions/0033-the-engineer-vehicle-is-the-mecanum-with-an-arm.md)
+- [0033: The engineering vehicle is the mecanum with an arm, chosen in the view](docs/decisions/0033-the-engineering-vehicle-is-the-mecanum-with-an-arm.md)
 - [0034: The clamp holds the prop its jaws close on](docs/decisions/0034-the-clamp-holds-the-prop-its-jaws-close-on.md)

@@ -224,6 +224,27 @@ def test_model_list_changes_and_shows_the_simulators_model(page: Page, served):
     expect(models).to_have_value("mecanum")
 
 
+def test_model_changed_elsewhere_leaves_what_the_student_is_choosing(
+    page: Page, served, tmp_path
+):
+    server, *_ = served
+    for name in ("chosen.json", "other.json"):
+        (tmp_path / name).write_text(json.dumps(default_arena_json()), encoding="utf-8")
+    choice = page.locator("#arena-file")
+    choice.focus()
+    expect(choice.locator("option")).to_have_count(3)
+    choice.select_option("chosen.json")
+    page.locator("#delete-arena").click()
+    question = page.locator("#delete-arena-question")
+    expect(question).to_be_visible()
+
+    server.set_model("engineer")
+    expect(page.locator("#robot-model")).to_have_value("engineer")
+    page.evaluate(_TWO_FRAMES)
+    expect(choice).to_have_value("chosen.json")
+    expect(question).to_be_visible()
+
+
 # Returns whether anything is drawn in the panel's camera picture.
 _PICTURE_DRAWN = """() => {
   const picture = document.getElementById('camera-picture');
@@ -1473,6 +1494,45 @@ def test_garage_opens_on_the_robot_and_closes_back_to_the_view(page: Page):
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
 
 
+# Keeps the garage, once it's drawn, as `garage`.
+_KEEP_GARAGE = """async () => {
+  const { Garage } = await import('./garage.js');
+  const { render } = Garage.prototype;
+  Garage.prototype.render = function (...args) {
+    window.garage = this;
+    render.apply(this, args);
+  };
+}"""
+
+
+def test_model_changed_elsewhere_keeps_the_garages_camera(page: Page, served):
+    server, *_ = served
+    page.evaluate(_KEEP_GARAGE)
+    open_garage(page)
+    page.wait_for_function("() => window.garage", timeout=TIMEOUT_S * 1000)
+    distance = "() => garage._camera.position.distanceTo(garage._controls.target)"
+    height = "() => garage._robot.height"
+    short_cm = page.evaluate(height)
+    start_cm = page.evaluate(distance)
+    canvas = page.locator("#scene canvas:not(#editor-overlay)").bounding_box()
+    page.mouse.move(canvas["x"] + canvas["width"] / 3, canvas["y"] + 200)
+    page.mouse.wheel(0, -300)
+    page.wait_for_function(
+        f"(start) => ({distance})() < start - 1",
+        arg=start_cm,
+        timeout=TIMEOUT_S * 1000,
+    )
+    page.evaluate(_TWO_FRAMES)
+    moved_cm = page.evaluate(distance)
+
+    server.set_model("engineer")
+    page.wait_for_function(
+        f"(short) => ({height})() > short + 5", arg=short_cm, timeout=TIMEOUT_S * 1000
+    )
+    page.evaluate(_TWO_FRAMES)
+    assert page.evaluate(distance) == pytest.approx(moved_cm, abs=0.5)
+
+
 @pytest.mark.parametrize("served", ["engineer"], indirect=True)
 def test_engineering_vehicle_is_drawn_in_the_view_and_the_garage(page: Page):
     """Its arm (ADR-0033) is drawn without errors, which `page` fails on."""
@@ -1498,7 +1558,7 @@ _ARM_REACH = """async ([shape, armDeg]) => {
 
 @pytest.mark.parametrize("served", ["engineer"], indirect=True)
 def test_arm_is_drawn_with_each_joint_turned_the_robots_way(page: Page, served):
-    """docs/robot-behaviour.md › Engineer vehicle."""
+    """docs/robot-behaviour.md › Engineering vehicle."""
     _, simulation, *_ = served
     shape = view_server.arena_message(simulation)["robot"]
 

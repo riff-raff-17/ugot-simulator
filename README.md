@@ -73,9 +73,13 @@ This installs UBTECH's `ugot` SDK too, if you don't have it yet.
    start. To keep it where the last program left it, tick "Keep its
    position when a program starts", under Robot in the view's panel.
 
+   The simulated robot starts as the mecanum. If yours is the engineering
+   vehicle, choose it in the Model list, under Robot too, each time you
+   start the simulator.
+
 ## What it simulates
 
-For now, the mecanum chassis:
+For now, two of the UGOT models. The mecanum chassis:
 
 - **Moving:** driving, turning and strafing, and its wheel motors.
 - **Sensing:** its distance sensor, and its controller's gyro and
@@ -86,9 +90,9 @@ For now, the mecanum chassis:
   recognition, answering as late as the robot's.
 - **Its list of devices.**
 
-And the engineering vehicle, the mecanum with an arm: choose Engineer in
-the Model list, under Robot in the view's panel. Its arm's three joints
-turn, and its clamp picks up balls and cubes and puts them down
+And the engineering vehicle, the mecanum with an arm, which does all of
+that too. Its arm's three joints turn, and its clamp picks up balls and
+cubes and puts them down
 ([pick_and_place.py](https://github.com/riff-raff-17/ugot-simulator/blob/main/examples/pick_and_place.py)).
 The arm passes through things, and neither it nor what it holds shows in
 the robot's camera.
@@ -104,9 +108,8 @@ There you can also:
   browser.
 
 Planned: moving the engineering vehicle's arm to a position, and
-resetting it; the other models (balance, transform,
-wheel-legged, spider, dog), the rest of vision, audio, the screen and
-lights.
+resetting it; the other models (balance, transform, wheel-legged,
+spider, dog), the rest of vision, audio, the screen and lights.
 
 Calls the simulator doesn't simulate yet still work: your program
 keeps running, and the simulator tells you which call it skipped.

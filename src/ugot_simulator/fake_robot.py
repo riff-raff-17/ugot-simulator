@@ -534,7 +534,8 @@ class FakeRobot(grpc.GenericRpcHandler):
         if path in mecanum.ARM_PATHS and self._simulation.model != mecanum.ARM_MODEL:
             log.warning(
                 "The simulated robot has no arm, so skipped: %s. To give it "
-                "one, choose Engineer in the Model list, under Robot in the view.",
+                "one, choose Engineering vehicle in the Model list, under Robot in "
+                "the view.",
                 name,
                 extra=extra,
             )

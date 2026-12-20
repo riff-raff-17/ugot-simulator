@@ -65,19 +65,28 @@ def default_value() -> dict:
 
 def next_event(stream: http.client.HTTPResponse, name: str) -> dict:
     """Returns the data of the next event called `name` in `stream`."""
+    return next_event_of(stream, {name})[1]
+
+
+def next_event_of(
+    stream: http.client.HTTPResponse, names: set[str]
+) -> tuple[str, dict]:
+    """Returns the name and data of the next event in `stream` called one
+    of `names`.
+    """
     event = data = None
     while True:
         line = stream.readline().decode()
         if not line:
-            raise EOFError(f"the stream ended before a {name} event")
+            raise EOFError(f"the stream ended before any of {names}")
         field, _, value = line.rstrip("\n").partition(": ")
         if field == "event":
             event = value
         elif field == "data":
             data = value
         elif field == "":
-            if event == name:
-                return json.loads(data)
+            if event in names:
+                return event, json.loads(data)
             event = data = None
 
 
@@ -810,11 +819,16 @@ def test_model_is_changed_where_the_robot_is_and_every_page_told(served):
         ["mecanum", "engineer"],
         "mecanum",
     )
+    assert next_event(stream, "model") == {"model": "mecanum"}
 
     status, answer = edit(server, "POST", "/model", {"model": "engineer"})
     assert (status, answer) == (200, {"model": "engineer"})
     assert simulation.model == "engineer"
-    assert next_event(stream, "arena")["robot"]["model"] == "engineer"
+    # The arena isn't sent again with it.
+    assert next_event_of(stream, {"arena", "model"}) == (
+        "model",
+        {"model": "engineer"},
+    )
     assert simulation.snapshot().pose == pose
 
     status, _ = edit(server, "POST", "/model", {"model": "balance"})
@@ -825,11 +839,11 @@ def test_model_is_changed_where_the_robot_is_and_every_page_told(served):
 def test_model_changed_and_changed_back_is_still_sent(served):
     server, *_ = served
     stream = get(server, "/state")
-    next_event(stream, "arena")
+    next_event(stream, "model")
     # Sooner than the stream looks again.
     server.set_model("engineer")
     server.set_model("mecanum")
-    assert next_event(stream, "arena")["robot"]["model"] == "mecanum"
+    assert next_event(stream, "model") == {"model": "mecanum"}
 
 
 # invariant: edits-from-this-computer

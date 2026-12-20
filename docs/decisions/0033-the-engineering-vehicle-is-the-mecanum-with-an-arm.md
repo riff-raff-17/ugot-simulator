@@ -1,10 +1,10 @@
-# 0033: The engineer vehicle is the mecanum with an arm, chosen in the view
+# 0033: The engineering vehicle is the mecanum with an arm, chosen in the view
 
 Status: Proposed
 
 ## Context
 
-The Engineer vehicle is the mecanum chassis with an arm on top of
+The engineering vehicle is the mecanum chassis with an arm on top of
 the controller: three joints and a clamp (seen on one robot; see
 [Robot behaviour](../robot-behaviour.md)). The SDK names it `engineer`
 (`E_Model.ChassisMode`), and it checks what `getDeviceModel` answers
@@ -25,11 +25,13 @@ request, stops a joint partway. Nothing is built on a guess
 ## Decision
 
 - The simulator starts as the mecanum. The view's Model list, under
-  Robot, makes it the engineer vehicle, or the mecanum again, while
+  Robot, makes it the engineering vehicle, or the mecanum again, while
   the simulator runs, from a page on this computer only, as Keep position
   ([0021](0021-keep-position-box-in-the-view.md)) is (invariant:
   edits-from-this-computer). The robot stays where it is, and every
-  page draws it again, with the `arena` event.
+  page draws it again, with a `model` event of its own: sending the
+  arena again would draw it all again, and put back an arena file a
+  student was choosing or deleting.
 - It drives, senses and sees as the mecanum does, with the mecanum's
   outline, sensors, camera and list of devices, and answers
   `getDeviceModel` with `engineer`, the name the SDK checks for.
@@ -51,7 +53,7 @@ request, stops a joint partway. Nothing is built on a guess
 - The arm is only drawn: it passes through walls, things, the floor and
   the robot, and the robot is blocked where the mecanum is.
 - On the mecanum, the joints' requests are skipped, with a warning that
-  says how to choose the engineer vehicle.
+  says how to choose the engineering vehicle.
 - The clamp picks props up: see
   [0034](0034-the-clamp-holds-the-prop-its-jaws-close-on.md).
 - The arm's other requests get default answers and skipped-call
@@ -72,10 +74,10 @@ request, stops a joint partway. Nothing is built on a guess
   ([0026](0026-other-computers-can-watch-the-view-alone-within-limits.md)).
 - Choosing it by what a program calls, such as `mechanical_...`: the
   SDK asks the robot its model, so a program can't say which it is, and
-  a mecanum program would turn into an engineer vehicle mid-run.
+  a mecanum program would turn into an engineering vehicle mid-run.
 - An arm on every mecanum: the mecanum has none, and would answer
   `getDeviceModel` with the wrong name.
-- A module of its own for the engineer vehicle's chassis: it would
+- A module of its own for the engineering vehicle's chassis: it would
   copy the mecanum's, which the SDK drives it as.
 - Guessing at the arm's reset or `mechanical_move_axis`:
   students would tune programs to a guess.
@@ -87,7 +89,7 @@ request, stops a joint partway. Nothing is built on a guess
 
 ## Consequences
 
-- A student with an engineer vehicle chooses it in the view, sees
+- A student with an engineering vehicle chooses it in the view, sees
   its shape, drives it as on the robot and turns its arm's joints.
   Programs that use the rest of the arm run, and the view says which
   calls were skipped.
@@ -100,7 +102,7 @@ request, stops a joint partway. Nothing is built on a guess
 - `getDeviceModel`'s `engineer` rests on the SDK's code until a robot's
   answer is recorded.
 - The simulator always starts as the mecanum: a student with an
-  engineer vehicle chooses it again after each start.
+  engineering vehicle chooses it again after each start.
 - A program running when the model changes keeps the model the SDK
   read, which it reads once; it drives the same either way, as the SDK
   sends the mecanum's requests for both.
@@ -109,7 +111,7 @@ request, stops a joint partway. Nothing is built on a guess
 
 - A robot test shows what the arm's other requests do, or that a joint
   turned again or a program ending does something else.
-- An engineer vehicle answers `getDeviceModel` with another name.
+- An engineering vehicle answers `getDeviceModel` with another name.
 - Students miss the arm being blocked, or showing in the camera's view.
-- Students with an engineer vehicle find choosing it after each start
+- Students with an engineering vehicle find choosing it after each start
   a chore.

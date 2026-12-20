@@ -493,7 +493,7 @@ def test_flat_and_still_it_reads_gravity_and_screen_up(simulator):
     assert got.get_attitude() == [False, False, False, False, True, False, False]
 
 
-# The engineer vehicle's arm: docs/robot-behaviour.md › Engineer vehicle.
+# The engineering vehicle's arm: docs/robot-behaviour.md › Engineering vehicle.
 
 
 def wait_for_arm(simulation: Simulation, arm_deg: tuple[float, ...]) -> None:
@@ -548,7 +548,7 @@ def test_joints_of_a_robot_with_no_arm_say_how_to_give_it_one(simulator, caplog)
 
     [warning] = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert "mechanical_joint_control" in warning.getMessage()
-    assert "choose Engineer in the Model list" in warning.getMessage()
+    assert "choose Engineering vehicle in the Model list" in warning.getMessage()
     assert warning.from_program
     assert simulation.snapshot().arm_deg == ARM_UPRIGHT
 
@@ -587,5 +587,7 @@ def test_clamp_of_a_robot_with_no_arm_says_how_to_give_it_one(simulator, caplog)
 
     warned = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warned) == 2
-    assert all("choose Engineer in the Model list" in warning for warning in warned)
+    assert all(
+        "choose Engineering vehicle in the Model list" in warning for warning in warned
+    )
     assert simulation.clamp_closes()

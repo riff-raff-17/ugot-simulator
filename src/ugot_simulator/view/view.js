@@ -37,7 +37,7 @@ const FOLLOW_RATE = 4;
 
 // What the Model list calls each of the `arena` event's `models`; any
 // other goes by its own name.
-const MODEL_NAMES = { mecanum: 'Mecanum', engineer: 'Engineer' };
+const MODEL_NAMES = { mecanum: 'Mecanum', engineer: 'Engineering vehicle' };
 
 const elements = Object.fromEntries(
   ['connection', 'doing', 'move-left', 'blocked', 'time', 'position', 'heading',
@@ -61,7 +61,8 @@ let states = [];
 let arrivalOffsetS = null;
 // The 3D scene, or `null` in a browser without WebGL2.
 let view = null;
-// The last `arena` event's message.
+// The last `arena` event's message, its robot's model the last `model`
+// event's.
 let arenaMessage = null;
 // The arena's editor, or `null` in a browser without WebGL2.
 let editor = null;
@@ -300,7 +301,7 @@ async function changeKeepPosition() {
 }
 
 // Has the simulator build the robot as the model the Model list now
-// says, where it is (ADR-0033). Every page's list follows the `arena`
+// says, where it is (ADR-0033). Every page's list follows the `model`
 // event; this one's goes back if the change fails.
 async function changeModel() {
   const list = elements['robot-model'];
@@ -366,6 +367,7 @@ function connect() {
     elements.connection.classList.remove('connected');
   });
   source.addEventListener('arena', (event) => onArena(JSON.parse(event.data)));
+  source.addEventListener('model', (event) => onModel(JSON.parse(event.data)));
   source.addEventListener('keep-position', (event) => {
     elements['keep-position'].checked = JSON.parse(event.data).keep;
   });
@@ -375,13 +377,10 @@ function connect() {
 }
 
 function onArena(message) {
-  const modelChanged = arenaMessage !== null && message.robot.model !== arenaMessage.robot.model;
   arena = message.arena;
   arenaMessage = message;
   showEditable(message);
   showModels(message);
-  // Another page may change the model while this one's garage is open.
-  if (modelChanged && garage?.open) garage.start(message.robot);
   // invariant: edits-from-this-computer
   elements['keep-position'].disabled = !message.editing.allowed;
   // While editing, drawn when the editor stops.
@@ -390,6 +389,19 @@ function onArena(message) {
   // is back.
   editor?.checkAgainIfFailed();
   refreshArenaFiles();
+}
+
+// The stream sends an `arena` event before any `model` event.
+function onModel({ model }) {
+  // Also after a change undone before the stream sent it, which leaves
+  // this page's list on the model it chose.
+  elements['robot-model'].value = model;
+  const robot = { ...arenaMessage.robot, model };
+  arenaMessage = { ...arenaMessage, robot };
+  // Another page may change the model while this one's garage is open.
+  if (garage?.open) garage.changeShape(robot);
+  // While editing, drawn when the editor stops.
+  if (!editor?.editing) view?.setRobot(robot);
 }
 
 function onProgram() {
@@ -670,6 +682,15 @@ class View {
     this._topControls.update();
 
     this._resize();
+  }
+
+  // Builds the robot again as `shape`, the `arena` event's `robot`,
+  // unless it's that model already. Leaves the arena, the cameras and
+  // the trail as they are.
+  setRobot(shape) {
+    const built = this._robotShape;
+    this._robotShape = shape;
+    if (shape.model !== built?.model) this.dressRobot();
   }
 
   // Draws `arena`, as the `arena` event's message has it, in place of

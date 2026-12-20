@@ -1,10 +1,10 @@
-"""Moves the engineer vehicle's arm: one joint at a time, then all three
-together.
+"""Moves the engineering vehicle's arm: one joint at a time, then all
+three together.
 
-Start the simulator with `ugot-sim`, choose Engineer in the view's Model
-list, under Robot, then run this file. To run it on your robot instead,
-put your robot's address in `initialize()`, and keep the space around
-the arm clear.
+Start the simulator with `ugot-sim`, choose Engineering vehicle in the
+view's Model list, under Robot, then run this file. To run it on your
+robot instead, put your robot's address in `initialize()`, and keep the
+space around the arm clear.
 
 The arm has three joints, each turned to an angle in degrees:
 
