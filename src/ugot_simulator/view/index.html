@@ -152,7 +152,9 @@
     box-shadow: 0 -4px 10px rgba(0, 0, 0, 0.06);
   }
   #garage-actions button { white-space: nowrap; }
-  #garage-done { margin-left: auto; }
+  /* On a line of its own: the row has no room for it beside the other
+     two once a scrollbar takes some of the panel's width, as on Windows. */
+  #garage-done { flex-basis: 100%; }
   #garage-parts { display: flex; margin: 4px 0 8px; }
   #garage-parts button { flex: 1; padding: 5px 4px; }
   /* A part's pictures, two to a row. */
