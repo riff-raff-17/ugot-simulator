@@ -63,10 +63,12 @@ const PICTURE_ASPECT = 4 / 3;
 // robot's frame (robot.js's header), on the turntable: the camera's
 // position, the point it looks at, and its vertical field of view in
 // degrees. All look from the front left; `wheel` looks at the front
-// left wheel's outer face, square on.
+// left wheel's outer face, square on. `above` looks at the robot's top
+// and back, where toppers go, taking in the `antenna` topper's whip and
+// letting the wheels run off its edges.
 const PICTURE_VIEWS = {
   whole: () => [[-45, 40, -45], [0, 4, 0], 20],
-  above: () => [[-45, 48, -45], [0, 7, 0], 22],
+  above: () => [[-45, 55, -40], [0, 14, 5], 17],
   block: () => [[-30, 26, -30], [0, 8, 0], 18],
   wheel: (shape) => {
     const centre = [-shape.track_cm / 2, shape.wheel_diameter_cm / 2, -shape.wheelbase_cm / 2];

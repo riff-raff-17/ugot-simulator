@@ -140,7 +140,8 @@
   #garage input[type="color"] { width: 100%; height: 28px; padding: 0 2px; }
   #garage .show { margin: 8px 0; }
   /* While the garage is open, its buttons stay at the panel's foot, and
-     what's above them scrolls. */
+     what's above them scrolls. Without `:has()` (Firefox before 121)
+     they sit after the pictures instead. */
   #panel:has(> #garage:not([hidden])) { display: flex; flex-direction: column; }
   #garage { flex: 1 0 auto; display: flex; flex-direction: column; }
   #garage-actions {
