@@ -3,12 +3,18 @@
 import inspect
 import math
 import time
+from dataclasses import replace
 
 import pytest
 
 from ugot_simulator import camera, mecanum
-from ugot_simulator.arena import Arena, Obstacle, Pose
-from ugot_simulator.simulation import WHEELS_STILL, Simulation, Wheels
+from ugot_simulator.arena import Arena, Obstacle, Pose, Prop
+from ugot_simulator.simulation import (
+    ARM_UPRIGHT,
+    WHEELS_STILL,
+    Simulation,
+    Wheels,
+)
 
 # Half the robot's length.
 HALF_LENGTH_CM = mecanum.OUTLINE_CM[0] / 2
@@ -357,6 +363,264 @@ def test_stop_leaves_wheels_only_wheel_commands_turned():
     simulation.turn_wheels({1: 30})
     simulation.stop()
     assert simulation.snapshot().motion.wheel_rpm == WHEELS_STILL
+
+
+# The engineering vehicle's arm.
+
+
+def test_joint_turns_steadily_to_its_angle_and_stays_there():
+    simulation, clock = simulation_in(empty_arena())
+    assert simulation.snapshot().arm_deg == ARM_UPRIGHT
+    simulation.turn_joints_to({0: -90, 1: 0}, 2)
+    clock.now_s += 0.5
+    assert simulation.snapshot().arm_deg == pytest.approx((-22.5, 67.5, 0))
+
+    clock.now_s += 5
+    assert simulation.snapshot().arm_deg == (-90, 0, 0)
+
+
+def test_joint_turned_again_goes_on_from_where_it_is():
+    simulation, clock = simulation_in(empty_arena())
+    simulation.turn_joints_to({0: 80, 2: 80}, 2)
+    clock.now_s += 1
+    simulation.turn_joints_to({0: 0}, 1)
+    clock.now_s += 0.5
+
+    # The other joint carries on.
+    assert simulation.snapshot().arm_deg == pytest.approx((20, 90, 60))
+
+
+def test_arm_and_chassis_move_at_once_and_a_stop_leaves_the_arm_turning():
+    simulation, clock = simulation_in(empty_arena())
+    simulation.drive(mecanum.motion(0, 10, 0))
+    simulation.turn_joints_to({0: 90}, 2)
+    clock.now_s += 1
+    simulation.stop()
+    clock.now_s += 1
+
+    snapshot = simulation.snapshot()
+    assert_pose(snapshot.pose, 100, 110, 0)
+    assert snapshot.arm_deg == (90, 90, 0)
+
+
+def test_reset_stands_the_arm_up_again():
+    simulation, clock = simulation_in(empty_arena())
+    simulation.turn_joints_to({0: 90}, 2)
+    clock.now_s += 1
+    simulation.reset()
+    clock.now_s += 2
+
+    assert simulation.snapshot().arm_deg == ARM_UPRIGHT
+
+
+# Its clamp (ADR-0034). `REACHING` puts the jaws straight ahead, near the
+# floor and past the robot's outline.
+
+REACHING = (0, -10, -70)
+JAWS_RIGHT_CM, JAWS_AHEAD_CM, _ = mecanum.ARM.jaws_cm(REACHING)
+
+
+def prop_at_jaws(shape: str = "cube", right_cm: float = 0, size_cm: float = 5) -> Prop:
+    """Returns a prop where the jaws are at `REACHING`, `right_cm` to their
+    right, for a robot at `CENTRE`.
+    """
+    return Prop(
+        shape,
+        "red",
+        CENTRE.x_cm + JAWS_RIGHT_CM + right_cm,
+        CENTRE.y_cm + JAWS_AHEAD_CM,
+        size_cm,
+    )
+
+
+def reaching_in(arena: Arena) -> tuple[Simulation, Clock]:
+    """Returns a simulation in `arena`, its arm at `REACHING` and its clamp
+    open, and its clock.
+    """
+    simulation, clock = simulation_in(arena)
+    simulation.move_clamp(close=False)
+    simulation.turn_joints_to(dict(enumerate(REACHING)), 1)
+    clock.now_s += 1
+    return simulation, clock
+
+
+def with_props(*props: Prop) -> Arena:
+    return replace(empty_arena(), props=props)
+
+
+def close_clamp(simulation: Simulation, clock: Clock) -> None:
+    simulation.move_clamp(close=True)
+    clock.now_s += mecanum.ARM.clamp_s
+
+
+@pytest.mark.parametrize(
+    "arm_deg, right_cm, ahead_cm, height_cm",
+    [
+        # 8 cm of bracket, then 7 + 12.15 of arm, from a column 2.5 ahead.
+        ((0, 90, 0), 0, 10.5, 34.15),
+        ((0, 0, 0), 0, 29.65, 15),
+        ((90, 0, 0), -27.15, 2.5, 15),
+        ((-90, 0, 0), 27.15, 2.5, 15),
+        ((0, 0, -90), 0, 17.5, 2.85),
+        ((0, 0, 90), 0, 17.5, 27.15),
+    ],
+)
+def test_jaws_are_where_the_joints_put_them(arm_deg, right_cm, ahead_cm, height_cm):
+    assert mecanum.ARM.jaws_cm(arm_deg) == pytest.approx(
+        (right_cm, ahead_cm, height_cm)
+    )
+
+
+def test_clamp_starts_closed_and_opens_and_closes_over_its_time():
+    simulation, clock = simulation_in(empty_arena())
+    assert simulation.clamp_closes()
+    assert simulation.snapshot().clamp_cm == 0
+
+    simulation.move_clamp(close=False)
+    clock.now_s += mecanum.ARM.clamp_s / 2
+    half_cm = mecanum.ARM.clamp_open_cm / 2
+    assert simulation.snapshot().clamp_cm == pytest.approx(half_cm)
+    clock.now_s += 5
+    assert simulation.snapshot().clamp_cm == mecanum.ARM.clamp_open_cm
+
+    simulation.move_clamp(close=True)
+    clock.now_s += mecanum.ARM.clamp_s / 2
+    assert simulation.snapshot().clamp_cm == pytest.approx(half_cm)
+    clock.now_s += 5
+    assert simulation.snapshot().clamp_cm == 0
+
+
+@pytest.mark.parametrize("shape, size_cm", [("ball", 4), ("cube", 5), ("cube", 8)])
+def test_clamp_closing_around_a_prop_holds_it_by_its_sides(shape, size_cm):
+    prop = prop_at_jaws(shape, size_cm=size_cm)
+    simulation, clock = reaching_in(with_props(prop))
+    assert simulation.snapshot().held_prop is None
+    close_clamp(simulation, clock)
+
+    snapshot = simulation.snapshot()
+    assert (snapshot.held_prop, snapshot.clamp_cm) == (0, size_cm)
+    # Off the floor, where nothing sees it or is blocked by it.
+    assert simulation.arena_now.props == ()
+    assert simulation.arena.props == (prop,)
+
+
+def test_clamp_closing_beside_or_above_a_prop_misses_it():
+    beside, clock = reaching_in(with_props(prop_at_jaws(right_cm=3)))
+    close_clamp(beside, clock)
+    assert beside.snapshot().held_prop is None
+    assert beside.snapshot().clamp_cm == 0
+
+    above, clock = reaching_in(with_props(prop_at_jaws()))
+    above.turn_joints_to({1: 30}, 1)
+    clock.now_s += 1
+    close_clamp(above, clock)
+    assert above.snapshot().held_prop is None
+
+
+def test_clamp_misses_a_prop_wider_than_it_is_open():
+    wide, clock = reaching_in(with_props(prop_at_jaws(size_cm=8.5)))
+    close_clamp(wide, clock)
+    assert wide.snapshot().held_prop is None
+
+    half_open, clock = reaching_in(with_props(prop_at_jaws(size_cm=5)))
+    close_clamp(half_open, clock)
+    half_open.reset()
+    half_open.turn_joints_to(dict(enumerate(REACHING)), 1)
+    clock.now_s += 1
+    half_open.move_clamp(close=False)
+    clock.now_s += mecanum.ARM.clamp_s / 2
+    close_clamp(half_open, clock)
+    assert half_open.snapshot().held_prop is None
+
+
+def test_closed_clamp_moved_into_a_prop_takes_no_hold():
+    simulation, clock = simulation_in(with_props(prop_at_jaws()))
+    simulation.turn_joints_to(dict(enumerate(REACHING)), 1)
+    clock.now_s += 1
+    close_clamp(simulation, clock)
+    assert simulation.snapshot().held_prop is None
+
+
+def test_held_prop_goes_where_the_arm_and_the_robot_go():
+    simulation, clock = reaching_in(with_props(prop_at_jaws("ball", size_cm=4)))
+    close_clamp(simulation, clock)
+    simulation.turn_joints_to({0: 90}, 1)
+    simulation.drive(mecanum.motion(0, 20, 0))
+    clock.now_s += 1
+    simulation.drive(mecanum.motion(0, 0, 0))
+    simulation.move_clamp(close=False)
+
+    right_cm, ahead_cm, _ = mecanum.ARM.jaws_cm((90, *REACHING[1:]))
+    snapshot = simulation.snapshot()
+    assert snapshot.held_prop is None
+    [moved] = snapshot.moved_props
+    assert moved == pytest.approx((0, 100 + right_cm, 120 + ahead_cm))
+    [prop] = simulation.arena_now.props
+    assert (prop.x_cm, prop.y_cm) == (moved.x_cm, moved.y_cm)
+    # It can be picked up again.
+    clock.now_s += 1
+    close_clamp(simulation, clock)
+    assert simulation.snapshot().held_prop == 0
+
+
+def test_prop_put_down_blocks_the_robot_and_the_distance_sensor_sees_it():
+    simulation, clock = reaching_in(with_props(prop_at_jaws()))
+    at_prop_cm = simulation.snapshot().distance_cm
+    close_clamp(simulation, clock)
+    assert simulation.snapshot().distance_cm > at_prop_cm + 50
+
+    simulation.move_clamp(close=False)
+    assert simulation.snapshot().distance_cm == pytest.approx(at_prop_cm)
+    simulation.drive(mecanum.motion(0, 10, 0))
+    clock.now_s += 2
+    assert simulation.snapshot().blocked
+
+
+def test_prop_let_go_of_over_the_robot_or_a_box_lands_beside_it():
+    box = Obstacle(100, 140, 60, 20, 15)
+    arena = replace(with_props(prop_at_jaws()), obstacles=(box,))
+    for move in (
+        lambda simulation: simulation.turn_joints_to({1: 110, 2: 90}, 1),
+        lambda simulation: simulation.drive(mecanum.motion(0, 12, 0)),
+    ):
+        simulation, clock = reaching_in(arena)
+        close_clamp(simulation, clock)
+        move(simulation)
+        clock.now_s += 1
+        simulation.stop()
+        simulation.move_clamp(close=False)
+
+        assert simulation.snapshot().held_prop is None
+        [prop] = simulation.arena_now.props
+        without = replace(simulation.arena_now, props=())
+        assert without.has_room_for(prop)
+        # The robot can still drive away.
+        before = simulation.snapshot().pose
+        simulation.drive(mecanum.motion(0, -10, 0))
+        clock.now_s += 1
+        assert simulation.snapshot().pose.y_cm == pytest.approx(before.y_cm - 10)
+
+
+def test_reset_puts_props_back_and_empties_the_clamp():
+    prop = prop_at_jaws()
+    simulation, clock = reaching_in(with_props(prop))
+    close_clamp(simulation, clock)
+    simulation.reset()
+
+    snapshot = simulation.snapshot()
+    assert (snapshot.held_prop, snapshot.moved_props) == (None, ())
+    assert snapshot.clamp_cm == 0
+    assert simulation.arena_now.props == (prop,)
+
+
+def test_changing_the_model_lets_go():
+    simulation, clock = reaching_in(with_props(prop_at_jaws()))
+    simulation.use_model("engineer")
+    close_clamp(simulation, clock)
+    assert simulation.snapshot().held_prop == 0
+    simulation.use_model("mecanum")
+    assert simulation.snapshot().held_prop is None
+    assert len(simulation.arena_now.props) == 1
 
 
 @pytest.mark.parametrize("takes_a_clock", [Simulation, mecanum.simulation, camera.Pace])

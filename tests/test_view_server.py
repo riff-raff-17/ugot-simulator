@@ -252,6 +252,7 @@ def test_editor_works_out_a_text_cards_width_as_the_simulator_does(served):
 def test_stream_sends_the_arena_then_the_state(served):
     server, simulation, clock, _ = served
     simulation.drive(mecanum.motion(0, 10, 0))
+    simulation.turn_joints_to({0: 40}, 4)
     clock.now_s += 2
     stream = get(server, "/state")
     assert stream.getheader("Content-Type") == "text/event-stream"
@@ -282,6 +283,7 @@ def test_stream_sends_the_arena_then_the_state(served):
     assert state["blocked"] is False
     assert state["wheel_deg"] == pytest.approx(list(simulation.snapshot().wheel_deg))
     assert state["distance_cm"] == pytest.approx(simulation.snapshot().distance_cm)
+    assert state["arm_deg"] == pytest.approx([20, 90, 0])
 
 
 def test_stream_sends_warnings_from_before_and_after_it_opened(served):
@@ -818,6 +820,16 @@ def test_model_is_changed_where_the_robot_is_and_every_page_told(served):
     status, _ = edit(server, "POST", "/model", {"model": "balance"})
     assert status == 400
     assert simulation.model == "engineer"
+
+
+def test_model_changed_and_changed_back_is_still_sent(served):
+    server, *_ = served
+    stream = get(server, "/state")
+    next_event(stream, "arena")
+    # Sooner than the stream looks again.
+    server.set_model("engineer")
+    server.set_model("mecanum")
+    assert next_event(stream, "arena")["robot"]["model"] == "mecanum"
 
 
 # invariant: edits-from-this-computer

@@ -19,8 +19,9 @@ import pytest
 from jupyter_client import KernelManager
 from jupyter_client.kernelspec import KernelSpecManager
 
+from ugot_simulator import mecanum
 from ugot_simulator.arena_file import default_arena, load_arena
-from ugot_simulator.simulation import WHEELS_STILL, Simulation
+from ugot_simulator.simulation import ARM_UPRIGHT, WHEELS_STILL, Simulation
 
 EXAMPLES = Path(__file__).parent.parent / "examples"
 NOTEBOOK = EXAMPLES / "drive_in_a_notebook.ipynb"
@@ -48,7 +49,15 @@ def from_start(
 ARENAS = {
     "find_faces.py": EXAMPLES / "arenas" / "faces.json",
     "follow_signs.py": EXAMPLES / "arenas" / "signs.json",
+    "pick_and_place.py": EXAMPLES / "arenas" / "pick-and-place.json",
     "rock_paper_scissors.py": EXAMPLES / "arenas" / "hands.json",
+}
+
+# The model each `.py` example is for, by its docstring, unless it's the
+# one the simulator starts as.
+MODELS = {
+    "move_arm.py": mecanum.ARM_MODEL,
+    "pick_and_place.py": mecanum.ARM_MODEL,
 }
 
 # Where each `.py` example leaves the robot, started in its arena: x
@@ -64,10 +73,17 @@ FINAL_POSES = {
     "find_tag.py": (264.0, 116.0, -83.3),
     "follow_signs.py": (140, 190, 0),
     "follow_line.py": (117.5, 57.9, 249.8),
+    "move_arm.py": from_start(0, 0, 0),
+    "pick_and_place.py": (100, 90, 0),
     "rock_paper_scissors.py": (70, 70, 360),
     "strafe_and_arc.py": from_start(28.6, 1.4, 90),
     "wheel_motors.py": from_start(25.1, 0, 73.8),
 }
+# Where the `.py` examples that move the arm leave its joints, in degrees.
+FINAL_ARMS = {"move_arm.py": (0, 90, -90), "pick_and_place.py": (0, 45, -45)}
+# Where those that move props leave them: each one's index in the arena's
+# `props`, and its x and y in centimetres.
+FINAL_PROPS = {"pick_and_place.py": ((0, 85.3, 61), (1, 100, 109.5))}
 # The examples time continuous moves with `time.sleep()`, so where
 # they end varies with how promptly their requests arrive, most on slow
 # CI runners. The tolerances leave room for that, and stay well under
@@ -154,7 +170,8 @@ def test_example_ends_where_expected_and_stopped(
     if name == "find_faces.py":
         request.getfixturevalue("picture_server")
     simulation = start_simulation(
-        load_arena(ARENAS[name])[0] if name in ARENAS else None
+        load_arena(ARENAS[name])[0] if name in ARENAS else None,
+        model=MODELS.get(name, mecanum.MODELS[0]),
     )
     with watching_for_blocks(simulation) as blocked:
         result = run_example(name, simulator_address, tmp_path)
@@ -170,6 +187,13 @@ def test_example_ends_where_expected_and_stopped(
         heading_deg, abs=HEADING_TOLERANCE_DEG
     )
     assert snapshot.motion.wheel_rpm == WHEELS_STILL
+    assert snapshot.arm_deg == FINAL_ARMS.get(name, ARM_UPRIGHT)
+    assert snapshot.held_prop is None
+    assert len(snapshot.moved_props) == len(FINAL_PROPS.get(name, ()))
+    for moved, expected in zip(
+        snapshot.moved_props, FINAL_PROPS.get(name, ()), strict=True
+    ):
+        assert moved == pytest.approx(expected, abs=1)
     assert warnings(caplog) == []
 
 

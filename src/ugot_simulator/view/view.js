@@ -5,7 +5,7 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { buildArena, disposeArena, sceneX, sceneZ } from './arena.js';
+import { buildArena, disposeArena, sceneX, sceneZ, standProp } from './arena.js';
 import { Editor } from './editor.js';
 import { Robot } from './robot.js';
 
@@ -464,6 +464,10 @@ function drawnAt(nowS) {
       time_s: before.time_s,
       ...before.pose,
       wheel_deg: before.wheel_deg,
+      arm_deg: before.arm_deg,
+      clamp_cm: before.clamp_cm,
+      held_prop: before.held_prop,
+      moved_props: before.moved_props,
       distance_cm: before.distance_cm,
     };
   }
@@ -477,6 +481,10 @@ function drawnAt(nowS) {
     // simulation.py's `Snapshot`), so neither turns the long way round.
     heading_deg: between(before.pose.heading_deg, after.pose.heading_deg),
     wheel_deg: before.wheel_deg.map((deg, i) => between(deg, after.wheel_deg[i])),
+    arm_deg: before.arm_deg.map((deg, i) => between(deg, after.arm_deg[i])),
+    clamp_cm: between(before.clamp_cm, after.clamp_cm),
+    held_prop: before.held_prop,
+    moved_props: before.moved_props,
     distance_cm: before.distance_cm === null || after.distance_cm === null
       ? before.distance_cm
       : between(before.distance_cm, after.distance_cm),
@@ -623,6 +631,8 @@ class View {
     this.onFrame = null;
     this.trail = new Trail(this._scene);
     this._arenaGroup = null;
+    // The mesh of the prop in the clamp, or `null`.
+    this._heldMesh = null;
     this._arenaJson = null;
     this._robot = null;
     this._lastFrameS = null;
@@ -823,6 +833,9 @@ class View {
       this._robot.object.visible = true;
       this._robot.setPose(x, z, THREE.MathUtils.degToRad(drawn.heading_deg));
       this._robot.setWheelAngles(drawn.wheel_deg);
+      this._robot.setArmAngles(drawn.arm_deg);
+      this._robot.setClamp(drawn.clamp_cm);
+      this._placeProps(drawn.held_prop, drawn.moved_props);
       this._robot.setDistance(this.beamShown ? drawn.distance_cm : null);
       this.trail.setTip(x, z);
       if (picture) this._drawRobotCamera(picture);
@@ -845,6 +858,26 @@ class View {
     this.onFrame?.();
   }
 
+  // Places the arena's props as `Snapshot` in simulation.py has them:
+  // the one at index `held` in the clamp, square to its jaws, unless it's
+  // `null`, and each of `moved` where the robot put it down. Requires the
+  // robot to be placed.
+  _placeProps(held, moved) {
+    const arena = this._arena;
+    const meshes = this._arenaGroup.userData.props;
+    const places = new Map(moved.map(([index, x, y]) => [index, [x, y]]));
+    meshes.forEach((mesh, i) => {
+      const prop = arena.props[i];
+      if (i === held && this._robot.jaws) {
+        this._robot.jaws.getWorldPosition(mesh.position);
+        this._robot.jaws.getWorldQuaternion(mesh.quaternion);
+      } else {
+        standProp(arena, prop, mesh, ...(places.get(i) ?? [prop.x_cm, prop.y_cm]));
+      }
+    });
+    this._heldMesh = meshes[held] ?? null;
+  }
+
   // Draws what the robot's camera sees into the canvas `picture`, the
   // robot's picture's shape, as large as the panel shows it, up to the
   // robot's picture's size (ADR-0022). Requires the robot to
@@ -852,8 +885,8 @@ class View {
   // the picture is drawn into the corner of the view's canvas, the one
   // WebGL context, and copied out, and the main view draws over it. A
   // second context would compile every shader again, which is slow on
-  // Windows (`showArena` says why). The robot, its trail and the cards'
-  // labels aren't in the picture.
+  // Windows (`showArena` says why). The robot, what its clamp holds, its
+  // trail and the cards' labels aren't in the picture.
   _drawRobotCamera(picture) {
     const renderer = this._renderer;
     const ratio = renderer.getPixelRatio();
@@ -883,7 +916,9 @@ class View {
     lens.rotation.set(-THREE.MathUtils.degToRad(cameraShape.tilt_down_deg), heading, 0);
 
     const labels = this._arenaGroup.userData.cardLabels;
-    const hidden = [robot, this.trail.mesh, labels].map((object) => [object, object.visible]);
+    const hidden = [robot, this.trail.mesh, labels, this._heldMesh]
+      .filter((object) => object !== null)
+      .map((object) => [object, object.visible]);
     for (const [object] of hidden) object.visible = false;
     renderer.setViewport(0, 0, width / ratio, height / ratio);
     renderer.setScissor(0, 0, width / ratio, height / ratio);

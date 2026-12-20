@@ -86,6 +86,13 @@ For now, the mecanum chassis:
   recognition, answering as late as the robot's.
 - **Its list of devices.**
 
+And the engineering vehicle, the mecanum with an arm: choose Engineer in
+the Model list, under Robot in the view's panel. Its arm's three joints
+turn, and its clamp picks up balls and cubes and puts them down
+([pick_and_place.py](https://github.com/riff-raff-17/ugot-simulator/blob/main/examples/pick_and_place.py)).
+The arm passes through things, and neither it nor what it holds shows in
+the robot's camera.
+
 It drives in an arena with walls, boxes, coloured balls and cubes, a
 track to follow, and cards with AprilTags, drawn faces, drawn hands or
 text, shown in 3D in your browser.
@@ -96,9 +103,10 @@ There you can also:
   decals, a topper and a name. It's only for show, and kept in your
   browser.
 
-Planned: the engineering vehicle's arm movements, the other models
-(balance, transform, wheel-legged, spider, dog), the rest of vision,
-audio, the screen and lights.
+Planned: moving the engineering vehicle's arm to a position, and
+resetting it; the other models (balance, transform,
+wheel-legged, spider, dog), the rest of vision, audio, the screen and
+lights.
 
 Calls the simulator doesn't simulate yet still work: your program
 keeps running, and the simulator tells you which call it skipped.

@@ -226,6 +226,8 @@ def arena_message(simulation: Simulation) -> dict:
             "track_cm": mecanum.TRACK_CM,
             "wheelbase_cm": mecanum.WHEELBASE_CM,
             "distance_sensor": asdict(mecanum.DISTANCE_SENSOR),
+            # Of `mecanum.ARM_MODEL`, which the others are built without.
+            "arm": asdict(mecanum.ARM),
             "camera": {
                 **asdict(mecanum.CAMERA),
                 "width_px": camera.WIDTH_PX,
@@ -306,7 +308,8 @@ _EDITING = {
 
 def state_message(snapshot: Snapshot) -> dict:
     """Returns `snapshot`, for the `state` event. Its wheels are a list in
-    the order of `Wheels`.
+    the order of `Wheels`, and its arm's joints in the order of `Arm`; each
+    prop it has moved is a list in the order of `MovedProp`.
     """
     return asdict(snapshot)
 
@@ -363,6 +366,8 @@ class ViewServer(ThreadingHTTPServer):
         # How many times `set_keep_position` has been called, so each
         # stream sends a change undone before it looked.
         self.keep_position_changes = 0
+        # How many times `set_model` has been called, for the same reason.
+        self.model_changes = 0
         self._keep_position_lock = threading.Lock()
         # Held while the arena, or a file, changes.
         self._changing = threading.Lock()
@@ -464,7 +469,8 @@ class ViewServer(ThreadingHTTPServer):
         if not isinstance(model, str) or model not in mecanum.MODELS:
             return 400, {"error": f"There's no robot model called {model!r}."}
         with self._changing:
-            self.simulation.model = model
+            self.simulation.use_model(model)
+            self.model_changes += 1
         return 200, {"model": model}
 
     def arena_files(self) -> list[str]:
@@ -910,16 +916,20 @@ class _Handler(BaseHTTPRequestHandler):
         warnings_sent = 0
         editing = {"allowed": self._from_this_computer(), **_EDITING}
         arena_sent = None
-        model_sent = None
+        model_changes_sent = None
         keep_changes_sent = None
         try:
             self.wfile.write(f"retry: {_RETRY_MS}\n\n".encode())
             while not server.closed.is_set():
                 simulation = server.simulation
-                if simulation.arena is not arena_sent or simulation.model != model_sent:
+                if (
+                    simulation.arena is not arena_sent
+                    or server.model_changes != model_changes_sent
+                ):
                     # Read first: a newer arena or model than this is sent
                     # again.
-                    arena_sent, model_sent = simulation.arena, simulation.model
+                    arena_sent = simulation.arena
+                    model_changes_sent = server.model_changes
                     path = server.arena_path
                     self._send(
                         "arena",

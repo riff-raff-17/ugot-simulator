@@ -1043,7 +1043,7 @@ class _Handlers:
             is_open = bool(self._open)
         if not is_open:
             return vision_pb2.ReadCameraDataResponse(code=-1, msg="failed")
-        arena = self._simulation.arena
+        arena = self._simulation.arena_now
         pose = self._simulation.snapshot().pose
         jpeg = picture(arena, pose, self._camera)
         self._faces.sent(jpeg, arena, pose)

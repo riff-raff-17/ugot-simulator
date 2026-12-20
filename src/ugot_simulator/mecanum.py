@@ -2,7 +2,8 @@
 velocity and its wheels' speeds, its distance sensor and camera, and
 the handlers for its requests, its wheel motors', distance sensor's,
 camera's, vision models' and controller's gyro and attitude included,
-and for the list of its devices.
+for the list of its devices, and for the joints and the clamp of the
+engineering vehicle's arm.
 
 Sizes and directions are the robot's: docs/robot-behaviour.md ›
 Mecanum robot.
@@ -21,6 +22,8 @@ from ugot.grpc_pb import device_pb2, model_pb2, sensor_pb2, servo_pb2
 from ugot_simulator import camera, vision
 from ugot_simulator.camera import Camera
 from ugot_simulator.simulation import (
+    Arm,
+    ArmShape,
     DistanceSensor,
     Motion,
     Simulation,
@@ -38,11 +41,26 @@ if TYPE_CHECKING:
 # which drives as the mecanum does (ADR-0033). The simulator starts as
 # the first; the view chooses another.
 MODELS = ("mecanum", "engineer")
+# The one of `MODELS` with an arm.
+ARM_MODEL = "engineer"
 
-# The robot's length and width overall. The engineering vehicle's arm
-# stays inside it (ADR-0033).
+# The robot's length and width overall, without the engineering
+# vehicle's arm, which can reach past it (ADR-0033).
 OUTLINE_CM = (29.0, 21.0)
 HEIGHT_CM = 12.0
+# The engineering vehicle's arm, read off photos of one robot against the
+# wheels' measured size, until docs/robot-behaviour.md has it measured,
+# as it has `clamp_open_cm` and `clamp_s`.
+ARM = ArmShape(
+    column_ahead_cm=2.5,
+    shoulder_ahead_cm=10.5,
+    shoulder_height_cm=15,
+    upper_arm_cm=7,
+    forearm_cm=12.15,
+    clamp_right_cm=0,
+    clamp_open_cm=8,
+    clamp_s=0.5,
+)
 WHEEL_DIAMETER_CM = 8.0
 WHEEL_WIDTH_CM = 3.0
 # Between wheel centres: side to side, and front to back.
@@ -81,8 +99,11 @@ _MOTOR_SIGNS = Wheels(lf=-1, rf=1, lb=-1, rb=1)
 _WHEEL_BY_ID = {str(device_id): wheel for wheel, device_id in enumerate(WHEEL_IDS)}
 # The `dev` the SDK sends for a motor, rather than a servo.
 MOTOR_DEV = 4
-# The SDK sends `turn_motor_angle`'s duration in steps of this.
+# The SDK sends `turn_motor_angle`'s and the arm's joints' durations in
+# steps of this.
 _ANGLE_DURATION_STEP_S = 0.02
+# The `type` the SDK sends for a joint's angle, rather than its servo's.
+_JOINT_ANGLE = 1
 
 # How far, along the ground, a wheel turning at 1 RPM rolls in a second.
 _CM_S_PER_RPM = math.pi * WHEEL_DIAMETER_CM / 60
@@ -98,6 +119,13 @@ _SERVICE = "/ModelPackage.ModelServiceGrpc"
 _SERVO_SERVICE = "/ServoPackage.ServoServiceGrpc"
 _SENSOR_SERVICE = "/SensorPackage.SensorServiceGrpc"
 _DEVICE_SERVICE = "/DevicePackage.DeviceServiceGrpc"
+# The requests that only `ARM_MODEL` answers.
+_JOINTS_PATH = f"{_SERVO_SERVICE}/roboticArmSetJointPosition"
+_CLAMP_PATH = f"{_SERVO_SERVICE}/controlSingleClamp"
+_CLAMP_STATUS_PATH = f"{_SERVO_SERVICE}/getClampStatus"
+ARM_PATHS = frozenset({_JOINTS_PATH, _CLAMP_PATH, _CLAMP_STATUS_PATH})
+# What the SDK sends to open and close the clamp, and reads its status as.
+_CLAMP_OPEN, _CLAMP_CLOSED = 0, 1
 
 
 def simulation(
@@ -118,6 +146,7 @@ def simulation(
         clock,
         distance_sensor=DISTANCE_SENSOR,
         model=model,
+        arm=ARM,
     )
 
 
@@ -173,6 +202,9 @@ def handlers(
         f"{_SERVO_SERVICE}/stopServoRotate": mecanum.stop_motors,
         f"{_SERVO_SERVICE}/getMotionInfo": mecanum.read_motor_speed,
         f"{_SERVO_SERVICE}/getServoAngle": mecanum.read_motor_angle,
+        _JOINTS_PATH: mecanum.turn_joints,
+        _CLAMP_PATH: mecanum.move_clamp,
+        _CLAMP_STATUS_PATH: mecanum.read_clamp,
         f"{_SENSOR_SERVICE}/getDistanceSensorValue": mecanum.read_distance,
         f"{_SENSOR_SERVICE}/getIMUSensorValue": mecanum.read_imu,
         f"{_SENSOR_SERVICE}/getAttitudeTilt": mecanum.read_attitude,
@@ -292,7 +324,9 @@ class _Handlers:
         return servo_pb2.ServoRotateResponse()
 
     def stop_motors(self, request: Message, context) -> Message | None:
-        # `is_all` stops the servos too, none of which are simulated.
+        # `is_all` leaves the arm's joints turning, and its clamp: the SDK
+        # sends it as a program ends, and whether the robot's arm stops
+        # isn't known (ADR-0033). No other servos are simulated.
         wheels = (
             range(len(WHEEL_IDS)) if request.is_all else _wheels(request.servo_list)
         )
@@ -335,6 +369,37 @@ class _Handlers:
                 )
                 for wheel, info in zip(wheels, request.angle_info, strict=True)
             ]
+        )
+
+    # Answered straight away, with the joints still turning
+    # (docs/robot-behaviour.md › Engineer vehicle).
+    def turn_joints(self, request: Message, context) -> Message | None:
+        if self._simulation.model != ARM_MODEL or not request.params:
+            return None
+        by_duration: dict[int, dict[int, float]] = {}
+        for param in request.params:
+            if param.type != _JOINT_ANGLE or not 1 <= param.joint <= len(Arm._fields):
+                return None
+            by_duration.setdefault(param.time, {})[param.joint - 1] = param.position
+        for steps, joint_deg in by_duration.items():
+            self._simulation.turn_joints_to(joint_deg, steps * _ANGLE_DURATION_STEP_S)
+        return servo_pb2.ServoCommonResponse()
+
+    # Answered straight away, with the clamp still moving
+    # (docs/robot-behaviour.md › Engineer vehicle).
+    def move_clamp(self, request: Message, context) -> Message | None:
+        if self._simulation.model != ARM_MODEL:
+            return None
+        if request.status not in (_CLAMP_OPEN, _CLAMP_CLOSED):
+            return None
+        self._simulation.move_clamp(close=request.status == _CLAMP_CLOSED)
+        return servo_pb2.ServoCommonResponse()
+
+    def read_clamp(self, request: Message, context) -> Message | None:
+        if self._simulation.model != ARM_MODEL:
+            return None
+        return servo_pb2.GetClampStatusResponse(
+            status=_CLAMP_CLOSED if self._simulation.clamp_closes() else _CLAMP_OPEN
         )
 
     def read_distance(self, request: Message, context) -> Message | None:

@@ -68,7 +68,8 @@ export function sceneZ(arena, yCm) {
 
 // Returns a group holding `arena`, as the `arena` event sends one, with
 // the cards' ID labels in a group of their own, its
-// `userData.cardLabels`. `maxAnisotropy` is the renderer's, for a mat
+// `userData.cardLabels`, and each prop's mesh, in the order of the
+// arena's, in its `userData.props`. `maxAnisotropy` is the renderer's, for a mat
 // that stays sharp seen at a low angle. `shown`, a group this returned
 // that the new one replaces, if any, lends it its mat's picture when
 // the arena's size and tracks are the same, as drawing and uploading a
@@ -136,7 +137,8 @@ export function buildArena(arena, maxAnisotropy, shown = null) {
     group.add(box);
   }
 
-  for (const prop of arena.props) {
+  // Each prop's mesh, in the order of `arena.props`.
+  group.userData.props = arena.props.map((prop) => {
     const size = prop.size_cm;
     const geometry =
       prop.shape === 'ball'
@@ -146,11 +148,12 @@ export function buildArena(arena, maxAnisotropy, shown = null) {
       geometry,
       new THREE.MeshLambertMaterial({ color: PROP_COLOURS[prop.colour] }),
     );
-    mesh.position.set(sceneX(arena, prop.x_cm), size / 2, sceneZ(arena, prop.y_cm));
+    standProp(arena, prop, mesh, prop.x_cm, prop.y_cm);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     group.add(mesh);
-  }
+    return mesh;
+  });
 
   const labels = new THREE.Group();
   for (const card of arena.cards) {
@@ -160,6 +163,13 @@ export function buildArena(arena, maxAnisotropy, shown = null) {
   group.add(labels);
   group.userData.cardLabels = labels;
   return group;
+}
+
+// Stands `prop`'s `mesh` on the floor, its centre at `xCm`, `yCm` in the
+// arena.
+export function standProp(arena, prop, mesh, xCm, yCm) {
+  mesh.position.set(sceneX(arena, xCm), prop.size_cm / 2, sceneZ(arena, yCm));
+  mesh.quaternion.identity();
 }
 
 // Returns a hand card's gesture, as gesture recognition names it, in a

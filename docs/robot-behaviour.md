@@ -166,13 +166,32 @@ on top. Both faces are 18 ahead of the back of the controller block,
 the camera's centre 7.5 above the floor and the distance sensor's 3.
 The readings above were taken with the distance sensor on top.
 
-## Engineering vehicle
+## Engineer vehicle
 
 The mecanum's chassis, with an arm on top of the controller, in front
 of its screen: a column it turns on, then a shoulder and an elbow that
 raise it, a wrist, and a clamp whose two fingers meet at the tip. In
-photos of one robot, it stands straight up above the camera. Its sizes
-and how it moves aren't measured yet.
+photos of one robot, it stands straight up above the camera, the clamp
+in line with the robot's middle. Of its sizes, only how far the clamp
+opens is measured.
+
+The arm's joints, by `mechanical_joint_control` and
+`mechanical_single_joint_control`, in degrees:
+
+| Joint          | Range      | At 0                       | Positive turns it |
+|----------------|------------|----------------------------|-------------------|
+| 1, the column  | -90 to 90  | facing forward             | left              |
+| 2, the shoulder| -80 to 110 | level                      | up                |
+| 3, the elbow   | -90 to 90  | in line with the upper arm | up                |
+
+With all three at 0, the arm points straight out in front. Both methods
+return straight away, with the arm still moving. Switched on, the arm
+stays where it was left.
+
+`mechanical_clamp_close` and `mechanical_clamp_release` return straight
+away too. The clamp takes about 0.5 s from fully open to closed, and is
+closed when the robot is switched on. Fully open, on one robot, its
+jaws are about 8 cm apart and the ends of its fingers about 10 cm.
 
 ## Camera
 

@@ -1,0 +1,9 @@
+{
+  "width_cm": 200,
+  "depth_cm": 200,
+  "start": { "x_cm": 100, "y_cm": 50, "heading_deg": 0 },
+  "props": [
+    { "shape": "cube", "colour": "blue", "x_cm": 100, "y_cm": 69.5 },
+    { "shape": "ball", "colour": "red", "x_cm": 114.7, "y_cm": 61 }
+  ]
+}

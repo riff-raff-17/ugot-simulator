@@ -245,7 +245,7 @@ def colour_answer(simulation: Simulation, camera_: Camera) -> str:
     seen = [
         item
         for item in camera.seen_props(
-            simulation.arena, simulation.snapshot().pose, camera_
+            simulation.arena_now, simulation.snapshot().pose, camera_
         )
         if min(item.box[2:]) >= LEAST_SIZE_PX
     ]
@@ -271,7 +271,7 @@ def line_answer(simulation: Simulation, camera_: Camera) -> str:
     on the robot `simulation` moves now: the `data` of its inference, as
     JSON (ADR-0031).
     """
-    arena = simulation.arena
+    arena = simulation.arena_now
     pose = simulation.snapshot().pose
     shown = camera.seen_tracks(arena, pose, camera_, _LINE_SCALE)
     near = _track_x(shown, LINE_NEAR_ROW_PX)
@@ -299,7 +299,7 @@ def apriltag_answer(simulation: Simulation, camera_: Camera) -> str:
     pose = simulation.snapshot().pose
     eye, right, up, ahead = camera.lens(pose, camera_)
     tags = []
-    for card in camera.seen_tags(simulation.arena, pose, camera_):
+    for card in camera.seen_tags(simulation.arena_now, pose, camera_):
         tag = card.picture
         assert isinstance(tag, Tag)
         middle = card.face_point(0, card.height_cm() / 2)
@@ -346,7 +346,7 @@ def face_answer(simulation: Simulation, camera_: Camera, faces: RegisteredFaces)
     `data` of its inference, as JSON (ADR-0032).
     """
     shown = _faces_shown(
-        simulation.arena, simulation.snapshot().pose, camera_, MOST_FACE_TURN_DEG
+        simulation.arena_now, simulation.snapshot().pose, camera_, MOST_FACE_TURN_DEG
     )
     if not shown:
         return "null"
@@ -369,7 +369,7 @@ def face_attribute_answer(simulation: Simulation, camera_: Camera) -> str:
     (ADR-0032).
     """
     shown = _faces_shown(
-        simulation.arena,
+        simulation.arena_now,
         simulation.snapshot().pose,
         camera_,
         MOST_FACE_ATTRIBUTE_TURN_DEG,
@@ -435,7 +435,7 @@ def gesture_answer(simulation: Simulation, camera_: Camera) -> str:
     pose = simulation.snapshot().pose
     eye, _, _, ahead = camera.lens(pose, camera_)
     largest: tuple[float, dict] | None = None
-    for card in camera.seen_hands(simulation.arena, pose, camera_):
+    for card in camera.seen_hands(simulation.arena_now, pose, camera_):
         hand = card.picture
         assert isinstance(hand, Hand)
         corners = camera.hand_box(card)
@@ -479,7 +479,7 @@ def text_answer(simulation: Simulation, camera_: Camera) -> str:
     # Each line reported: its capitals' top and bottom in the picture, the
     # middle of its capitals across, and its text.
     shown: list[tuple[float, float, float, str]] = []
-    for card in camera.seen_texts(simulation.arena, pose, camera_):
+    for card in camera.seen_texts(simulation.arena_now, pose, camera_):
         text = card.picture
         assert isinstance(text, Text)
         corners = camera.text_box(card)

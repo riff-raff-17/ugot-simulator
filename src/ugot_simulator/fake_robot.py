@@ -529,13 +529,22 @@ class FakeRobot(grpc.GenericRpcHandler):
             first = not self._warned
             self._warned.add(name)
         fields = text_format.MessageToString(request, as_one_line=True)
-        log.warning(
-            "Not simulated yet, so skipped: %s%s.",
-            name,
-            f" ({fields})" if fields else "",
-            # `from_program`, as `view_server.WarningLog` reads it.
-            extra={"from_program": True},
-        )
+        # `from_program`, as `view_server.WarningLog` reads it.
+        extra = {"from_program": True}
+        if path in mecanum.ARM_PATHS and self._simulation.model != mecanum.ARM_MODEL:
+            log.warning(
+                "The simulated robot has no arm, so skipped: %s. To give it "
+                "one, choose Engineer in the Model list, under Robot in the view.",
+                name,
+                extra=extra,
+            )
+        else:
+            log.warning(
+                "Not simulated yet, so skipped: %s%s.",
+                name,
+                f" ({fields})" if fields else "",
+                extra=extra,
+            )
         if first:
             # Information, which `view_server.WarningLog` doesn't keep: the
             # view's `skipped-note` says this instead.

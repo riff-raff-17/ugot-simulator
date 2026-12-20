@@ -48,13 +48,13 @@ const BEAM = { radius: 0.3, color: 0xe5484d, opacity: 0.6 };
 
 // The engineering vehicle's arm (ADR-0033), in cm, standing up as in the
 // photos its sizes are read off, against the wheels' measured size, until
-// docs/robot-behaviour.md has them measured. It doesn't move yet: how its
-// joints turn waits on a robot test.
+// docs/robot-behaviour.md has them measured. Where its joints and its
+// jaws are is the `robot`'s `arm`, `ArmShape` in simulation.py.
+// `Robot.setArmAngles` turns its joints from there.
 const ARM = {
   // The column the arm turns on, on the controller's dark top: its
-  // centre's z, its radius, its height above the top, and the height of
-  // the narrower collar at its foot.
-  base: { z: -2.5, radius: 2.2, height: 4.5, collar: 1.3 },
+  // radius, and the height of the narrower collar at its foot.
+  base: { radius: 2.2, collar: 1.3 },
   // The bracket out of the front of the column, centred on it, to the
   // shoulder: its width along x, its height, and how far its top is
   // below the column's.
@@ -62,23 +62,25 @@ const ARM = {
   // The shoulder's and the elbow's servos, which turn about x: their
   // radius, the same for both.
   joint: { radius: 2.4 },
-  // The shoulder: its servo's length along x, on the bracket's right,
-  // and its axis's z. Its axis is level with the bracket's middle.
-  shoulder: { length: 2.2, z: -10.5 },
+  // The shoulder's servo's length along x, on the bracket's right. Its
+  // axis is level with the bracket's middle.
+  shoulder: { length: 0.4 },
   // The elbow's servo's length along x, on the upper arm's left.
   elbow: { length: 3.4 },
   // The upper arm, on the shoulder's right, from the shoulder straight
-  // up to the elbow: its length between their axes, its width along x,
-  // and its depth along z between its round ends, as wide as the joints.
-  upperArm: { length: 7, width: 1.6, depth: 4 },
-  // The wrist, a block centred on top of the elbow's servo, `above` the
-  // elbow's axis at its bottom: its width along x, height and depth
+  // up to the elbow: its width along x, and its depth along z between its
+  // round ends, as wide as the joints.
+  upperArm: { width: 2.3, depth: 4 },
+  // The wrist, a block on top of the elbow's servo, centred on the
+  // clamp, `above` the elbow's axis at its bottom: its width along x, height and depth
   // along z, its corners seen from the front rounded to `radius`.
-  wrist: { width: 4.6, height: 6, depth: 4.4, above: 1.6, radius: 1.8 },
-  // The clamp's two fingers, up from the wrist's top: their length, and
-  // how far apart they are at the wrist and at their tips, where the
-  // jaws meet.
-  clamp: { length: 5.5, apartBase: 2.4, apartTip: 1.2 },
+  wrist: { width: 3.4, height: 6, depth: 4.4, above: 1.6, radius: 1.6 },
+  // The clamp's two fingers, up from the wrist's top: how far apart they
+  // are at the wrist and, closed, at their tips, and how far their tips
+  // are past the jaws' middles.
+  clamp: { apartBase: 2.4, apartTip: 1.65, past: 0.7 },
+  // Each jaw, inside a finger's tip.
+  jaw: { width: 0.45, height: 2.2, depth: 1.3 },
 };
 
 // Rollers on each wheel, as on the robot.
@@ -115,8 +117,17 @@ export class Robot {
     // than `strip.y`; `backward`, -1 or 1, is the way along z towards
     // the robot's back.
     this.places = { arms: [] };
-    // How high the robot reaches, in cm: what a look's label floats above.
+    // How high the robot reaches, in cm, its arm standing up: what a
+    // look's label floats above.
     this.height = shape.height_cm;
+    // The arm's joints, each a group that turns about its own origin, or
+    // `null` without an arm.
+    this._joints = null;
+    // Where the clamp's jaws meet, an object that moves with them, its x
+    // axis from one to the other, or `null` without an arm.
+    this.jaws = null;
+    // Its two fingers and jaws, for `setClamp`, or `null` without an arm.
+    this._fingers = null;
     this._buildBody(shape);
     this._buildFront(shape);
     if (shape.model === 'engineer') this._buildArm(shape);
@@ -162,6 +173,36 @@ export class Robot {
     const meanDeg = wheelDeg.reduce((sum, deg) => sum + deg, 0) / wheelDeg.length;
     for (const { object, ratio } of this.spinners) {
       object.rotation.z = THREE.MathUtils.degToRad(meanDeg) * ratio;
+    }
+  }
+
+  // Turns the arm's joints to `armDeg`, in degrees, as `Snapshot.arm_deg`
+  // in simulation.py: joint 1 positive to the left; joint 2 from level,
+  // pointing forward, and joint 3 from in line with the upper arm, both
+  // positive upwards. Without an arm, does nothing.
+  setArmAngles(armDeg) {
+    if (!this._joints) return;
+    const [turn, shoulder, elbow] = armDeg.map(THREE.MathUtils.degToRad);
+    const [column, upperArm, wrist] = this._joints;
+    column.rotation.y = turn;
+    // Built standing up, at 90°.
+    upperArm.rotation.x = shoulder - Math.PI / 2;
+    wrist.rotation.x = elbow;
+  }
+
+  // Opens the clamp's jaws to `openCm` apart, as `Snapshot.clamp_cm` in
+  // simulation.py. Without an arm, does nothing.
+  setClamp(openCm) {
+    if (!this._fingers) return;
+    const { apartBase, apartTip } = ARM.clamp;
+    for (const { side, finger, jaw, length } of this._fingers) {
+      // How far out the finger's tip is from its foot on the wrist.
+      const out = (openCm + apartTip - apartBase) / 2;
+      finger.rotation.z = -side * Math.asin(out / length);
+      // A little apart when closed: touching, their faces would flicker.
+      jaw.position.x = side * (Math.max(openCm / 2, 0.03) + ARM.jaw.width / 2);
+      // Back towards the wrist, as the tip goes.
+      jaw.position.y = Math.sqrt(length ** 2 - out ** 2) - length;
     }
   }
 
@@ -324,9 +365,24 @@ export class Robot {
 
   // The engineering vehicle's arm, as `ARM` gives it: a column on the
   // controller's top, a bracket out to the shoulder, the upper arm up to
-  // the elbow, the wrist, and the clamp's fingers at the top.
+  // the elbow, the wrist, and the clamp's fingers at the top. Each part
+  // is in the group of the last joint that moves it.
   _buildArm(shape) {
-    const { base, bracket, joint, shoulder, elbow, upperArm, wrist, clamp } = ARM;
+    const { base, bracket, joint, shoulder, elbow, upperArm, wrist, clamp, jaw } = ARM;
+    const baseZ = -shape.arm.column_ahead_cm;
+    const shoulderZ = -shape.arm.shoulder_ahead_cm;
+    // Adds to `parent` a joint turning about the point `x`, `y`, `z`.
+    // Returns the group that turns, and the group in it for its parts,
+    // which are placed in the robot's frame, with the arm standing up.
+    const jointAt = (parent, x, y, z) => {
+      const turning = new THREE.Group();
+      turning.position.set(x, y, z);
+      const parts = new THREE.Group();
+      parts.position.set(-x, -y, -z);
+      turning.add(parts);
+      parent.add(turning);
+      return { turning, parts };
+    };
     // Round parts turning about x, built around y, then turned.
     const across = (radius, length, material, x, y, z) => {
       const mesh = this._mesh(
@@ -339,33 +395,40 @@ export class Robot {
     // `side`.
     const ring = (radius, side, x, y) => {
       const mesh = this._ring(radius * 0.45, radius * 0.7, 'accent', side, 0);
-      mesh.position.set(x + side * 0.02, y, shoulder.z);
+      mesh.position.set(x + side * 0.02, y, shoulderZ);
       return mesh;
     };
 
     // The column: a dark collar at its foot, under the body.
     const foot = shape.height_cm;
-    const columnTop = foot + base.height;
+    const shoulderY = shape.arm.shoulder_height_cm;
+    const columnTop = shoulderY + bracket.height / 2 + bracket.below;
+    const elbowY = shoulderY + shape.arm.upper_arm_cm;
+    const { turning: column, parts: onColumn } = jointAt(this.object, 0, foot, baseZ);
+    const { turning: upper, parts: onUpper } = jointAt(onColumn, 0, shoulderY, shoulderZ);
+    const { turning: end, parts: onEnd } = jointAt(onUpper, 0, elbowY, shoulderZ);
+    this._joints = [column, upper, end];
     const collarRadius = base.radius - 0.3;
     this.object.add(this._mesh(
       new THREE.CylinderGeometry(collarRadius, collarRadius, base.collar, SEGMENTS),
-      'dark', 0, foot + base.collar / 2, base.z,
+      'dark', 0, foot + base.collar / 2, baseZ,
     ));
-    this.object.add(this._mesh(
-      new THREE.CylinderGeometry(base.radius, base.radius, base.height - base.collar, SEGMENTS),
-      'body', 0, (foot + base.collar + columnTop) / 2, base.z,
+    onColumn.add(this._mesh(
+      new THREE.CylinderGeometry(
+        base.radius, base.radius, columnTop - foot - base.collar, SEGMENTS,
+      ),
+      'body', 0, (foot + base.collar + columnTop) / 2, baseZ,
     ));
 
     // The bracket, from inside the column, centred on it, out of its
     // front to a round end on the shoulder's axis, as big as the joint.
     // Its top is set below the column's: level, the two would flicker,
     // the GPU unable to tell which is nearer.
-    const shoulderY = columnTop - bracket.below - bracket.height / 2;
-    this.object.add(this._mesh(
-      new THREE.BoxGeometry(bracket.width, bracket.height, base.z - shoulder.z),
-      'body', 0, shoulderY, (base.z + shoulder.z) / 2,
+    onColumn.add(this._mesh(
+      new THREE.BoxGeometry(bracket.width, bracket.height, baseZ - shoulderZ),
+      'body', 0, shoulderY, (baseZ + shoulderZ) / 2,
     ));
-    this.object.add(across(joint.radius, bracket.width, 'body', 0, shoulderY, shoulder.z));
+    onColumn.add(across(joint.radius, bracket.width, 'body', 0, shoulderY, shoulderZ));
 
     // Along x, from the bracket: the shoulder's servo, then the upper
     // arm, its round ends on the shoulder's and elbow's axes, and the
@@ -375,67 +438,69 @@ export class Robot {
     const linkLeft = bracket.width / 2 + shoulder.length;
     const linkX = linkLeft + upperArm.width / 2;
     const elbowX = linkLeft - elbow.length / 2;
-    const elbowY = shoulderY + upperArm.length;
+    const clampX = shape.arm.clamp_right_cm;
     const midY = (shoulderY + elbowY) / 2;
-    this.object.add(across(
-      joint.radius, shoulder.length, 'body', linkLeft - shoulder.length / 2, shoulderY, shoulder.z,
+    onColumn.add(across(
+      joint.radius, shoulder.length, 'body', linkLeft - shoulder.length / 2, shoulderY, shoulderZ,
     ));
-    this.object.add(across(joint.radius, elbow.length, 'body', elbowX, elbowY, shoulder.z));
+    onEnd.add(across(joint.radius, elbow.length, 'body', elbowX, elbowY, shoulderZ));
     for (const y of [shoulderY, elbowY]) {
-      this.object.add(across(joint.radius, upperArm.width, 'body', linkX, y, shoulder.z));
+      onUpper.add(across(joint.radius, upperArm.width, 'body', linkX, y, shoulderZ));
     }
-    this.object.add(ring(joint.radius, 1, linkX + upperArm.width / 2, shoulderY));
-    this.object.add(ring(joint.radius, -1, linkLeft - elbow.length, elbowY));
-    this.object.add(this._mesh(
-      new THREE.BoxGeometry(upperArm.width, upperArm.length, upperArm.depth),
-      'body', linkX, midY, shoulder.z,
+    onUpper.add(ring(joint.radius, 1, linkX + upperArm.width / 2, shoulderY));
+    onEnd.add(ring(joint.radius, -1, linkLeft - elbow.length, elbowY));
+    onUpper.add(this._mesh(
+      new THREE.BoxGeometry(upperArm.width, elbowY - shoulderY, upperArm.depth),
+      'body', linkX, midY, shoulderZ,
     ));
     // The opening through the upper arm, between its round ends, drawn
     // as a dark slot on its outer face; and an accent-coloured line down
     // its front.
-    const between = upperArm.length - 2 * joint.radius;
-    this.object.add(this._mesh(
+    const between = elbowY - shoulderY - 2 * joint.radius;
+    onUpper.add(this._mesh(
       new THREE.BoxGeometry(0.1, between + 0.6, upperArm.depth * 0.4),
-      'panel', linkX + upperArm.width / 2 + 0.05, midY, shoulder.z,
+      'panel', linkX + upperArm.width / 2 + 0.05, midY, shoulderZ,
     ));
-    this.object.add(this._mesh(
+    onUpper.add(this._mesh(
       new THREE.BoxGeometry(0.4, between + 1.6, 0.1),
-      'accent', linkX, midY, shoulder.z - upperArm.depth / 2 - 0.05,
+      'accent', linkX, midY, shoulderZ - upperArm.depth / 2 - 0.05,
     ));
 
     // The wrist, its corners seen from the front rounded, with a dark
     // panel on its front.
     const wristBottom = elbowY + wrist.above;
     const wristTop = wristBottom + wrist.height;
-    this.object.add(this._mesh(
+    onEnd.add(this._mesh(
       roundedBlock(wrist.width, wrist.depth, wrist.height, wrist.radius).rotateX(Math.PI / 2),
-      'body', elbowX, (wristBottom + wristTop) / 2, shoulder.z,
+      'body', clampX, (wristBottom + wristTop) / 2, shoulderZ,
     ));
-    this.object.add(this._mesh(
+    onEnd.add(this._mesh(
       roundedBlock(wrist.width - 1.6, 0.2, wrist.height * 0.4, 0.5).rotateX(Math.PI / 2),
-      'panel', elbowX, wristBottom + wrist.height * 0.4, shoulder.z - wrist.depth / 2 - 0.1,
+      'panel', clampX, wristBottom + wrist.height * 0.4, shoulderZ - wrist.depth / 2 - 0.1,
     ));
 
-    // The clamp, centred on the wrist: two dark fingers leaning in to
-    // meet at their tips, where the accent-coloured jaws are.
-    const lean = Math.atan2((clamp.apartBase - clamp.apartTip) / 2, clamp.length);
-    const jaw = { width: 0.45, height: 1.3, depth: 1.3 };
-    for (const side of [-1, 1]) {
-      const finger = this._mesh(
-        new THREE.BoxGeometry(0.35, clamp.length, 1.1),
-        'dark', elbowX + (side * (clamp.apartBase + clamp.apartTip)) / 4,
-        wristTop + clamp.length / 2, shoulder.z,
-      );
-      // Turned about z, its top leans in towards the wrist's middle.
-      finger.rotation.z = side * lean;
-      this.object.add(finger);
-      this.object.add(this._mesh(
-        new THREE.BoxGeometry(jaw.width, jaw.height, jaw.depth),
-        'accent', elbowX + side * (jaw.width / 2 + 0.03),
-        wristTop + clamp.length - jaw.height / 2 - 0.3, shoulder.z,
+    // The clamp, centred on the wrist: two dark fingers, each turning
+    // about its foot on the wrist, and the accent-coloured jaws at their
+    // tips, which `setClamp` moves.
+    this.jaws = new THREE.Group();
+    this.jaws.position.set(clampX, elbowY + shape.arm.forearm_cm, shoulderZ);
+    onEnd.add(this.jaws);
+    const length = this.jaws.position.y + clamp.past - wristTop;
+    this._fingers = [-1, 1].map((side) => {
+      const finger = new THREE.Group();
+      finger.position.set(clampX + (side * clamp.apartBase) / 2, wristTop, shoulderZ);
+      finger.add(this._mesh(
+        new THREE.BoxGeometry(0.35, length, 1.1), 'dark', 0, length / 2, 0,
       ));
-    }
-    this.height = wristTop + clamp.length;
+      onEnd.add(finger);
+      const jawMesh = this._mesh(
+        new THREE.BoxGeometry(jaw.width, jaw.height, jaw.depth), 'accent', 0, 0, 0,
+      );
+      this.jaws.add(jawMesh);
+      return { side, finger, jaw: jawMesh, length };
+    });
+    this.setClamp(0);
+    this.height = wristTop + length;
   }
 
   // The motor beside the body that drives a wheel, and the arm from it
