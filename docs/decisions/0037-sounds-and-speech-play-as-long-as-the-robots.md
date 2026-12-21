@@ -1,6 +1,6 @@
 # 0037: Sounds and speech play as long as the robot's, and the view shows what plays
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
