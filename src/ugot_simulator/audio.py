@@ -97,6 +97,9 @@ _SPEECH_UNIT_S = 0.07
 _SPEECH_LEAST_S = 3.7
 _DIGIT_UNITS = 6
 _WIDE_UNITS = 3.5
+# How long after its request the robot cuts speech off, mid-word, in
+# seconds (docs/robot-behaviour.md › Audio).
+SPEECH_LONGEST_S = 60
 
 # How long after a request what's playing ends, when paced: after a
 # sound or speech, which then plays, and after a stop. In seconds, the
@@ -119,8 +122,10 @@ Warn = Callable[[str, str], None]
 
 
 def speech_s(text: str) -> float:
-    """Returns how long after its request the robot answers speaking
-    `text`, in seconds, when paced, `SPEECH_HEARD_AFTER_S` included.
+    """Returns how long after its request the robot would answer
+    speaking `text` in full, in seconds, when paced,
+    `SPEECH_HEARD_AFTER_S` included: past `SPEECH_LONGEST_S`, it's cut
+    off then.
     """
     units = 0.0
     for character in text:
@@ -298,10 +303,20 @@ class _Handlers:
         if not request.text:
             return _answer(-1, "parameter is error!")
         heard_after_s = SPEECH_HEARD_AFTER_S if self._pace.paced else 0.0
-        length_s = speech_s(request.text) - SPEECH_HEARD_AFTER_S
+        whole_s = speech_s(request.text)
+        cut_off = whole_s > SPEECH_LONGEST_S
+        if cut_off:
+            self._warn(
+                "speech cut off",
+                f"The robot stops speaking {SPEECH_LONGEST_S} s after "
+                "play_audio_tts is sent, so your text is cut short.",
+            )
+        length_s = min(whole_s, SPEECH_LONGEST_S) - SPEECH_HEARD_AFTER_S
         playing = self._play(context, "speech", request.text, length_s, heard_after_s)
         if not playing.heard():
             return _answer(-1, "Something is error")
+        if cut_off and playing.ended_s is None:
+            return _answer(-1, "network timeout")
         return _answer(0, "success")
 
     def stop(self, request: Message, context) -> Message:

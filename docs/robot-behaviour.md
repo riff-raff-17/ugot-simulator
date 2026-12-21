@@ -288,6 +288,16 @@ The readings above were taken with the distance sensor on top.
   one 5.2 to 5.3 s; in one slower all through, the 5-word sentence took
   3.9 to 6.1 s and the 20-word one 10.0 s. Empty text is answered `code
   -1`, `parameter is error!`, at once, and nothing is heard.
+- Speech is cut off 60 s after its request, mid-word, and answered
+  `code -1`, `network timeout`. Longer text is heard later, so less of
+  it is spoken by then. Counted text, "Number 1. Number 2. ...", each
+  number taking about 1.35 s to say:
+
+  | Text            | Heard after | Answered after            | Last number heard |
+  |-----------------|-------------|---------------------------|-------------------|
+  | 254 characters  | 2.2 s       | 34.3 s, `success`         | 24, all of it     |
+  | 507 characters  | 9.8 s       | 60.2 s, `network timeout` | 36 of 47          |
+  | 1002 characters | 14.2 s      | 60.9 s, `network timeout` | 34 of 92          |
 - A sound or speech sent while another plays ends it 0.4 to 0.8 s
   later and then plays in full; the ended one's request is answered
   then, `success`, or for speech not yet heard, `code -1`, `Something

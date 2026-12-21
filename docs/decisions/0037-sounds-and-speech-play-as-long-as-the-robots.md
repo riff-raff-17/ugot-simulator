@@ -37,7 +37,11 @@ paces the robot's delays, which the test suite turns off.
   each character, a digit counting as several, as it's spoken as a
   word, and a Chinese character as several more. Fitted to English,
   Chinese and numbers on the robot. Speech ended before it's heard
-  answers with the robot's error.
+  answers with the robot's error. Speech that would last past the
+  robot's 60 s from its request is cut off then, and answers with the
+  robot's error, with a warning, as the SDK drops the error. The
+  longer wait before long text is heard isn't copied: it changes only
+  when the view shows the words, and it varies with the network.
 - A sound or tone the robot hasn't got answers at once with the
   robot's error, and a warning names it, once for each program. Uploaded
   files and recordings, which the simulator hasn't got, stay skipped,

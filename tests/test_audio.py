@@ -8,9 +8,11 @@ import time
 
 import grpc
 import pytest
+from ugot.grpc_pb import audio_pb2
 
 from ugot_simulator import audio as audio_module
-from ugot_simulator.audio import Audio, speech_s
+from ugot_simulator.audio import SPEECH_LONGEST_S, Audio, speech_s
+from ugot_simulator.camera import Pace
 
 # How long `play_sound("bird")` plays, which tests wait out.
 BIRD_S = audio_module.SOUND_S["bird"]
@@ -147,6 +149,53 @@ def test_speech_ended_before_it_is_heard_wasnt_heard(clock):
 )
 def test_speech_takes_about_as_long_as_the_robots(text, robot_s):
     assert speech_s(text) == pytest.approx(robot_s, abs=1.2)
+
+
+class Ticking:
+    """A clock that moves on `STEP_S` each time it's read, so a request
+    waiting for speech to end doesn't wait out its seconds.
+    """
+
+    STEP_S = 5
+
+    def __init__(self) -> None:
+        self.now_s = 100.0
+
+    def __call__(self) -> float:
+        self.now_s += self.STEP_S
+        return self.now_s
+
+
+class Connected:
+    def is_active(self) -> bool:
+        return True
+
+
+@pytest.mark.parametrize(
+    ("seconds", "answer", "warned"),
+    [
+        (SPEECH_LONGEST_S - 10, (0, "success"), False),
+        (SPEECH_LONGEST_S + 10, (-1, "network timeout"), True),
+    ],
+)
+def test_speech_past_the_robots_longest_is_cut_off_with_a_warning(
+    seconds, answer, warned
+):
+    # "a" counts as one unit of `speech_s`'s.
+    text = "a" * round(
+        (seconds - audio_module._SPEECH_BASE_S) / audio_module._SPEECH_UNIT_S
+    )
+    assert speech_s(text) == pytest.approx(seconds, abs=0.1)
+    warnings = []
+    audio = Audio(Ticking())
+    speak = audio.handlers(
+        Pace(paced=False), lambda key, message: warnings.append(message)
+    )["/AudioPackage.AudioServiceGrpc/setAudioTts"]
+
+    response = speak(audio_pb2.AudioTtsRequest(text=text), Connected())
+
+    assert (response.code, response.msg) == answer
+    assert bool(warnings) == warned
 
 
 def test_a_sounds_request_is_answered_when_it_ends(got, audio):
