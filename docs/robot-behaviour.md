@@ -240,6 +240,81 @@ The readings above were taken with the distance sensor on top.
   the lights as they are; one ending turns them off, through the SDK's
   cleanup, and one killed leaves them on.
 
+### Audio
+
+- `play_sound` and `play_tone` send a sound by its name; `play_tone`'s
+  is its note and beat, as `C5-1-4`. Without `wait`, the SDK sends the
+  same request from a thread of its own. The request is answered
+  `success` once the sound has ended. Seconds to the answer, at volume
+  100, from one of each (the dog's four alone: 1.32 to 1.39):
+  - Animals: bear 1.6, bird 0.8, chicken 3.1, cow 2.4, dog 1.3,
+    elephant 2.9, giraffe 1.6, horse 1.3, lion 3.2, monkey 0.9, pig
+    1.1, rhinoceros 1.6, sealions 2.0, tiger 2.2, walrus 1.1.
+  - Commands: complete 3.2, cover 2.1, move 4.8, received 2.7, support
+    2.3, transfiguration 2.7, yes 1.8.
+  - Emotions: happy 1.7, yawn 2.7, snoring 3.7, surprise 2.2, angry
+    3.2, fail 4.9, lose 2.1, doubt 1.7, nonsense 2.5, cheerful 2.7,
+    flexin 19.2.
+  - Machines: ambulance 6.6, doorbell 2.7, engine 3.0, laser 2.7,
+    meebot 1.4, ringtones 3.5, robot 3.2, wave 3.4.
+- Tones go from C5 up a scale to C6. Seconds to the answer by beat,
+  from four of each on C5: an eighth 0.66 to 0.72, a half 0.68 to 0.74,
+  two beats 2.31 to 2.57. A quarter took 0.79 to 1.07 on C5 and 0.79
+  to 1.35 on the other notes. Each beat's tones sounded alike, and
+  longer beats longer, though their answers don't all show it.
+- The SDK's other sound names aren't on the robot: acting cute, come
+  and play, london bridge, yankee doodle, busy tone, car horn, car
+  horn1, police car 1, police car 2, telephone call, touch tone. Nor
+  is a tone of one beat (`play_tone(tone, 3)`, `C5-1`), on any note,
+  nor C4. Those names, any other the robot hasn't got, and an uploaded
+  file or a recording that isn't there are answered `code -1`, `File
+  is not exist!`, in 0.02 to 0.2 s, and play nothing.
+- `play_audio_tts`, in either voice, is heard 0.7 to 2.5 s after its
+  request, half the time 1.5 to 2.0 s, by a press of Enter, and is
+  answered `success` once the speech ends. In the last of three runs:
+
+  | Text                                                    | Answered after |
+  |---------------------------------------------------------|----------------|
+  | Hello                                                   | 3.9 s          |
+  | Hello, I am a robot. (5 words)                          | 3.7 s          |
+  | This is a long sentence that will be stopped... (12)    | 5.6 s          |
+  | Hello, I am a robot. I can drive, see and talk... (20)  | 9.3 s          |
+  | 你好，我是机器人。                                        | 4.1 s          |
+  | 我是一个机器人，我会开车，会看东西，也会说话。               | 7.6 s          |
+  | 12345 (said "twelve thousand, three hundred forty five") | 5.3 s         |
+  | Pi is 3.14, and 7 times 8 is 56.                        | 6.3 s          |
+
+  In another run, the 5-word sentence took 3.6 to 4.6 s and the 12-word
+  one 5.2 to 5.3 s; in one slower all through, the 5-word sentence took
+  3.9 to 6.1 s and the 20-word one 10.0 s. Empty text is answered `code
+  -1`, `parameter is error!`, at once, and nothing is heard.
+- Speech is cut off 60 s after its request, mid-word, and answered
+  `code -1`, `network timeout`. Longer text is heard later, so less of
+  it is spoken by then. Counted text, "Number 1. Number 2. ...", each
+  number taking about 1.35 s to say:
+
+  | Text            | Heard after | Answered after            | Last number heard |
+  |-----------------|-------------|---------------------------|-------------------|
+  | 254 characters  | 2.2 s       | 34.3 s, `success`         | 24, all of it     |
+  | 507 characters  | 9.8 s       | 60.2 s, `network timeout` | 36 of 47          |
+  | 1002 characters | 14.2 s      | 60.9 s, `network timeout` | 34 of 92          |
+- A sound or speech sent while another plays ends it 0.4 to 0.8 s
+  later and then plays in full; the ended one's request is answered
+  then, `success`, or for speech not yet heard, `code -1`, `Something
+  is error`. Seen for sounds over sounds and speech, and speech over
+  sounds and speech, two to four times each; once, the dog over a
+  sound wasn't heard, though its request took as long as after the
+  others.
+- `stop_audio` ends what plays straight away, as heard. Its request,
+  and the one it ended, are answered 0.4 to 1.7 s after it was sent,
+  most often about 0.9 s. With nothing playing, it's answered `success`
+  in 0.02 to 0.64 s.
+- A sound goes on playing when its program ends, when the program is
+  killed, and when another program connects. The SDK's cleanup sends a
+  stop only once a program's audio connection is let go, which the
+  SDK's thread for a sound playing without `wait` keeps.
+- `get_volume` answered `success`, volume 100.
+
 ## Camera
 
 On robot software V1.15.2.1.

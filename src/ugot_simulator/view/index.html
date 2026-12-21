@@ -98,6 +98,18 @@
   details[open] > summary h2::before { transform: rotate(90deg); }
   #screen { display: block; width: 100%; border-radius: 6px; }
   #screen.touchable { cursor: pointer; }
+  #sound { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; }
+  #sound-name {
+    flex: 1; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  #sound.quiet #sound-name { color: var(--muted); }
+  .sound-bar {
+    flex: none; width: 60px; height: 6px; border-radius: 3px;
+    background: #e3e8ee; overflow: hidden;
+  }
+  #sound-left { display: block; height: 100%; background: var(--accent); }
+  #sound.silent .sound-bar { visibility: hidden; }
   #doing { font-weight: 600; }
   #blocked {
     background: var(--warn-bg); color: var(--warn-text);
@@ -346,17 +358,21 @@
             width="640" height="480"></canvas>
   </details>
   <details id="screen-section" open>
-    <summary><h2>Screen and lights</h2></summary>
+    <summary><h2>Screen, lights and sound</h2></summary>
     <!-- screen.js draws it; view.js's `onArena` makes it clickable where
          this computer may touch it. -->
     <canvas id="screen" role="img" aria-label="The robot's screen and lights"></canvas>
+    <!-- sound.js names what the robot plays; the page plays nothing. -->
+    <p id="sound" class="silent quiet"><span id="sound-name">Silent</span><span
+      class="sound-bar"><span id="sound-left"></span></span></p>
   </details>
   </div>
 
   <h2>Warnings</h2>
-  <p id="skipped-note" hidden>Your program carries on past a skipped call, and
-    any reading it asked for is 0 or empty. Each call is listed once for each
-    run of your program.</p>
+  <p id="skipped-note" hidden>Your program carries on past each of these: a
+    skipped call, whose reading is 0 or empty, or a sound the robot hasn't
+    got, which plays nothing. Each is listed once for each run of your
+    program.</p>
   <ul id="warnings"><li class="none">None so far.</li></ul>
   </div>
 

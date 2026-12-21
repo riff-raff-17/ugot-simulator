@@ -16,6 +16,8 @@ Each page holds one `/state` stream, which sends, in this order:
 - `controller`: the screen and lights, as `Controller.message` gives
   them, then again when they've changed, at most once each
   `SEND_INTERVAL_S`.
+- `audio`: what the robot plays, as `Audio.message` gives it, then
+  again when it has changed, at most once each `SEND_INTERVAL_S`.
 - `warning`: every warning `WarningLog` keeps, then each new one, with
   whether a program drew it.
 - `program`, each time `WarningLog.program_started` is called: the
@@ -24,8 +26,8 @@ Each page holds one `/state` stream, which sends, in this order:
   `SEND_INTERVAL_S`.
 
 A browser reconnects a stream that ends, such as when the simulator
-restarts, and is sent the arena, `keep-position`, `controller`, the
-warnings and the state again.
+restarts, and is sent the arena, `keep-position`, `controller`,
+`audio`, the warnings and the state again.
 
 The requests that read or change arena files, `keep_position` or the
 screen are taken only from a page this server served, on this computer
@@ -117,6 +119,7 @@ from ugot_simulator.arena_file import (
     save_arena,
     track_ends,
 )
+from ugot_simulator.audio import Audio
 from ugot_simulator.controller import Controller
 from ugot_simulator.simulation import START_BLOCKED, Simulation, Snapshot
 
@@ -180,7 +183,7 @@ _LONGEST_FILE_NAME = 100
 class WarningLog(logging.Handler):
     """Keeps the message of every warning logged, for pages that connect
     later. A warning whose record has a true `from_program`, as
-    `FakeRobot` logs a skipped call's, is kept until `program_started`
+    `FakeRobot` logs those a program draws, is kept until `program_started`
     (ADR-0014). Thread-safe.
     """
 
@@ -341,6 +344,7 @@ class ViewServer(ThreadingHTTPServer):
         arena_folder: Path,
         keep_position: threading.Event | None = None,
         controller: Controller | None = None,
+        audio: Audio | None = None,
     ) -> None:
         """`arena_value` is the simulation's arena as an arena file's
         JSON, and `arena_path` the file it was read from, which `save`
@@ -350,7 +354,8 @@ class ViewServer(ThreadingHTTPServer):
         `keep_position` is the view's Keep position box, which the
         `FakeRobot` serving `simulation` reads, and `set_keep_position`
         changes; `None`, one of its own. `controller` is the screen and
-        lights that `FakeRobot` changes too; `None`, one of its own.
+        lights that `FakeRobot` changes too, and `audio` what it plays;
+        `None`, one of its own.
 
         Raises `OSError` when the port can't be opened, such as when
         another program already listens on it.
@@ -377,6 +382,7 @@ class ViewServer(ThreadingHTTPServer):
         self.keep_position_changes = 0
         self._keep_position_lock = threading.Lock()
         self.controller = Controller() if controller is None else controller
+        self.audio = Audio() if audio is None else audio
         # Held while the arena, or a file, changes.
         self._changing = threading.Lock()
         # The connections from other computers open now: no more than
@@ -936,6 +942,7 @@ class _Handler(BaseHTTPRequestHandler):
         arena_sent = None
         keep_changes_sent = None
         controller_changes_sent = None
+        audio_changes_sent = None
         try:
             self.wfile.write(f"retry: {_RETRY_MS}\n\n".encode())
             while not server.closed.is_set():
@@ -961,6 +968,9 @@ class _Handler(BaseHTTPRequestHandler):
                 if server.controller.changes != controller_changes_sent:
                     controller_changes_sent, message = server.controller.message()
                     self._send("controller", message)
+                if server.audio.changes != audio_changes_sent:
+                    audio_changes_sent, message = server.audio.message()
+                    self._send("audio", message)
                 programs, messages = server.warning_log.read()
                 if programs != programs_seen:
                     self._send("program", {})

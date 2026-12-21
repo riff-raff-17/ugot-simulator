@@ -86,6 +86,9 @@ For now, the mecanum chassis:
   recognition, answering as late as the robot's.
 - **Its controller's screen and lights:** text, background colours
   and emotions on its screen, and its four light strips.
+- **Its sounds:** built-in sounds, tones and speech, each lasting as
+  long as on the robot. Your browser shows what plays, in a bubble
+  over the robot, but can't play the robot's own sounds.
 - **Its list of devices.**
 
 It drives in an arena with walls, boxes, coloured balls and cubes, a
@@ -99,7 +102,7 @@ There you can also:
   browser.
 
 Planned: the other models (balance, transform, wheel-legged, spider,
-dog, engineer), the rest of vision, and audio.
+dog, engineer), and the rest of vision.
 
 Calls the simulator doesn't simulate yet still work: your program
 keeps running, and the simulator tells you which call it skipped.

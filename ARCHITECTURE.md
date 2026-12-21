@@ -56,7 +56,9 @@ and a model just loaded is ready as late
 ([0030](docs/decisions/0030-a-model-just-loaded-is-ready-as-late-as-the-robots.md)).
 The screen's and lights' requests change state of their own, which the
 view server reads and a program starting leaves as it is
-([0035](docs/decisions/0035-the-view-shows-the-robots-screen-and-lights.md)).
+([0035](docs/decisions/0035-the-view-shows-the-robots-screen-and-lights.md)),
+and so do audio's, which are answered as late as the robot's
+([0037](docs/decisions/0037-sounds-and-speech-play-as-long-as-the-robots.md)).
 
 ### Simulation
 
@@ -189,6 +191,10 @@ so it can change without changing the rest of the simulation.
   expression that vision reports.
 - **Lights**: the four light strips on the sides of the robot's
   controller, which programs colour and make breathe or flash.
+- **Audio**: what the robot plays, one at a time: its built-in sounds,
+  tones and speech
+  ([0037](docs/decisions/0037-sounds-and-speech-play-as-long-as-the-robots.md)).
+  The view shows it but plays nothing.
 
 ## Decisions
 
@@ -226,3 +232,4 @@ so it can change without changing the rest of the simulation.
 - [0032: Faces, hands and text are cards reported whole; hands make the robot's thirteen gestures, with limits by gesture](docs/decisions/0032-hands-make-the-robots-gestures-with-limits-by-gesture.md)
 - [0035: The simulator keeps the robot's screen and lights, and the view shows them](docs/decisions/0035-the-view-shows-the-robots-screen-and-lights.md)
 - [0036: The view answers at a name other than `localhost` only when it's on the network](docs/decisions/0036-the-view-answers-names-only-when-on-the-network.md)
+- [0037: Sounds and speech play as long as the robot's, and the view shows what plays](docs/decisions/0037-sounds-and-speech-play-as-long-as-the-robots.md)

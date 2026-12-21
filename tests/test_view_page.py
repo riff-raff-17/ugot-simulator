@@ -636,6 +636,21 @@ def test_clicking_the_screen_touches_it(page: Page, served):
         time.sleep(0.05)
 
 
+def test_panel_names_what_plays_until_it_ends(page: Page, served):
+    server, *_ = served
+    sound = page.locator("#sound-name")
+    expect(sound).to_have_text("Silent")
+
+    server.audio.play("tone", "C5-1-4", 60)
+    expect(sound).to_have_text("Tone C5, ¼ beat")
+    server.audio.play("speech", "Hello there", 60, heard_after_s=60)
+    expect(sound).to_have_text("Saying “Hello there”")
+    expect(page.locator("#sound")).to_contain_class("quiet")
+
+    server.audio.stop()
+    expect(sound).to_have_text("Silent")
+
+
 def test_warnings_stay_listed_when_the_arena_changes(page: Page, served):
     _, simulation, _, warning_log = served
     warnings = page.locator("#warnings li:not(.none)")
