@@ -1,6 +1,6 @@
 # 0035: The simulator keeps the robot's screen and lights, and the view shows them
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
