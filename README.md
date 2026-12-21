@@ -102,7 +102,14 @@ There you can also:
   browser.
 
 Planned: the other models (balance, transform, wheel-legged, spider,
-dog, engineer), and the rest of vision.
+dog, engineer), pose and KNN recognition, and the robot's volume.
+
+Not planned: from vision, QR codes, double-track line following, and
+recognising traffic signs, licence plates and toys; from audio,
+listening, speech recognition and where a sound comes from; and the
+controller's pins and serial port, for wiring your own electronics.
+Issues labelled `help wanted` aren't planned either, but a pull
+request for one is welcome.
 
 Calls the simulator doesn't simulate yet still work: your program
 keeps running, and the simulator tells you which call it skipped.
