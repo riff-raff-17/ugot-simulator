@@ -84,6 +84,8 @@ For now, the mecanum chassis:
   following, AprilTag recognition, face recognition and face
   attributes, registering faces too, gesture recognition and text
   recognition, answering as late as the robot's.
+- **Its controller's screen and lights:** text, background colours
+  and emotions on its screen, and its four light strips.
 - **Its list of devices.**
 
 It drives in an arena with walls, boxes, coloured balls and cubes, a
@@ -97,7 +99,7 @@ There you can also:
   browser.
 
 Planned: the other models (balance, transform, wheel-legged, spider,
-dog, engineer), the rest of vision, audio, the screen and lights.
+dog, engineer), the rest of vision, and audio.
 
 Calls the simulator doesn't simulate yet still work: your program
 keeps running, and the simulator tells you which call it skipped.

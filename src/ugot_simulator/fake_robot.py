@@ -31,6 +31,7 @@ from google.protobuf.message import Message
 from ugot.grpc_pb import device_pb2
 
 from ugot_simulator import camera, mecanum
+from ugot_simulator.controller import Controller
 from ugot_simulator.registered_faces import RegisteredFaces
 from ugot_simulator.simulation import Simulation
 
@@ -69,12 +70,11 @@ Handler = Callable[[Message, grpc.ServicerContext], Message | None]
 # Requests the SDK's cleanup sends when a program ends, in text format.
 # Unless a handler models them, they're answered with defaults and no
 # warning: what they stop isn't simulated. A student's own
-# `turn_off_lights()`, `stop_audio()` and `clear_gpio_serial()` send
-# the same requests, and so go unwarned too.
+# `stop_audio()` and `clear_gpio_serial()` send the same requests, and
+# so go unwarned too.
 _CLEANUP_REQUESTS = {
     "/ModelPackage.ModelServiceGrpc/mecanumStop": 'type: "all"',
     "/AudioPackage.AudioServiceGrpc/stopPlayAudio": "",
-    "/DevicePackage.DeviceServiceGrpc/showLightEffect": "effect: 1 level: 2",
     "/GpioPackage.GpioServiceGrpc/clearAllGpioAndSerial": "",
     "/ServoPackage.ServoServiceGrpc/stopServoRotate": "is_all: true",
     "/AIVisionPackage.AIVisionServiceGrpc/releaseModel": "",
@@ -431,6 +431,8 @@ class FakeRobot(grpc.GenericRpcHandler):
     (`camera.Pace`).
 
     Faces are registered in `faces`, which a `PictureServer` shares.
+    The screen's and lights' requests change `controller`, which
+    a program starting leaves as it is (ADR-0035).
     """
 
     def __init__(
@@ -440,6 +442,7 @@ class FakeRobot(grpc.GenericRpcHandler):
         on_program_start: Callable[[], None] | None = None,
         paced: bool = True,
         faces: RegisteredFaces | None = None,
+        controller: Controller | None = None,
     ) -> None:
         self._methods = sdk_methods()
         self._simulation = simulation
@@ -454,6 +457,7 @@ class FakeRobot(grpc.GenericRpcHandler):
             **mecanum.handlers(
                 simulation, self._pace, RegisteredFaces() if faces is None else faces
             ),
+            **(Controller() if controller is None else controller).handlers(),
         }
         self._cleanup_requests = {
             path: text_format.Parse(
@@ -547,10 +551,11 @@ def serve(
     on_program_start: Callable[[], None] | None = None,
     paced: bool = True,
     faces: RegisteredFaces | None = None,
+    controller: Controller | None = None,
 ) -> grpc.Server:
     """Starts a `FakeRobot` server on `host` and `PORT`, commanding
-    `simulation`, with `keep_position`, `on_program_start`, `paced` and
-    `faces` as `FakeRobot` takes them.
+    `simulation`, with `keep_position`, `on_program_start`, `paced`,
+    `faces` and `controller` as `FakeRobot` takes them.
 
     Raises `OSError` when the port can't be opened, such as when another
     program already listens on it.
@@ -562,7 +567,16 @@ def serve(
         options=[("grpc.so_reuseport", 0)],
     )
     server.add_generic_rpc_handlers(
-        (FakeRobot(simulation, keep_position, on_program_start, paced, faces),)
+        (
+            FakeRobot(
+                simulation,
+                keep_position,
+                on_program_start,
+                paced,
+                faces,
+                controller,
+            ),
+        )
     )
     try:
         server.add_insecure_port(f"{host}:{PORT}")

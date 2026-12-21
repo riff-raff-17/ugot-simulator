@@ -215,11 +215,11 @@ def picture_stays_blank(page: Page) -> bool:
     return not page.evaluate(_PICTURE_DRAWN)
 
 
-def test_panel_shows_the_robots_camera_until_unticked(page: Page):
+def test_panel_shows_the_robots_camera_until_folded(page: Page):
     picture = page.locator("#camera-picture")
     expect(picture).to_be_visible()
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
-    page.locator("#robot-camera").uncheck()
+    page.locator("#camera-section summary").click()
     expect(picture).to_be_hidden()
     assert picture_stays_blank(page)
 
@@ -578,6 +578,62 @@ def test_warnings_are_listed_until_a_program_starts(page: Page, served):
         expect(skipped_note).to_be_hidden()
     finally:
         logger.removeHandler(warning_log)
+
+
+def test_only_the_warnings_scroll_down_to_their_least_height(page: Page, served):
+    *_, warning_log = served
+    logger = logging.getLogger("test_view_page")
+    logger.addHandler(warning_log)
+    try:
+        for number in range(40):
+            logger.warning(f"warning {number}")
+    finally:
+        logger.removeHandler(warning_log)
+    warnings = page.locator("#warnings")
+    expect(warnings.locator("li")).to_have_count(40)
+    panel = page.locator("#panel")
+    scrolls = "(element) => element.scrollHeight > element.clientHeight"
+
+    page.set_viewport_size({"width": PAGE_SIZE["width"], "height": 2000})
+    page.evaluate(_TWO_FRAMES)
+    assert warnings.evaluate(scrolls)
+    assert not panel.evaluate(scrolls)
+
+    page.set_viewport_size(PAGE_SIZE)
+    page.evaluate(_TWO_FRAMES)
+    assert panel.evaluate(scrolls)
+    assert warnings.evaluate("(warnings) => warnings.clientHeight") >= 100
+
+
+# Returns the colour, `[r, g, b]`, at the middle of the panel's screen.
+_SCREEN_MIDDLE = """() => {
+  const screen = document.getElementById('screen');
+  const pixel = screen.getContext('2d')
+    .getImageData(screen.width / 2, screen.height / 2, 1, 1).data;
+  return [pixel[0], pixel[1], pixel[2]];
+}"""
+
+
+def test_screen_shows_what_a_program_drew(page: Page, served):
+    server, *_ = served
+    server.controller.show_background("#ff0000")
+    page.wait_for_function(
+        f"({_SCREEN_MIDDLE})().join() === '255,0,0'", timeout=TIMEOUT_S * 1000
+    )
+
+
+def test_clicking_the_screen_touches_it(page: Page, served):
+    server, *_ = served
+    server.controller.print_text("Hi", "#ffffff", False)
+    screen = page.locator("#screen")
+    expect(screen).to_contain_class("touchable")
+    expect(screen).to_have_attribute("title", "Click to reset the screen")
+
+    screen.click()
+    deadline = time.monotonic() + TIMEOUT_S
+    while not server.controller.message()[1]["screen"]["menu"]:
+        assert time.monotonic() < deadline, "the touch never arrived"
+        time.sleep(0.05)
 
 
 def test_warnings_stay_listed_when_the_arena_changes(page: Page, served):

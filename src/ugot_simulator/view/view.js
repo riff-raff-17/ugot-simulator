@@ -8,6 +8,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { buildArena, disposeArena, sceneX, sceneZ } from './arena.js';
 import { Editor } from './editor.js';
 import { Robot } from './robot.js';
+import { ScreenAndLights } from './screen.js';
 
 // How far behind the newest state the robot is drawn, in seconds. The
 // robot is drawn between the two states either side of that moment, so
@@ -38,11 +39,11 @@ const FOLLOW_RATE = 4;
 const elements = Object.fromEntries(
   ['connection', 'doing', 'move-left', 'blocked', 'time', 'position', 'heading',
     'wheels', 'distance', 'skipped-note', 'warnings', 'trail', 'clear-trail', 'beam',
-    'card-labels', 'robot-camera', 'camera-picture', 'no-webgl', 'scene', 'watching',
+    'card-labels', 'camera-section', 'camera-picture', 'no-webgl', 'scene', 'watching',
     'edit-arena', 'edit-arena-note', 'arena-files', 'arena-file', 'use-arena',
     'delete-arena', 'delete-arena-check', 'delete-arena-question', 'delete-arena-yes',
     'delete-arena-no', 'arena-status', 'arena-folder', 'keep-position', 'open-garage', 'toggle-panel', 'panel',
-    'name-tag']
+    'name-tag', 'screen']
     .map((id) => [id, document.getElementById(id)]),
 );
 const cameraButtons = document.querySelectorAll('[data-camera]');
@@ -64,6 +65,9 @@ let editor = null;
 // The garage, or `null` until garage.js has loaded, where it fails to,
 // and in a browser without WebGL2.
 let garage = null;
+const screenAndLights = new ScreenAndLights(elements.screen);
+// Whether this page may touch the screen, as the `arena` event says.
+let touchAllowed = false;
 
 // Requires `View` and `Trail` to be defined, which classes aren't
 // until their declarations run.
@@ -72,10 +76,10 @@ function start() {
     view = new View(elements.scene);
     editor = new Editor(view, leaveEditing);
     loadGarage();
-    requestAnimationFrame(frame);
   } else {
     elements['no-webgl'].hidden = false;
   }
+  requestAnimationFrame(frame);
   for (const button of cameraButtons) {
     button.disabled = !view;
     button.addEventListener('click', () => {
@@ -85,7 +89,7 @@ function start() {
       view.setCamera(button.dataset.camera);
     });
   }
-  for (const id of ['trail', 'clear-trail', 'beam', 'card-labels', 'robot-camera', 'name-tag']) {
+  for (const id of ['trail', 'clear-trail', 'beam', 'card-labels', 'name-tag']) {
     elements[id].disabled = !view;
   }
   elements.trail.addEventListener('change', () => view.trail.setShown(elements.trail.checked));
@@ -100,10 +104,7 @@ function start() {
     view.setNameTagShown(elements['name-tag'].checked);
   });
   // The 3D view draws the picture (ADR-0022), so there's none without it.
-  elements['camera-picture'].hidden = !view;
-  elements['robot-camera'].addEventListener('change', () => {
-    elements['camera-picture'].hidden = !elements['robot-camera'].checked;
-  });
+  elements['camera-section'].hidden = !view;
   elements['edit-arena'].addEventListener('click', startEditing);
   elements['open-garage'].addEventListener('click', startGarage);
   elements['toggle-panel'].addEventListener('click', () => {
@@ -112,6 +113,7 @@ function start() {
   // Without the 3D view, the panel is all the page shows.
   elements['toggle-panel'].hidden = !view;
   elements['keep-position'].addEventListener('change', changeKeepPosition);
+  elements.screen.addEventListener('click', touchScreen);
   listenToArenaFiles();
   connect();
 }
@@ -165,7 +167,7 @@ function leaveGarage() {
   showLookChoices();
 }
 
-// Offers Show's Name tag while the robot's look has a name, and the
+// Offers View's Name tag while the robot's look has a name, and the
 // garage's button.
 function showLookChoices() {
   elements['name-tag'].parentElement.hidden = !garage.hasName();
@@ -294,6 +296,17 @@ async function changeKeepPosition() {
   }
 }
 
+// Has the simulator touch the screen, as a finger on the robot's does:
+// its menu comes back. Every page sees it in the `controller` event.
+function touchScreen() {
+  if (!touchAllowed) return;
+  fetch('touch-screen', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  }).catch(() => {});
+}
+
 // Allows editing, or says why it can't be, by the `arena` event's
 // `message`.
 function showEditable(message) {
@@ -333,6 +346,9 @@ function connect() {
   source.addEventListener('keep-position', (event) => {
     elements['keep-position'].checked = JSON.parse(event.data).keep;
   });
+  source.addEventListener('controller', (event) => {
+    screenAndLights.set(JSON.parse(event.data), performance.now() / 1000);
+  });
   source.addEventListener('warning', (event) => onWarning(JSON.parse(event.data)));
   source.addEventListener('program', onProgram);
   source.addEventListener('state', (event) => onState(JSON.parse(event.data)));
@@ -344,6 +360,9 @@ function onArena(message) {
   showEditable(message);
   // invariant: edits-from-this-computer
   elements['keep-position'].disabled = !message.editing.allowed;
+  touchAllowed = message.editing.allowed;
+  elements.screen.classList.toggle('touchable', touchAllowed);
+  elements.screen.title = touchAllowed ? 'Click to reset the screen' : '';
   // While editing, drawn when the editor stops.
   if (!editor?.editing) view?.setArena(message);
   // The stream sends one each time it connects, as when the simulator
@@ -396,9 +415,14 @@ function onState(state) {
 
 function frame(nowMs) {
   requestAnimationFrame(frame);
+  const nowS = nowMs / 1000;
+  if (!elements.panel.classList.contains('closed')) screenAndLights.draw(nowS);
+  if (!view) return;
+  view.setLights(screenAndLights.lightColours(nowS));
+  view.setScreenColour(screenAndLights.background());
   if (garage?.open) {
     try {
-      garage.render(nowMs / 1000);
+      garage.render(nowS);
       return;
     } catch (error) {
       console.warn('The garage could not be drawn, so it has closed.', error);
@@ -406,9 +430,9 @@ function frame(nowMs) {
     }
   }
   const picture = elements['camera-picture'];
-  // Closed, the panel is out of sight with its picture not `hidden`.
-  const seen = !picture.hidden && !elements.panel.classList.contains('closed');
-  view.render(drawnAt(nowMs / 1000), nowMs / 1000, seen ? picture : null);
+  // Closed, the panel is out of sight with its section open.
+  const seen = elements['camera-section'].open && !elements.panel.classList.contains('closed');
+  view.render(drawnAt(nowS), nowS, seen ? picture : null);
 }
 
 // Returns the robot `DRAW_DELAY_S` behind the simulation's time at
@@ -753,6 +777,17 @@ class View {
   setCardLabelsShown(shown) {
     this._cardLabelsShown = shown;
     if (this._arenaGroup) this._arenaGroup.userData.cardLabels.visible = shown;
+  }
+
+  // Lights the robot's strips in `colours`, by side, as
+  // `ScreenAndLights.lightColours` returns them; `null` leaves them unlit.
+  setLights(colours) {
+    this._robot?.setLights(colours);
+  }
+
+  // Draws the heading arrow in `colour`, as `Robot.setScreenColour` takes it.
+  setScreenColour(colour) {
+    this._robot?.setScreenColour(colour);
   }
 
   // Draws the robot's name tag or hides it, on this robot and the next.

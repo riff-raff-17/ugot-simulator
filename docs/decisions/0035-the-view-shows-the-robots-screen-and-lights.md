@@ -33,13 +33,18 @@ simulation's state as server-sent events
   position is ticked. When the simulator starts, the screen shows the
   menu (below) and the lights are off.
 - The view server sends that state as an event of its own,
-  `controller`, each time it changes, with the simulation time an
-  emotion or a light effect started; the page animates them.
+  `controller`, each time it changes, at most once each time it sends
+  the simulation's state, with how long ago an emotion or a light
+  effect started; the page counts on from when it arrives, and
+  animates them. The simulator keeps only the text that can still
+  show: the last lines, and the end of a very long one.
 - The panel draws the screen, in a section of its own, as seen from the
   robot's left side: text upright, and emotions turned a quarter turn,
   as on the robot. The browser lays the text out, in a font sized so
   that a line holds 35 digits and the screen 12¾ lines, wrapping and
-  scrolling as the robot does. The 3D robot doesn't show the screen.
+  scrolling as the robot does. The 3D robot shows only the screen's
+  background colour, on its heading arrow, unless it's too near the
+  colour of the robot's top for the arrow to show.
 - Emotions are the simulator's own drawings: one pair of glowing eyes
   that changes shape (round, arched, heart, slit, closed), with a "z"
   and an anger mark, each emotion roughly as the robot's, and lasting
@@ -60,6 +65,9 @@ simulation's state as server-sent events
 
 - The screen on the 3D robot: at 5 by 4 cm it's too small to read, and
   the robot's top keeps the heading arrow and the name (0024).
+- The background colour on the robot's dark top, round the arrow: a
+  light colour would hide a light arrow, and a look's name is written
+  there.
 - The screen as seen from behind, emotions upright: text, which
   programs write more, would be sideways.
 - Copying the robot's menu or emotions: they're UBTECH's.
@@ -70,6 +78,9 @@ simulation's state as server-sent events
   leave the screen drawn for the next.
 - Sending them in the state every 0.05 s: they change only on a
   request, and the text can be long.
+- Sending the simulation's time an emotion or effect started: that
+  time starts again at 0 with the simulation, which the screen and
+  lights outlive.
 - The lights on the 3D robot alone: they face out from the
   controller's sides, so the view turned to some angles hides them.
 
@@ -84,7 +95,9 @@ simulation's state as server-sent events
 - The emotions look unlike the robot's; their times match to about
   0.5 s.
 - Untested on the robot, and assumed: a name it doesn't know ends no
-  emotion, and text sent during a loop shows once the loop ends.
+  emotion; text sent during a loop shows once the loop ends; a clear
+  ends no emotion played once; and an emotion plays over the menu,
+  which shows again after it.
 
 ## Revisit if
 
