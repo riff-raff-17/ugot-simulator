@@ -49,9 +49,8 @@ and 6, 7 and 8. It doesn't know 9. 6, 7 and 8 weren't found turned
   as a tag's square is (0018). Its box must also be large enough, and
   the card turned little enough, for each kind of recognition, from
   where the robot stopped finding one. For hands, both limits are by
-  gesture, `_HAND_LIMITS` in `vision.py`: how far by how long the open
-  hand's box would show on the card, so it's a distance, the same for a
-  fist as for an open hand.
+  gesture: how far by how long the open hand's box would show on the
+  card, so it's a distance, the same for a fist as for an open hand.
 - Answers are worked out from the card:
   - boxes from where the drawn face's or hands' box is;
   - gender from the drawn person, and emotion and mask from the card,

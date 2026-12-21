@@ -58,8 +58,10 @@ How three.js is shipped: [0006](0006-three-js-in-the-package-no-js-build.md).
 - Installing the simulator adds one Python package next to `ugot`.
 - The project has two languages: Python for the simulator, JavaScript
   for the view.
-- The view only reads state, so it can change, or another view can sit
-  beside it, without changes to the simulation.
+- The view reads state, and changes only what
+  [ARCHITECTURE.md › View server](../../ARCHITECTURE.md#view-server)
+  lists, so it can change, or another view can sit beside it, without
+  changes to the simulation.
 - A browser without WebGL2 can't show the view; the page says so.
 - How the view looks is checked by hand; tests cover the state it
   reads.

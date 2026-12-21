@@ -30,7 +30,7 @@ finds a robot by the address read off it.
   would list every student's simulator. At 127.0.0.1, each would be the
   scanning computer itself; at the computer's own address, the fake
   robot isn't listening there unless `--host 0.0.0.0` lets anyone on
-  the network drive it ([0023](0023-other-computers-can-watch-the-view-alone.md)).
+  the network drive it ([0026](0026-other-computers-can-watch-the-view-alone-within-limits.md)).
   Answering mDNS also means listening on the network at every start,
   which with the firewall on makes macOS and Windows ask whether Python
   may accept connections, for programs that never scan. School networks

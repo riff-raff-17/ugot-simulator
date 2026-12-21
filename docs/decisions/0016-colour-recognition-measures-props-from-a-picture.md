@@ -17,18 +17,19 @@ students' programs steer by where it shows.
 ## Decision
 
 - Answers come from which prop each pixel shows. The simulator draws
-  the arena's boxes and props a second time, far to near, as the
+  everything standing in the arena a second time, far to near, as the
   picture is drawn, at the picture's size, with each prop in a value
   of its own and everything else in 0. A prop's box is the least
   rectangle that holds its pixels. A prop is reported only if that
-  is at least `LEAST_SIZE_PX` wide and high, in `vision.py`: as small
-  as the robot reported every time, which is a 4 cm ball about 1 m
-  ahead, or half of one 50 cm ahead.
+  is at least as wide and high as the smallest the robot reported
+  every time
+  ([Colour recognition](../robot-behaviour.md#colour-recognition)),
+  which is a 4 cm ball about 1 m ahead, or half of one 50 cm ahead.
 - Only props are reported, each by its own colour and shape. Walls,
   boxes and the mat never are, whatever colour they're drawn in. Two
   props of one colour that touch in the picture are two, as on the
   robot.
-- Boxes are exact, as the camera is ideal (0015). `area` is width ×
+- Boxes are exact, as the camera is ideal (0022). `area` is width ×
   height, which is what the SDK works out itself.
 - Answers are listed largest first. The robot's are in no order of
   size, and the SDK keeps the largest either way.
@@ -45,9 +46,9 @@ students' programs steer by where it shows.
 - Boxes as large as the robot's: they ran 2 to 13 pixels past the
   object, from read to read and with distance, so any margin added
   would be a guess at one of them.
-- Reporting props smaller than `LEAST_SIZE_PX` now and then, as the
-  robot did: answers that change while nothing moves, which a student
-  can't explain from the program.
+- Reporting smaller props now and then, as the robot did: answers
+  that change while nothing moves, which a student can't explain from
+  the program.
 
 ## Consequences
 

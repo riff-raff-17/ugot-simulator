@@ -23,7 +23,7 @@ simulation.
   colour of their own; a rim; a decal; a topper; and a name. The name
   is written on the robot's top, or on the spoiler's wing, and floats
   above the robot as a tag, the same size on screen in every view,
-  which the panel's Name tag box, under Show, hides.
+  which the panel's Name tag box hides.
 - A look is kept in the browser, for that browser alone. The simulator
   never sees it.
 - A look is only for show. Every part stays inside the robot's outline
@@ -60,7 +60,7 @@ simulation.
   window may forget it when closed.
 - A look that fails shows only as the robot without one, and a warning
   in the console: the tests build every choice, and fail on a warning.
-- The name tag can cover other things in the view, as the cards' ID
+- The name tag can cover other things in the view, as the cards'
   labels do, until the Name tag box is unticked.
 - The robot is built again on each change in the garage, and when it
   closes.

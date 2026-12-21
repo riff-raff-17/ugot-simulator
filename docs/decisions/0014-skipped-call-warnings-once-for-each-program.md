@@ -35,8 +35,8 @@ made.
 - A `getLanguage` request, which a program's `initialize()` sends,
   starts a program: the fake robot gives every warning again, and the
   view's Warnings panel starts again, keeping the simulator's own
-  warnings, such as one about an untested `ugot`. `--keep-position`
-  doesn't change this.
+  warnings, such as one about an untested `ugot`. Keep position
+  ([0021](0021-keep-position-box-in-the-view.md)) doesn't change this.
 - A test calls every SDK method against a fresh fake robot and checks
   that each warning it draws names it, so the weekly run against the
   newest `ugot` fails when a release adds or changes one.
@@ -52,8 +52,8 @@ made.
 - A warning every time a call is skipped: a call in a loop would fill
   the terminal and the panel.
 - Clearing the panel in the page when the simulation's time goes back:
-  it misses `--keep-position`, and a page opened later would still be
-  sent the old warnings.
+  it misses a program starting with Keep position ticked, and a page
+  opened later would still be sent the old warnings.
 
 ## Consequences
 
