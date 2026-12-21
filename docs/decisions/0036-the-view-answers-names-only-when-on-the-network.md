@@ -1,6 +1,6 @@
 # 0036: The view answers at a name other than `localhost` only when it's on the network
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
