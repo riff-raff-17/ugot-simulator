@@ -66,9 +66,11 @@ def wait_until_playing(audio: Audio) -> None:
 
 
 def timed(call) -> float:
-    start = time.monotonic()
+    # On the clock `camera.Pace` times by, for the reason its docstring
+    # gives.
+    start = time.perf_counter()
     call()
-    return time.monotonic() - start
+    return time.perf_counter() - start
 
 
 def warnings(caplog) -> list[str]:
