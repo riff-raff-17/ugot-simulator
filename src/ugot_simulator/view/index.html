@@ -396,9 +396,19 @@
       <label><input type="checkbox" id="editor-curve" autocomplete="off"> Curve (C)</label>
     </div>
     <p id="editor-hint" class="note"></p>
-    <p class="note">Things snap to the mat's grid and to each other; hold
-      Alt (Option on a Mac) while you drag or click for them not to.
-      Scroll to zoom; right-drag to move the view.</p>
+    <details id="editor-keys">
+      <summary><h2>Mouse and keys</h2></summary>
+      <dl>
+        <dt>Delete</dt><dd>Remove what's chosen, or the last point drawn</dd>
+        <dt>R</dt><dd>Turn a card or the start</dd>
+        <dt>Esc or Enter</dt><dd>End a track</dd>
+        <dt>Shift-click</dt><dd>Add a thing to what's chosen, or take it away</dd>
+        <dt>Alt or Option</dt><dd>Hold while you drag or click, not to snap</dd>
+        <dt>Scroll</dt><dd>Zoom</dd>
+        <dt>Right-drag</dt><dd>Move the view</dd>
+        <dt>Track</dt><dd>While drawing, click another track's point or straight piece to join it</dd>
+      </dl>
+    </details>
 
     <h2 id="editor-selected-title">Chosen</h2>
     <div id="editor-selected"></div>
