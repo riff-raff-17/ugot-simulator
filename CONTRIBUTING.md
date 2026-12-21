@@ -131,17 +131,24 @@ and leave out what depends on the answer meanwhile.
   `docs/decisions/NNNN-kebab-case-title.md`, laid out like the latest
   record. A choice inside one file goes in a comment there, naming the
   alternative it rules out.
+- A record states the choice at the level it was made: what was
+  chosen, why, and what was rejected. Details that change with the
+  code, such as the names of controls, files and functions, stay in
+  the code and the design docs, which the record points to.
 - A new record has Status `Proposed`, the next free number on `main`
   (renumber if `main` takes it first), and a line in
   [ARCHITECTURE.md's Decisions](ARCHITECTURE.md#decisions), in the same
   pull request. A maintainer sets it to `Accepted` before merging.
 - To take a `needs-decision` issue, open a pull request with the record
   for the choice you propose. The code can wait until it's accepted.
-- Don't edit an accepted record. Supersede it with a new one, and
-  change only the old one's Status to `Superseded by NNNN` and its
-  Decisions line to `(superseded by NNNN)`. A record that changes part
-  of another supersedes all of it and restates the part that still
-  holds.
+- Edit an accepted record only where what it decided, why, and what
+  it rejected stay as they were, such as a renamed control or file, a
+  pointer, or wording; do it in the pull request that makes it untrue.
+  If someone who read the old version would decide differently,
+  supersede the record instead: write a new one, and change only the
+  old one's Status to `Superseded by NNNN` and its Decisions line to
+  `(superseded by NNNN)`. A record that changes part of another
+  supersedes all of it and restates the part that still holds.
 - To disagree with a record, cite it and say which Revisit if condition
   or new fact applies.
 - A pull request that changes what the README, ARCHITECTURE.md or
