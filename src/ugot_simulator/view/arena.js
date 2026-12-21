@@ -90,12 +90,16 @@ export function buildArena(arena, maxAnisotropy, shown = null) {
   mat.receiveShadow = true;
   group.add(mat);
 
-  // The ground around the arena, just below the mat.
+  // The ground around the arena, just below the mat. It's drawn first,
+  // leaving the depth buffer as it was, so everything drawn after covers
+  // it: seen from far away, as a large arena is, the depth buffer can't
+  // tell it from the mat, and it would show through in patches.
   const groundSize = 4 * Math.max(arena.width_cm, arena.depth_cm);
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(groundSize, groundSize),
-    new THREE.MeshLambertMaterial({ color: COLOURS.ground }),
+    new THREE.MeshLambertMaterial({ color: COLOURS.ground, depthWrite: false }),
   );
+  ground.renderOrder = -1;
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.05;
   ground.receiveShadow = true;

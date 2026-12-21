@@ -32,8 +32,8 @@ edits-from-this-computer):
   default arena.
 - `POST /arena/check`, with an arena file's JSON: answers with its
   problems, as `ViewServer.check` finds them, and the arena as the
-  `arena` event sends it, with each track's `track_ends`. Changes
-  nothing.
+  `arena` event sends it, with each track's `track_ends`, or `null` for
+  both when `ViewServer.check` gives no arena. Changes nothing.
 - `PUT /arena`, with `{"value": JSON, "file": "...", "base": JSON,
   "name": "..."}`: `ViewServer.save`.
 - `POST /arena/use`, with `{"file": "..."}`: `ViewServer.use`.
@@ -422,13 +422,20 @@ class ViewServer(ThreadingHTTPServer):
         """Returns the arena `value`, an arena file's JSON, describes, and
         its problems: what `arena_from_json` refuses, with no arena;
         otherwise `Arena.problems`, and, if none is about the arena as a
-        whole, whether `Simulation.blocks_start`.
+        whole, whether `Simulation.blocks_start`. An arena with a side
+        `Arena.problems` refuses, not above 0 or longer than
+        `MAX_SIDE_CM`, comes with no arena too, so the view doesn't draw
+        it.
         """
         try:
             arena = arena_from_json(value)
         except ValueError as error:
             return None, [Problem(str(error))]
         problems = arena.problems()
+        if not all(
+            0 < side <= MAX_SIDE_CM for side in (arena.width_cm, arena.depth_cm)
+        ):
+            return None, problems
         if all(problem.things for problem in problems) and (
             self.simulation.blocks_start(arena)
         ):
