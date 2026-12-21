@@ -148,7 +148,10 @@ and leave out what depends on the answer meanwhile.
   supersede the record instead: write a new one, and change only the
   old one's Status to `Superseded by NNNN` and its Decisions line to
   `(superseded by NNNN)`. A record that changes part of another
-  supersedes all of it and restates the part that still holds.
+  supersedes all of it and restates the part that still holds. A
+  record's Context isn't brought up to date: it says how things stood
+  when the decision was made, in that tense, with pointers to the
+  records that stood then.
 - To disagree with a record, cite it and say which Revisit if condition
   or new fact applies.
 - A pull request that changes what the README, ARCHITECTURE.md or
