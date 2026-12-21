@@ -95,21 +95,13 @@ function textLines(typed, rules) {
     .slice(0, rules.most_text_lines);
 }
 
+// What a tool does that trying it wouldn't show; a tool left out has
+// no hint.
 const HINTS = {
-  select: 'Click a thing to choose it; drag to move it. Drag a chosen box\'s '
-    + 'edge to size it. Drag across empty floor to choose the boxes, props and '
-    + 'cards there, and the tracks wholly inside, or Shift-click to add or take '
-    + 'away one. Delete removes what\'s chosen; R turns a card or the start.',
-  box: 'Drag to draw a box, or click for one 20 cm across.',
-  wall: 'Drag to draw a wall, along x or y, as thin and as high as the '
-    + 'arena\'s walls. It\'s a box: choose it with Select to change it.',
-  prop: 'Click to place a ball or a cube.',
-  card: 'Click to place a card. Near a wall it stands against it, facing in; '
-    + 'R turns it.',
-  track: 'Click to add points; Esc or Enter ends the track, and Delete takes '
-    + 'back its last point. Click another track\'s point or straight piece to '
-    + 'join it there; clicking the first point closes a loop. With Curve, the '
-    + 'next piece curves on from the last to near where you click.',
+  select: 'Click to choose, drag to move. Shift-click or drag across the floor '
+    + 'to choose more.',
+  card: 'R turns a card.',
+  track: 'Enter ends the track. Click the first point to close a loop.',
 };
 
 const ids = ['editor', 'editor-overlay', 'editor-file', 'editor-prop-options',
@@ -376,7 +368,8 @@ export class Editor {
     }
     this._elements['editor-prop-options'].hidden = tool !== 'prop';
     this._elements['editor-track-options'].hidden = tool !== 'track';
-    this._elements['editor-hint'].textContent = HINTS[tool];
+    this._elements['editor-hint'].textContent = HINTS[tool] ?? '';
+    this._elements['editor-hint'].hidden = !(tool in HINTS);
     this._view.canvas.style.cursor = tool === 'select' ? '' : 'crosshair';
   }
 
