@@ -1174,7 +1174,9 @@ export class Editor {
   // Returns `centre` moved along `axis` so that one side of a thing
   // `size` across meets an edge within reach (`_edges`, with `across`),
   // or else so that its low side, or its centre when `byCentre`, is on
-  // the grid. Unsnapped when `free`, to 0.1 cm.
+  // the grid; then moved inside the walls, if it fits between them, as
+  // meeting a wall's edge from outside, or the grid on or past a wall,
+  // would put it in the wall. Neither when `free`: to 0.1 cm.
   _snapAxis(centre, size, axis, across, except, free, byCentre) {
     if (free) return rounded(centre, 1);
     const reach = this._cm(SNAP_PX);
@@ -1188,10 +1190,13 @@ export class Editor {
         }
       }
     }
-    if (best) return rounded(best.moved);
-    if (byCentre) return rounded(Math.round(centre / GRID_CM) * GRID_CM);
-    const low = Math.round((centre - size / 2) / GRID_CM) * GRID_CM;
-    return rounded(low + size / 2);
+    let snapped;
+    if (best) snapped = best.moved;
+    else if (byCentre) snapped = Math.round(centre / GRID_CM) * GRID_CM;
+    else snapped = Math.round((centre - size / 2) / GRID_CM) * GRID_CM + size / 2;
+    const length = axis === 0 ? this._draft.width_cm : this._draft.depth_cm;
+    if (size <= length) snapped = Math.min(Math.max(snapped, size / 2), length - size / 2);
+    return rounded(snapped);
   }
 
   _snapGrid(value, free) {
@@ -1372,7 +1377,9 @@ export class Editor {
     } else if (hit.edge) {
       this._dragEdge(hit, original, p, free);
     } else {
-      const box = this._footprint(hit.kind, original);
+      // Its sizes as it is now, not `original`'s: a card turned
+      // (`_turnSelected`) while held swaps them.
+      const box = this._footprint(hit.kind, item);
       const byCentre = hit.kind !== 'obstacles';
       const y = original.y_cm + dy;
       item.x_cm = this._snapAxis(original.x_cm + dx, box.w, 0, [y, box.d], [hit], free, byCentre);

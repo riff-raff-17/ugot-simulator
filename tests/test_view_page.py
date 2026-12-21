@@ -1352,6 +1352,58 @@ def test_turned_card_stays_against_its_wall(page: Page, served):
     assert footprint.x_cm - footprint.width_cm / 2 == pytest.approx(0)
 
 
+def test_card_dragged_past_its_wall_stays_against_it(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    # The 2nd card, against the right wall, facing left.
+    card = arena.cards[1]
+    page.mouse.click(*on_page(page, arena, card.x_cm, card.y_cm))
+    expect(page.locator("#editor-selected-title")).to_have_text("Card 2")
+    x = chosen_field(page, "x, cm")
+    page.mouse.down()
+    # Off the wall first, so that each check below sees it come back.
+    off_wall = arena.width_cm - 20
+    page.mouse.move(*on_page(page, arena, off_wall, card.y_cm), steps=5)
+    expect(x).to_have_value(f"{off_wall:g}")
+
+    # Within reach of the wall's edge, which it could meet from outside.
+    page.mouse.move(*on_page(page, arena, arena.width_cm + 0.5, card.y_cm), steps=5)
+    expect(x).to_have_value(str(card.x_cm))
+    page.mouse.move(*on_page(page, arena, off_wall, card.y_cm), steps=5)
+    expect(x).to_have_value(f"{off_wall:g}")
+    # Beyond reach, by the grid past the wall.
+    page.mouse.move(*on_page(page, arena, arena.width_cm + 30, card.y_cm), steps=5)
+    expect(x).to_have_value(str(card.x_cm))
+    page.mouse.up()
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+
+
+def test_card_turned_while_held_is_dragged_against_a_wall_as_turned(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    # The 2nd card, against the right wall, facing left.
+    card = arena.cards[1]
+    page.mouse.click(*on_page(page, arena, card.x_cm, card.y_cm))
+    expect(page.locator("#editor-selected-title")).to_have_text("Card 2")
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, arena.width_cm - 20, card.y_cm), steps=5)
+    expect(chosen_field(page, "x, cm")).to_have_value(f"{arena.width_cm - 20:g}")
+    page.keyboard.press("r")
+    page.mouse.move(*on_page(page, arena, arena.width_cm + 30, card.y_cm), steps=5)
+    page.mouse.up()
+
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+    page.locator("#editor-name").fill("turned")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    footprint = simulation.arena.cards[1].footprint()
+    assert footprint.x_cm + footprint.width_cm / 2 == pytest.approx(
+        arena.width_cm, abs=0.01
+    )
+
+
 def test_undo_keeps_what_is_chosen_where_it_has_moved_to(page: Page, served):
     _, simulation, *_ = served
     arena = simulation.arena
