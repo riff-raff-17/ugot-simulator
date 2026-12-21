@@ -92,7 +92,9 @@ export class Robot {
     // arm's top, facing +y, runs along z from `strip.from` to `strip.to`,
     // `strip.width` across centred on x = 0, and nothing on it is higher
     // than `strip.y`; `backward`, -1 or 1, is the way along z towards
-    // the robot's back.
+    // the robot's back. `lights`: the light strips, from height `bottom`
+    // to `top`, each centred on its side of the controller, `frontLength`
+    // long on the front and back and `sideLength` on the left and right.
     this.places = { arms: [] };
     // The light strips' materials, and their halos', by side.
     this._lights = {};
@@ -278,6 +280,12 @@ export class Robot {
   _buildLights() {
     const { frontLength, sideLength, height, below, out, glow } = LIGHT_STRIP;
     const y = BODY_TOP - below;
+    this.places.lights = {
+      bottom: y - height / 2,
+      top: y + height / 2,
+      frontLength,
+      sideLength,
+    };
     const strips = {
       front: [frontLength, 0, -CONTROLLER.length / 2],
       back: [frontLength, 0, CONTROLLER.length / 2],
