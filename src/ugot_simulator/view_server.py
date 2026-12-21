@@ -3,8 +3,9 @@ simulation's state to the page as server-sent events (ADR-0026).
 
 `ViewServer` reads the simulation, through `Simulation.snapshot` and
 `Simulation.arena`, and changes only its arena, when a page saves one,
-or uses or deletes an arena file (ADR-0026), and whether a program
-starting leaves the robot where it is (`keep_position`, ADR-0021).
+or uses or deletes an arena file (ADR-0026), whether a program
+starting leaves the robot where it is (`keep_position`, ADR-0021), and
+the screen, when a page touches it (`Controller.touch`, ADR-0035).
 Each page holds one `/state` stream, which sends, in this order:
 
 - `arena`: the arena and the robot's shape, as `arena_message` returns
@@ -12,6 +13,9 @@ Each page holds one `/state` stream, which sends, in this order:
   editor needs (`editing`); then again each time the arena changes.
 - `keep-position`: whether `keep_position` is set, `{"keep": true}`,
   then again each time `ViewServer.set_keep_position` is called.
+- `controller`: the screen and lights, as `Controller.message` gives
+  them, then again when they've changed, at most once each
+  `SEND_INTERVAL_S`.
 - `warning`: every warning `WarningLog` keeps, then each new one, with
   whether a program drew it.
 - `program`, each time `WarningLog.program_started` is called: the
@@ -20,12 +24,12 @@ Each page holds one `/state` stream, which sends, in this order:
   `SEND_INTERVAL_S`.
 
 A browser reconnects a stream that ends, such as when the simulator
-restarts, and is sent the arena, `keep-position`, the warnings and the
-state again.
+restarts, and is sent the arena, `keep-position`, `controller`, the
+warnings and the state again.
 
-The requests that read or change arena files, or `keep_position`, are
-taken only from a page this server served, on this computer (invariant:
-edits-from-this-computer):
+The requests that read or change arena files, `keep_position` or the
+screen are taken only from a page this server served, on this computer
+(invariant: edits-from-this-computer):
 
 - `GET /arenas`: the arena folder, the arena files in it
   (`ViewServer.arena_files`), and the one in use, `null` for the
@@ -40,6 +44,8 @@ edits-from-this-computer):
 - `POST /arena/delete`, with `{"file": "..."}`: `ViewServer.delete`.
 - `POST /keep-position`, with `{"keep": true}` or `false`:
   `ViewServer.set_keep_position`, answered with it.
+- `POST /touch-screen`, with `{}`: `Controller.touch`, answered with
+  `{}`.
 
 Any page may also `GET /card-picture`, with a face card's `face`,
 `emotion` and `mask`, a hand card's `hand`, or a text card's lines, top
@@ -107,6 +113,7 @@ from ugot_simulator.arena_file import (
     save_arena,
     track_ends,
 )
+from ugot_simulator.controller import Controller
 from ugot_simulator.simulation import START_BLOCKED, Simulation, Snapshot
 
 # The port the view is served on, unless the caller gives another.
@@ -329,6 +336,7 @@ class ViewServer(ThreadingHTTPServer):
         arena_path: Path | None,
         arena_folder: Path,
         keep_position: threading.Event | None = None,
+        controller: Controller | None = None,
     ) -> None:
         """`arena_value` is the simulation's arena as an arena file's
         JSON, and `arena_path` the file it was read from, which `save`
@@ -337,7 +345,8 @@ class ViewServer(ThreadingHTTPServer):
         deleted and saved as new; both paths are absolute.
         `keep_position` is the view's Keep position box, which the
         `FakeRobot` serving `simulation` reads, and `set_keep_position`
-        changes; `None`, one of its own.
+        changes; `None`, one of its own. `controller` is the screen and
+        lights that `FakeRobot` changes too; `None`, one of its own.
 
         Raises `OSError` when the port can't be opened, such as when
         another program already listens on it.
@@ -357,6 +366,7 @@ class ViewServer(ThreadingHTTPServer):
         # stream sends a change undone before it looked.
         self.keep_position_changes = 0
         self._keep_position_lock = threading.Lock()
+        self.controller = Controller() if controller is None else controller
         # Held while the arena, or a file, changes.
         self._changing = threading.Lock()
         # The connections from other computers open now: no more than
@@ -749,6 +759,7 @@ class _Handler(BaseHTTPRequestHandler):
             "/arena/use",
             "/arena/delete",
             "/keep-position",
+            "/touch-screen",
         ):
             self.send_error(404)
             return
@@ -764,6 +775,9 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self.server.set_keep_position(keep)
             self._send_json(200, {"keep": keep})
+        elif path == "/touch-screen":
+            self.server.controller.touch()
+            self._send_json(200, {})
         elif path == "/arena/check":
             arena, problems = self.server.check(request)
             answer = {
@@ -896,6 +910,7 @@ class _Handler(BaseHTTPRequestHandler):
         editing = {"allowed": self._from_this_computer(), **_EDITING}
         arena_sent = None
         keep_changes_sent = None
+        controller_changes_sent = None
         try:
             self.wfile.write(f"retry: {_RETRY_MS}\n\n".encode())
             while not server.closed.is_set():
@@ -918,6 +933,9 @@ class _Handler(BaseHTTPRequestHandler):
                     # Read first: a newer change than this is sent again.
                     keep_changes_sent = server.keep_position_changes
                     self._send("keep-position", {"keep": server.keep_position.is_set()})
+                if server.controller.changes != controller_changes_sent:
+                    controller_changes_sent, message = server.controller.message()
+                    self._send("controller", message)
                 programs, messages = server.warning_log.read()
                 if programs != programs_seen:
                     self._send("program", {})

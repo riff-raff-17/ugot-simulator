@@ -32,7 +32,10 @@
     position: absolute; inset: 0; margin: auto; height: fit-content;
     max-width: 28em; padding: 1em; text-align: center;
   }
+  /* A column, so the warnings can take what's left of its height
+     (`#warnings`). */
   #panel {
+    display: flex; flex-direction: column;
     width: var(--panel-width); flex: none; overflow-y: auto; padding: var(--panel-padding);
     box-sizing: border-box; background: var(--panel);
     box-shadow: 0 0 12px rgba(0, 0, 0, 0.12);
@@ -79,10 +82,22 @@
     background: var(--accent); border-color: var(--accent); color: #fff;
   }
   #camera-picture {
-    display: block; width: 100%; height: auto; margin-top: 8px;
+    display: block; width: 100%; height: auto;
     border-radius: 6px; background: #eef1f4;
   }
-  #camera-picture[hidden] { display: none; }
+  #view-show { margin-top: 8px; }
+  /* A heading that folds its section away, with a triangle before it. */
+  details > summary { list-style: none; cursor: pointer; }
+  details > summary::-webkit-details-marker { display: none; }
+  details > summary h2 { display: flex; align-items: center; gap: 6px; }
+  details > summary h2::before {
+    content: ""; border-left: 5px solid currentColor;
+    border-top: 4px solid transparent; border-bottom: 4px solid transparent;
+    transition: transform 0.15s;
+  }
+  details[open] > summary h2::before { transform: rotate(90deg); }
+  #screen { display: block; width: 100%; border-radius: 6px; }
+  #screen.touchable { cursor: pointer; }
   #doing { font-weight: 600; }
   #blocked {
     background: var(--warn-bg); color: var(--warn-text);
@@ -93,7 +108,18 @@
   dd { margin: 0; font-variant-numeric: tabular-nums; }
   #wheels { white-space: pre; }
   #skipped-note { color: var(--muted); margin: 0 0 8px; }
-  #warnings { padding: 0; margin: 0; list-style: none; }
+  /* Only the warnings scroll, so what's above them stays in view, down
+     to their least height; in a window too short for that, the whole
+     panel scrolls. */
+  #watching { flex: 1 0 auto; display: flex; flex-direction: column; }
+  #watching > :not(#warnings) { flex: none; }
+  /* Spaced as if the panel's margins met, as they do outside a column. */
+  #panel > h1, #connection { margin-bottom: 0; }
+  #watching-above > :last-child { margin-bottom: 0; }
+  #warnings {
+    flex: 1 1 0; min-height: 120px; overflow-y: auto;
+    padding: 0; margin: 0; list-style: none;
+  }
   #warnings li {
     background: var(--warn-bg); color: var(--warn-text);
     padding: 6px 8px; border-radius: 6px; margin-bottom: 6px;
@@ -140,9 +166,7 @@
   #garage input[type="color"] { width: 100%; height: 28px; padding: 0 2px; }
   #garage .show { margin: 8px 0; }
   /* While the garage is open, its buttons stay at the panel's foot, and
-     what's above them scrolls. Without `:has()` (Firefox before 121)
-     they sit after the pictures instead. */
-  #panel:has(> #garage:not([hidden])) { display: flex; flex-direction: column; }
+     what's above them scrolls. */
   #garage { flex: 1 0 auto; display: flex; flex-direction: column; }
   #garage-actions {
     position: sticky; bottom: calc(-1 * var(--panel-padding));
@@ -255,6 +279,7 @@
   <p id="connection">Connecting to the simulator…</p>
 
   <div id="watching">
+  <div id="watching-above">
   <h2>Arena</h2>
   <div id="arena-files" hidden>
     <select id="arena-file" aria-label="Arena"></select>
@@ -275,17 +300,16 @@
   <button type="button" id="edit-arena" disabled>Edit arena</button>
   <p id="edit-arena-note" class="note" hidden></p>
 
-  <h2>Camera</h2>
+  <h2>View</h2>
   <div class="segmented" role="group" aria-label="Camera">
     <button type="button" data-camera="orbit" aria-pressed="true">Orbit</button>
     <button type="button" data-camera="top" aria-pressed="false">Top-down</button>
     <button type="button" data-camera="follow" aria-pressed="false">Follow</button>
   </div>
 
-  <h2>Show</h2>
   <!-- autocomplete="off": the page starts with everything shown, so a
        reload mustn't restore an unticked box. -->
-  <div class="show">
+  <div class="show" id="view-show">
     <div class="row">
       <label><input type="checkbox" id="trail" checked autocomplete="off"> Trail</label>
       <button type="button" id="clear-trail" class="link">Clear</button>
@@ -294,10 +318,7 @@
     <label><input type="checkbox" id="card-labels" checked autocomplete="off"> Card labels</label>
     <!-- view.js's `showLookChoices` shows it. -->
     <label hidden><input type="checkbox" id="name-tag" checked autocomplete="off"> Name tag</label>
-    <label><input type="checkbox" id="robot-camera" checked autocomplete="off"> Robot's camera</label>
   </div>
-  <canvas id="camera-picture" role="img" aria-label="What the robot's camera sees"
-          width="640" height="480"></canvas>
 
   <h2>Robot</h2>
   <!-- Ticked or not by the simulator's `keep-position` event; usable
@@ -316,6 +337,21 @@
     <dt>Wheels</dt><dd id="wheels"></dd>
     <dt>Distance</dt><dd id="distance"></dd>
   </dl>
+
+  <!-- Each starts open on every load, as the boxes above start ticked;
+       folded, it isn't drawn. -->
+  <details id="camera-section" open>
+    <summary><h2>Robot's camera</h2></summary>
+    <canvas id="camera-picture" role="img" aria-label="What the robot's camera sees"
+            width="640" height="480"></canvas>
+  </details>
+  <details id="screen-section" open>
+    <summary><h2>Screen and lights</h2></summary>
+    <!-- screen.js draws it; view.js's `onArena` makes it clickable where
+         this computer may touch it. -->
+    <canvas id="screen" role="img" aria-label="The robot's screen and lights"></canvas>
+  </details>
+  </div>
 
   <h2>Warnings</h2>
   <p id="skipped-note" hidden>Your program carries on past a skipped call, and
@@ -394,7 +430,7 @@
     <p class="note">Drag to turn the robot round, and scroll to zoom.
       Point at a picture to try it on the robot; click it to keep it.
       Its look is only for show, and kept in this browser. To hide its
-      name above it in the arena, untick Name tag under Show.</p>
+      name above it in the arena, untick Name tag under View.</p>
     <label class="field">Name
       <input type="text" id="garage-name" autocomplete="off" placeholder="Rover"></label>
     <div class="show">

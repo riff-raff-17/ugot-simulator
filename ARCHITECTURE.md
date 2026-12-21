@@ -54,6 +54,9 @@ camera's pictures and vision's answers come as late as the robot's
 ([0027](docs/decisions/0027-vision-answers-as-late-as-the-robots.md)),
 and a model just loaded is ready as late
 ([0030](docs/decisions/0030-a-model-just-loaded-is-ready-as-late-as-the-robots.md)).
+The screen's and lights' requests change state of their own, which the
+view server reads and a program starting leaves as it is
+([0035](docs/decisions/0035-the-view-shows-the-robots-screen-and-lights.md)).
 
 ### Simulation
 
@@ -80,9 +83,11 @@ the simulator's own picture
 It changes nothing but the arena, which its editor and arena list
 change through the view server
 ([0026](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)),
-and the Keep position box
-([0021](docs/decisions/0021-keep-position-box-in-the-view.md)), so it
-can change without changing the rest of the simulation.
+the Keep position box
+([0021](docs/decisions/0021-keep-position-box-in-the-view.md)), and
+the robot's screen, which a click on the panel's touches
+([0035](docs/decisions/0035-the-view-shows-the-robots-screen-and-lights.md)),
+so it can change without changing the rest of the simulation.
 
 ## Platforms and SDK versions
 
@@ -115,8 +120,9 @@ can change without changing the rest of the simulation.
   answered only when the move has ended, as on the real robot (see
   [Robot behaviour](docs/robot-behaviour.md)).
 - **edits-from-this-computer**: The view server lists, checks, saves,
-  uses or deletes arena files, or changes Keep position, only for a
-  request from a page it served, on the computer it runs on. From another computer or another web
+  uses or deletes arena files, changes Keep position, or touches the
+  screen, only for a request from a page it served, on the computer it
+  runs on. From another computer or another web
   page, the view only watches.
 
 ## Glossary
@@ -168,6 +174,14 @@ can change without changing the rest of the simulation.
   ([0024](docs/decisions/0024-robot-looks-kept-in-each-browser.md)).
   Not a model, which is the robot's build.
 - **Garage**: the view's mode for choosing the robot's look.
+- **Screen**: the touch screen on the robot's controller, which
+  programs write text on, fill with a colour and play emotions on
+  ([0035](docs/decisions/0035-the-view-shows-the-robots-screen-and-lights.md)).
+- **Emotion**: an animation the screen plays, by its name in
+  `screen_display_emotion`. Not a face card's emotion, the face's
+  expression that vision reports.
+- **Lights**: the four light strips on the sides of the robot's
+  controller, which programs colour and make breathe or flash.
 
 ## Decisions
 
@@ -203,3 +217,4 @@ can change without changing the rest of the simulation.
 - [0030: A model just loaded is ready as late as the robot's](docs/decisions/0030-a-model-just-loaded-is-ready-as-late-as-the-robots.md)
 - [0031: Line following measures tracks from a picture of their own, from the near row](docs/decisions/0031-line-following-sees-tracks-from-the-near-row.md)
 - [0032: Faces, hands and text are cards reported whole; hands make the robot's thirteen gestures, with limits by gesture](docs/decisions/0032-hands-make-the-robots-gestures-with-limits-by-gesture.md)
+- [0035: The simulator keeps the robot's screen and lights, and the view shows them](docs/decisions/0035-the-view-shows-the-robots-screen-and-lights.md)

@@ -813,3 +813,35 @@ def test_keep_position_from_another_web_page_is_refused(served):
     )
     assert status == 403
     assert not server.keep_position.is_set()
+
+
+def test_the_screen_and_lights_are_sent_and_again_when_they_change(served):
+    server, *_ = served
+    stream = get(server, "/state")
+    assert next_event(stream, "controller")["screen"]["menu"] is True
+
+    server.controller.print_text("Hi", "#ffffff", False)
+    screen = next_event(stream, "controller")["screen"]
+    assert (screen["menu"], screen["lines"]) == (
+        False,
+        [[{"text": "Hi", "colour": "#ffffff"}]],
+    )
+
+
+def test_a_touch_brings_the_menu_back_and_every_page_is_told(served):
+    server, *_ = served
+    server.controller.print_text("Hi", "#ffffff", False)
+    stream = get(server, "/state")
+    assert next_event(stream, "controller")["screen"]["menu"] is False
+
+    assert edit(server, "POST", "/touch-screen", {}) == (200, {})
+    assert next_event(stream, "controller")["screen"]["menu"] is True
+
+
+# invariant: edits-from-this-computer
+def test_a_touch_from_another_web_page_is_refused(served):
+    server, *_ = served
+    server.controller.print_text("Hi", "#ffffff", False)
+    status, _ = edit(server, "POST", "/touch-screen", {}, origin="http://example.com")
+    assert status == 403
+    assert server.controller.message()[1]["screen"]["menu"] is False

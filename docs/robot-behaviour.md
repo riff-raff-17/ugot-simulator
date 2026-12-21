@@ -166,6 +166,80 @@ on top. Both faces are 18 ahead of the back of the controller block,
 the camera's centre 7.5 above the floor and the distance sensor's 3.
 The readings above were taken with the distance sensor on top.
 
+## Controller
+
+### Screen
+
+- The screen, on top of the controller, is 5 cm along the robot and
+  4 cm across. Until a program draws on it, it shows the robot's own
+  touch menu. Touching it brings the menu back, ending what a program
+  drew, background colour included, and so does `stopDisplayUI`, which
+  the SDK never sends. A program connecting or ending leaves the screen
+  as it is.
+- Every `screen_` request was answered at once, in 0.01 to 0.16 s
+  (once 0.33 s): `success`, and `Ok.` for `screen_display_emotion`,
+  before its emotion played. A name it doesn't know also answered
+  `Ok.`, and showed nothing.
+- `screen_clear` makes the screen black, but keeps its background
+  colour: the next text brings it back, on its own (seen twice). Text
+  is drawn with its tops towards the robot's right, from the screen's
+  corner at the robot's front right, reading towards its back; capitals
+  are about 3 mm high. `screen_print_text` carries on the line, and
+  `screen_print_text_newline` starts a new line after its text. A line
+  holds 35 digits, and longer text wraps. 12 lines and three quarters
+  of another fit; past that, the text scrolls up, the newest line at
+  the bottom. `screen_display_background` fills the screen with its
+  colour behind the text already there, which stays.
+- An emotion covers the screen with a blue of its own, its eyes white
+  and outlined in orange, upright for someone behind the robot (the
+  UBTECH label below the screen is at the back). It starts with the
+  screen flashing pale blue. Once it ends, the text and background
+  under it show again, with a background sent while it played. Played
+  once, emotions lasted, from a video, to about 0.5 s:
+
+  | Emotion        | Lasted | Shows                                        |
+  |----------------|--------|----------------------------------------------|
+  | WakeUp         | 6.5 s  | eyes opening, blinking, looking around       |
+  | Smile          | 3 s    | eyes arched into a smile                     |
+  | Doubt          | 2.5 s  | eyes tilted, a small mark beside them        |
+  | Search         | 3.5 s  | eyes looking left and right                  |
+  | Breathe        | 6 s    | eyes slowly fading pale and back             |
+  | Blink          | 1 s    | one blink                                    |
+  | Resist         | 2.5 s  | eyes turned away and slanted                 |
+  | Love           | 3 s    | heart eyes, small hearts floating up         |
+  | Anger          | 3 s    | flat-topped eyes, an anger mark              |
+  | Proud          | 2 s    | eyes looking up, an arc above them           |
+  | Ticklish       | 3 s    | squinting, laughing eyes                     |
+  | Weakness       | 4 s    | drooping eyes, with no orange outline        |
+  | Sleep          | 5.5 s  | eyes slowly closing                          |
+  | SleepCirculate | 2.5 s  | no eyes, a "z" drifting up                   |
+  | Switch         | 0.5 s  | a pale flash alone                           |
+
+- Text sent while an emotion plays once ends it, and shows. An emotion
+  on a loop goes on until another emotion is sent, which then plays in
+  its place: text sent meanwhile doesn't show, and neither a background,
+  `screen_clear` nor a program ending stops it (each seen once or
+  twice).
+
+### Lights
+
+- Four strips, each in the middle of one side of the controller block,
+  near its top, facing out: a short one on the front and on the back,
+  and a longer one along each side, under the ports. The SDK's light
+  IDs don't follow the robot: 0 (`top`) is on its right, 1 (`left`) the
+  front, 2 (`right`) the back and 3 (`bottom`) the left.
+- `show_light_rgb` sets the strips it names and leaves the others as
+  they are, at a brightness that falls with the values: red 60 was dim,
+  10 dimmer, 0 off. `show_light_rgb_effect` sets all four: effect 0
+  steady, 1 off, 2 breathing, about once a second and fully dark
+  between, and 3 flashing, about 1.4 times a second, as long on as
+  off. Setting one strip while all four breathe stops the breathing:
+  the other three stay lit, steady. Each request answered `success` in
+  0.01 to 0.05 s.
+- No light is on until a program sets one. A program connecting leaves
+  the lights as they are; one ending turns them off, through the SDK's
+  cleanup, and one killed leaves them on.
+
 ## Camera
 
 On robot software V1.15.2.1.
