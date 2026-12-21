@@ -723,20 +723,32 @@ def test_mat_is_drawn_again_only_when_its_size_or_tracks_change(page: Page):
     )
 
 
-def test_mat_of_an_arena_over_the_size_limit_is_drawn_no_larger(page: Page):
+def test_arena_over_the_size_limit_is_not_drawn(page: Page):
     page.add_init_script(_LIST_CANVAS_UPLOADS)
     page.reload()
     start_editing(page)
+    page.evaluate(_TWO_FRAMES)
+    uploaded = page.evaluate("window.canvasesUploaded")
+    # The mat's picture is the widest canvas, as in
+    # `test_mat_is_drawn_again_only_when_its_size_or_tracks_change`.
+    mat_px = max(uploaded)
+    px_per_cm = mat_px / default_arena().width_cm
+
     width = page.locator("#editor-width")
     width.fill("3000")
     width.dispatch_event("change")
     expect(page.locator("#editor-problems")).to_contain_text("at most")
-    # arena.js's `MAT_MOST_PX`, which the mat's width is drawn at.
-    page.wait_for_function(
-        "window.canvasesUploaded.includes(4096)", timeout=TIMEOUT_S * 1000
-    )
     page.evaluate(_TWO_FRAMES)
-    assert max(page.evaluate("window.canvasesUploaded")) == 4096
+    new = page.evaluate("window.canvasesUploaded")[len(uploaded) :]
+    assert [px for px in new if px >= mat_px] == []
+
+    # A size within it is drawn again.
+    width.fill("310")
+    width.dispatch_event("change")
+    page.wait_for_function(
+        f"window.canvasesUploaded.includes({round(310 * px_per_cm)})",
+        timeout=TIMEOUT_S * 1000,
+    )
 
 
 def test_editor_shows_the_simulators_problems_and_saves_only_without_them(

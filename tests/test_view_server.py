@@ -15,8 +15,9 @@ from dataclasses import replace
 import pytest
 
 from ugot_simulator import card_pictures, mecanum, view_server
-from ugot_simulator.arena import Card, Face, Hand, Text
+from ugot_simulator.arena import MAX_SIDE_CM, Card, Face, Hand, Text
 from ugot_simulator.arena_file import (
+    arena_from_json,
     default_arena,
     default_arena_json,
     load_arena,
@@ -375,6 +376,20 @@ def test_check_says_what_isnt_an_arena_and_whether_the_start_is_clear(served):
     _, answer = edit(server, "POST", "/arena/check", value)
     assert answer["problems"] == [
         {"message": START_BLOCKED, "things": [["start", 0]], "at": [35, 210]}
+    ]
+
+
+@pytest.mark.parametrize("side", [MAX_SIDE_CM + 1, 0])
+def test_check_sends_no_arena_to_draw_with_a_side_out_of_range(served, side):
+    server, *_ = served
+    value = default_value()
+    value["width_cm"] = side
+
+    _, answer = edit(server, "POST", "/arena/check", value)
+    assert answer["arena"] is None
+    assert answer["track_ends"] is None
+    assert [problem["message"] for problem in answer["problems"]] == [
+        problem.message for problem in arena_from_json(value).problems()
     ]
 
 
