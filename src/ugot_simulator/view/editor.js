@@ -4,9 +4,11 @@
 // a curve stays a curve. Each change is sent to the view server's
 // `/arena/check`, one at a time, the newest change next; its answer
 // lists the problems, and has the arena as the `arena` event sends it,
-// curves made into points, which the 3D view draws. The rules are the
-// simulator's alone: nothing here decides what's a problem. Saving sends
-// the draft to `/arena` (view_server.py's module docstring has both).
+// curves made into points, which the 3D view draws, unless
+// `ViewServer.check` gives none: the 3D view then keeps the arena it
+// drew last. The rules are the simulator's alone: nothing here decides
+// what's a problem. Saving sends the draft to `/arena` (view_server.py's
+// module docstring has both).
 //
 // The 3D view shows the arena; a canvas over it shows the editor's
 // handles, outlines and problems, in arena centimetres turned into
