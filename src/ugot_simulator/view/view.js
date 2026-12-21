@@ -9,6 +9,7 @@ import { buildArena, disposeArena, sceneX, sceneZ } from './arena.js';
 import { Editor } from './editor.js';
 import { Robot } from './robot.js';
 import { ScreenAndLights } from './screen.js';
+import { Sound, SoundMarks, soundLabel } from './sound.js';
 
 // How far behind the newest state the robot is drawn, in seconds. The
 // robot is drawn between the two states either side of that moment, so
@@ -43,7 +44,7 @@ const elements = Object.fromEntries(
     'edit-arena', 'edit-arena-note', 'arena-files', 'arena-file', 'use-arena',
     'delete-arena', 'delete-arena-check', 'delete-arena-question', 'delete-arena-yes',
     'delete-arena-no', 'arena-status', 'arena-folder', 'keep-position', 'open-garage', 'toggle-panel', 'panel',
-    'name-tag', 'screen']
+    'name-tag', 'screen', 'sound', 'sound-name', 'sound-left']
     .map((id) => [id, document.getElementById(id)]),
 );
 const cameraButtons = document.querySelectorAll('[data-camera]');
@@ -66,6 +67,7 @@ let editor = null;
 // and in a browser without WebGL2.
 let garage = null;
 const screenAndLights = new ScreenAndLights(elements.screen);
+const sound = new Sound();
 // Whether this page may touch the screen, as the `arena` event says.
 let touchAllowed = false;
 
@@ -349,6 +351,9 @@ function connect() {
   source.addEventListener('controller', (event) => {
     screenAndLights.set(JSON.parse(event.data), performance.now() / 1000);
   });
+  source.addEventListener('audio', (event) => {
+    sound.set(JSON.parse(event.data), performance.now() / 1000);
+  });
   source.addEventListener('warning', (event) => onWarning(JSON.parse(event.data)));
   source.addEventListener('program', onProgram);
   source.addEventListener('state', (event) => onState(JSON.parse(event.data)));
@@ -386,7 +391,7 @@ function onWarning({ message, from_program: fromProgram }) {
   const item = document.createElement('li');
   item.textContent = message;
   elements.warnings.append(item);
-  // The note explains skipped calls, which are the warnings programs draw.
+  // The note explains the warnings programs draw.
   if (fromProgram) elements['skipped-note'].hidden = false;
 }
 
@@ -413,13 +418,31 @@ function onState(state) {
   showInPanel(state);
 }
 
+// Names `playing`, as `Sound.at` returns it, in the panel, with a bar
+// for the share of it left; speech not yet heard, dimmed.
+function showSound(playing) {
+  const name = playing ? soundLabel(playing) : 'Silent';
+  if (elements['sound-name'].textContent !== name) {
+    elements['sound-name'].textContent = name;
+    elements['sound-name'].title = playing ? name : '';
+  }
+  elements.sound.classList.toggle('silent', !playing);
+  elements.sound.classList.toggle('quiet', !playing?.heard);
+  elements['sound-left'].style.width = `${100 * (playing?.left ?? 0)}%`;
+}
+
 function frame(nowMs) {
   requestAnimationFrame(frame);
   const nowS = nowMs / 1000;
-  if (!elements.panel.classList.contains('closed')) screenAndLights.draw(nowS);
+  const playing = sound.at(nowS);
+  if (!elements.panel.classList.contains('closed')) {
+    screenAndLights.draw(nowS);
+    showSound(playing);
+  }
   if (!view) return;
   view.setLights(screenAndLights.lightColours(nowS));
   view.setScreenColour(screenAndLights.background());
+  view.setSound(playing);
   if (garage?.open) {
     try {
       garage.render(nowS);
@@ -546,6 +569,8 @@ class View {
     this._cardLabelsShown = true;
     // Whether the robot's name tag is drawn, if its look has one.
     this._nameTagShown = true;
+    // The rings and speech bubble, moved to each robot `dressRobot` builds.
+    this._soundMarks = new SoundMarks();
     this._renderer = new THREE.WebGLRenderer({ antialias: true });
     this._renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this._renderer.shadowMap.enabled = true;
@@ -687,11 +712,15 @@ class View {
     if (!this._robotShape) return;
     if (this._robot) {
       this._scene.remove(this._robot.object);
+      // Not the robot's to free.
+      this._robot.object.remove(this._soundMarks.object);
       this._robot.dispose();
     }
     this._robot = this._newRobot(this._robotShape);
     this._robot.object.visible = false;
     if (this._robot.nameTag) this._robot.nameTag.visible = this._nameTagShown;
+    this._soundMarks.setShape(this._robotShape);
+    this._robot.object.add(this._soundMarks.object);
     this._scene.add(this._robot.object);
   }
 
@@ -788,6 +817,13 @@ class View {
   // Draws the heading arrow in `colour`, as `Robot.setScreenColour` takes it.
   setScreenColour(colour) {
     this._robot?.setScreenColour(colour);
+  }
+
+  // Shows `playing`, as `Sound.at` returns it, on the robot: rings while
+  // it plays, and for speech a bubble, which takes the name tag's place.
+  setSound(playing) {
+    const speaking = this._soundMarks.update(playing);
+    if (this._robot?.nameTag) this._robot.nameTag.visible = this._nameTagShown && !speaking;
   }
 
   // Draws the robot's name tag or hides it, on this robot and the next.

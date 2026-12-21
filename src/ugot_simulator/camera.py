@@ -123,8 +123,8 @@ class Pace:
     """Holds back the camera's and vision's answers so each goes out its
     time after its request came, as the robot's do, however long working
     it out took (ADR-0027), and a model just loaded until it's ready
-    (ADR-0030). Unpaced, they go out at once, and models are ready at
-    once.
+    (ADR-0030); and audio's, by the robot's delays (ADR-0037). Unpaced,
+    they go out at once, and models are ready at once.
 
     `clock` and `sleep` are in seconds, as `time.perf_counter` and
     `time.sleep` are. Not `time.monotonic`, which on Windows before
@@ -145,6 +145,11 @@ class Pace:
         # first load counts as one.
         self._first_load = True
         self._lock = threading.Lock()
+
+    @property
+    def paced(self) -> bool:
+        """Whether answers go out as late as the robot's."""
+        return self._paced
 
     def now(self) -> float:
         """Returns when a request comes, for `answer` and `ready_s`."""

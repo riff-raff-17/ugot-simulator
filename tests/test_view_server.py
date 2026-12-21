@@ -877,6 +877,24 @@ def test_the_screen_and_lights_are_sent_and_again_when_they_change(served):
     )
 
 
+def test_what_plays_is_sent_and_again_when_it_changes(served):
+    server, *_ = served
+    stream = get(server, "/state")
+    assert next_event(stream, "audio") == {"playing": None}
+
+    server.audio.play("speech", "Hello", 2.0, 1.5)
+    playing = next_event(stream, "audio")["playing"]
+    assert (playing["kind"], playing["name"], playing["heard_after_s"]) == (
+        "speech",
+        "Hello",
+        1.5,
+    )
+    assert playing["length_s"] == pytest.approx(3.5)
+
+    server.audio.stop()
+    assert next_event(stream, "audio") == {"playing": None}
+
+
 def test_a_touch_brings_the_menu_back_and_every_page_is_told(served):
     server, *_ = served
     server.controller.print_text("Hi", "#ffffff", False)
