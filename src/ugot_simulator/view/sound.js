@@ -1,13 +1,17 @@
 // What the robot plays, from the `audio` event (view_server.py's module
 // docstring): a line in the panel naming it, with a bar for the time it
 // has left, and on the 3D robot, rings spreading while it plays and a
-// speech bubble with the words while speech is heard (ADR-0037). The
-// view plays nothing: the robot's sounds are UBTECH's.
+// bubble: with the words while speech is heard, or a note and the
+// sound's or tone's name (ADR-0037). The view plays nothing: the
+// robot's sounds are UBTECH's.
 
 import * as THREE from 'three';
 
 // `play_tone`'s beats, by how a tone's name ends.
-const BEATS = { '1-8': '⅛ beat', '1-4': '¼ beat', '1-2': '½ beat', 2: '2 beats' };
+const BEATS = { '1-8': '⅛', '1-4': '¼', '1-2': '½', 2: '2' };
+// Before a sound's or tone's name in its bubble, so it isn't read as
+// speech.
+const NOTE = '♪';
 
 // The rings, flat at the robot's top: how many spread at once, how long
 // each takes to spread, in seconds, and how far, in cm, out from the
@@ -67,13 +71,32 @@ export class Sound {
 export function soundLabel(playing) {
   if (playing.kind === 'speech') return `Saying “${playing.name}”`;
   if (playing.kind === 'tone') {
-    const [note, ...beat] = playing.name.split('-');
-    return `Tone ${note}, ${BEATS[beat.join('-')] ?? beat.join('-')}`;
+    const { note, beat } = toneParts(playing.name);
+    return `Tone ${note}, ${beat} beat${beat === BEATS[2] ? 's' : ''}`;
   }
   return `Sound “${playing.name}”`;
 }
 
-// The rings and the speech bubble, over the robot. `object` goes in the
+// Returns what the bubble over the robot shows for `playing`, as
+// `Sound.at` returns it.
+function bubbleText(playing) {
+  if (playing.kind === 'speech') return playing.name;
+  if (playing.kind === 'tone') {
+    const { note, beat } = toneParts(playing.name);
+    return `${NOTE} ${note} ${beat}`;
+  }
+  return `${NOTE} ${playing.name}`;
+}
+
+// Returns a tone's note and its beat as `BEATS` writes it, from its
+// name, `NOTE-BEAT`.
+function toneParts(name) {
+  const [note, ...rest] = name.split('-');
+  const beat = rest.join('-');
+  return { note, beat: BEATS[beat] ?? beat };
+}
+
+// The rings and the bubble, over the robot. `object` goes in the
 // robot's object, so it moves with the robot and is hidden with it.
 export class SoundMarks {
   constructor() {
@@ -95,8 +118,8 @@ export class SoundMarks {
       return ring;
     });
     this._bubble = null;
-    // The words `_bubble` shows.
-    this._words = null;
+    // The text `_bubble` shows.
+    this._text = null;
     this._topCm = 0;
     this._reachCm = 0;
   }
@@ -122,10 +145,10 @@ export class SoundMarks {
       ring.scale.set(radius, 1, radius);
       ring.material.opacity = 0.8 * (1 - t);
     });
-    const speaking = sounding && playing.kind === 'speech';
-    if (speaking && playing.name !== this._words) this._showBubble(playing.name);
-    if (this._bubble) this._bubble.visible = speaking;
-    return speaking;
+    const text = sounding ? bubbleText(playing) : null;
+    if (text !== null && text !== this._text) this._showBubble(text);
+    if (this._bubble) this._bubble.visible = text !== null;
+    return text !== null;
   }
 
   // Frees the GPU memory the marks hold.
@@ -135,10 +158,10 @@ export class SoundMarks {
     this._disposeBubble();
   }
 
-  _showBubble(words) {
+  _showBubble(text) {
     this._disposeBubble();
-    this._words = words;
-    const canvas = bubbleCanvas(words);
+    this._text = text;
+    const canvas = bubbleCanvas(text);
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     const bubble = new THREE.Sprite(
@@ -164,7 +187,7 @@ export class SoundMarks {
         bubble.updateMatrixWorld();
       } catch (error) {
         bubble.visible = false;
-        console.warn('The speech bubble could not be drawn, so it is hidden.', error);
+        console.warn('The sound\'s bubble could not be drawn, so it is hidden.', error);
       }
     };
     bubble.position.y = this._topCm + BUBBLE_ABOVE_CM;
@@ -180,16 +203,16 @@ export class SoundMarks {
     this._bubble.material.map.dispose();
     this._bubble.material.dispose();
     this._bubble = null;
-    this._words = null;
+    this._text = null;
   }
 }
 
-// Returns a canvas with a speech bubble showing `words`, with its tail
+// Returns a canvas with a bubble showing `text`, with its tail
 // at the middle of its bottom edge.
-function bubbleCanvas(words) {
+function bubbleCanvas(text) {
   const measure = document.createElement('canvas').getContext('2d');
   measure.font = BUBBLE_FONT;
-  const lines = wrap(measure, words, BUBBLE_WIDEST_PX);
+  const lines = wrap(measure, text, BUBBLE_WIDEST_PX);
   const textWidth = Math.max(...lines.map((line) => measure.measureText(line).width));
   const canvas = document.createElement('canvas');
   canvas.width = Math.ceil(Math.max(textWidth, BUBBLE_LINE_PX) + 2 * BUBBLE_PAD_PX);
@@ -219,15 +242,15 @@ function bubbleCanvas(words) {
   return canvas;
 }
 
-// Returns `words` in lines no wider than `width` in `context`'s font:
+// Returns `text` in lines no wider than `width` in `context`'s font:
 // broken between words, or inside a word too wide for a line, as text
 // without spaces is; at most `BUBBLE_LINES`, the last ending in "…" if
 // any are left out.
-function wrap(context, words, width) {
+function wrap(context, text, width) {
   const fits = (text) => context.measureText(text).width <= width;
   const lines = [];
   let line = '';
-  for (const word of words.split(/\s+/).filter(Boolean)) {
+  for (const word of text.split(/\s+/).filter(Boolean)) {
     const joined = line ? `${line} ${word}` : word;
     if (fits(joined)) {
       line = joined;

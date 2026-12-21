@@ -50,9 +50,10 @@ paces the robot's delays, which the test suite turns off.
   long ago it started, as 0035's do.
 - The view plays nothing. Its panel names what plays, under the
   screen, with a bar for the time it has left. On the 3D robot, rings
-  spread across the floor round it while something plays, and speech
-  shows in a bubble above it, in the name tag's place, while it's
-  heard.
+  spread across the floor round it while something plays, and a bubble
+  above it, in the name tag's place, shows speech's words while
+  they're heard, or a note and a sound's or tone's name, so sounds are
+  told apart and not taken for speech.
 - Volume, listening, speech recognition and sound direction stay
   skipped.
 
@@ -74,8 +75,10 @@ paces the robot's delays, which the test suite turns off.
   simulation again: the robot plays on.
 - Rings round the robot's top facing the camera: as they spread they
   sink into the floor.
-- The speech bubble beside the name tag: they'd cover each other from
-  some angles.
+- The bubble beside the name tag: they'd cover each other from some
+  angles.
+- Pictures for each sound, such as an animal's emoji: they look
+  different, or not at all, from one computer to the next.
 
 ## Consequences
 

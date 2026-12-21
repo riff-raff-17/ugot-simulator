@@ -569,7 +569,7 @@ class View {
     this._cardLabelsShown = true;
     // Whether the robot's name tag is drawn, if its look has one.
     this._nameTagShown = true;
-    // The rings and speech bubble, moved to each robot `dressRobot` builds.
+    // The rings and bubble, moved to each robot `dressRobot` builds.
     this._soundMarks = new SoundMarks();
     this._renderer = new THREE.WebGLRenderer({ antialias: true });
     this._renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -819,11 +819,11 @@ class View {
     this._robot?.setScreenColour(colour);
   }
 
-  // Shows `playing`, as `Sound.at` returns it, on the robot: rings while
-  // it plays, and for speech a bubble, which takes the name tag's place.
+  // Shows `playing`, as `Sound.at` returns it, on the robot: rings and a
+  // bubble while it plays, the bubble in the name tag's place.
   setSound(playing) {
-    const speaking = this._soundMarks.update(playing);
-    if (this._robot?.nameTag) this._robot.nameTag.visible = this._nameTagShown && !speaking;
+    const bubbleShown = this._soundMarks.update(playing);
+    if (this._robot?.nameTag) this._robot.nameTag.visible = this._nameTagShown && !bubbleShown;
   }
 
   // Draws the robot's name tag or hides it, on this robot and the next.
