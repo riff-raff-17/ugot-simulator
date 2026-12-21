@@ -28,9 +28,14 @@ from ugot_simulator.simulation import START_BLOCKED
 TIMEOUT_S = 5
 
 
-def get(server: view_server.ViewServer, path: str) -> http.client.HTTPResponse:
+def get(
+    server: view_server.ViewServer, path: str, host: str | None = None
+) -> http.client.HTTPResponse:
+    """Sends a GET to `server` at 127.0.0.1. `host` is the `Host` header,
+    by default that address and the port.
+    """
     connection = http.client.HTTPConnection("127.0.0.1", server.port, TIMEOUT_S)
-    connection.request("GET", path)
+    connection.request("GET", path, headers={} if host is None else {"Host": host})
     return connection.getresponse()
 
 
@@ -551,6 +556,50 @@ def test_edit_at_localhost_is_taken(served):
         server, "POST", "/arena/check", default_value(), f"localhost:{server.port}"
     )
     assert (status, answer["problems"]) == (200, [])
+
+
+# invariant: only-addresses-at-loopback
+@pytest.mark.parametrize("path", ["/", "/view.js", "/card-picture?hand=palm", "/state"])
+def test_a_name_pointed_at_this_computer_is_refused(served, path):
+    # As a web page at a name it has pointed at this computer sends it.
+    server, *_ = served
+    answer = get(server, path, f"example.com:{server.port}")
+    assert answer.status == 403
+    assert f"http://localhost:{server.port}" in json.loads(answer.read())["error"]
+
+
+# invariant: only-addresses-at-loopback
+@pytest.mark.parametrize("host", ["localhost", "127.0.0.1"])
+def test_the_view_is_served_at_localhost_and_an_address(served, host):
+    server, *_ = served
+    at = f"{host}:{server.port}"
+    for path in ("/", "/view.js", "/card-picture?hand=palm"):
+        assert get(server, path, at).status == 200
+    assert next_event(get(server, "/state", at), "arena")["editing"]["allowed"]
+
+
+# invariant: only-addresses-at-loopback
+def test_a_name_still_watches_where_other_computers_can(tmp_path):
+    # As another computer that reaches the simulator by its name on the
+    # network, under `--watch-from-network`, sends it.
+    simulation = mecanum.simulation(default_arena())
+    server = view_server.ViewServer(
+        "0.0.0.0",
+        0,
+        simulation,
+        view_server.WarningLog(),
+        default_value(),
+        None,
+        tmp_path,
+    )
+    server.start()
+    try:
+        at = f"example.com:{server.port}"
+        assert get(server, "/", at).status == 200
+        arena = next_event(get(server, "/state", at), "arena")
+        assert arena["editing"]["allowed"] is False
+    finally:
+        server.close()
 
 
 def test_request_larger_than_the_most_read_is_refused_unread(served):

@@ -72,7 +72,9 @@ than on a tick, and a move's request waits until the move ends
 Serves the view on port 8050, at the fake robot's address or, with
 `--watch-from-network`, at every address, and streams it the
 simulation's state as server-sent events
-([0026](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)).
+([0026](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)),
+at the names invariant: only-addresses-at-loopback allows
+([0036](docs/decisions/0036-the-view-answers-names-only-when-on-the-network.md)).
 The view draws it in 3D with three.js
 ([0005](docs/decisions/0005-low-poly-3d-view-with-three-js.md)),
 copied into the package
@@ -124,6 +126,11 @@ so it can change without changing the rest of the simulation.
   screen, only for a request from a page it served, on the computer it
   runs on. From another computer or another web
   page, the view only watches.
+- **only-addresses-at-loopback**: While the view server listens at
+  this computer's loopback alone, it answers a request only when its
+  `Host` is an address or `localhost`, not another name, which a web
+  page could have pointed at this computer
+  ([0036](docs/decisions/0036-the-view-answers-names-only-when-on-the-network.md)).
 
 ## Glossary
 
@@ -218,3 +225,4 @@ so it can change without changing the rest of the simulation.
 - [0031: Line following measures tracks from a picture of their own, from the near row](docs/decisions/0031-line-following-sees-tracks-from-the-near-row.md)
 - [0032: Faces, hands and text are cards reported whole; hands make the robot's thirteen gestures, with limits by gesture](docs/decisions/0032-hands-make-the-robots-gestures-with-limits-by-gesture.md)
 - [0035: The simulator keeps the robot's screen and lights, and the view shows them](docs/decisions/0035-the-view-shows-the-robots-screen-and-lights.md)
+- [0036: The view answers at a name other than `localhost` only when it's on the network](docs/decisions/0036-the-view-answers-names-only-when-on-the-network.md)

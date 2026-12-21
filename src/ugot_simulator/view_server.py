@@ -51,6 +51,10 @@ Any page may also `GET /card-picture`, with a face card's `face`,
 `emotion` and `mask`, a hand card's `hand`, or a text card's lines, top
 first, each as a `text`: its picture, as
 `card_pictures.png` draws it (ADR-0032), at the URL `arena_json` gives.
+
+While the server listens at this computer's loopback alone, it refuses
+every request under a name other than `localhost`
+(invariant: only-addresses-at-loopback).
 """
 
 import ipaddress
@@ -352,6 +356,12 @@ class ViewServer(ThreadingHTTPServer):
         another program already listens on it.
         """
         super().__init__((host, port), _Handler)
+        # Whether only this computer can reach the view: then nobody
+        # watching needs a name other than `localhost`, and a web page
+        # that points one here is refused. ADR-0036.
+        self.at_loopback_alone = ipaddress.ip_address(
+            self.server_address[0]
+        ).is_loopback
         self.simulation = simulation
         self.warning_log = warning_log
         # Replaced whole by `_use`, before the simulation's arena, so a
@@ -723,6 +733,17 @@ class _Handler(BaseHTTPRequestHandler):
         super().send_response(code, message)
 
     def do_GET(self) -> None:
+        # invariant: only-addresses-at-loopback
+        if self.server.at_loopback_alone and not self._at_address_or_localhost():
+            port = self.server.port
+            self._send_json(
+                403,
+                {
+                    "error": f"Open the view at http://127.0.0.1:{port} "
+                    f"or http://localhost:{port}."
+                },
+            )
+            return
         path = urlsplit(self.path).path
         if path == "/state":
             self._stream()
@@ -813,17 +834,21 @@ class _Handler(BaseHTTPRequestHandler):
         )
 
     def _from_this_computer(self) -> bool:
-        """Returns whether the request comes from this computer, to
-        `localhost` or an address rather than another name, which a web
-        page could have pointed here.
+        """Returns whether the request comes from this computer, and
+        `_at_address_or_localhost`.
 
         A forwarder on this computer (`socat`, a proxy) in front of the
         view would make every request it passes on come from this
         computer, and let every viewer edit (invariant:
         edits-from-this-computer). ADR-0026.
         """
-        if not _is_loopback(self.client_address):
-            return False
+        return _is_loopback(self.client_address) and self._at_address_or_localhost()
+
+    def _at_address_or_localhost(self) -> bool:
+        """Returns whether the request's `Host` is `localhost` or an
+        address, rather than another name, which a web page could have
+        pointed here.
+        """
         try:
             hostname = urlsplit(f"//{self.headers.get('Host', '')}").hostname
             if hostname != "localhost":
