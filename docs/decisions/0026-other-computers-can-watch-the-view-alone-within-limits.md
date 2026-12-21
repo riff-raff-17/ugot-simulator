@@ -11,7 +11,7 @@ Students and teachers design arenas by dragging and drawing in the
 view (a design goal in [ARCHITECTURE.md](../../ARCHITECTURE.md#design-goals)).
 A student designs an arena to run programs in, and changes it between
 runs. The view is opened in a browser, VS Code's Integrated Browser, or
-a notebook's frame, in VS Code or Jupyter. `Arena.problems` takes about
+a notebook's frame, in VS Code or Jupyter. The checks take about
 1 ms for the default arena, and 0.3 s for one at the limits (255 props
 and cards, 100 boxes, 960 pieces of track).
 
@@ -40,11 +40,11 @@ has them try again.
   its file's form ([Arena files](../arenas.md)), so a curve stays a
   curve.
 - As the arena changes, the page sends it to the view server to check.
-  The server answers with what `arena_from_json` refuses,
-  `Arena.problems`, and whether the robot's start is clear, and with
-  the arena as the `arena` event sends it, curves made into points,
-  which the editor draws. One check at a time; the newest change goes
-  next. The rules stay in Python alone.
+  The server answers with every problem it finds
+  ([What the simulator checks](../arenas.md#what-the-simulator-checks)),
+  and with the arena as the view's stream sends it, curves made into
+  points, which the editor draws. One check at a time; the newest
+  change goes next. The rules stay in Python alone.
 - Saving sends it again: the server checks it, writes the file, and
   the simulation takes the arena and starts again, as when a program
   starts (0021). Every page gets the new arena. Only an arena with no
@@ -64,7 +64,7 @@ has them try again.
 - The view server is the standard library's `ThreadingHTTPServer`, on
   port 8050 at the fake robot's address, or at every address with
   `ugot-sim --watch-from-network`, which leaves the fake robot and the
-  picture port at `--host`. Each page holds one `/state` stream of
+  picture port at `--host`. Each page holds one stream of
   server-sent events: the arena, and again each time one is saved;
   every warning; and the state every 0.05 s. The page draws the robot
   0.1 s behind the newest state, between the two states either side of
@@ -81,21 +81,22 @@ has them try again.
   - An arena is a JSON file, which `ugot-sim --arena FILE` reads when
     the simulator starts. A file changed other than by the editor is
     used when it's chosen in the view again, or the simulator starts
-    again. The format is
-    [Arena files](../arenas.md); `arena_file.py` reads it.
-  - Its names are those `arena.py` gives the same things, which the
-    `arena` event sends. Values the robot was tested with can be left
-    out.
+    again. The format is [Arena files](../arenas.md).
+  - Its names are those the simulator's code gives the same things,
+    which the view gets too. Values the robot was tested with can be
+    left out.
   - A track's points can include curves, a centre and a turn, drawn as
     short straight pieces, their points rounded to 0.01 cm so another
     track can give the end to share it.
   - What the simulator can't simulate as it should is refused, with
-    every problem listed: `Arena.problems`, which the default arena is
-    held to as well. Boxes and cards stand along the walls, nothing
-    overlaps, tracks meet only at points they list, and sides are at
-    most `MAX_SIDE_CM`.
-  - A card has `tag_id` for its tag. A picture card would have a field
-    of its own in its place.
+    every problem listed
+    ([What the simulator checks](../arenas.md#what-the-simulator-checks)),
+    and the default arena is held to the same checks. Boxes and cards
+    stand along the walls, nothing overlaps, tracks meet only at points
+    they list, and sides have a largest length.
+  - A card has a field for what it shows: `tag_id` for a tag, or
+    another in its place for each other kind of picture
+    ([0032](0032-hands-make-the-robots-gestures-with-limits-by-gesture.md)).
 
 ## Alternatives rejected
 
@@ -103,7 +104,7 @@ has them try again.
   for each change, Ctrl+C, finding the file in Downloads and typing its
   path, spaces and all on Windows. The checks would still need the
   server, or a copy in JavaScript.
-- Checking in JavaScript: a second copy of `Arena.problems`, and of how
+- Checking in JavaScript: a second copy of the checks, and of how
   a curve becomes points, to keep in step with Python's.
 - Using each change as it's made, with no save: the robot goes back to
   its start at every drag, and a half-made arena has problems.
@@ -189,7 +190,7 @@ has them try again.
   the bin instead takes a dependency, or code for each system.
 - Arenas need rotated boxes, cards at any angle or lying flat, or
   tracks that cross anywhere.
-- Students need arenas larger than `MAX_SIDE_CM`.
+- Students need arenas larger than [Arena files](../arenas.md) allows.
 - Students or teachers meet the limit: a class watching one simulator,
   or someone keeping others from watching it.
 - Students can't find the address for other computers to watch at.

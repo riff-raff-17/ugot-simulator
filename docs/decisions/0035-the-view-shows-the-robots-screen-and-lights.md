@@ -32,8 +32,8 @@ simulation's state as server-sent events
   at once. A program starting changes neither, whether or not Keep
   position is ticked. When the simulator starts, the screen shows the
   menu (below) and the lights are off.
-- The view server sends that state as an event of its own,
-  `controller`, each time it changes, at most once each time it sends
+- The view server sends that state as an event of its own, each time
+  it changes, at most once each time it sends
   the simulation's state, with how long ago an emotion or a light
   effect started; the page counts on from when it arrives, and
   animates them. The simulator keeps only the text that can still
@@ -41,7 +41,8 @@ simulation's state as server-sent events
 - The panel draws the screen, in a section of its own, as seen from the
   robot's left side: text upright, and emotions turned a quarter turn,
   as on the robot. The browser lays the text out, in a font sized so
-  that a line holds 35 digits and the screen 12¾ lines, wrapping and
+  that a line holds as many digits, and the screen as many lines, as
+  the robot's ([Screen](../robot-behaviour.md#screen)), wrapping and
   scrolling as the robot does. The 3D robot shows only the screen's
   background colour, on its heading arrow, unless it's too near the
   colour of the robot's top for the arrow to show.
