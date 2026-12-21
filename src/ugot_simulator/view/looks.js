@@ -1108,6 +1108,7 @@ function roundel(context, text, x, y, radius, side) {
 }
 
 // Each topper adds its parts to the robot; `parts` is `dressedRobot`'s.
+// Each leaves the light strips (`Robot`'s `places.lights`) in view.
 // A topper with somewhere to write the name sets `parts.nameBoard` to
 // `{ y, z, width, depth, colour }`: a flat top at height `y`, centred at
 // `z`, of that colour.
