@@ -1,7 +1,7 @@
 # Installs a branch of the simulator from GitHub into a throwaway Python
 # environment and starts it, for a hand test on Windows before the
 # branch is merged or released. The environment is deleted when the
-# simulator stops.
+# simulator stops, and pip keeps no cache of what it downloads.
 #
 # Usage (on Windows, in PowerShell, from the folder the simulator is to
 # start in, its arena folder; needs Python 3.11 or later and internet):
@@ -38,7 +38,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Making the environment failed.' }
 try {
     $EnvironmentPython = Join-Path $Environment 'Scripts\python.exe'
     Write-Host "Installing the simulator from the branch $Branch"
-    & $EnvironmentPython -m pip install --quiet --disable-pip-version-check $Archive
+    & $EnvironmentPython -m pip install --quiet --disable-pip-version-check --no-cache-dir $Archive
     if ($LASTEXITCODE -ne 0) { throw "Installing $Archive failed: is $Branch on GitHub?" }
 
     Write-Host ''
