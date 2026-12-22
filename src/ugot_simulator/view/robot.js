@@ -1,8 +1,5 @@
-// The mecanum robot in 3D, built from simple shapes at its measured
-// size, not a copy of UBTECH's design (ADR-0005): the parts it's built
-// from (the controller, four motors on arms, the wheels, the camera and
-// the distance sensor) where they sit on the robot, in flat colours,
-// without its logos, styling or detail.
+// The mecanum robot, built at its measured size. Cosmetic details are
+// estimated from photos and belong to the view alone.
 //
 // In the robot's own frame, as in the scene (arena.js): forward is -z,
 // right is +x and up is +y, with its centre on the floor at the origin.
@@ -16,12 +13,12 @@ import * as THREE from 'three';
 // The robot's colours, by the name its materials go by; a `Robot` made
 // with `colours` uses those in place of any of these.
 export const COLOURS = {
-  body: 0x62656b,
-  dark: 0x45484e,
-  panel: 0x303338,
-  roller: 0x36383d,
-  accent: 0xc47e5f,
-  trim: 0x6ee6e4,
+  body: 0x424550,
+  dark: 0x292c34,
+  panel: 0x181a21,
+  roller: 0x25262b,
+  accent: 0xff9c22,
+  trim: 0x418cc5,
   mark: 0xe4e7eb,
 };
 
@@ -37,7 +34,7 @@ const CONTROLLER = { length: 14, width: 9.5 };
 const LOWER_BODY = { length: 9, width: 6, height: 3.5 };
 const MOTOR_DIAMETER = 4;
 // How far each motor's centre is ahead of or behind the robot's.
-const MOTOR_OFFSET = 3.7;
+const MOTOR_OFFSET = 3.45;
 // The camera and the distance sensor, stacked on the front, are each
 // `size` square across the front and `depth` deep, where the `robot`'s
 // `camera` and `distance_sensor` say.
@@ -68,7 +65,7 @@ const ROLLERS = 12;
 const FACE_RECESS = 0.5;
 // Sides on round parts: enough to read as round, few enough to stay
 // low-poly.
-export const SEGMENTS = 16;
+export const SEGMENTS = 32;
 
 export class Robot {
   // `shape` is the `arena` event's `robot`; `colours` maps any of
@@ -79,9 +76,17 @@ export class Robot {
     this._materials = Object.fromEntries(
       Object.entries({ ...COLOURS, ...colours }).map(([name, color]) => [
         name,
-        new THREE.MeshLambertMaterial({ color }),
+        new THREE.MeshStandardMaterial({
+          color, roughness: name === 'roller' ? 0.78 : 0.46,
+        }),
       ]),
     );
+    this._materials.glass = new THREE.MeshStandardMaterial({
+      color: 0x303846, roughness: 0.18, metalness: 0.16,
+    });
+    this._materials.lens = new THREE.MeshStandardMaterial({
+      color: 0x101327, roughness: 0.12,
+    });
     // Where a look's parts go, in cm in the robot's frame. `top`: the
     // controller's dark top, at height `y`, `width` across and `length`
     // long, centred at `z`; the heading arrow on it ends at `arrowBack`.
@@ -212,7 +217,10 @@ export class Robot {
   // A flat ring of radii `inner` to `outer` at `x`, facing out to
   // `side` (-1 for left, 1 for right).
   _ring(inner, outer, material, side, x) {
-    const ring = this._mesh(new THREE.RingGeometry(inner, outer, SEGMENTS), material, x, 0, 0);
+    const geometry = inner === 0
+      ? new THREE.CircleGeometry(outer, 24)
+      : new THREE.RingGeometry(inner, outer, outer < 1.3 ? 20 : 24);
+    const ring = this._mesh(geometry, material, x, 0, 0);
     // The ring faces +z; turned to face out.
     ring.rotation.y = (side * Math.PI) / 2;
     ring.castShadow = false;
@@ -222,34 +230,116 @@ export class Robot {
   _buildBody(shape) {
     const lowerTop = BODY_BOTTOM + LOWER_BODY.height;
     this.object.add(this._mesh(
-      roundedBlock(LOWER_BODY.width, LOWER_BODY.height, LOWER_BODY.length, 1.5),
+      roundedBlock(LOWER_BODY.width, LOWER_BODY.height, LOWER_BODY.length, 1.5, 0.42),
       'body', 0, (BODY_BOTTOM + lowerTop) / 2, 0,
     ));
     const controllerRadius = 3.5;
-    this.object.add(this._mesh(
-      roundedBlock(CONTROLLER.width, BODY_TOP - lowerTop, CONTROLLER.length, controllerRadius),
-      'body', 0, (lowerTop + BODY_TOP) / 2, 0,
-    ));
-    // The controller's dark top, set back a little, up to the robot's
-    // height.
+    // The seam separates the lower shell from the smoked cover.
+    const layer = (width, length, radius, bottom, top, bevel, material, z = 0) => {
+      this.object.add(this._mesh(
+        roundedBlock(width, top - bottom, length, radius, bevel),
+        material, 0, (bottom + top) / 2, z,
+      ));
+    };
+    const { width, length } = CONTROLLER;
     const top = shape.height_cm;
-    const panelZ = 0.8;
-    const panel = { width: CONTROLLER.width - 2.5, length: CONTROLLER.length - 4 };
+    const panelZ = 0.88;
+    const panel = { width: 6.46, length: 7.42 };
+    layer(6.24, 10.8, 2, lowerTop, 10.52, 0.4, 'panel');
+    layer(8.7, 11.42, 2.1, 7.32, 7.87, 0.21, 'dark');
+    layer(8.34, 11.22, 1.58, 5.46, 7.62, 0.39, 'dark');
+    layer(9.3, 13.72, 3.36, 9.97, 10.64, 0.26, 'body');
+    // The rolled edge surrounds a recessed face. Each section gives
+    // width, length, corner radius and height above the floor in cm.
+    this.object.add(this._mesh(controllerShell([
+      [7.9, 13.06, 2.85, lowerTop],
+      [8.55, 13.2, 3.05, 7.95],
+      [9.44, 13.9, 3.45, 10.05],
+      [width, length, controllerRadius, 10.52],
+      [9.44, 13.94, 3.45, 10.88],
+      [8.98, 13.72, 3.44, 11.05],
+      [8.62, 13.46, 3.45, 11.12],
+    ], true), 'body', 0, 0, 0));
+    this._materials.cover = new THREE.MeshStandardMaterial({
+      color: 0x474954, roughness: 0.29, metalness: 0.18,
+    });
+    this.object.add(this._mesh(controllerShell([
+      [8.69, 13.46, 3.52, 11.03],
+      [8.76, 13.5, 3.58, 11.39],
+      [8.63, 13.28, 3.41, 11.57],
+      [8.35, 12.96, 3.16, 11.76],
+      [8.02, 12.46, 2.97, 11.91],
+      [7.56, 11.92, 2.54, top],
+      [7.19, 11.58, 2.12, top - 0.02],
+      [6.98, 11.4, 1.78, top - 0.14],
+      [6.97, 11.38, 1.78, top - 0.35],
+    ], false), 'cover', 0, 0, 0));
+    layer(7.57, 11.93, 2.29, 11.1, top - 0.2, 0.19, 'panel');
+    // The narrow front tab and the screen bezel share a single lip.
+    const bezel = new THREE.Shape();
+    bezel.moveTo(-1.57, 5.25);
+    bezel.lineTo(1.57, 5.25);
+    bezel.quadraticCurveTo(2.47, 5.25, 2.47, 4.24);
+    bezel.bezierCurveTo(2.47, 2.42, 3.32, 3.1, 3.32, 1.58);
+    bezel.lineTo(3.32, -3.42);
+    bezel.quadraticCurveTo(3.32, -4.72, 1.96, -4.72);
+    bezel.lineTo(-1.96, -4.72);
+    bezel.quadraticCurveTo(-3.32, -4.72, -3.32, -3.42);
+    bezel.lineTo(-3.32, 1.58);
+    bezel.bezierCurveTo(-3.32, 3.1, -2.47, 2.42, -2.47, 4.24);
+    bezel.quadraticCurveTo(-2.47, 5.25, -1.57, 5.25);
+    this.object.add(this._mesh(new THREE.ExtrudeGeometry(bezel, {
+      depth: 0.2, bevelSize: 0.09, bevelThickness: 0.08, bevelSegments: 1, curveSegments: 2,
+    }).rotateX(-Math.PI / 2), 'body', 0, top - 0.405, 0));
+    layer(panel.width, panel.length, 1.12, top - 0.22, top - 0.09, 0.055, 'panel', panelZ);
+    this._materials.display = new THREE.MeshStandardMaterial({
+      color: 0x424753, roughness: 0.23,
+    });
+    layer(4.24, 5.32, 0.1, top - 0.12, top - 0.067, 0.01, 'display', panelZ);
+    for (const [x, z] of [[-2.85, 0], [2.85, 0], [0, 4.1]]) {
+      this.object.add(this._mesh(
+        new THREE.CylinderGeometry(0.065, 0.065, 0.04, 12), 'lens', x, top - 0.092, z,
+      ));
+    }
+    // The ports are behind the side openings, beneath the lid.
+    for (const side of [-1, 1]) {
+      const frame = roundedBlock(9.86, 1.02, 3.32, 1.05, 0.12, roundedOutline(7.7, 2.32, 0.72));
+      frame.rotateX(Math.PI / 2).rotateY(Math.PI / 2);
+      this.object.add(this._mesh(frame, 'body', side * 4.06, 8.92, 0));
+      this.object.add(this._mesh(
+        roundedBlock(6.84, 0.45, 1.19, 0.4, 0.1).rotateX(Math.PI / 2).rotateY(Math.PI / 2),
+        'dark', side * 3.23, 9.42, 0,
+      ));
+      for (const z of [-2.25, -0.75, 0.75, 2.25]) {
+        this.object.add(this._mesh(
+          roundedBlock(1.14, 0.12, 0.6, 0.25, 0.04).rotateX(Math.PI / 2).rotateY(Math.PI / 2),
+          'panel', side * 3.46, 9.38, z,
+        ));
+      }
+    }
     this.object.add(this._mesh(
-      roundedBlock(panel.width, top - BODY_TOP, panel.length, 2.5),
-      'panel', 0, (BODY_TOP + top) / 2, panelZ,
+      roundedBlock(2.37, 0.27, 0.59, 0.18, 0.06).rotateX(Math.PI / 2), 'body', 0, 11.19, 6.98,
     ));
+    for (const end of [-1, 1]) {
+      this._buildHousing(end);
+      for (const side of [-1, 1]) {
+        this.object.add(this._mesh(
+          roundedBlock(2.62, 1.05, 1.92, 0.68, 0.38), 'body', side * 3.61, 5.56, end * 4.82,
+        ));
+      }
+    }
 
     // An arrow on the top, pointing forward, to show the heading from
     // above. The robot has none. Its back edge is `arrowBack` behind
     // the panel's centre.
     const arrowBack = 1.5;
     const arrow = new THREE.Shape();
-    arrow.moveTo(0, 3);
-    arrow.lineTo(2.2, -arrowBack);
-    arrow.lineTo(-2.2, -arrowBack);
+    arrow.moveTo(0, 1.95);
+    arrow.lineTo(1.8, -arrowBack);
+    arrow.lineTo(0, -0.6);
+    arrow.lineTo(-1.8, -arrowBack);
     arrow.closePath();
-    const arrowMesh = this._mesh(new THREE.ShapeGeometry(arrow), 'mark', 0, top + 0.02, panelZ);
+    const arrowMesh = this._mesh(new THREE.ShapeGeometry(arrow), 'mark', 0, top - 0.04, panelZ);
     // Its own, for `setScreenColour`.
     arrowMesh.material = this._materials.mark.clone();
     this._arrow = arrowMesh.material;
@@ -325,6 +415,62 @@ export class Robot {
     }
   }
 
+  _buildHousing(end) {
+    const housing = new THREE.Group();
+    // The face slopes in by 1 cm down to the seam, then the bumper flares out.
+    const top = 10.13;
+    const lip = 6.95;
+    const seam = 5.69;
+    const recess = 1;
+    const slope = recess / (top - seam);
+    const inset = y => (top - y) * slope;
+    housing.rotateY(end < 0 ? Math.PI : 0);
+    this.object.add(housing);
+    // The round recess straddles the seam below the window.
+    const bumper = new THREE.Shape();
+    bumper.moveTo(-2.65, 0);
+    bumper.lineTo(-1.56, 0);
+    bumper.absarc(0, 0, 1.56, Math.PI, 2 * Math.PI);
+    bumper.lineTo(2.65, 0);
+    bumper.quadraticCurveTo(2.65, -1.77, 1.36, -1.77);
+    bumper.lineTo(-1.36, -1.77);
+    bumper.quadraticCurveTo(-2.65, -1.77, -2.65, 0);
+    const lowerLip = new THREE.ExtrudeGeometry(bumper, {
+      depth: 1.36, bevelSize: 0.1, bevelThickness: 0.1, bevelSegments: 1, curveSegments: 5,
+    });
+    // Keep the seam fixed and bring the lower edge out past the tilted face.
+    lowerLip.applyMatrix4(new THREE.Matrix4().makeShear(0, 0, 0, -0.28, 0, 0));
+    housing.add(this._mesh(lowerLip, 'body', 0, seam, lip - recess - 1.46));
+    const face = roundedOutline(5.66, 6.06, 1.32);
+    face.holes.push(roundedOutline(3.97, 1.53, 0.52, 1.06));
+    const bore = new THREE.Path();
+    bore.absarc(0, -1.31, 1.38, 0, Math.PI * 2);
+    // Sample the full circle separately from the small rounded corners.
+    face.holes.push(new THREE.Path(bore.getPoints(10)));
+    // Shear only the outer face. Both openings retain their full height
+    // and horizontal depth axes, with upright inserts behind them.
+    const shell = new THREE.ExtrudeGeometry(face, {
+      depth: 1.08, bevelSize: 0.1, bevelThickness: 0.1, bevelSegments: 1, curveSegments: 2,
+    });
+    shell.applyMatrix4(new THREE.Matrix4().makeShear(0, 0, 0, slope, 0, 0));
+    housing.add(this._mesh(shell, 'dark', 0, 7.1, 5.77 - inset(7.1)));
+    housing.add(this._mesh(
+      roundedBlock(5.04, 1.44, 5.42, 1.28, 0.22).rotateX(Math.PI / 2),
+      'panel', 0, 7.1, 5 - inset(7.1),
+    ));
+    housing.add(this._mesh(
+      new THREE.CylinderGeometry(1.36, 1.36, 1.07, 16).rotateX(Math.PI / 2),
+      'panel', 0, 5.79, 6.14 - recess,
+    ));
+    housing.add(this._mesh(
+      roundedBlock(4.2, 0.24, 1.72, 0.51, 0.07).rotateX(Math.PI / 2),
+      'panel', 0, 8.16, 6.49 - inset(8.16),
+    ));
+    housing.add(this._mesh(
+      roundedBlock(2.19, 0.27, 0.36, 0.18, 0.06).rotateX(Math.PI / 2), 'panel', 0, 9.75, 6.88 - inset(9.75),
+    ));
+  }
+
   // The camera and the distance sensor on the front, and the sensor's
   // beam.
   _buildFront(shape) {
@@ -333,43 +479,48 @@ export class Robot {
     const z = -front + depth / 2;
     // Rounded at the edges seen from the front.
     const block = (width, height, length, radius) =>
-      roundedBlock(width, length, height, radius).rotateX(Math.PI / 2);
-    // A module's mount, back to the controller block from a module level
-    // with it or higher, otherwise to the lower body.
-    const mount = (y) => {
-      const back = y >= BODY_BOTTOM + LOWER_BODY.height
-        ? -CONTROLLER.length / 2 + 0.5
-        : -LOWER_BODY.length / 2 + 0.5;
-      this.object.add(this._mesh(
-        new THREE.BoxGeometry(2, 2, back - (z + depth / 2)),
-        'dark', 0, y, (z + depth / 2 + back) / 2,
-      ));
-    };
-
-    // The camera: a dark face in an accent-coloured frame. The body's
-    // front is set back inside the frame: level with the frame's, the two
-    // faces would flicker, the GPU unable to tell which is nearer.
+      roundedBlock(width, length, height, radius, Math.min(0.14, length / 3, radius * 0.7)).rotateX(Math.PI / 2);
     const cameraY = shape.camera.height_cm;
-    const frameDepth = 0.6;
-    const setBack = frameDepth / 2;
-    this.object.add(this._mesh(
-      block(size - 0.3, size - 0.3, depth - setBack, 0.6), 'body', 0, cameraY, z + setBack / 2,
-    ));
-    mount(cameraY);
-    this.object.add(this._mesh(
-      block(size, size, frameDepth, 0.7), 'accent', 0, cameraY, -front + frameDepth / 2,
-    ));
-    this.object.add(this._mesh(
-      block(size - 1, size - 1, 0.1, 0.4), 'panel', 0, cameraY, -front - 0.05,
-    ));
-
-    // The distance sensor: accent-coloured, with a dark slit across its face.
     const sensorY = shape.distance_sensor.height_cm;
-    this.object.add(this._mesh(block(size, size, depth, 0.7), 'accent', 0, sensorY, z));
+    for (const y of [cameraY, sensorY]) {
+      this.object.add(this._mesh(block(size - 0.04, size - 0.04, depth - 0.13, 0.7), 'body', 0, y, z + 0.065));
+    }
+    const rim = roundedBlock(size, 0.39, size, 0.72, 0.075, roundedOutline(2.79, 2.79, 0.48));
+    this.object.add(this._mesh(rim.rotateX(Math.PI / 2), 'accent', 0, cameraY, -front + 0.13));
+    this.object.add(this._mesh(block(size, size, 0.38, 0.68), 'accent', 0, sensorY, -front + 0.17));
+    this.object.add(this._mesh(block(3.08, 3.08, 0.15, 0.57), 'accent', 0, sensorY, -front + 0.01));
+    const bridgeY = (cameraY + sensorY) / 2;
+    // The fork reaches between the modules from a transverse hinge.
+    const pivotZ = -7.12;
+    const pin = (radius, length) =>
+      new THREE.CylinderGeometry(radius, radius, length, 12).rotateZ(Math.PI / 2);
+    this.object.add(this._mesh(block(1.32, 1.24, 1.52, 0.32), 'dark', 0, bridgeY, pivotZ + 0.72));
+    this.object.add(this._mesh(pin(0.72, 1.54), 'body', 0, bridgeY, pivotZ));
+    for (const side of [-1, 1]) {
+      const x = side * 0.89;
+      const tip = z - 0.76;
+      this.object.add(this._mesh(
+        block(0.24, 1.34, pivotZ - tip, 0.1), 'dark', x, bridgeY, (pivotZ + tip) / 2,
+      ));
+      this.object.add(this._mesh(pin(0.74, 0.25), 'dark', x, bridgeY, pivotZ));
+      this.object.add(this._mesh(pin(0.43, 0.04), 'panel', side * 1.02, bridgeY, pivotZ));
+    }
+    this.object.add(this._mesh(block(1.85, 1.6, 1.2, 0.2), 'panel', 0, bridgeY, z));
+    for (const dy of [-0.33, 0, 0.33]) {
+      this.object.add(this._mesh(block(1.8, 0.12, 0.24, 0.05), 'body', 0, bridgeY + dy, z - 0.65));
+    }
+    this.object.add(this._mesh(block(2.85, 2.85, 0.12, 0.48), 'panel', 0, cameraY, -front + 0.16));
+    for (const [radius, offset, material] of [
+      [1.02, 0.23, 'dark'], [0.91, 0.2, 'panel'], [0.79, 0.17, 'dark'],
+      [0.68, 0.14, 'panel'], [0.48, 0.11, 'glass'], [0.24, 0.08, 'lens'],
+    ]) {
+      const barrel = new THREE.CylinderGeometry(radius, radius, 0.26, 16);
+      this.object.add(this._mesh(barrel.rotateX(Math.PI / 2), material, 0, cameraY, -front + offset));
+    }
     this.object.add(this._mesh(
-      new THREE.BoxGeometry(size * 0.65, 0.45, 0.1), 'panel', 0, sensorY, -front - 0.05,
+      new THREE.SphereGeometry(0.045, 8, 4), 'mark', 0.09, cameraY + 0.11, -front - 0.055,
     ));
-    mount(sensorY);
+    this.object.add(this._mesh(block(1.17, 0.7, 0.08, 0.12), 'panel', 0, sensorY, -front - 0.06));
 
     // The beam: 1 cm long, ahead of the sensor's face, until
     // `setDistance` stretches it.
@@ -388,33 +539,47 @@ export class Robot {
   // down to the wheel; `side` and `end` as `_buildWheel`'s.
   _buildDrive(shape, side, end) {
     const radius = MOTOR_DIAMETER / 2;
-    const motorY = BODY_BOTTOM + radius;
+    const motorY = BODY_BOTTOM + radius + 0.5;
     const motorZ = end * MOTOR_OFFSET;
     // The arm runs just inside the wheel; the motor fills the space
     // between it and the lower body.
-    const armWidth = 2.6;
+    const armWidth = 2.25;
     const armOuter = (shape.track_cm - shape.wheel_width_cm) / 2 - 0.3;
     const armX = side * (armOuter - armWidth / 2);
-    const motorInner = LOWER_BODY.width / 2;
+    const motorInner = LOWER_BODY.width / 2 - 0.65;
     const motorOuter = armOuter - armWidth;
 
     const motor = this._mesh(
-      new THREE.CylinderGeometry(radius, radius, motorOuter - motorInner, SEGMENTS),
+      new THREE.CylinderGeometry(0.61, 0.61, motorOuter - motorInner + 0.12, 16, 1, true),
       'body', (side * (motorInner + motorOuter)) / 2, motorY, motorZ,
     );
     motor.rotation.z = Math.PI / 2;
     this.object.add(motor);
 
     // The arm's round end over the motor, with a ring on its outer face.
+    // The pivot cap stands proud of the rail on the wheel side only.
+    const overhang = 1.22;
     const boss = this._mesh(
-      new THREE.CylinderGeometry(radius, radius, armWidth, SEGMENTS),
-      'body', armX, motorY, motorZ,
+      housing(radius + 0.22, armWidth + overhang, 0.34),
+      'body', armX + side * overhang / 2, motorY, motorZ,
     );
     boss.rotation.z = Math.PI / 2;
     this.object.add(boss);
-    const ring = this._ring(radius * 0.5, radius * 0.7, 'accent', side, 0);
-    ring.position.set(armX + side * (armWidth / 2 + 0.02), motorY, motorZ);
-    this.object.add(ring);
+    const face = side * (armOuter + overhang);
+    for (const [inner, outer, offset, material] of [
+      [0, 1.74, 0.02, 'panel'], [1.47, 1.55, 0.04, 'body'],
+      [1.08, 1.23, 0.04, 'accent'], [0.44, 0.55, 0.04, 'accent'],
+    ]) {
+      const ring = this._ring(inner, outer, material, side, 0);
+      ring.position.set(face + side * offset, motorY, motorZ);
+      this.object.add(ring);
+    }
+    const collar = this._mesh(
+      new THREE.CylinderGeometry(radius + 0.235, radius + 0.235, 0.24, 20),
+      'accent', side * (motorOuter + armWidth / 2), motorY, motorZ,
+    );
+    collar.rotation.z = Math.PI / 2;
+    this.object.add(collar);
 
     // The arm, from the motor's centre down to the wheel's axle and a
     // little past it. `toward` turns the arm's +z towards the robot's
@@ -423,30 +588,71 @@ export class Robot {
     const axleZ = (end * shape.wheelbase_cm) / 2;
     const run = Math.abs(axleZ - motorZ);
     const drop = motorY - axleY;
-    const length = Math.hypot(run, drop) + 1.7;
+    const span = Math.hypot(run, drop);
+    const length = span + 1.65;
+    // The stepped hub nests inside the wheel, below the removable rim.
+    const seat = (shape.track_cm + shape.wheel_width_cm) / 2 - FACE_RECESS;
+    const shoulder = armOuter + (seat - armOuter) * 0.45;
+    for (const [inner, outer, r, material] of [
+      [armOuter - 0.1, armOuter + 0.33, 1.72, 'dark'],
+      [armOuter + 0.33, shoulder, 1.75, 'body'],
+      [shoulder, seat - 0.6, 1.71, 'dark'],
+      [seat - 0.6, seat - 0.4, 1.56, 'panel'],
+    ]) {
+      const hub = this._mesh(
+        new THREE.CylinderGeometry(r, r, outer - inner, 16),
+        material, side * (inner + outer) / 2, axleY, axleZ,
+      );
+      hub.rotation.z = Math.PI / 2;
+      this.object.add(hub);
+    }
+    for (const r of [0.97, 1.16]) {
+      const band = this._ring(r, r + 0.08, 'trim', side, side * (seat - 0.39));
+      band.position.set(band.position.x, axleY, axleZ);
+      this.object.add(band);
+    }
     const toward = new THREE.Group();
     toward.position.set(armX, motorY, motorZ);
     toward.rotation.y = end < 0 ? Math.PI : 0;
     const slope = new THREE.Group();
     slope.rotation.x = Math.atan2(drop, run);
     toward.add(slope);
-    const thickness = 2;
-    slope.add(this._mesh(
-      new THREE.BoxGeometry(armWidth, thickness, length), 'body', 0, 0, length / 2,
-    ));
+    // The two rails meet at the axle, leaving daylight through the arm.
+    const thickness = 3.55;
+    const rail = 0.59;
+    const railShape = armRail(armWidth, rail, span, overhang);
+    for (const sign of [-1, 1]) {
+      const beam = this._mesh(railShape, 'body', 0, sign * (thickness - rail) / 2, span / 2);
+      beam.scale.x = side * end;
+      slope.add(beam);
+    }
+    const socket = this._mesh(
+      housing(thickness / 2, armWidth, 0.2),
+      'body', 0, 0, span,
+    );
+    socket.rotation.z = Math.PI / 2;
+    slope.add(socket);
+    for (const [width, height, offset, material] of [
+      [1.28, 2.05, 0, 'dark'], [1, 1.78, 0.04, 'panel'], [0.24, 0.95, 0.06, 'body'],
+    ]) {
+      const opening = roundedBlock(width, 0.36, height, width / 2 - 0.01, 0.08);
+      slope.add(this._mesh(
+        opening.rotateX(Math.PI / 2), material, 0, 0, span + thickness / 2 - 0.08 + offset,
+      ));
+    }
     // A dark strip along its top, with an accent-coloured line down the
     // middle.
-    const stripFrom = 0.5;
-    const stripLength = length * 0.55;
-    const stripWidth = armWidth - 0.6;
+    const stripFrom = 0.08;
+    const stripLength = length * 0.62;
+    const stripWidth = armWidth - 0.88;
     slope.add(this._mesh(
-      new THREE.BoxGeometry(stripWidth, 0.2, stripLength),
-      'dark', 0, thickness / 2 + 0.1, stripFrom + stripLength / 2,
+      roundedBlock(stripWidth, 0.48, stripLength, 0.5, 0.16),
+      'dark', 0, thickness / 2, stripFrom + stripLength / 2,
     ));
-    const lineHeight = 0.22;
+    const lineHeight = 0.09;
     slope.add(this._mesh(
-      new THREE.BoxGeometry(0.3, lineHeight, stripLength * 0.8),
-      'accent', 0, thickness / 2 + 0.01 + lineHeight / 2, stripFrom + stripLength / 2,
+      roundedBlock(0.32, lineHeight, stripLength * 0.88, 0.15, 0.04),
+      'accent', 0, thickness / 2 + 0.18 + lineHeight / 2, stripFrom + stripLength / 2,
     ));
     this.object.add(toward);
     this.places.arms.push({
@@ -455,7 +661,7 @@ export class Robot {
         from: stripFrom,
         to: stripFrom + stripLength,
         width: stripWidth,
-        y: thickness / 2 + 0.01 + lineHeight,
+        y: thickness / 2 + 0.18 + lineHeight,
       },
       backward: end,
     });
@@ -478,79 +684,209 @@ export class Robot {
       wheel.add(mesh);
     };
 
-    const faceWidth = width - 2 * FACE_RECESS;
-    // A plate at each face, set in between the rollers' ends, and the
-    // hub between them, its ends inside the plates: level with the
-    // plates' faces, they would flicker, the GPU unable to tell which is
-    // nearer.
-    const plateWidth = 0.4;
+    // Both caps share one outline. A diagonal axle spans one scallop
+    // pitch, so its ends line up with the neighbouring rollers' seats.
+    const pitch = 2 * Math.PI / ROLLERS;
+    const tilt = -side * end * Math.PI / 4;
+    const rollerAxis = radius - 0.65;
+    const edge = width / 2 - 0.14;
+    const seatX = rollerAxis * Math.tan(pitch / 2) / Math.abs(Math.tan(tilt));
+    const plateWidth = edge - seatX;
+    const offset = side * Math.sign(tilt) * pitch / 2;
+    const faceX = side * edge;
     axial(this._mesh(
-      new THREE.CylinderGeometry(radius * 0.6, radius * 0.6, faceWidth - plateWidth, SEGMENTS),
+      new THREE.CylinderGeometry(radius * 0.6, radius * 0.6, 2 * seatX + plateWidth, 16, 1, true),
       'dark', 0, 0, 0,
     ));
     for (const plateSide of [-1, 1]) {
       axial(this._mesh(
-        new THREE.CylinderGeometry(radius * 0.92, radius * 0.92, plateWidth, ROLLERS),
-        'body', plateSide * (faceWidth / 2 - plateWidth / 2), 0, 0,
+        wheelPlate(radius, plateWidth, plateSide !== side, offset),
+        'body', plateSide * (edge - plateWidth / 2), 0, 0,
       ));
     }
-    // On the outer face: a dark centre, rings, and a bar across it that
-    // shows the wheel turning.
-    const faceX = side * (faceWidth / 2);
     const faceGroup = new THREE.Group();
-    const centre = this._mesh(
-      new THREE.CylinderGeometry(radius * 0.44, radius * 0.44, 0.1, SEGMENTS),
-      'panel', faceX, 0, 0,
-    );
-    centre.rotation.z = Math.PI / 2;
-    faceGroup.add(centre);
-    faceGroup.add(this._ring(radius * 0.66, radius * 0.72, 'trim', side, faceX + side * 0.06));
-    faceGroup.add(this._ring(radius * 0.28, radius * 0.34, 'trim', side, faceX + side * 0.06));
-    const bar = this._mesh(
-      new THREE.BoxGeometry(0.3, radius * 1.3, 0.45), 'body', faceX + side * 0.15, 0, 0,
-    );
-    bar.rotation.x = Math.PI / 4;
-    faceGroup.add(bar);
+    faceGroup.add(this._ring(0, radius * 0.715, 'panel', side, faceX + side * 0.01));
+    faceGroup.add(this._ring(radius * 0.41, radius * 0.61, 'dark', side, faceX + side * 0.03));
+    const stripe = wheelStripe(radius).rotateY(side * Math.PI / 2);
+    faceGroup.add(this._mesh(stripe, 'trim', faceX + side * 0.04, 0, 0));
+    faceGroup.add(this._mesh(
+      roundedBlock(0.46, 0.12, radius * 1.21, 0.16).rotateX(Math.PI / 2).rotateY(Math.PI / 2),
+      'body', faceX + side * 0.07, 0, 0,
+    ));
+    faceGroup.add(this._mesh(
+      new THREE.CircleGeometry(0.065, 8).rotateY(side * Math.PI / 2),
+      'mark', faceX + side * 0.135, 0, 0,
+    ));
     wheel.add(faceGroup);
-    this.wheelFaces.push({ group: faceGroup, side, x: faceX, depth: FACE_RECESS });
+    this.wheelFaces.push({ group: faceGroup, side, x: faceX, depth: width / 2 - Math.abs(faceX) });
 
-    // Rollers at 45°, the wheels on one diagonal mirroring the other's,
-    // as mecanum wheels are. Seen from above, the top rollers of the
-    // front left and back right wheels run from front left to back
-    // right, as on the robot, and as `mecanum.motion`'s wheel speeds
-    // need.
-    const rollerRadius = 0.8;
-    const rollerTilt = Math.PI / 4;
-    const tilt = -side * end * rollerTilt;
-    // As long as fits in the wheel's width at that tilt, ends included.
-    const rollerLength = (width - 2 * rollerRadius * Math.sin(rollerTilt)) / Math.cos(rollerTilt);
-    // Barrel-shaped, as a mecanum wheel's rollers are: tilted, a straight
-    // roller's ends would stand out past the wheel's round. At `along` cm
-    // from its middle, a roller's axis is `Math.hypot(rollerAxis, along *
-    // sin(tilt))` from the wheel's, so its radius there is what's left of
-    // the wheel's. It's widest in its middle, at `rollerRadius`, which
-    // `rollerLength` is sized for.
-    const rollerAxis = radius - rollerRadius;
-    const profile = [new THREE.Vector2(0, -rollerLength / 2)];
-    const steps = 4;
-    for (let i = 0; i <= steps; i++) {
-      const along = (i / steps - 0.5) * rollerLength;
-      const reach = Math.hypot(rollerAxis, along * Math.sin(rollerTilt));
-      profile.push(new THREE.Vector2(radius - reach, along));
-    }
-    profile.push(new THREE.Vector2(0, rollerLength / 2));
-    const rollerGeometry = new THREE.LatheGeometry(profile, 8).rotateZ(Math.PI / 2);
+    // Sample the STL's straight middle and rounded shoulders. Scale its
+    // 13 mm half-length to the space between the inserts, keeping the
+    // 6 mm radius. The flat ends stop at the pin rather than the axis.
+    const half = (seatX - 0.13) / Math.cos(tilt);
+    const profile = [[-13, 1.5], [-13, 3.5], [-10, 5.1], [-5, 6],
+      [5, 6], [10, 5.1], [13, 3.5], [13, 1.5]];
+    const rollerGeometry = new THREE.LatheGeometry(
+      profile.map(([along, r]) => new THREE.Vector2(r / 10, along * half / 13)), 7,
+    ).rotateZ(Math.PI / 2);
+    const pinLength = 2 * (seatX + 0.08) / Math.cos(tilt);
+    const insert = new THREE.CylinderGeometry(0.15, 0.15, pinLength, 6, 1, true)
+      .rotateZ(Math.PI / 2);
     for (let i = 0; i < ROLLERS; i++) {
       const pivot = new THREE.Group();
-      pivot.rotation.x = (i / ROLLERS) * 2 * Math.PI;
+      pivot.rotation.x = i * pitch;
       const roller = this._mesh(rollerGeometry, 'roller', 0, rollerAxis, 0);
       roller.rotation.y = tilt;
+      roller.add(this._mesh(insert, 'mark', 0, 0, 0));
       pivot.add(roller);
       wheel.add(pivot);
     }
     this.object.add(wheel);
     return wheel;
   }
+}
+
+// Join rounded rectangles with shared vertices for a smooth shoulder.
+// Leave space for the connector frames on the sides and rear.
+function controllerShell(sections, recessed) {
+  const positions = [];
+  const triangles = [];
+  const steps = 10;
+  const count = 4 * (steps + 1);
+  for (const [width, length, radius, y] of sections) {
+    for (let corner = 0; corner < 4; corner++) {
+      const sx = corner === 0 || corner === 3 ? 1 : -1;
+      const sz = corner < 2 ? 1 : -1;
+      for (let i = 0; i <= steps; i++) {
+        const angle = (corner + i / steps) * Math.PI / 2;
+        const x = sx * (width / 2 - radius) + radius * Math.cos(angle);
+        const z = sz * (length / 2 - radius) + radius * Math.sin(angle);
+        const cut = recessed && y <= 10.05;
+        // Stop the curved corners inside the frame, beyond the port opening.
+        const edge = corner % 2 === 0 ? i : steps - i;
+        const inset = cut ? Math.max(0, 1 - edge / 4) : 0;
+        const k = positions.length / 3;
+        // The lid narrows around the tab in front of the screen.
+        const neck = recessed ? 0 : THREE.MathUtils.smoothstep(-z, 2.2, 4.3)
+          * (1 - THREE.MathUtils.smoothstep(width, 7, 8.6));
+        // The smoked cover falls away toward the outer corners.
+        const crown = recessed ? 0 : 0.32 * (x / 4.4) ** 2
+          * THREE.MathUtils.smoothstep(width, 7.12, 8.64);
+        positions.push(x - sx * (inset * 0.66 + neck * 0.56), y - crown, z);
+        if (k < count) continue;
+        const windowEdge = corner % 2 === 0 ? i >= steps - 2 : i < 2;
+        if (cut && (windowEdge || i === steps)) continue;
+        const next = (k + 1) % count === 0 ? k + 1 - count : k + 1;
+        triangles.push(k - count, k, next, k - count, next, next - count);
+      }
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(triangles);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+// Wide at the joint, waisted between the motor and the wheel socket.
+function armRail(width, height, span, overhang) {
+  const bevel = 0.14;
+  const outer = width / 2 - bevel;
+  const neck = outer - 0.23;
+  const outline = new THREE.Shape();
+  outline.moveTo(-outer, 0);
+  outline.lineTo(outer + overhang, 0);
+  outline.lineTo(outer + overhang, 0.94);
+  outline.bezierCurveTo(outer + overhang, 2.32, neck, 1.46, neck, 2.94);
+  outline.quadraticCurveTo(neck, span - 1, outer, span);
+  outline.lineTo(-outer, span);
+  outline.quadraticCurveTo(-neck, span - 1, -neck, span * 0.58);
+  outline.bezierCurveTo(-neck, 2, -outer, 2.2, -outer, 0);
+  return new THREE.ExtrudeGeometry(outline, {
+    depth: height - 2 * bevel, bevelSize: bevel, bevelThickness: bevel,
+    bevelSegments: 1, curveSegments: 3,
+  }).rotateX(Math.PI / 2).translate(0, height / 2, -span / 2);
+}
+
+// Rounded shoulders on the cylindrical ends of each arm.
+function housing(radius, width, bevel) {
+  const half = width / 2;
+  const profile = [new THREE.Vector2(0, -half)];
+  const steps = bevel > 0.25 ? 2 : 1;
+  for (const sign of [-1, 1]) {
+    for (let i = 0; i <= steps; i++) {
+      const angle = (sign < 0 ? steps - i : i) * Math.PI / (2 * steps);
+      profile.push(new THREE.Vector2(
+        radius - bevel + bevel * Math.cos(angle),
+        sign * (half - bevel + bevel * Math.sin(angle)),
+      ));
+    }
+  }
+  profile.push(new THREE.Vector2(0, half));
+  return closedLathe(profile, 20);
+}
+
+// Each profile ends on the axis. At each pole one triangle in every
+// quad collapses to a line, so omit it from the draw indices.
+function closedLathe(profile, segments) {
+  const geometry = new THREE.LatheGeometry(profile, segments);
+  const stride = profile.length;
+  const indices = [];
+  for (let i = 0; i < segments; i++) {
+    for (let j = 0; j < stride - 1; j++) {
+      const a = i * stride + j;
+      const b = a + stride;
+      if (j > 0) indices.push(a, b, a + 1);
+      if (j < stride - 2) indices.push(b + 1, a + 1, b);
+    }
+  }
+  geometry.setIndex(indices);
+  return geometry;
+}
+
+// Two short marker blocks interrupt the narrow and wide blue arcs.
+function wheelStripe(radius) {
+  const arcs = [];
+  for (const offset of [0, Math.PI]) {
+    for (const [start, stop, width] of [[0, 0.69, 0.005], [0.84, 1.4, 0.012],
+      [1.45, 1.52, 0.025], [1.57, 3.04, 0.012]]) {
+      const arc = new THREE.Shape();
+      const a = offset + start + 0.88;
+      const b = offset + stop + 0.88;
+      arc.absarc(0, 0, radius * (0.665 + width), a, b, false);
+      arc.absarc(0, 0, radius * (0.665 - width), b, a, true);
+      arcs.push(arc);
+    }
+  }
+  return new THREE.ShapeGeometry(arcs, 4);
+}
+
+// Scallops cradle the ends of the diagonal rollers. The plate is built
+// along y so it can share the hub's rotation onto the axle.
+function wheelPlate(radius, thickness, inner, offset) {
+  const outline = new THREE.Shape();
+  // A long leading edge and a short return follow each roller.
+  const profile = [[0, 0.87], [0.06, 0.865], [0.61, 0.978], [0.75, 0.991],
+    [0.87, 0.977], [0.94, 0.939]];
+  for (let i = 0; i < ROLLERS; i++) {
+    for (const [phase, reach] of profile) {
+      const angle = offset + Math.sign(offset) * 2 * Math.PI * (i + phase - 0.75) / ROLLERS;
+      const r = radius * reach;
+      const x = r * Math.cos(angle);
+      const y = r * Math.sin(angle);
+      if (i === 0 && phase === 0) outline.moveTo(x, y);
+      else outline.lineTo(x, y);
+    }
+  }
+  outline.closePath();
+  if (inner) {
+    const bore = new THREE.Path();
+    bore.absarc(0, 0, 2, 0, 2 * Math.PI, true);
+    outline.holes.push(bore);
+  }
+  return new THREE.ExtrudeGeometry(outline, {
+    depth: thickness, bevelEnabled: false, curveSegments: 8,
+  }).translate(0, 0, -thickness / 2).rotateX(Math.PI / 2);
 }
 
 // Returns a halo's picture for a strip `length` by `height` cm: white,
@@ -581,28 +917,39 @@ function glowTexture(length, height, glow) {
   return texture;
 }
 
-// A box `width` by `height` by `depth` (along x, y and z), centred on
-// the origin, with its upright edges rounded to `radius`.
-function roundedBlock(width, height, depth, radius) {
+function roundedOutline(width, depth, radius, y = 0) {
   const w = width / 2 - radius;
   const d = depth / 2 - radius;
   const outline = new THREE.Shape();
-  outline.moveTo(-w, -depth / 2);
-  outline.lineTo(w, -depth / 2);
-  outline.absarc(w, -d, radius, -Math.PI / 2, 0);
-  outline.lineTo(width / 2, d);
-  outline.absarc(w, d, radius, 0, Math.PI / 2);
-  outline.lineTo(-w, depth / 2);
-  outline.absarc(-w, d, radius, Math.PI / 2, Math.PI);
-  outline.lineTo(-width / 2, -d);
-  outline.absarc(-w, -d, radius, Math.PI, 1.5 * Math.PI);
+  outline.moveTo(-w, y - depth / 2);
+  outline.lineTo(w, y - depth / 2);
+  outline.absarc(w, y - d, radius, -Math.PI / 2, 0);
+  outline.lineTo(width / 2, y + d);
+  outline.absarc(w, y + d, radius, 0, Math.PI / 2);
+  outline.lineTo(-w, y + depth / 2);
+  outline.absarc(-w, y + d, radius, Math.PI / 2, Math.PI);
+  outline.lineTo(-width / 2, y - d);
+  outline.absarc(-w, y - d, radius, Math.PI, 1.5 * Math.PI);
+  return outline;
+}
+
+// A box with rounded upright edges and an optional through opening.
+function roundedBlock(width, height, depth, radius, bevel = 0, opening = null) {
+  // Thin trim keeps its rounded outline without an extra bevel ring.
+  if (bevel < 0.25 && radius < 2) bevel = 0;
+  const outline = roundedOutline(width - 2 * bevel, depth - 2 * bevel, radius - bevel);
+  if (opening) outline.holes.push(opening);
   const geometry = new THREE.ExtrudeGeometry(outline, {
-    depth: height,
-    bevelEnabled: false,
-    curveSegments: 3,
+    depth: height - 2 * bevel,
+    bevelEnabled: bevel > 0,
+    bevelSize: bevel,
+    bevelThickness: bevel,
+    bevelSegments: 1,
+    // Reserve extra corner samples for the larger silhouettes.
+    curveSegments: radius >= 0.5 ? 2 : 1,
   });
   // Extruded from the outline in x, y along +z: stood up and centred.
   geometry.rotateX(-Math.PI / 2);
-  geometry.translate(0, -height / 2, 0);
+  geometry.translate(0, bevel - height / 2, 0);
   return geometry;
 }
