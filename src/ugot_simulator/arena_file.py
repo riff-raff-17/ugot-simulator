@@ -19,6 +19,7 @@ from ugot_simulator.arena import (
     BALL_CM,
     CARD_THICKNESS_CM,
     CUBE_CM,
+    DEFAULT_BODY_CM,
     DEFAULT_EMOTION,
     DEFAULT_FACE_CM,
     DEFAULT_MASK,
@@ -26,6 +27,7 @@ from ugot_simulator.arena import (
     DEFAULT_TEXT_CM,
     DEFAULT_WALL_HEIGHT_CM,
     Arena,
+    Body,
     Card,
     Face,
     Hand,
@@ -338,7 +340,7 @@ def _point(value: Any, name: str) -> tuple[float, float]:
 
 # What a card can have printed on it, by the name that says so in an
 # arena file.
-_PICTURES = ("tag_id", "face", "hand", "text")
+_PICTURES = ("tag_id", "face", "hand", "text", "body")
 
 
 def _card(value: Any, name: str) -> Card:
@@ -353,7 +355,7 @@ def _card(value: Any, name: str) -> Card:
             else f"{name} has {' and '.join(json.dumps(key) for key in pictures)}; "
             f"it can have only one of {named}"
         )
-    picture: Tag | Face | Hand | Text
+    picture: Tag | Face | Hand | Text | Body
     if pictures == ["tag_id"]:
         fields = _fields(
             value,
@@ -373,6 +375,14 @@ def _card(value: Any, name: str) -> Card:
             optional={"text_cm": _number},
         )
         picture = Text(fields["text"], fields.get("text_cm", DEFAULT_TEXT_CM))
+    elif pictures == ["body"]:
+        fields = _fields(
+            value,
+            name,
+            required={"body": _string, **place},
+            optional={"body_cm": _number},
+        )
+        picture = Body(fields["body"], fields.get("body_cm", DEFAULT_BODY_CM))
     else:
         fields = _fields(
             value,

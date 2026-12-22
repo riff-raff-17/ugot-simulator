@@ -172,16 +172,21 @@ so it can change without changing the rest of the simulation.
 - **Card**: an upright card in the arena with a picture on it: an
   AprilTag, which AprilTag recognition sees
   ([0018](docs/decisions/0018-apriltag-recognition-reports-tags-that-show-whole.md)),
-  or a drawn face, a drawn hand or text
-  ([0032](docs/decisions/0032-hands-make-the-robots-gestures-with-limits-by-gesture.md)).
+  a drawn face, a drawn hand or text
+  ([0032](docs/decisions/0032-hands-make-the-robots-gestures-with-limits-by-gesture.md)),
+  or a body, a drawn person head to feet, which pose recognition sees
+  ([0039](docs/decisions/0039-bodies-are-cards-with-joints-reported-where-they-show.md)).
   It blocks the robot as an obstacle does.
 - **Simulation**: the arena, the simulated robot in it and the clock
   that moves it.
 - **View**: the web page that shows the simulation.
-- **Look**: the robot's colours, parts and name as the view draws
-  them, chosen in the garage and kept in the browser; only for show
-  ([0024](docs/decisions/0024-robot-looks-kept-in-each-browser.md)).
+- **Look**: the robot's colours, parts, trail and name as the view
+  draws them, chosen in the garage and kept in the browser; only for
+  show
+  ([0038](docs/decisions/0038-robot-looks-have-a-trail-and-stay-in-each-browser.md)).
   Not a model, which is the robot's build.
+- **Trail**: what the robot leaves on the mat as it drives, in the view
+  alone. Not a track.
 - **Garage**: the view's mode for choosing the robot's look.
 - **Screen**: the touch screen on the robot's controller, which
   programs write text on, fill with a colour and play emotions on
@@ -221,7 +226,7 @@ so it can change without changing the rest of the simulation.
 - [0021: A program starting starts the simulation again, unless Keep position is ticked](docs/decisions/0021-keep-position-box-in-the-view.md)
 - [0022: The view draws the robot's camera picture with three.js](docs/decisions/0022-the-view-draws-the-robots-camera-picture.md)
 - [0023: Arenas are designed in the view, which other computers can watch alone](docs/decisions/0023-other-computers-can-watch-the-view-alone.md) (superseded by 0026)
-- [0024: Robot looks are only for show, and kept in each browser](docs/decisions/0024-robot-looks-kept-in-each-browser.md)
+- [0024: Robot looks are only for show, and kept in each browser](docs/decisions/0024-robot-looks-kept-in-each-browser.md) (superseded by 0038)
 - [0025: `scan_device()` doesn't find the simulator](docs/decisions/0025-scan-device-doesnt-find-the-simulator.md)
 - [0026: Arenas are designed in the view, which other computers can watch alone, within limits](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)
 - [0027: Vision answers and pictures come as late as the robot's](docs/decisions/0027-vision-answers-as-late-as-the-robots.md)
@@ -233,3 +238,5 @@ so it can change without changing the rest of the simulation.
 - [0035: The simulator keeps the robot's screen and lights, and the view shows them](docs/decisions/0035-the-view-shows-the-robots-screen-and-lights.md)
 - [0036: The view answers at a name other than `localhost` only when it's on the network](docs/decisions/0036-the-view-answers-names-only-when-on-the-network.md)
 - [0037: Sounds and speech play as long as the robot's, and the view shows what plays](docs/decisions/0037-sounds-and-speech-play-as-long-as-the-robots.md)
+- [0038: Robot looks have a trail too, are only for show, and stay in each browser](docs/decisions/0038-robot-looks-have-a-trail-and-stay-in-each-browser.md)
+- [0039: Whole bodies are cards, reported joint by joint](docs/decisions/0039-bodies-are-cards-with-joints-reported-where-they-show.md)

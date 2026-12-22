@@ -217,7 +217,10 @@
      two once a scrollbar takes some of the panel's width, as on Windows. */
   #garage-done { flex-basis: 100%; }
   #garage-parts { display: flex; margin: 4px 0 8px; }
-  #garage-parts button { flex: 1; padding: 5px 4px; }
+  /* Each as wide as its word and an even share of what's left: five of
+     one width would crowd the longest once a scrollbar takes some of the
+     panel's, as on Windows. */
+  #garage-parts button { flex: auto; padding: 5px 2px; }
   /* A part's pictures, two to a row. */
   #garage-tiles .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
   #garage-tiles .tiles[hidden] { display: none; }
@@ -441,7 +444,7 @@
         </div>
       </div>
       <div id="editor-chosen" hidden>
-        <h2 id="editor-selected-title">Chosen</h2>
+        <h2 id="editor-selected-title"></h2>
         <div id="editor-selected"></div>
       </div>
       <p id="editor-hint" class="note"></p>
@@ -503,6 +506,7 @@
       <button type="button" data-part="rim">Rims</button>
       <button type="button" data-part="decal">Decals</button>
       <button type="button" data-part="topper">Topper</button>
+      <button type="button" data-part="trail">Trail</button>
     </div>
     <div id="garage-tiles"></div>
     <div id="garage-custom">

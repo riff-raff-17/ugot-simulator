@@ -1,0 +1,826 @@
+// The robot's trail: what it leaves on the mat as it drives, in the way
+// its look (looks.js) chooses. Only for show, as ADR-0038 says.
+//
+// In the scene's coordinates (arena.js), in cm. A pose here is
+// `{ x, z, heading }`: the robot's centre, and its heading in radians,
+// positive turning left, not wrapped. A `way` is the heading something
+// moves along, whichever way the robot faces.
+
+import * as THREE from 'three';
+
+// The trails, by the name a look keeps, each drawn by
+// `TRAIL_BUILDERS`.
+export const TRAILS = {
+  classic: 'Classic',
+  rainbow: 'Rainbow',
+  paws: 'Paw prints',
+  tyres: 'Tyre tracks',
+  circuit: 'Circuit',
+  fire: 'Fire',
+};
+
+// The most quads a trail's marks have, unless it's given another number,
+// and the most poses kept for drawing them again in another way, before
+// the oldest half is dropped.
+const MOST_QUADS = 20000;
+const MOST_POSES = 20000;
+// How high flat marks lie above the mat, in cm.
+const MARK_HEIGHT_CM = 0.1;
+// Pixels per cm in the pictures marks are drawn with.
+const MARK_PX_PER_CM = 32;
+// How long each piece of a ribbon is, in cm.
+const RIBBON_STEP_CM = 1;
+// The angle each quad fills on the outside of a ribbon's sharp corner,
+// in radians.
+const CORNER_STEP = Math.PI / 8;
+
+// The trail behind one robot, as `object`, for a scene. It grows by
+// `add` and `follow`, and is drawn again in another way by `setLook`. A
+// trail that fails gives way to the classic one, with a warning in the
+// console.
+export class Trail {
+  // `most` is the most quads its marks have. All the room for them is
+  // sent to the GPU when it's first drawn.
+  constructor(most = MOST_QUADS) {
+    this._most = most;
+    this.object = new THREE.Group();
+    // The poses `add` was given, oldest first, and the last one the marks
+    // have been drawn to.
+    this._poses = [];
+    this._last = null;
+    // The page's time at the last `follow`, in seconds.
+    this._nowS = -Infinity;
+    this._name = 'classic';
+    this._shapeKey = null;
+    this._marks = TRAIL_BUILDERS.classic(null, most);
+    this.object.add(...this._marks.meshes);
+  }
+
+  // Draws the trail as `name`, one of `TRAILS`, for a robot of `shape`,
+  // the `arena` event's `robot`: all of it, where it was another.
+  setLook(name, shape) {
+    const shapeKey = JSON.stringify([shape.track_cm, shape.wheelbase_cm, shape.wheel_width_cm]);
+    if (name === this._name && shapeKey === this._shapeKey) return;
+    this._shapeKey = shapeKey;
+    this._guard(() => this._use(name, TRAIL_BUILDERS[name](shape, this._most)));
+  }
+
+  // Draws the trail or hides it; hidden, it still grows.
+  setShown(shown) {
+    this.object.visible = shown;
+  }
+
+  clear() {
+    this._poses = [];
+    this._last = null;
+    this._marks.clear();
+  }
+
+  // Adds a pose the robot has reached, before `follow` is given any past
+  // it.
+  add(pose) {
+    if (this._poses.length === MOST_POSES) this._poses.splice(0, MOST_POSES / 2);
+    if (!samePose(pose, this._poses.at(-1))) this._poses.push(pose);
+    this._guard(() => this._moveTo(pose));
+  }
+
+  // Draws the trail on to the robot at `pose`, on its way to the next
+  // one `add` is given, as it is at the page's time `nowS`, in seconds,
+  // for `camera`.
+  follow(pose, nowS, camera) {
+    this._nowS = nowS;
+    this._guard(() => {
+      if (!samePose(pose, this._last)) this._moveTo(pose);
+      if (this.object.visible) this._marks.animate?.(nowS, camera);
+    });
+  }
+
+  // Stops drawing the marks that are wholly beyond `z`, towards +z.
+  hideBeyond(z) {
+    this._marks.laid.hideBeyond(z);
+  }
+
+  // Frees the GPU memory it uses.
+  dispose() {
+    this._marks.dispose();
+  }
+
+  _moveTo(pose) {
+    if (this._last) this._marks.move(this._last, pose, this._nowS);
+    else if (this._poses.length === 0) this._poses.push(pose);
+    this._marks.reach?.(pose);
+    this._last = pose;
+  }
+
+  // Draws the whole trail with `marks`, in place of those shown.
+  _use(name, marks) {
+    // Long past, so nothing starts burning again.
+    this._poses.forEach((pose, i) => {
+      if (i > 0) marks.move(this._poses[i - 1], pose, -Infinity);
+    });
+    if (this._last && this._poses.length > 0) marks.move(this._poses.at(-1), this._last, -Infinity);
+    if (this._last) marks.reach?.(this._last);
+    this.object.remove(...this._marks.meshes);
+    this._marks.dispose();
+    this._name = name;
+    this._marks = marks;
+    this.object.add(...marks.meshes);
+  }
+
+  // Runs `draw`; if it throws, warns and goes on with the classic trail.
+  _guard(draw) {
+    try {
+      draw();
+    } catch (error) {
+      console.warn('The robot\'s trail could not be drawn, so it is the classic one.', error);
+      this._use('classic', TRAIL_BUILDERS.classic(null, this._most));
+    }
+  }
+}
+
+// Each returns a trail's marks, at most `most` quads, for a robot of
+// `shape`, the `arena` event's `robot`, which `classic` doesn't need:
+// - `meshes`: what's drawn.
+// - `laid`: the `Quads` that stay on the mat.
+// - `move(from, to, nowS)`: marks the robot's way from one pose to the
+//   next, at the page's time `nowS`.
+// - `reach(pose)`, if any: draws on to `pose`, until the next `move`.
+// - `animate(nowS, camera)`, if any: draws what changes with time.
+// - `clear()` and `dispose()`.
+//
+// None is near black and as wide as a track's tape, which it could be
+// taken for.
+const TRAIL_BUILDERS = {
+  classic: (shape, most) => new Ribbon({
+    most,
+    width: 1.2,
+    repeat: 1,
+    paint(context) {
+      context.fillStyle = '#14b8a6';
+      context.fillRect(0, 0, 1.2, 1);
+    },
+  }),
+
+  rainbow: (shape, most) => new Ribbon({
+    most,
+    width: 5,
+    repeat: 1,
+    paint(context) {
+      const colours = ['#fd4a4a', '#ffa041', '#fff050', '#4fea88', '#40a7ff', '#a564f5'];
+      const band = 5 / colours.length;
+      colours.forEach((colour, i) => {
+        context.fillStyle = colour;
+        // Over the next one's edge, so no line shows between them.
+        context.fillRect(i * band, 0, 2 * band, 1);
+      });
+    },
+  }),
+
+  // A trace along the robot's way, with branches that end in pads.
+  circuit: (shape, most) => new Ribbon({
+    most,
+    width: 6,
+    repeat: 24,
+    paint(context) {
+      context.strokeStyle = '#7bb39b';
+      context.lineWidth = 0.34;
+      context.lineJoin = 'round';
+      const trace = (...points) => {
+        context.beginPath();
+        for (const [x, y] of points) context.lineTo(x, y);
+        context.stroke();
+      };
+      const pad = (x, y) => {
+        context.beginPath();
+        context.arc(x, y, 0.42, 0, 2 * Math.PI);
+        context.stroke();
+      };
+      trace([3, 0], [3, 24]);
+      trace([3, 2], [1.4, 3.6], [1.4, 8]);
+      pad(1.4, 8.42);
+      trace([3, 9], [4.6, 10.6], [4.6, 15]);
+      pad(4.6, 15.42);
+      trace([3, 16], [1.4, 17.6], [1.4, 20.6]);
+      pad(1.4, 21.02);
+    },
+  }),
+
+  // Prints left and right of the robot's way, each pointing as the robot
+  // faces, so strafing leaves them sideways on.
+  paws(shape, most) {
+    const size = { width: 5.2, length: 5.6 };
+    const apart = 3.6;
+    return new Stamps({
+      most,
+      size,
+      paint: paintPaw,
+      lay: (stamp) => [new Walker(5.5, (pose) => pose, ({ x, z, heading, way, count }) => {
+        const side = count % 2 === 0 ? -1 : 1;
+        stamp({
+          x: x + Math.cos(way) * side * apart,
+          z: z - Math.sin(way) * side * apart,
+          heading,
+        });
+      })],
+    });
+  },
+
+  // The mark of each wheel's rollers, which slant as they touch the mat:
+  // the other way from a wheel's top ones (robot.js's `_buildWheel`).
+  tyres(shape, most) {
+    const width = shape.wheel_width_cm;
+    return new Stamps({
+      most,
+      size: { width, length: width },
+      paint(context) {
+        const [inset, slant] = [0.7, 0.8 * (width / 2 - 0.7)];
+        context.strokeStyle = '#958b7b';
+        context.lineCap = 'round';
+        context.lineWidth = 0.65;
+        context.beginPath();
+        context.moveTo(inset, width / 2 + slant);
+        context.lineTo(width - inset, width / 2 - slant);
+        context.stroke();
+      },
+      lay: (stamp) => [-1, 1].flatMap((end) => [-1, 1].map((side) => new Walker(
+        1.9,
+        (pose) => wheelPlace(shape, side, end, pose),
+        ({ x, z, heading }) => stamp({ x, z, heading, mirrored: side * end < 0 }),
+      ))),
+    });
+  },
+
+  fire: (shape, most) => new Fire(shape, most),
+};
+
+// Quads with one picture, drawn as one mesh: `length` of them, each
+// after the ones before it.
+//
+// Its material's settings and its geometry's attributes are the light
+// strips' halos' (robot.js), so it takes the shader program the view
+// already has: compiling one is slow on Windows (`View.showArena` says
+// why). So it's unlit, and shows only from the side its corners go round
+// anticlockwise.
+class Quads {
+  // `map` is the picture, which it owns; `most`, how many there's room
+  // for; `flat`, whether they lie on the mat; and `order`, the mesh's
+  // `renderOrder`.
+  constructor({ map, most, flat = true, order }) {
+    this._most = most;
+    this.length = 0;
+    // The first one drawn.
+    this._first = 0;
+    const attribute = (size) => {
+      const made = new THREE.BufferAttribute(new Float32Array(most * 4 * size), size);
+      made.setUsage(THREE.DynamicDrawUsage);
+      return made;
+    };
+    this._position = attribute(3);
+    this._uv = attribute(2);
+    const corners = new Uint32Array(most * 6);
+    for (let i = 0; i < most; i++) {
+      corners.set([0, 1, 2, 0, 2, 3].map((corner) => 4 * i + corner), 6 * i);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', this._position);
+    geometry.setAttribute('uv', this._uv);
+    // Not read, as it's unlit, so left at 0.
+    geometry.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(most * 4 * 4), 4, true));
+    geometry.setIndex(new THREE.BufferAttribute(corners, 1));
+    this.mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+      map,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: flat,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }));
+    this.mesh.renderOrder = order;
+    // Its bounds change as it grows.
+    this.mesh.frustumCulled = false;
+    this.cut(0);
+  }
+
+  // Makes room for `count` more, dropping the oldest half if they don't
+  // fit. Returns how many it dropped.
+  makeRoom(count) {
+    if (this.length + count <= this._most) return 0;
+    const dropped = Math.floor(this.length / 2);
+    for (const attribute of [this._position, this._uv]) {
+      const floats = 4 * attribute.itemSize;
+      attribute.array.copyWithin(0, dropped * floats, this.length * floats);
+      changed(attribute, 0, (this.length - dropped) * floats);
+    }
+    this._first = Math.max(0, this._first - dropped);
+    this.cut(this.length - dropped);
+    return dropped;
+  }
+
+  // Adds one with its corners at `corners`, four of `[x, y, z]`, where
+  // the picture's points `uvs`, four of `[u, v]`, are. Requires room.
+  add(corners, uvs) {
+    const [positionStart, uvStart] = [12 * this.length, 8 * this.length];
+    corners.forEach((corner, i) => this._position.array.set(corner, positionStart + 3 * i));
+    uvs.forEach((uv, i) => this._uv.array.set(uv, uvStart + 2 * i));
+    changed(this._position, positionStart, 12);
+    changed(this._uv, uvStart, 8);
+    this.cut(this.length + 1);
+  }
+
+  // Keeps only the oldest `length`.
+  cut(length) {
+    this.length = length;
+    this._first = Math.min(this._first, length);
+    this.mesh.geometry.setDrawRange(6 * this._first, 6 * (length - this._first));
+  }
+
+  // As `Trail.hideBeyond`.
+  hideBeyond(z) {
+    const beyond = (quad) => [0, 1, 2, 3].every((corner) => this._position.getZ(4 * quad + corner) > z);
+    while (this._first < this.length && beyond(this._first)) this._first += 1;
+    // Newer ones too, as one wheel's marks are beyond before another's:
+    // shrunk to a point, which isn't drawn.
+    for (let quad = this._first; quad < this.length; quad++) {
+      if (!beyond(quad)) continue;
+      const start = 12 * quad;
+      for (const corner of [1, 2, 3]) {
+        this._position.array.copyWithin(start + 3 * corner, start, start + 3);
+      }
+      changed(this._position, start, 12);
+    }
+    this.cut(this.length);
+  }
+
+  dispose() {
+    this.mesh.geometry.dispose();
+    this.mesh.material.map.dispose();
+    this.mesh.material.dispose();
+  }
+}
+
+// Has `attribute` send `count` floats from `start` to the GPU when it's
+// next drawn, in one range with any others waiting, however long it's
+// hidden.
+function changed(attribute, start, count) {
+  const waiting = attribute.updateRanges[0];
+  const from = Math.min(start, waiting?.start ?? start);
+  const to = Math.max(start + count, waiting ? waiting.start + waiting.count : 0);
+  attribute.clearUpdateRanges();
+  attribute.addUpdateRange(from, to - from);
+  attribute.needsUpdate = true;
+}
+
+// Calls `onStep` at even steps along the way a point of the robot takes:
+// `stepCm` apart, from where it starts. `place(pose)` is that point,
+// `{ x, z }`. `onStep` is given `{ x, z, heading, way, count }`: the
+// point, the robot's heading there, the point's way, and how many steps
+// came before.
+class Walker {
+  constructor(stepCm, place, onStep) {
+    this._stepCm = stepCm;
+    this._place = place;
+    this._onStep = onStep;
+    this.clear();
+  }
+
+  clear() {
+    this._count = 0;
+    // How far it is to the next step, in cm.
+    this._left = 0;
+  }
+
+  move(from, to) {
+    const [a, b] = [this._place(from), this._place(to)];
+    const length = Math.hypot(b.x - a.x, b.z - a.z);
+    if (length === 0) return;
+    const way = wayBetween(a, b);
+    while (this._left <= length) {
+      const share = this._left / length;
+      this._onStep({
+        x: a.x + share * (b.x - a.x),
+        z: a.z + share * (b.z - a.z),
+        heading: from.heading + share * (to.heading - from.heading),
+        way,
+        count: this._count,
+      });
+      this._count += 1;
+      this._left += this._stepCm;
+    }
+    this._left -= length;
+  }
+}
+
+// Marks that run on without a break along the way of the robot's centre,
+// `width` cm across, with a picture `repeat` cm long over and over.
+// `paint(context)` paints it in cm: x from the left, y back from its
+// front.
+class Ribbon {
+  constructor({ most, width, repeat, paint }) {
+    this._half = width / 2;
+    this._repeat = repeat;
+    const map = picture(width, repeat, paint);
+    map.wrapT = THREE.RepeatWrapping;
+    this.laid = new Quads({ map, most, order: -3 });
+    this.meshes = [this.laid.mesh];
+    this._walker = new Walker(RIBBON_STEP_CM, (pose) => pose, (point) => this._extend(point));
+    this.clear();
+  }
+
+  clear() {
+    this.laid.cut(0);
+    // How many quads are done: those after them are drawn again as it
+    // grows, as a piece's end depends on where the next one goes.
+    this._done = 0;
+    // The last piece, `{ from, to, way, edge, along }`: from one point to
+    // the next, along `way`, its start's `edge`, and how far along the
+    // ribbon it starts, in cm. Without `from`, only the ribbon's start.
+    this._piece = null;
+    this._walker.clear();
+  }
+
+  move(from, to) {
+    this._walker.move(from, to);
+  }
+
+  // Draws on to `point`, until it next grows.
+  reach(point) {
+    if (this._piece) this._drawTo(point);
+  }
+
+  dispose() {
+    this.laid.dispose();
+  }
+
+  _extend(point) {
+    if (!this._piece) {
+      this._piece = { from: null, to: point, along: 0 };
+      return;
+    }
+    const next = this._drawTo(point);
+    if (!next) return;
+    this._piece = next;
+    // All but the piece just started.
+    this._done = this.laid.length - 1;
+  }
+
+  // Draws the last piece to its end, the corner there and a new piece on
+  // to `point`. Returns the new one, or `null` for one of no length.
+  _drawTo(point) {
+    const { from, to, way: wayIn, edge, along } = this._piece;
+    this.laid.cut(this._done);
+    // A piece, half a turn's corner and another piece.
+    this._done -= this.laid.makeRoom(2 + Math.ceil(Math.PI / CORNER_STEP));
+    if (point.x === to.x && point.z === to.z) {
+      if (from) this._drawPiece(edge, this._edge(to, wayIn), along, lengthBetween(from, to));
+      return null;
+    }
+    const way = wayBetween(to, point);
+    let start = this._edge(to, way);
+    let startAlong = along;
+    if (from) {
+      const length = lengthBetween(from, to);
+      startAlong += length;
+      const turn = turnBetween(wayIn, way);
+      // On a sharper turn, the inner edge would double back on itself.
+      const sharp = Math.abs(turn) * this._half > RIBBON_STEP_CM;
+      if (!sharp) start = this._edge(to, wayIn + turn / 2, 1 / Math.cos(turn / 2));
+      this._drawPiece(edge, sharp ? this._edge(to, wayIn) : start, along, length);
+      if (sharp) this._drawCorner(to, wayIn, turn, startAlong);
+    }
+    this._drawPiece(start, this._edge(point, way), startAlong, lengthBetween(to, point));
+    return { from: to, to: point, way, edge: start, along: startAlong };
+  }
+
+  // Returns the ribbon's left and right at `point`, square to `way`, each
+  // `stretch` times half its width away.
+  _edge(point, way, stretch = 1) {
+    const [across, along] = [Math.cos(way), -Math.sin(way)].map((share) => share * this._half * stretch);
+    return {
+      left: [point.x - across, MARK_HEIGHT_CM, point.z - along],
+      right: [point.x + across, MARK_HEIGHT_CM, point.z + along],
+    };
+  }
+
+  _drawPiece(start, end, along, length) {
+    const v = (along % this._repeat) / this._repeat;
+    const vEnd = v + length / this._repeat;
+    this.laid.add(
+      [start.left, start.right, end.right, end.left],
+      [[0, v], [1, v], [1, vEnd], [0, vEnd]],
+    );
+  }
+
+  // Fills the outside of the corner at `point`, where the ribbon goes
+  // from `way` to `way + turn`, round from one edge to the other.
+  _drawCorner(point, way, turn, along) {
+    const v = (along % this._repeat) / this._repeat;
+    const middle = [point.x, MARK_HEIGHT_CM, point.z];
+    const steps = Math.ceil(Math.abs(turn) / CORNER_STEP);
+    for (let i = 0; i < steps; i++) {
+      const [a, b] = [i, i + 1].map((step) => this._edge(point, way + (step / steps) * turn));
+      if (turn > 0) {
+        this.laid.add([middle, a.right, b.right, middle], [[0.5, v], [1, v], [1, v], [0.5, v]]);
+      } else {
+        this.laid.add([a.left, middle, middle, b.left], [[0, v], [0.5, v], [0.5, v], [0, v]]);
+      }
+    }
+  }
+}
+
+// Separate marks, all with one picture, `size.width` by `size.length` cm,
+// which `paint` paints as `Ribbon`'s does. `lay(stamp)` returns the
+// `Walker`s that place them by calling `stamp({ x, z, heading, mirrored })`:
+// a mark's middle, the heading its picture's front points to, and whether
+// its left and right are swapped.
+class Stamps {
+  constructor({ most, size, paint, lay }) {
+    this.laid = new Quads({ map: picture(size.width, size.length, paint), most, order: -3 });
+    this.meshes = [this.laid.mesh];
+    this._walkers = lay(({ x, z, heading, mirrored = false }) => {
+      this.laid.makeRoom(1);
+      this.laid.add(flatCorners(x, z, heading, size), mirrored ? MIRRORED : WHOLE);
+    });
+  }
+
+  move(from, to) {
+    for (const walker of this._walkers) walker.move(from, to);
+  }
+
+  clear() {
+    this.laid.cut(0);
+    for (const walker of this._walkers) walker.clear();
+  }
+
+  dispose() {
+    this.laid.dispose();
+  }
+}
+
+// How long each flame burns, in seconds; how long it takes to flare up,
+// so that none stands in the wheel that lit it; and how many times a
+// second flames change as they flicker.
+const BURN_S = 1.5;
+const FLARE_S = 0.2;
+const FLICKERS_PER_S = 12;
+// How far apart flames are lit, in cm; and the most that burn at once:
+// more than two wheels light at the robot's fastest.
+const FLAME_STEP_CM = 2;
+const MOST_FLAMES = 300;
+// A flame's picture and a scorch mark's, in cm.
+const FLAME = { width: 4, length: 7 };
+const SCORCH = { width: 1.7, length: 2.9 };
+// Each of the flames in the picture: its tongues' tips, as `[across, up]`
+// from the middle of its base, and half their widths there, in cm.
+const FLAME_TONGUES = [
+  [[-1.1, 3.0, 0.7], [0.15, 5.7, 1.05], [1.15, 3.7, 0.7]],
+  [[-1.2, 4.0, 0.7], [-0.1, 5.2, 1.0], [1.2, 2.8, 0.7]],
+  [[-1.0, 2.6, 0.7], [0.35, 5.8, 0.95], [1.3, 4.3, 0.65]],
+];
+
+// Flames behind the back wheels, some lying on the mat and some standing,
+// that die down to scorch marks, which stay.
+class Fire {
+  constructor(shape, most) {
+    this.laid = new Quads({
+      map: picture(SCORCH.width, SCORCH.length, paintScorch), most, order: -3,
+    });
+    const flames = () => picture(FLAME.width * FLAME_TONGUES.length, FLAME.length, paintFlames);
+    this._lying = new Quads({ map: flames(), most: MOST_FLAMES, order: -2 });
+    this._standing = new Quads({ map: flames(), most: MOST_FLAMES, flat: false, order: -1 });
+    this.meshes = [this.laid.mesh, this._lying.mesh, this._standing.mesh];
+    // The flames alight, oldest first: `{ x, z, way, seed, litS }`, by
+    // the page's time.
+    this._alight = [];
+    this._still = window.matchMedia('(prefers-reduced-motion: reduce)');
+    this._nowS = -Infinity;
+    this._walkers = [-1, 1].map((side) => new Walker(
+      FLAME_STEP_CM,
+      (pose) => wheelPlace(shape, side, 1, pose),
+      ({ x, z, way, count }) => this._light(x, z, way, 2 * count + (side + 1) / 2),
+    ));
+  }
+
+  move(from, to, nowS) {
+    this._nowS = nowS;
+    for (const walker of this._walkers) walker.move(from, to);
+  }
+
+  animate(nowS, camera) {
+    this._alight = this._alight.filter(({ litS }) => nowS - litS < BURN_S);
+    this._lying.cut(0);
+    this._standing.cut(0);
+    if (this._alight.length === 0) return;
+    const flicker = this._still.matches ? 0 : Math.floor(nowS * FLICKERS_PER_S);
+    camera.updateMatrixWorld();
+    const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+    const back = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 2);
+    const nearness = ({ x, z }) => x * back.x + z * back.z;
+    // Farthest first, as each is drawn over those before it.
+    for (const flame of [...this._alight].sort((a, b) => nearness(a) - nearness(b))) {
+      this._drawFlame(flame, nowS - flame.litS, flicker, right);
+    }
+  }
+
+  clear() {
+    this._alight = [];
+    for (const quads of [this.laid, this._lying, this._standing]) quads.cut(0);
+    for (const walker of this._walkers) walker.clear();
+  }
+
+  dispose() {
+    for (const quads of [this.laid, this._lying, this._standing]) quads.dispose();
+  }
+
+  // Scorches the mat at `x`, `z`, and lights a flame there. `seed` makes
+  // it unlike the others, the same each time it's drawn.
+  _light(x, z, way, seed) {
+    this.laid.makeRoom(1);
+    this.laid.add(
+      flatCorners(
+        x + 0.4 * scatter(seed, 1), z + 0.4 * scatter(seed, 2), way + 0.5 * scatter(seed, 3), SCORCH,
+      ),
+      WHOLE,
+    );
+    if (this._nowS === -Infinity) return;
+    if (this._alight.length === MOST_FLAMES) this._alight.shift();
+    this._alight.push({ x, z, way, seed, litS: this._nowS });
+  }
+
+  // Draws a flame lit `ageS` seconds ago, as it is at the `flicker`th
+  // flicker, facing a camera whose right is `right`.
+  _drawFlame({ x, z, way, seed }, ageS, flicker, right) {
+    const jump = scatter(seed, flicker);
+    const size = Math.min(1, 0.25 + ageS / FLARE_S)
+      * (1 - ageS / BURN_S) ** 0.7
+      * (1 + 0.35 * scatter(seed, 4))
+      * (1 + 0.35 * jump);
+    const which = Math.floor((scatter(seed, flicker + 0.5) + 0.5) * FLAME_TONGUES.length);
+    const [u, uEnd] = [which, which + 1].map((i) => i / FLAME_TONGUES.length);
+
+    // Lying, its tips point back the way the robot came.
+    const lyingWay = way + 0.7 * scatter(seed, 5) + 0.3 * jump;
+    const behind = 2.4 * size;
+    this._lying.add(
+      flatCorners(
+        x + Math.sin(lyingWay) * behind,
+        z + Math.cos(lyingWay) * behind,
+        lyingWay,
+        { width: FLAME.width * size, length: FLAME.length * size },
+      ),
+      [[u, 0], [uEnd, 0], [uEnd, 1], [u, 1]],
+    );
+
+    // One flame in two, on each side, stands too, leaning back.
+    if (seed % 4 > 1) return;
+    const [baseX, baseZ] = [x + scatter(seed, 6), z + scatter(seed, 7)];
+    const lean = 2.6 * size;
+    const half = 0.45 * FLAME.width * size;
+    const [tipX, tipZ] = [baseX + Math.sin(way) * lean, baseZ + Math.cos(way) * lean];
+    const height = 0.95 * FLAME.length * size;
+    this._standing.add(
+      [
+        [baseX - right.x * half, 0, baseZ - right.z * half],
+        [baseX + right.x * half, 0, baseZ + right.z * half],
+        [tipX + right.x * half, height, tipZ + right.z * half],
+        [tipX - right.x * half, height, tipZ - right.z * half],
+      ],
+      // The picture's front is a flame's base.
+      [[u, 1], [uEnd, 1], [uEnd, 0], [u, 0]],
+    );
+  }
+}
+
+// The picture's corners for `flatCorners`', whole and with its left and
+// right swapped.
+const WHOLE = [[0, 0], [1, 0], [1, 1], [0, 1]];
+const MIRRORED = [[1, 0], [0, 0], [0, 1], [1, 1]];
+
+// Returns the corners of a mark lying on the mat, `size.width` by
+// `size.length`, its middle at `x`, `z` and its front towards `heading`:
+// back left, back right, front right and front left.
+function flatCorners(x, z, heading, size) {
+  const [sin, cos] = [Math.sin(heading), Math.cos(heading)];
+  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([right, ahead]) => {
+    const [across, along] = [(right * size.width) / 2, (ahead * size.length) / 2];
+    return [x + cos * across - sin * along, MARK_HEIGHT_CM, z - sin * across - cos * along];
+  });
+}
+
+// Returns where the wheel at `side` and `end`, as robot.js's
+// `_buildWheel` has them, of a robot of `shape` at `pose` touches the mat.
+function wheelPlace(shape, side, end, { x, z, heading }) {
+  const [right, back] = [(side * shape.track_cm) / 2, (end * shape.wheelbase_cm) / 2];
+  const [sin, cos] = [Math.sin(heading), Math.cos(heading)];
+  return { x: x + cos * right + sin * back, z: z - sin * right + cos * back };
+}
+
+function samePose(a, b) {
+  return a.x === b?.x && a.z === b.z && a.heading === b.heading;
+}
+
+function lengthBetween(from, to) {
+  return Math.hypot(to.x - from.x, to.z - from.z);
+}
+
+function wayBetween(from, to) {
+  return Math.atan2(from.x - to.x, from.z - to.z);
+}
+
+// Returns how far `to` is turned left from `from`, both in radians, from
+// -π to π.
+function turnBetween(from, to) {
+  return Math.atan2(Math.sin(to - from), Math.cos(to - from));
+}
+
+// Returns a number from -0.5 to 0.5 that looks random, the same each time
+// for the same `seed` and `which`.
+function scatter(seed, which) {
+  const value = Math.sin(seed * 127.1 + which * 311.7) * 43758.5453;
+  return value - Math.floor(value) - 0.5;
+}
+
+// Returns a picture `width` by `length` cm, painted by `paint` as
+// `Ribbon`'s is.
+function picture(width, length, paint) {
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(width * MARK_PX_PER_CM);
+  canvas.height = Math.round(length * MARK_PX_PER_CM);
+  const context = canvas.getContext('2d');
+  context.scale(canvas.width / width, canvas.height / length);
+  paint(context);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  // Sharp at a low angle; three.js lowers it to the most the GPU has.
+  texture.anisotropy = 16;
+  return texture;
+}
+
+function paintPaw(context) {
+  context.fillStyle = '#a57255';
+  for (const [x, y, across, along, turn] of [
+    [0.85, 2.5, 0.55, 0.8, -0.45],
+    [1.95, 1.2, 0.6, 0.92, -0.14],
+    [3.25, 1.2, 0.6, 0.92, 0.14],
+    [4.35, 2.5, 0.55, 0.8, 0.45],
+  ]) {
+    context.beginPath();
+    context.ellipse(x, y, across, along, turn, 0, 2 * Math.PI);
+    context.fill();
+  }
+  context.beginPath();
+  context.moveTo(2.6, 2.5);
+  context.bezierCurveTo(3.6, 2.5, 4.3, 3.7, 4.2, 4.5);
+  context.bezierCurveTo(4.1, 5.4, 3.2, 5.1, 2.6, 5.05);
+  context.bezierCurveTo(2.0, 5.1, 1.1, 5.4, 1.0, 4.5);
+  context.bezierCurveTo(0.9, 3.7, 1.6, 2.5, 2.6, 2.5);
+  context.fill();
+}
+
+// A blotch with a ragged edge.
+function paintScorch(context) {
+  context.fillStyle = '#b8a48f';
+  context.beginPath();
+  const points = 40;
+  for (let i = 0; i < points; i++) {
+    const angle = (i / points) * 2 * Math.PI;
+    const reach = 0.41 * (1 + 0.13 * Math.sin(5 * angle) + 0.09 * Math.sin(9 * angle + 1));
+    context.lineTo(
+      SCORCH.width * (0.5 + reach * Math.cos(angle)),
+      SCORCH.length * (0.5 + reach * Math.sin(angle)),
+    );
+  }
+  context.fill();
+}
+
+// `FLAME_TONGUES`' flames side by side, their bases at the front, each
+// red, then orange and yellow inside.
+function paintFlames(context) {
+  const base = 0.9;
+  FLAME_TONGUES.forEach((tongues, which) => {
+    const middle = (which + 0.5) * FLAME.width;
+    for (const [scale, colour] of [[1, '#e5320f'], [0.76, '#ff8a14'], [0.48, '#ffe04a']]) {
+      context.fillStyle = colour;
+      tongues.forEach(([across, up, half], i) => {
+        const x = middle + 0.72 * across * scale;
+        const tipX = middle + 1.05 * across * (0.5 + scale / 2) + 0.25 * (i - 1);
+        const [height, reach] = [up * scale, half * scale];
+        context.beginPath();
+        context.moveTo(x - reach, base);
+        context.bezierCurveTo(
+          x - 1.5 * reach, base + 0.35 * height,
+          tipX + 0.35 * reach, base + 0.5 * height,
+          tipX, base + height,
+        );
+        context.bezierCurveTo(
+          tipX + 0.9 * reach, base + 0.6 * height,
+          x + 1.5 * reach, base + 0.3 * height,
+          x + reach, base,
+        );
+        context.fill();
+      });
+      context.beginPath();
+      context.ellipse(middle, base + 0.05, 1.45 * scale, 0.8 * scale, 0, 0, 2 * Math.PI);
+      context.fill();
+    }
+  });
+}

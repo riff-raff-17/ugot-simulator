@@ -166,8 +166,8 @@ MAX_SIDE_CM = 1000.0
 # the floats `camera.draw` places a point with run out of precision.
 MAX_HEIGHT_CM = 1000.0
 # The most props an arena may have, and the most cards: as many as
-# `camera.seen_props` and `camera.seen_tags`, `camera.seen_faces` and
-# `camera.seen_hands` can number in an 8-bit picture.
+# `camera.seen_props`, `camera.seen_bodies` and `camera._seen_whole` can
+# number in an 8-bit picture.
 MAX_PROPS_OR_CARDS = 255
 # The default arena's walls' height, and an arena file's unless it
 # gives one.
@@ -387,6 +387,47 @@ class Text:
         return width * self.text_cm, height * self.text_cm
 
 
+# How a body card's person can stand, by the name an arena file gives
+# each. Left and right are the person's own (ADR-0039).
+POSTURES = (
+    "standing",
+    "arms up",
+    "arms out",
+    "left arm up",
+    "right arm up",
+    "left arm out",
+    "right arm out",
+    "squatting",
+)
+# A body's height, standing, unless an arena file gives it (ADR-0039).
+DEFAULT_BODY_CM = 30.0
+# A body card's side, in bodies' heights: room for raised arms.
+BODY_CARD_PER_BODY = 4 / 3
+
+
+@dataclass(frozen=True)
+class Body:
+    """A drawn person, head to feet, printed on a card, which pose
+    recognition sees (ADR-0039). `card_pictures` draws it.
+    """
+
+    # One of `POSTURES`.
+    posture: str
+    # Its height, from soles to hair, when it stands.
+    body_cm: float
+
+    def __post_init__(self) -> None:
+        if self.posture not in POSTURES:
+            raise ValueError(
+                f'a body\'s pose is {_one_of(POSTURES)}, not "{self.posture}"'
+            )
+
+    def card_cm(self) -> tuple[float, float]:
+        """Returns its card's width and height."""
+        side = self.body_cm * BODY_CARD_PER_BODY
+        return side, side
+
+
 @dataclass(frozen=True)
 class Card:
     """A white card standing upright on the floor, its face towards one
@@ -399,7 +440,7 @@ class Card:
     y_cm: float
     # Which way its face looks, as `Pose.heading_deg`: a multiple of 90.
     facing_deg: float
-    picture: Tag | Face | Hand | Text
+    picture: Tag | Face | Hand | Text | Body
 
     def __post_init__(self) -> None:
         if self.facing_deg % 90 != 0:
@@ -704,7 +745,13 @@ class Arena:
                         at,
                     )
                 )
-        return found
+        # Once each: a track can list a point again, and several of its
+        # pieces can meet another at one point, worked out from each with
+        # a rounding error that the message leaves out.
+        once: dict[str, Problem] = {}
+        for problem in found:
+            once.setdefault(problem.message, problem)
+        return list(once.values())
 
     def _boxes(self, balls: bool) -> list[Obstacle]:
         """Returns the obstacles, and the props' and cards' footprints:

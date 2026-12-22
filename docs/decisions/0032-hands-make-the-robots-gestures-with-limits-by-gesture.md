@@ -109,6 +109,8 @@ and 6, 7 and 8. It doesn't know 9. 6, 7 and 8 weren't found turned
   hands held up nearer.
 - How far 7, 8 and a heart are found past 1 m, and the farthest 6 is
   found, are guesses between readings, as limits for other cards are.
+- Whole bodies are cards too, reported joint by joint instead of whole
+  ([0039](0039-bodies-are-cards-with-joints-reported-where-they-show.md)).
 - Text answers have no partial words, no misreadings, no stray text
   from the background and no lines out of order.
 - Programs' pictures get textures, so 0022's Revisit if about slow

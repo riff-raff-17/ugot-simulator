@@ -1,12 +1,13 @@
-// Robot looks: the colours, parts and name a student chooses for the
-// robot in the garage (garage.js), kept in this browser alone. Only for
-// show, and every part keeps to ADR-0024's rules for a look.
+// Robot looks: the colours, parts, trail and name a student chooses for
+// the robot in the garage (garage.js), kept in this browser alone. Only
+// for show, and every part keeps to ADR-0038's rules for a look.
 //
 // In the robot's own frame, as robot.js's: forward is -z, right is +x
 // and up is +y, in cm.
 
 import * as THREE from 'three';
 import { COLOURS, Robot, SEGMENTS } from './robot.js';
+import { TRAILS } from './trails.js';
 
 // Colour schemes, by the name a look keeps: each maps some of
 // `COLOURS`' names to colours. `custom`'s come from a look's `body` and
@@ -99,6 +100,9 @@ export const DEFAULT_LOOK = Object.freeze({
   // The race number, from 0 to `MAX_RACE_NUMBER`.
   number: 7,
   topper: 'none',
+  // What it leaves on the mat, drawn by trails.js's `Trail`, not
+  // `dressedRobot`.
+  trail: 'classic',
   // Floats above the robot, the same size on screen in every view, as
   // `Robot.nameTag`.
   name: '',
@@ -150,6 +154,7 @@ function checkedLook(value) {
   pick('decal', oneOf(DECALS));
   pick('number', (number) => Number.isInteger(number) && number >= 0 && number <= MAX_RACE_NUMBER);
   pick('topper', oneOf(TOPPERS));
+  pick('trail', oneOf(TRAILS));
   if (typeof value.name === 'string') look.name = cleanName(value.name);
   pick('nameOnRobot', (shown) => typeof shown === 'boolean');
   return look;
@@ -186,8 +191,8 @@ export function saveLook(look) {
   }
 }
 
-// Returns a look with a random scheme, rim, decal, topper and number,
-// keeping `look`'s name and custom colours.
+// Returns a look with a random scheme, rim, decal, topper, trail and
+// number, keeping `look`'s name and custom colours.
 export function randomLook(look) {
   const any = (choices) => {
     const keys = Object.keys(choices);
@@ -200,6 +205,7 @@ export function randomLook(look) {
     decal: any(DECALS),
     number: Math.floor(Math.random() * (MAX_RACE_NUMBER + 1)),
     topper: any(TOPPERS),
+    trail: any(TRAILS),
   };
 }
 

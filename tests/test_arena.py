@@ -273,6 +273,11 @@ def with_things(**things) -> Arena:
             with_things(tracks=(Track(((10, 10), (10, 201))),)),
             "Track 1's point (10, 201) isn't inside the walls",
         ),
+        # A point listed again, as where a loop closes, gives one problem.
+        (
+            with_things(tracks=(Track(((210, 50), (150, 50), (150, 90), (210, 50))),)),
+            "Track 1's point (210, 50) isn't inside the walls",
+        ),
         (
             with_things(
                 tracks=(Track(((10, 50), (90, 50))), Track(((50, 10), (50, 90))))
@@ -331,6 +336,63 @@ def with_things(**things) -> Arena:
 )
 def test_problem_is_found(arena, problem):
     assert [found.message for found in arena.problems()] == [problem]
+
+
+@pytest.mark.parametrize(
+    ("tracks", "expected"),
+    [
+        # Crossing at the point where two pieces of the other end.
+        (
+            (((20, 50), (50, 50), (80, 50)), ((50, 20), (50, 80))),
+            [("Track 2", (50, 50))],
+        ),
+        # The same where working the point out from each of the two gives
+        # points a rounding error apart, with either track first.
+        (
+            (
+                ((7.07, 163.9), (12.57, 146.9)),
+                ((152.5, 109.13), (8.17, 160.5), (52.66, 23)),
+            ),
+            [("Track 2", (8.17, 160.5))],
+        ),
+        (
+            (
+                ((152.5, 109.13), (8.17, 160.5), (52.66, 23)),
+                ((7.07, 163.9), (12.57, 146.9)),
+            ),
+            [("Track 2", (8.17, 160.5))],
+        ),
+        # Crossing two pieces of the other that lie along each other,
+        # likewise a rounding error apart.
+        (
+            (
+                ((22.57, 24), (133.18, 99.89), (22.57, 24)),
+                ((171.53, 15.61), (27.11, 112.18)),
+            ),
+            [("itself", (77.875, 61.945)), ("Track 2", (89.8989, 70.1947))],
+        ),
+        # A track that crosses itself at a point it lists once.
+        (
+            (((10, 50), (90, 50), (90, 90), (60, 90), (60, 50), (60, 10)),),
+            [("itself", (60, 50))],
+        ),
+        # Two tracks that meet at two points, one of them where two
+        # pieces end.
+        (
+            (
+                ((20, 50), (50, 50), (80, 50), (80, 90), (20, 90)),
+                ((50, 20), (50, 110)),
+            ),
+            [("Track 2", (50, 50)), ("Track 2", (50, 90))],
+        ),
+    ],
+)
+def test_each_meeting_of_tracks_is_listed_once(tracks, expected):
+    problems = with_things(tracks=tuple(map(Track, tracks))).problems()
+    assert len(problems) == len(expected)
+    for problem, (other, at) in zip(problems, expected, strict=True):
+        assert problem.message.startswith(f"Track 1 meets {other} at ")
+        assert problem.at == pytest.approx(at, abs=1e-4)
 
 
 @pytest.mark.parametrize(

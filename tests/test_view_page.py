@@ -36,6 +36,7 @@ from ugot_simulator.arena import (
     POINT_DECIMALS,
     QUARTER_PIECES,
     Arena,
+    Body,
     Face,
     Hand,
     Junction,
@@ -528,6 +529,270 @@ def test_trail_is_cleared_when_the_simulator_restarts_whatever_its_clock_reads(
         again.close()
 
 
+# Keeps, in `window.trailPoses`, where the trail has been drawn to.
+_LOG_TRAIL_POSES = (
+    "  _moveTo(pose) {\n",
+    "  _moveTo(pose) {\n    (window.trailPoses ??= []).push([pose.x, pose.z]);\n",
+)
+
+
+def change_trails(page: Page, old: str, new: str) -> None:
+    """Has `page` load trails.js with `old`, which it has once, as `new`."""
+
+    def changed(route):
+        body = route.fetch().text()
+        assert body.count(old) == 1
+        route.fulfill(body=body.replace(old, new), content_type="text/javascript")
+
+    page.route("**/trails.js", changed)
+    page.reload()
+
+
+def test_trail_never_goes_back_while_the_robot_drives_on(page: Page, served):
+    """The trail is given both the states the robot reaches and where it's
+    drawn between them. Given a state late, it would go back to it,
+    leaving marks on the way.
+    """
+    _, simulation, clock, _ = served
+    change_trails(page, *_LOG_TRAIL_POSES)
+    position = page.locator("#position")
+    simulation.start_move(mecanum.motion(0, 40, 0), 2)
+    for _ in range(8):
+        clock.now_s += 0.2
+        expect(position).to_have_text(readings(simulation.snapshot())["#position"])
+        page.evaluate(_TWO_FRAMES)
+    along = [z for _, z in page.evaluate("window.trailPoses")]
+    assert along[-1] < along[0]
+    assert along == sorted(along, reverse=True)
+
+
+# In the page: `each(measure)` returns what `measure(trail, name)` does
+# for a new trail for each of `TRAILS`, by name; and `corners(trail)`, the
+# corners of each mark a trail draws on the mat, each `[x, y, z]`, leaving
+# out any shrunk to a point.
+_TRAILS = """
+  const THREE = await import('three');
+  const { Trail, TRAILS } = await import('./trails.js');
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.set(0, 80, 80);
+  camera.lookAt(0, 0, 0);
+  const corners = (trail) => {
+    const { attributes, drawRange } = trail.object.children[0].geometry;
+    const marks = [];
+    for (let i = drawRange.start; i < drawRange.start + drawRange.count; i += 6) {
+      const first = (i / 6) * 12;
+      const mark = [0, 3, 6, 9].map((corner) => (
+        [...attributes.position.array.slice(first + corner, first + corner + 3)]));
+      if (new Set(mark.map(String)).size > 1) marks.push(mark);
+    }
+    return marks;
+  };
+  const each = (measure) => Object.fromEntries(Object.keys(TRAILS).map((name) => {
+    const trail = new Trail();
+    const measured = measure(trail, name);
+    trail.dispose();
+    return [name, measured];
+  }));
+"""
+
+
+def test_trail_drawn_again_in_another_look_is_as_if_driven_in_it(page: Page, served):
+    """As when the garage closes: straight on, round a bend, sideways, and
+    on the spot.
+    """
+    _, simulation, *_ = served
+    shape = view_server.arena_message(simulation)["robot"]
+    same = page.evaluate(
+        f"""async (shape) => {{
+          {_TRAILS}
+          const drive = (trail) => {{
+            const pose = {{ x: 0, z: 0, heading: 0 }};
+            const on = (count, ahead, right, turn) => {{
+              for (let i = 0; i < count; i++) {{
+                pose.heading += turn;
+                pose.x += Math.cos(pose.heading) * right - Math.sin(pose.heading) * ahead;
+                pose.z -= Math.sin(pose.heading) * right + Math.cos(pose.heading) * ahead;
+                trail.add({{ ...pose }});
+              }}
+            }};
+            on(20, 2, 0, 0);
+            on(20, 2, 0, 0.08);
+            on(20, 0, 2, 0);
+            on(20, 0, 0, 0.1);
+          }};
+          return each((trail, name) => {{
+            trail.setLook(name, shape);
+            drive(trail);
+            const again = new Trail();
+            drive(again);
+            again.setLook(name, shape);
+            const [live, redrawn] = [trail, again].map((drawn) => JSON.stringify(corners(drawn)));
+            again.dispose();
+            return live.length > 1000 && live === redrawn;
+          }});
+        }}""",
+        shape,
+    )
+    assert same and all(same.values()), same
+
+
+def test_trail_keeps_up_with_the_robot_after_dropping_its_oldest_marks(
+    page: Page, served
+):
+    """Far enough for every trail to run out of room, more than once."""
+    _, simulation, *_ = served
+    shape = view_server.arena_message(simulation)["robot"]
+    result = page.evaluate(
+        f"""async (shape) => {{
+          {_TRAILS}
+          const length = 240_000;
+          return each((trail, name) => {{
+            trail.setLook(name, shape);
+            for (let i = 0; i <= length; i += 20) trail.add({{ x: 0, z: -i, heading: 0 }});
+            const along = corners(trail).map((mark) => mark.reduce((sum, [, , z]) => sum + z, 0) / 4);
+            const behind = Math.min(...along) + length;
+            const longest = Math.max(...along.slice(1).map((z, i) => Math.abs(z - along[i])));
+            return {{ behind, longest, count: along.length }};
+          }});
+        }}""",
+        shape,
+    )
+    for name, trail in result.items():
+        assert trail["count"] > 1000, name
+        # The last mark is under the robot, and none is far from the next.
+        assert abs(trail["behind"]) < shape["length_cm"], name
+        assert trail["longest"] < 2 * shape["length_cm"], name
+
+
+def test_marks_beyond_the_garages_rolling_road_are_not_drawn(page: Page, served):
+    _, simulation, *_ = served
+    shape = view_server.arena_message(simulation)["robot"]
+    farthest = page.evaluate(
+        f"""async (shape) => {{
+          {_TRAILS}
+          return each((trail, name) => {{
+            trail.setLook(name, shape);
+            for (let i = 0; i <= 200; i++) {{
+              trail.add({{ x: 0, z: -i, heading: 0 }});
+              trail.hideBeyond(45 - i);
+            }}
+            const nearest = corners(trail).map((mark) => Math.min(...mark.map(([, , z]) => z)));
+            return Math.max(...nearest) + 200;
+          }});
+        }}""",
+        shape,
+    )
+    # Not so near that there's none on the road.
+    assert all(30 < z <= 45 for z in farthest.values()), farthest
+
+
+def test_garages_rolling_road_always_has_its_trail_to_the_end(page: Page, served):
+    """However long it rolls: the trail there has little room, and drops
+    its oldest marks each time it's full.
+    """
+    _, simulation, *_ = served
+    shape = view_server.arena_message(simulation)["robot"]
+    shortest, end = page.evaluate(
+        f"""async (shape) => {{
+          {_TRAILS}
+          const {{ ROAD }} = await import('./garage.js');
+          const end = ROAD.back - ROAD.lip.depth;
+          const shortest = Object.fromEntries(Object.keys(TRAILS).map((name) => {{
+            const trail = new Trail(ROAD.mostQuads);
+            trail.setLook(name, shape);
+            let shortest = Infinity;
+            for (let i = 0; i <= 3000; i++) {{
+              trail.add({{ x: 0, z: -i, heading: 0 }});
+              trail.hideBeyond(end - i);
+              if (i < 100 || i % 5 !== 0) continue;
+              const back = Math.max(...corners(trail).flat().map(([, , z]) => z));
+              shortest = Math.min(shortest, back + i);
+            }}
+            trail.dispose();
+            return [name, shortest];
+          }}));
+          return [shortest, end];
+        }}""",
+        shape,
+    )
+    # Marks are as long as they're far apart, but for how fire's scatter.
+    assert all(back > end - 2 for back in shortest.values()), (shortest, end)
+
+
+def test_fire_burns_out_once_the_robot_stops(page: Page, served):
+    _, simulation, *_ = served
+    shape = view_server.arena_message(simulation)["robot"]
+    flames, after = page.evaluate(
+        f"""async (shape) => {{
+          {_TRAILS}
+          const trail = new Trail();
+          trail.setLook('fire', shape);
+          for (let i = 0; i <= 40; i++) {{
+            trail.follow({{ x: 0, z: -i, heading: 0 }}, 10 + i / 40, camera);
+          }}
+          const flames = () => trail.object.children.slice(1)
+            .map(({{ geometry }}) => geometry.drawRange.count);
+          const burning = flames();
+          trail.follow({{ x: 0, z: -40, heading: 0 }}, 13, camera);
+          const after = flames();
+          trail.dispose();
+          return [burning, after];
+        }}""",
+        shape,
+    )
+    assert all(count > 0 for count in flames)
+    assert after == [0, 0]
+
+
+@pytest.mark.parametrize("motion", ["no-preference", "reduce"])
+def test_fire_flickers_unless_less_motion_is_asked_for(page: Page, served, motion: str):
+    _, simulation, *_ = served
+    shape = view_server.arena_message(simulation)["robot"]
+    page.emulate_media(reduced_motion=motion)
+    flickers = page.evaluate(
+        f"""async (shape) => {{
+          {_TRAILS}
+          const trail = new Trail();
+          trail.setLook('fire', shape);
+          for (let i = 0; i <= 20; i++) {{
+            trail.follow({{ x: 0, z: -i, heading: 0 }}, 10 + i / 40, camera);
+          }}
+          // Which of the flames in the picture each one shows.
+          const shown = (nowS) => {{
+            trail.follow({{ x: 0, z: -20, heading: 0 }}, nowS, camera);
+            const {{ attributes, drawRange }} = trail.object.children[1].geometry;
+            return String(attributes.uv.array.slice(0, (drawRange.count / 6) * 8));
+          }};
+          const flickers = shown(10.6) !== shown(10.9);
+          trail.dispose();
+          return flickers;
+        }}""",
+        shape,
+    )
+    assert flickers == (motion == "no-preference")
+
+
+def test_trail_that_fails_gives_way_to_the_classic_one(page: Page, served):
+    _, simulation, clock, _ = served
+    warnings = warnings_logged(page)
+    page.add_init_script(
+        f"localStorage.setItem({json.dumps(LOOK_KEY)}, "
+        f"{json.dumps(json.dumps({'trail': 'paws'}))})"
+    )
+    start = "function flatCorners(x, z, heading, size) {\n"
+    change_trails(page, start, f"{start}  throw new Error('a mark failed');\n")
+    expect(page.locator("#open-garage")).to_be_visible()
+    position = page.locator("#position")
+    expect(position).to_have_text(readings(simulation.snapshot())["#position"])
+    page.evaluate(_TWO_FRAMES)
+    simulation.start_move(mecanum.motion(0, 20, 0), 2)
+    clock.now_s += 1
+    expect(position).to_have_text(readings(simulation.snapshot())["#position"])
+    page.evaluate(_TWO_FRAMES)
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+    assert [text for text in warnings if "it is the classic one" in text]
+
+
 def test_panel_shows_the_state_as_the_robot_moves(page: Page, served):
     _, simulation, clock, _ = served
     at_start = readings(simulation.snapshot())
@@ -929,7 +1194,7 @@ def test_things_chosen_together_move_and_delete_together(page: Page, served):
     assert moved.obstacles[0] == arena.obstacles[0]
 
     page.keyboard.press("Delete")
-    expect(title).to_have_text("Chosen")
+    expect(title).to_be_hidden()
     page.locator("#editor-save").click()
     expect(page.locator("#editor-save-status")).to_contain_text("Saved")
     assert simulation.arena.obstacles == arena.obstacles[:1]
@@ -1076,6 +1341,25 @@ def test_hand_card_shows_a_gesture_chosen_by_its_students_name(page: Page, serve
     page.locator("#editor-save-new").click()
     expect(page.locator("#editor-save-status")).to_contain_text("Saved")
     assert simulation.arena.cards[4].picture == Hand("heart_two")
+
+
+def test_body_card_shows_a_pose_chosen_and_its_height(page: Page, served):
+    _, simulation, *_ = served
+    start_editing(page)
+    page.locator("[data-tool=card]").click()
+    page.mouse.click(*on_page(page, simulation.arena, 60, 120))
+    chosen_field(page, "Shows").select_option("body")
+    chosen_field(page, "Pose").select_option("left arm up")
+    chosen_field(page, "Facing").select_option("90")
+    height = chosen_field(page, "Height")
+    expect(height).to_have_attribute("placeholder", "30")
+    height.fill("24")
+    height.dispatch_event("change")
+
+    page.locator("#editor-name").fill("bodies")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    assert simulation.arena.cards[4].picture == Body("left arm up", 24)
 
 
 def test_text_card_keeps_the_lines_a_text_card_can_have(page: Page, served):
@@ -1555,7 +1839,7 @@ LOOK_KEY = "ugot-simulator.robot-look"
 
 # The parts the garage has pictures of, by a look's field, as its tabs'
 # `data-part` names them.
-PARTS = ("scheme", "rim", "decal", "topper")
+PARTS = ("scheme", "rim", "decal", "topper", "trail")
 
 # The garage's choices, by a look's field, as `DEFAULT_LOOK` in looks.js
 # has them.
@@ -1564,6 +1848,7 @@ CLASSIC_LOOK = {
     "rim": "classic",
     "decal": "none",
     "topper": "none",
+    "trail": "classic",
     "name": "",
 }
 
@@ -1786,9 +2071,91 @@ def test_every_look_is_built_without_giving_way(page: Page):
     assert warnings == []
 
 
+def test_no_trail_needs_a_shader_program_the_robot_has_not_got(page: Page, served):
+    """Compiling one stops the view for a while on Windows
+    (`View.showArena`): in the garage as a trail is chosen, or in the
+    arena as the robot first leaves a mark.
+    """
+    _, simulation, *_ = served
+    shape = view_server.arena_message(simulation)["robot"]
+    robots, with_trail = page.evaluate(
+        f"""async (shape) => {{
+          {_TRAILS}
+          const {{ Robot }} = await import('./robot.js');
+          const renderer = new THREE.WebGLRenderer();
+          const scene = new THREE.Scene();
+          scene.add(new Robot(shape).object);
+          renderer.compile(scene, camera);
+          const robots = renderer.info.programs.length;
+          const withTrail = each((trail, name) => {{
+            trail.setLook(name, shape);
+            scene.add(trail.object);
+            renderer.compile(scene, camera);
+            scene.remove(trail.object);
+            return renderer.info.programs.length;
+          }});
+          renderer.dispose();
+          return [robots, withTrail];
+        }}""",
+        shape,
+    )
+    assert robots > 0
+    assert with_trail == dict.fromkeys(with_trail, robots)
+
+
+# Run in the page before its own scripts: counts, in
+# `window.programsLinked`, the shader programs WebGL links.
+_COUNT_PROGRAMS = """(() => {
+  window.programsLinked = 0;
+  const link = WebGL2RenderingContext.prototype.linkProgram;
+  WebGL2RenderingContext.prototype.linkProgram = function (...args) {
+    window.programsLinked += 1;
+    return link.apply(this, args);
+  };
+})();"""
+
+
+def test_garage_compiles_no_shader_program_again(page: Page):
+    """Compiling one stops the view for a while on Windows
+    (`View.keepPrograms`). Once a part's pictures are drawn, pointing at
+    them compiles none, nor does typing a name or closing the garage a
+    second time.
+    """
+    page.add_init_script(_COUNT_PROGRAMS)
+    page.reload()
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+
+    def linked() -> int:
+        page.evaluate(_TWO_FRAMES)
+        return page.evaluate("window.programsLinked")
+
+    def name_and_close() -> None:
+        for name in ("Zip", ""):
+            page.locator("#garage-name").fill(name)
+            page.evaluate(_TWO_FRAMES)
+        page.locator("#garage-done").click()
+
+    open_garage(page)
+    for part in PARTS:
+        show_part(page, part)
+        drawn = linked()
+        assert drawn > 0
+        for picture in page.locator(
+            f'#garage-tiles [data-part="{part}"] [data-value]'
+        ).all():
+            picture.hover()
+            assert linked() == drawn, part
+    name_and_close()
+    once = linked()
+    open_garage(page)
+    name_and_close()
+    assert linked() == once
+
+
 def test_robot_look_is_kept_after_a_reload(page: Page):
     open_garage(page)
     choose(page, "scheme", "lava")
+    choose(page, "trail", "paws")
     choose(page, "decal", "number")
     page.locator("#garage-number").fill("42")
     page.locator("#garage-number").dispatch_event("change")
@@ -1798,7 +2165,9 @@ def test_robot_look_is_kept_after_a_reload(page: Page):
     page.reload()
     open_garage(page)
     expect_look_shown(
-        page, CLASSIC_LOOK | {"scheme": "lava", "decal": "number", "name": "Zippy"}
+        page,
+        CLASSIC_LOOK
+        | {"scheme": "lava", "decal": "number", "trail": "paws", "name": "Zippy"},
     )
     show_part(page, "decal")
     expect(page.locator("#garage-number")).to_have_value("42")

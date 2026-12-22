@@ -10,6 +10,7 @@ import { Editor } from './editor.js';
 import { Robot } from './robot.js';
 import { ScreenAndLights } from './screen.js';
 import { Sound, SoundMarks, soundLabel } from './sound.js';
+import { Trail } from './trails.js';
 
 // How far behind the newest state the robot is drawn, in seconds. The
 // robot is drawn between the two states either side of that moment, so
@@ -21,14 +22,6 @@ const DRAW_DELAY_S = 0.1;
 const ARRIVAL_DRIFT_S = 0.001;
 // States kept while none are drawn, as in a hidden tab.
 const MAX_STATES = 400;
-
-// The trail: its most segments, before the oldest half is dropped; the
-// length of a segment, in cm; its width, in cm; and its height above
-// the mat, in cm.
-const TRAIL_SEGMENTS = 20000;
-const TRAIL_STEP_CM = 1;
-const TRAIL_WIDTH_CM = 1.2;
-const TRAIL_HEIGHT_CM = 0.1;
 
 // Where the follow camera sits, in cm from the robot, and how fast it
 // catches up, per second.
@@ -71,8 +64,8 @@ const sound = new Sound();
 // Whether this page may touch the screen, as the `arena` event says.
 let touchAllowed = false;
 
-// Requires `View` and `Trail` to be defined, which classes aren't
-// until their declarations run.
+// Requires `View` to be defined, which a class isn't until its
+// declaration runs.
 function start() {
   if (hasWebGL2()) {
     view = new View(elements.scene);
@@ -150,6 +143,7 @@ async function loadGarage() {
     return;
   }
   view.makeRobot = (shape) => garage.robotFor(shape);
+  view.trailName = garage.look.trail;
   view.dressRobot();
   showLookChoices();
 }
@@ -165,6 +159,7 @@ function startGarage() {
 // garage has closed.
 function leaveGarage() {
   elements.watching.hidden = false;
+  view.trailName = garage.look.trail;
   view.dressRobot();
   showLookChoices();
 }
@@ -414,7 +409,11 @@ function onState(state) {
     arrivalOffsetS += Math.min(ARRIVAL_DRIFT_S, offsetS - arrivalOffsetS);
   }
   states.push(state);
-  while (states.length > MAX_STATES) passed(states.shift());
+  if (states.length === 1) reached();
+  while (states.length > MAX_STATES) {
+    states.shift();
+    reached();
+  }
   showInPanel(state);
 }
 
@@ -464,7 +463,10 @@ function frame(nowMs) {
 function drawnAt(nowS) {
   if (arrivalOffsetS === null || states.length === 0) return null;
   const timeS = nowS - arrivalOffsetS - DRAW_DELAY_S;
-  while (states.length > 1 && states[1].time_s <= timeS) passed(states.shift());
+  while (states.length > 1 && states[1].time_s <= timeS) {
+    states.shift();
+    reached();
+  }
   const [before, after] = states;
   if (!after || timeS <= before.time_s) {
     return {
@@ -490,11 +492,19 @@ function drawnAt(nowS) {
   };
 }
 
-// Records a state the drawn robot has moved past.
-function passed(state) {
-  if (view && arena) {
-    view.trail.add(sceneX(arena, state.pose.x_cm), sceneZ(arena, state.pose.y_cm));
-  }
+// Records that the drawn robot has reached the first of `states`.
+function reached() {
+  if (view && arena) view.trail.add(scenePose(arena, states[0].pose));
+}
+
+// Returns `pose`, with arena.py's `Pose`'s fields, in the scene, as
+// trails.js has poses.
+function scenePose(shown, pose) {
+  return {
+    x: sceneX(shown, pose.x_cm),
+    z: sceneZ(shown, pose.y_cm),
+    heading: THREE.MathUtils.degToRad(pose.heading_deg),
+  };
 }
 
 function showInPanel(state) {
@@ -580,6 +590,8 @@ class View {
     // shadow wrongly and draw nothing.
     this._renderer.shadowMap.type = THREE.PCFShadowMap;
     container.append(this._renderer.domElement);
+    // Those `keepPrograms` has kept.
+    this._keptPrograms = new Set();
 
     this._scene = new THREE.Scene();
     this._scene.background = new THREE.Color(0xdde3ea);
@@ -624,13 +636,17 @@ class View {
     // `_newRobot`.
     this.makeRobot = (shape) => new Robot(shape);
     this._robotShape = null;
+    // The trail `dressRobot` gives the robot: one of trails.js's
+    // `TRAILS`.
+    this.trailName = 'classic';
 
     this._mode = 'orbit';
     // The camera's mode before `setEditing`, while editing.
     this._modeBeforeEditing = null;
     // Called after each frame is drawn, while editing.
     this.onFrame = null;
-    this.trail = new Trail(this._scene);
+    this.trail = new Trail();
+    this._scene.add(this.trail.object);
     this._arenaGroup = null;
     this._arenaJson = null;
     this._robot = null;
@@ -706,8 +722,8 @@ class View {
     this._resize();
   }
 
-  // Builds the robot again, by `makeRobot`, as after its look changes.
-  // Shown once `render` places it.
+  // Builds the robot again, by `makeRobot`, as after its look changes,
+  // and draws its trail as `trailName`. Shown once `render` places it.
   dressRobot() {
     if (!this._robotShape) return;
     if (this._robot) {
@@ -722,6 +738,7 @@ class View {
     this._soundMarks.setShape(this._robotShape);
     this._robot.object.add(this._soundMarks.object);
     this._scene.add(this._robot.object);
+    this.trail.setLook(this.trailName, this._robotShape);
   }
 
   // Returns `makeRobot`'s robot for `shape`, or, if it throws, a plain
@@ -848,14 +865,12 @@ class View {
     this.fit();
     const frameS = this._lastFrameS === null ? 0 : nowS - this._lastFrameS;
     this._lastFrameS = nowS;
-    if (this._robot && drawn && !this._editing) {
-      const x = sceneX(this._arena, drawn.x_cm);
-      const z = sceneZ(this._arena, drawn.y_cm);
+    const pose = this._robot && drawn && !this._editing ? scenePose(this._arena, drawn) : null;
+    if (pose) {
       this._robot.object.visible = true;
-      this._robot.setPose(x, z, THREE.MathUtils.degToRad(drawn.heading_deg));
+      this._robot.setPose(pose.x, pose.z, pose.heading);
       this._robot.setWheelAngles(drawn.wheel_deg);
       this._robot.setDistance(this.beamShown ? drawn.distance_cm : null);
-      this.trail.setTip(x, z);
       if (picture) this._drawRobotCamera(picture);
     }
     // Shadows are drawn once a frame, here, for the main view; the robot
@@ -872,8 +887,23 @@ class View {
       this._follow(frameS);
       camera = this._followCamera;
     }
+    if (pose) this.trail.follow(pose, nowS, camera);
     this._renderer.render(this._scene, camera);
+    this.keepPrograms();
     this.onFrame?.();
+  }
+
+  // Keeps the shader programs compiled so far for as long as the page is
+  // open. three.js deletes a program once no material uses it, as when
+  // the garage's robot is built again without a decal, and compiling it
+  // again is slow on Windows (`showArena` says why). So the view counts
+  // as one more user of each, in three.js's own count.
+  keepPrograms() {
+    for (const program of this._renderer.info.programs) {
+      if (this._keptPrograms.has(program)) continue;
+      this._keptPrograms.add(program);
+      program.usedTimes += 1;
+    }
   }
 
   // Draws what the robot's camera sees into the canvas `picture`, the
@@ -914,7 +944,7 @@ class View {
     lens.rotation.set(-THREE.MathUtils.degToRad(cameraShape.tilt_down_deg), heading, 0);
 
     const labels = this._arenaGroup.userData.cardLabels;
-    const hidden = [robot, this.trail.mesh, labels].map((object) => [object, object.visible]);
+    const hidden = [robot, this.trail.object, labels].map((object) => [object, object.visible]);
     for (const [object] of hidden) object.visible = false;
     renderer.setViewport(0, 0, width / ratio, height / ratio);
     renderer.setScissor(0, 0, width / ratio, height / ratio);
@@ -986,98 +1016,6 @@ class View {
       this._topCamera.bottom = -halfHeight;
       this._topCamera.updateProjectionMatrix();
     }
-  }
-}
-
-// The path the robot has driven: a flat ribbon on the mat, a segment
-// for each `TRAIL_STEP_CM` driven, then one on to the robot.
-class Trail {
-  constructor(scene) {
-    // Two triangles, of three points of x, y, z, per segment.
-    this._floats = 18;
-    this._positions = new Float32Array(TRAIL_SEGMENTS * this._floats);
-    this._attribute = new THREE.BufferAttribute(this._positions, 3);
-    this._attribute.setUsage(THREE.DynamicDrawUsage);
-    this._geometry = new THREE.BufferGeometry();
-    this._geometry.setAttribute('position', this._attribute);
-    const mesh = new THREE.Mesh(
-      this._geometry,
-      new THREE.MeshBasicMaterial({
-        color: 0x14b8a6,
-        side: THREE.DoubleSide,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
-      }),
-    );
-    // Its bounds change every frame.
-    mesh.frustumCulled = false;
-    scene.add(mesh);
-    this.mesh = mesh;
-    this.clear();
-  }
-
-  // Draws the trail or hides it; hidden, it still grows.
-  setShown(shown) {
-    this.mesh.visible = shown;
-  }
-
-  clear() {
-    this._segments = 0;
-    this._last = null;
-    this._geometry.setDrawRange(0, 0);
-  }
-
-  // Adds a point the robot has passed, in scene coordinates.
-  add(x, z) {
-    if (this._last === null) {
-      this._last = [x, z];
-      return;
-    }
-    if (Math.hypot(x - this._last[0], z - this._last[1]) < TRAIL_STEP_CM) return;
-    // Keeps a segment free for the one on to the robot.
-    if (this._segments === TRAIL_SEGMENTS - 1) {
-      const dropped = Math.floor(this._segments / 2);
-      this._positions.copyWithin(0, dropped * this._floats, this._segments * this._floats);
-      this._segments -= dropped;
-      this._attribute.addUpdateRange(0, this._segments * this._floats);
-      this._attribute.needsUpdate = true;
-    }
-    this._write(this._segments, this._last, [x, z]);
-    this._segments += 1;
-    this._last = [x, z];
-  }
-
-  // Draws the trail on to the robot at `x`, `z`. Not while it's hidden:
-  // what's written is sent when the trail is next drawn, and until
-  // then each frame's would wait its turn.
-  setTip(x, z) {
-    let segments = this._segments;
-    if (this.mesh.visible && this._last !== null
-      && (x !== this._last[0] || z !== this._last[1])) {
-      this._write(segments, this._last, [x, z]);
-      segments += 1;
-    }
-    this._geometry.setDrawRange(0, segments * 6);
-  }
-
-  _write(segment, [x0, z0], [x1, z1]) {
-    const length = Math.hypot(x1 - x0, z1 - z0);
-    // Half the width, across the segment.
-    const acrossX = (-(z1 - z0) / length) * (TRAIL_WIDTH_CM / 2);
-    const acrossZ = ((x1 - x0) / length) * (TRAIL_WIDTH_CM / 2);
-    const y = TRAIL_HEIGHT_CM;
-    const start = segment * this._floats;
-    this._positions.set([
-      x0 + acrossX, y, z0 + acrossZ,
-      x0 - acrossX, y, z0 - acrossZ,
-      x1 + acrossX, y, z1 + acrossZ,
-      x1 + acrossX, y, z1 + acrossZ,
-      x0 - acrossX, y, z0 - acrossZ,
-      x1 - acrossX, y, z1 - acrossZ,
-    ], start);
-    this._attribute.addUpdateRange(start, this._floats);
-    this._attribute.needsUpdate = true;
   }
 }
 

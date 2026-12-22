@@ -13,10 +13,12 @@ face that shows whole, from the card (ADR-0032), and face recognition
 names the people registered in `RegisteredFaces` (ADR-0029). So is
 gesture recognition: it reports the largest hand card's gesture that
 shows whole, from the card (ADR-0032). So is text recognition: it reports
-the lines of each text card whose text shows whole (ADR-0032). Their
-answers come as late as the robot's (`camera.Pace`). Other models, and
-double-track line following, are tracked as loaded or not, and a loaded
-one still gets the fake robot's default answer and warning.
+the lines of each text card whose text shows whole (ADR-0032). So is
+pose recognition: it reports the person on each body card enough of
+whose joints show, from the card (ADR-0039). Their answers come as late
+as the robot's (`camera.Pace`). Other models, and double-track line
+following, are tracked as loaded or not, and a loaded one still gets the
+fake robot's default answer and warning.
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ from ugot_simulator import camera, card_pictures
 from ugot_simulator.arena import (
     HAND_CARD_CM,
     Arena,
+    Body,
     Card,
     Face,
     Hand,
@@ -55,6 +58,7 @@ FACE_MODEL = "face_recognition"
 FACE_ATTRIBUTE_MODEL = "face_attribute"
 GESTURE_MODEL = "gesture"
 TEXT_MODEL = "word_recognition"
+POSE_MODEL = "human_pose"
 
 # What the robot answers an inference by a model that isn't loaded; and
 # by the line model until its line type is set, and by a model a later
@@ -97,6 +101,7 @@ ANSWER_S = {
     FACE_ATTRIBUTE_MODEL: 0.13,
     GESTURE_MODEL: 0.13,
     TEXT_MODEL: 0.18,
+    POSE_MODEL: 0.09,
 }
 # How long after its request a model just loaded answers as not loaded,
 # in seconds, for a program's first load and for the others: the
@@ -218,6 +223,21 @@ MOST_TEXT_TURN_DEG = 52
 TEXT_SCORE = 0.95
 # What text recognition answers with no text.
 _NO_TEXT = {"score": 0}
+
+# How many of a body's joints must show for pose recognition to report
+# it: as few as the robot gave for a person half past the picture's side
+# (docs/robot-behaviour.md › Pose).
+LEAST_BODY_JOINTS = 6
+# How tall, in pixels, a body must show, or would standing, and how far
+# from facing the lens its card may turn, in degrees, as `_turned_deg`
+# measures it: between where the robot found a drawn person and where it
+# didn't (docs/robot-behaviour.md › Pose).
+LEAST_BODY_PX = 99
+MOST_BODY_TURN_DEG = 37
+# Pose recognition's score, as in every answer of the robot's, and what
+# it gives for a joint outside the picture.
+_BODY_SCORE = 1
+_NO_JOINT = {"x": -1, "y": -1}
 
 _SERVICE = "/AIVisionPackage.AIVisionServiceGrpc"
 
@@ -509,6 +529,56 @@ def text_answer(simulation: Simulation, camera_: Camera) -> str:
     return json.dumps({"score": TEXT_SCORE, "words": words})
 
 
+def pose_answer(simulation: Simulation, camera_: Camera) -> str:
+    """Returns what pose recognition answers for `camera_` on the robot
+    `simulation` moves now: the `data` of its inference, as JSON, for the
+    person on each body card it reports, largest first, by the box round
+    their joints in the picture: one with at least `LEAST_BODY_JOINTS`
+    showing (`camera.seen_bodies`), within its limits (`LEAST_BODY_PX`,
+    `MOST_BODY_TURN_DEG`). A joint in the picture is given where it is,
+    hidden or not (ADR-0039).
+    """
+    pose = simulation.snapshot().pose
+    eye, _, _, ahead = camera.lens(pose, camera_)
+    people: list[tuple[float, dict]] = []
+    for card, joints_shown in camera.seen_bodies(simulation.arena, pose, camera_):
+        body = card.picture
+        assert isinstance(body, Body)
+        middle = card.face_point(0, card.height_cm() / 2)
+        if (
+            joints_shown < LEAST_BODY_JOINTS
+            or _turned_deg(card, eye, middle) > MOST_BODY_TURN_DEG
+        ):
+            continue
+        depth_cm = sum((m - e) * a for m, e, a in zip(middle, eye, ahead, strict=True))
+        if body.body_cm * camera.FOCAL_PX / depth_cm < LEAST_BODY_PX:
+            continue
+        points = [
+            camera.where_shown(pose, camera_, joint)
+            for joint in camera.body_joints(card)
+        ]
+        given = [point for point in points if camera.in_picture(point)]
+        xs, ys = [x for x, _ in given], [y for _, y in given]
+        people.append(
+            (
+                (max(xs) - min(xs)) * (max(ys) - min(ys)),
+                {
+                    "keypoint": [
+                        dict(zip("xy", point, strict=True))
+                        if camera.in_picture(point)
+                        else _NO_JOINT
+                        for point in points
+                    ],
+                    "score": _BODY_SCORE,
+                },
+            )
+        )
+    if not people:
+        return "null"
+    people.sort(key=lambda size_and_person: -size_and_person[0])
+    return json.dumps([person for _, person in people])
+
+
 def _open_hand_px(
     middle: tuple[float, float, float],
     eye: tuple[float, float, float],
@@ -715,6 +785,8 @@ class _Handlers:
             data = gesture_answer(self._simulation, self._camera)
         elif models == [TEXT_MODEL]:
             data = text_answer(self._simulation, self._camera)
+        elif models == [POSE_MODEL]:
+            data = pose_answer(self._simulation, self._camera)
         else:
             return None
         response = vision_pb2.InferenceResponse(code=0, msg="success")

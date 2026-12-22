@@ -61,7 +61,7 @@ const GLOW_PX_PER_CM = 24;
 const ROLLERS = 12;
 // How far each wheel's outer face is set into the wheel, in cm, between
 // the rollers' ends: what stands on it no further out stays inside the
-// robot's outline (ADR-0024).
+// robot's outline (ADR-0038).
 const FACE_RECESS = 0.5;
 // Sides on round parts: enough to read as round, few enough to stay
 // low-poly.

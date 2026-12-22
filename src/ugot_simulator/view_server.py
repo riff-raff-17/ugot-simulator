@@ -50,8 +50,8 @@ screen are taken only from a page this server served, on this computer
   `{}`.
 
 Any page may also `GET /card-picture`, with a face card's `face`,
-`emotion` and `mask`, a hand card's `hand`, or a text card's lines, top
-first, each as a `text`: its picture, as
+`emotion` and `mask`, a hand card's `hand`, a body card's `body`, or a
+text card's lines, top first, each as a `text`: its picture, as
 `card_pictures.png` draws it (ADR-0032), at the URL `arena_json` gives.
 
 While the server listens at this computer's loopback alone, it refuses
@@ -79,9 +79,11 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from ugot_simulator import camera, card_pictures, mecanum
 from ugot_simulator.arena import (
     BALL_CM,
+    BODY_CARD_PER_BODY,
     CARD_CELLS,
     CARD_THICKNESS_CM,
     CUBE_CM,
+    DEFAULT_BODY_CM,
     DEFAULT_EMOTION,
     DEFAULT_FACE_CM,
     DEFAULT_MASK,
@@ -98,12 +100,14 @@ from ugot_simulator.arena import (
     MOST_TEXT_LINES,
     PEOPLE,
     POINT_DECIMALS,
+    POSTURES,
     PROP_COLOURS,
     PROP_SHAPES,
     QUARTER_PIECES,
     TAG_CELLS,
     TAG_INSIDES,
     Arena,
+    Body,
     Face,
     Hand,
     Problem,
@@ -264,6 +268,8 @@ def arena_json(arena: Arena) -> dict:
             query = {"text": printed.lines}
         elif isinstance(printed, Hand):
             query = {"hand": printed.gesture}
+        elif isinstance(printed, Body):
+            query = {"body": printed.posture}
         else:
             query = {
                 "face": printed.person,
@@ -286,10 +292,12 @@ _EDITING = {
         "emotion": DEFAULT_EMOTION,
         "mask": DEFAULT_MASK,
         "text_cm": DEFAULT_TEXT_CM,
+        "body_cm": DEFAULT_BODY_CM,
     },
     "card_cm_per_tag_cm": CARD_CELLS / TAG_CELLS,
     "card_cm_per_face_cm": FACE_CARD_PER_FACE,
     "hand_card_cm": HAND_CARD_CM,
+    "card_cm_per_body_cm": BODY_CARD_PER_BODY,
     "most_text_lines": MOST_TEXT_LINES,
     "most_line_characters": MOST_LINE_CHARACTERS,
     # What a text card's width is worked out from, in its capitals'
@@ -304,6 +312,7 @@ _EDITING = {
     "emotions": EMOTIONS,
     "masks": MASKS,
     "gestures": GESTURES,
+    "postures": POSTURES,
     "max_side_cm": MAX_SIDE_CM,
     # What a curve's end is worked out with, as `arc_points` works it out.
     "curve_quarter_pieces": QUARTER_PIECES,
@@ -902,12 +911,14 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _send_card_picture(self) -> None:
         query = parse_qs(urlsplit(self.path).query)
-        printed: Face | Hand | Text
+        printed: Face | Hand | Text | Body
         try:
             if "text" in query:
                 printed = Text(tuple(query["text"]), DEFAULT_TEXT_CM)
             elif "hand" in query:
                 printed = Hand(query["hand"][0])
+            elif "body" in query:
+                printed = Body(query["body"][0], DEFAULT_BODY_CM)
             else:
                 printed = Face(
                     *(query.get(key, [""])[0] for key in ("face", "emotion", "mask")),

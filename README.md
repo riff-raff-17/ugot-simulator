@@ -82,8 +82,8 @@ For now, the mecanum chassis:
   attitude.
 - **Its camera:** its pictures, colour recognition, single-track line
   following, AprilTag recognition, face recognition and face
-  attributes, registering faces too, gesture recognition and text
-  recognition, answering as late as the robot's.
+  attributes, registering faces too, gesture recognition, text
+  recognition and pose recognition, answering as late as the robot's.
 - **Its controller's screen and lights:** text, background colours
   and emotions on its screen, and its four light strips.
 - **Its sounds:** built-in sounds, tones and speech, each lasting as
@@ -92,20 +92,21 @@ For now, the mecanum chassis:
 - **Its list of devices.**
 
 It drives in an arena with walls, boxes, coloured balls and cubes, a
-track to follow, and cards with AprilTags, drawn faces, drawn hands or
-text, shown in 3D in your browser.
+track to follow, and cards with AprilTags, drawn faces, drawn hands,
+drawn people or text, shown in 3D in your browser.
 There you can also:
 
 - design arenas of your own, and keep them as files;
 - give the robot a look of your own in the garage: colours, rims,
-  decals, a topper and a name. It's only for show, and kept in your
-  browser.
+  decals, a topper, a trail and a name. It's only for show, and kept in
+  your browser.
 
 Planned: the other models (balance, transform, wheel-legged, spider,
-dog, engineer), pose and KNN recognition, and the robot's volume.
+dog, engineer), and the robot's volume.
 
-Not planned: from vision, QR codes, double-track line following, and
-recognising traffic signs, licence plates and toys; from audio,
+Not planned: from vision, QR codes, double-track line following,
+recognising traffic signs, licence plates and toys, and models you train
+yourself (KNN), whose training pictures are on the robot; from audio,
 listening, speech recognition and where a sound comes from; and the
 controller's pins and serial port, for wiring your own electronics.
 Issues labelled `help wanted` aren't planned either, but a pull

@@ -60,18 +60,22 @@ const FACINGS = [[0, 'Up (0°)'], [90, 'Left (90°)'], [180, 'Down (180°)'], [2
 // What a card can show, by the name `cardPicture` gives it, in a
 // student's words; and every key an arena file gives one of them with,
 // as arena_file.py's `_card` reads them.
-const CARD_PICTURES = [['tag', 'AprilTag'], ['face', 'Face'], ['hand', 'Hand'], ['text', 'Text']];
+const CARD_PICTURES = [
+  ['tag', 'AprilTag'], ['face', 'Face'], ['hand', 'Hand'], ['body', 'Body'], ['text', 'Text'],
+];
 const CARD_PICTURE_KEYS = [
-  'tag_id', 'tag_cm', 'face', 'emotion', 'mask', 'face_cm', 'hand', 'text', 'text_cm',
+  'tag_id', 'tag_cm', 'face', 'emotion', 'mask', 'face_cm', 'hand', 'body', 'body_cm',
+  'text', 'text_cm',
 ];
 // What a new text card says.
 const NEW_TEXT = ['Start'];
 
-// Returns what a card in an arena file shows: 'face', 'hand', 'text' or
-// 'tag'.
+// Returns what a card in an arena file shows: 'face', 'hand', 'body',
+// 'text' or 'tag'.
 function cardPicture(card) {
   if ('face' in card) return 'face';
   if ('text' in card) return 'text';
+  if ('body' in card) return 'body';
   return 'hand' in card ? 'hand' : 'tag';
 }
 
@@ -80,6 +84,7 @@ function cardLabel(card) {
   const shows = cardPicture(card);
   if (shows === 'face') return `Face ${card.face}`;
   if (shows === 'text') return `Text ${textName(card.text)}`;
+  if (shows === 'body') return `Body ${card.body}`;
   return shows === 'hand' ? `Hand ${gestureName(card.hand)}` : `ID ${card.tag_id}`;
 }
 
@@ -467,10 +472,7 @@ export class Editor {
       container.append(buttons);
       return;
     }
-    if (!selected) {
-      title.textContent = 'Chosen';
-      return;
-    }
+    if (!selected) return;
     const item = () => this._item(selected);
     // Shows `element`'s value from `read`, now and at each
     // `_showSelected`, unless it's being typed into.
@@ -555,6 +557,7 @@ export class Editor {
         for (const key of CARD_PICTURE_KEYS) delete card[key];
         if (shows.value === 'face') card.face = this._rules.people[0];
         else if (shows.value === 'hand') card.hand = this._rules.gestures[0];
+        else if (shows.value === 'body') card.body = this._rules.postures[0];
         else if (shows.value === 'text') card.text = [...NEW_TEXT];
         else card.tag_id = this._nextTagId();
       }));
@@ -566,6 +569,8 @@ export class Editor {
         choice('Mask', 'mask', named(this._rules.masks), undefined, defaults.mask);
       } else if (cardPicture(item()) === 'hand') {
         choice('Gesture', 'hand', this._rules.gestures.map((g) => [g, gestureName(g)]));
+      } else if (cardPicture(item()) === 'body') {
+        choice('Pose', 'body', named(this._rules.postures));
       } else if (cardPicture(item()) === 'text') {
         const text = document.createElement('textarea');
         text.rows = this._rules.most_text_lines;
@@ -592,6 +597,8 @@ export class Editor {
         number('Face width, cm', 'face_cm', { optional: true, placeholder: defaults.face_cm });
       } else if (cardPicture(item()) === 'tag') {
         number('Tag size, cm', 'tag_cm', { optional: true, placeholder: defaults.tag_cm });
+      } else if (cardPicture(item()) === 'body') {
+        number('Height, cm', 'body_cm', { optional: true, placeholder: defaults.body_cm });
       } else if (cardPicture(item()) === 'text') {
         number('Capitals, cm', 'text_cm', { optional: true, placeholder: defaults.text_cm });
       }
@@ -998,6 +1005,7 @@ export class Editor {
     const sizes = {
       face: () => (item.face_cm ?? defaults.face_cm) * this._rules.card_cm_per_face_cm,
       hand: () => this._rules.hand_card_cm,
+      body: () => (item.body_cm ?? defaults.body_cm) * this._rules.card_cm_per_body_cm,
       text: () => {
         const { text_advances: advances, text_margin: margin } = this._rules;
         const longest = Math.max(...item.text.map(
@@ -1976,7 +1984,9 @@ export class Editor {
       arrow(context, [cx, cy], [cx + dx * 14, cy + dy * 14]);
       const text = cardLabel(card);
       const width = context.measureText(text).width + 6;
-      const [lx, ly] = [cx + dx * 26, cy + dy * 26];
+      // Its near edge just past the arrow's tip, however long the text.
+      const away = 18 + Math.abs(dx) * width / 2 + Math.abs(dy) * 8;
+      const [lx, ly] = [cx + dx * away, cy + dy * away];
       context.fillStyle = 'rgba(255, 255, 255, 0.9)';
       context.fillRect(lx - width / 2, ly - 8, width, 16);
       context.fillStyle = COLOURS.pointEdge;
