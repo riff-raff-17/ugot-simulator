@@ -467,10 +467,7 @@ export class Editor {
       container.append(buttons);
       return;
     }
-    if (!selected) {
-      title.textContent = 'Chosen';
-      return;
-    }
+    if (!selected) return;
     const item = () => this._item(selected);
     // Shows `element`'s value from `read`, now and at each
     // `_showSelected`, unless it's being typed into.
