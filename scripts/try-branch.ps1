@@ -12,8 +12,9 @@
 # Without a checkout, download the script first:
 #   Invoke-WebRequest https://raw.githubusercontent.com/riff-raff-17/ugot-simulator/main/scripts/try-branch.ps1 -OutFile try-branch.ps1
 #
-# A program to run against it needs the same environment's Python, whose
-# path the script prints before the simulator starts.
+# A program to run against it needs the same environment's Python: before
+# the simulator starts, the script prints the command, and one that
+# downloads an example program from the branch.
 #
 # Plain ASCII: Windows PowerShell 5.1 reads a file without a byte order
 # mark in the computer's own code page.
@@ -31,6 +32,7 @@ if (-not $Python) { throw 'No Python found: install Python 3.11 or later from py
 $Name = 'ugot-sim-try-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
 $Environment = Join-Path ([System.IO.Path]::GetTempPath()) $Name
 $Archive = "https://github.com/riff-raff-17/ugot-simulator/archive/refs/heads/$Branch.zip"
+$Example = "https://raw.githubusercontent.com/riff-raff-17/ugot-simulator/$Branch/examples/strafe_and_arc.py"
 
 Write-Host "Making a throwaway Python environment in $Environment"
 & $Python.Source -m venv $Environment
@@ -44,6 +46,9 @@ try {
     Write-Host ''
     Write-Host 'To run a program against it, in another window:'
     Write-Host "  & `"$EnvironmentPython`" my_program.py"
+    Write-Host 'Or an example, from the branch:'
+    Write-Host "  Invoke-WebRequest $Example -OutFile strafe_and_arc.py"
+    Write-Host "  & `"$EnvironmentPython`" strafe_and_arc.py"
     Write-Host ''
     & (Join-Path $Environment 'Scripts\ugot-sim.exe') @SimArgs
 } finally {
