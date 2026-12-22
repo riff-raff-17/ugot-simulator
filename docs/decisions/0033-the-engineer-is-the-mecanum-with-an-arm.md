@@ -37,11 +37,13 @@ does, where `mechanical_move_axis` measures from, and what
   outline, sensors and camera, and answers `getDeviceModel` with
   `engineer`, as the robot does. It lists the mecanum's devices, then the
   arm's three servos and its clamp.
-- The view draws the arm from simple shapes (ADR-0005), its joints and
-  jaws where the measured lengths put them: the shoulder 6.6 cm ahead of
-  the robot's centre and 17.2 cm above the floor, 9.5 cm from it to the
-  elbow, and 11.7 cm on to the jaws. The sizes of its parts are read off
-  photos, scaled by the wheels' measured size, until they're measured.
+- The view draws the arm on the mecanum
+  ([0040](0040-a-detailed-3d-robot.md)), from simple shapes, its joints
+  and jaws where the measured lengths put them: the shoulder 6.6 cm
+  ahead of the robot's centre and 17.2 cm above the floor, 9.5 cm from
+  it to the elbow, and 11.7 cm on to the jaws. The sizes of its parts are
+  read off photos, scaled by the wheels' measured size, until they're
+  measured.
 - `mechanical_joint_control` and `mechanical_single_joint_control` turn
   the arm's joints, each steadily from where it is to its angle over the
   request's time, ideally

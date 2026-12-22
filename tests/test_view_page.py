@@ -76,6 +76,8 @@ TIMEOUT_S = 10
 # view/view.js, draws every animation frame, which in software costs
 # time with each pixel drawn.
 PAGE_SIZE = {"width": 800, "height": 500}
+# `PICTURE_ROOM_PX` in view/editor.js.
+EDITOR_ROOM_PX = 54
 
 # Resolves once the page has drawn two more frames, so with every state
 # it had received.
@@ -1003,12 +1005,15 @@ def test_warnings_stay_listed_when_the_arena_changes(page: Page, served):
 def on_page(page: Page, arena: Arena, x_cm: float, y_cm: float) -> tuple[float, float]:
     """Returns where the arena's point (`x_cm`, `y_cm`) is on the page,
     seen by the top-down camera before it's zoomed or moved: framed as
-    `View._resize` in view/view.js frames it, the arena and a margin as
-    large as fits, centred.
+    `View._frameTop` in view/view.js frames it while editing, the arena
+    and a margin as large as fits, centred.
     """
     box = page.locator("#scene canvas:not(#editor-overlay)").bounding_box()
-    half_width = 0.55 * arena.width_cm + 2
-    half_depth = 0.55 * arena.depth_cm + 2
+    width_left, depth_left = (
+        1 - 2 * EDITOR_ROOM_PX / box[side] for side in ("width", "height")
+    )
+    half_width = max(0.55 * arena.width_cm + 2, arena.width_cm / 2 / width_left)
+    half_depth = max(0.55 * arena.depth_cm + 2, arena.depth_cm / 2 / depth_left)
     half_height = max(half_depth, half_width / (box["width"] / box["height"]))
     px_per_cm = box["height"] / (2 * half_height)
     return (
@@ -1394,6 +1399,162 @@ def test_card_is_placed_and_what_it_shows_set_in_its_fields(page: Page, served):
     card = simulation.arena.cards[4]
     assert (card.x_cm, card.y_cm, card.facing_deg) == (60, 120, 90)
     assert card.picture == Face("B", "happy", "worn", 8)
+
+
+def test_chosen_cards_picture_follows_its_fields_and_undo(page: Page, served):
+    _, simulation, *_ = served
+    start_editing(page)
+    page.locator("[data-tool=card]").click()
+    page.mouse.click(*on_page(page, simulation.arena, 60, 120))
+    preview = page.locator("#editor-selected .preview")
+    picture = preview.locator("img")
+
+    def expect_picture(query: str) -> None:
+        expect(picture).to_have_attribute("src", f"card-picture?{query}")
+        page.wait_for_function(
+            "() => document.querySelector('#editor-selected .preview img').naturalWidth",
+            timeout=TIMEOUT_S * 1000,
+        )
+
+    expect_picture("tag_id=4")
+    # A tag's and text's have no others to choose from by picture.
+    expect(page.locator("button.preview")).to_have_count(0)
+    chosen_field(page, "Tag ID").select_option("7")
+    expect_picture("tag_id=7")
+    chosen_field(page, "Shows").select_option("text")
+    lines = chosen_field(page, "Lines")
+    lines.fill("Turn left\nat 3")
+    lines.dispatch_event("change")
+    expect_picture("text=Turn+left&text=at+3")
+    chosen_field(page, "Shows").select_option("face")
+    expect_picture("face=A&emotion=calm&mask=none")
+    chosen_field(page, "Mask").select_option("under the nose")
+    expect_picture("face=A&emotion=calm&mask=under+the+nose")
+    page.locator("#editor-undo").click()
+    expect_picture("face=A&emotion=calm&mask=none")
+
+
+def open_chooser(page: Page, arena: Arena, shows: str) -> Locator:
+    """Adds a card at (60, 120) showing `shows`, and returns the chooser,
+    opened for it.
+    """
+    page.locator("[data-tool=card]").click()
+    page.mouse.click(*on_page(page, arena, 60, 120))
+    chosen_field(page, "Shows").select_option(shows)
+    page.locator("button.preview").click()
+    chooser = page.locator("#card-chooser")
+    expect(chooser).to_be_visible()
+    return chooser
+
+
+def test_card_shows_what_is_chosen_by_picture(page: Page, served):
+    _, simulation, *_ = served
+    start_editing(page)
+    chooser = open_chooser(page, simulation.arena, "face")
+    pressed = chooser.locator("[aria-pressed=true]")
+    # What the new card leaves out is pressed as its default.
+    expect(pressed).to_have_text(["A", "calm", "none"])
+    chooser.get_by_role("button", name="surprised").click()
+    chooser.get_by_role("button", name="C", exact=True).click()
+    expect(pressed).to_have_text(["C", "surprised", "none"])
+    expect(chosen_field(page, "Emotion")).to_have_value("surprised")
+    # Each picture is the card as it is now, but for its own choice.
+    expect(chooser.get_by_role("button", name="worn").locator("img")).to_have_attribute(
+        "src", "card-picture?face=C&emotion=surprised&mask=worn"
+    )
+    page.locator("#editor-undo").click()
+    expect(pressed).to_have_text(["A", "surprised", "none"])
+
+    page.locator("#editor-name").fill("chosen")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    assert simulation.arena.cards[4].picture == Face("A", "surprised", "none", 5)
+
+
+def test_leaving_the_chooser_keeps_the_card_chosen_and_adds_nothing(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    chooser = open_chooser(page, arena, "hand")
+    page.keyboard.press("Escape")
+    expect(chooser).to_be_hidden()
+    expect(page.locator("#editor-selected-title")).to_have_text("Card 5")
+
+    # A press beside it, with the Card tool, which would add a card.
+    page.locator("button.preview").click()
+    beside = (4, PAGE_SIZE["height"] - 4)
+    page.mouse.click(*beside)
+    expect(chooser).to_be_hidden()
+    expect(page.locator("#editor-selected-title")).to_have_text("Card 5")
+    # The next does.
+    page.mouse.click(*beside)
+    expect(page.locator("#editor-selected-title")).to_have_text("Card 6")
+
+    # Its card no longer chosen: a tool that adds things leaves none.
+    chosen_field(page, "Shows").select_option("body")
+    page.locator("button.preview").click()
+    page.locator("[data-tool=select]").click()
+    expect(chooser).to_be_visible()
+    page.locator("[data-tool=box]").click()
+    expect(chooser).to_be_hidden()
+
+
+def test_clicking_a_cards_picture_on_the_floor_plan_chooses_it(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    title = page.locator("#editor-selected-title")
+    # Behind the card on the right wall, outside the arena.
+    [index] = [i for i, card in enumerate(arena.cards) if card.facing_deg == 90]
+    card = arena.cards[index]
+    x, y = on_page(page, arena, card.x_cm, card.y_cm)
+    page.mouse.click(x + 25, y)
+    expect(title).to_have_text(f"Card {index + 1}")
+
+    page.mouse.click(*on_page(page, arena, 20, 20))
+    expect(title).to_be_hidden()
+    page.locator("#editor-pictures-shown").uncheck()
+    page.mouse.click(x + 25, y)
+    expect(title).to_be_hidden()
+
+
+# Resolves to `spreadSquares`' answer for each of `cases`, as
+# `[wanted, side]`, with each of `wanted` as `[x, y, across]`.
+_SPREAD = """async (cases) => {
+  const { spreadSquares } = await import('./editor.js');
+  return cases.map(([wanted, side]) => spreadSquares(
+    wanted.map(([x, y, across]) => ({ x, y, across })), side));
+}"""
+
+
+def test_card_pictures_never_cover_each_other_and_move_no_more_than_they_must(
+    page: Page,
+):
+    rng = random.Random(16)
+    crowds = [
+        [
+            [rng.uniform(0, 400), rng.uniform(0, 300), rng.random() < 0.5]
+            for _ in range(count)
+        ]
+        for count in (2, 5, 20, 60)
+        for _ in range(10)
+    ]
+    # Clear of each other; a pair on a wall across; three on a wall down,
+    # listed out of order; and all at one place.
+    apart = [[0, 0, True], [48, 0, True], [0, 48, False]]
+    pair = [[100, 0, True], [130, 0, True]]
+    three = [[0, 160, False], [0, 100, False], [0, 130, False]]
+    heap = [[50, 50, i % 2 == 0] for i in range(30)]
+    wanted = [apart, pair, three, heap, *crowds]
+    spread = page.evaluate(_SPREAD, [[case, 48] for case in wanted])
+
+    assert spread[0] == [[0, 0], [48, 0], [0, 48]]
+    assert spread[1] == [[91, 0], [139, 0]]
+    assert spread[2] == [[0, 178], [0, 82], [0, 130]]
+    for middles in spread:
+        for i, (x, y) in enumerate(middles):
+            for other_x, other_y in middles[:i]:
+                assert max(abs(x - other_x), abs(y - other_y)) > 48 - 0.001
 
 
 def test_hand_card_shows_a_gesture_chosen_by_its_students_name(page: Page, served):
@@ -2417,6 +2578,56 @@ def test_every_look_is_built_without_giving_way(page: Page):
     page.locator("#garage-done").click()
     page.evaluate(_TWO_FRAMES)
     assert warnings == []
+
+
+def test_no_look_reaches_outside_the_robots_outline(page: Page, served):
+    """Seen from above (ADR-0038): a part outside it would seem to go
+    through walls. Measures what's drawn, with the wheels turned a few
+    ways, but not the distance sensor's beam or the lights' halos.
+    """
+    _, simulation, *_ = served
+    shape = view_server.arena_message(simulation)["robot"]
+    reaches = page.evaluate(
+        """async (shape) => {
+          const THREE = await import('three');
+          const looks = await import('./looks.js');
+          const reach = (look) => {
+            const robot = looks.dressedRobot(shape, { ...looks.DEFAULT_LOOK, ...look });
+            const box = new THREE.Box3();
+            for (const deg of [0, 10, 20, 45]) {
+              robot.setWheelAngles([deg, deg, deg, deg]);
+              robot.object.updateMatrixWorld(true);
+              robot.object.traverseVisible((part) => {
+                if (part.isMesh && part.material.blending === THREE.NormalBlending) {
+                  box.expandByObject(part, true);
+                }
+              });
+            }
+            return [
+              Math.max(-box.min.x, box.max.x), Math.max(-box.min.z, box.max.z),
+            ];
+          };
+          const choices = {
+            rim: looks.RIMS, decal: looks.DECALS, topper: looks.TOPPERS,
+          };
+          return Object.fromEntries(
+            Object.entries(choices).flatMap(([part, values]) => Object.keys(values).map(
+              (value) => [`${part} ${value}`, reach({ [part]: value })],
+            )),
+          );
+        }""",
+        shape,
+    )
+    assert {"rim clockwork", "decal number", "topper wings"} <= reaches.keys()
+    # Not "outside it", which a part whose place isn't a number never is.
+    not_inside = {
+        look: reach
+        for look, reach in reaches.items()
+        if not (
+            reach[0] <= shape["width_cm"] / 2 and reach[1] <= shape["length_cm"] / 2
+        )
+    }
+    assert not_inside == {}
 
 
 def test_no_trail_needs_a_shader_program_the_robot_has_not_got(page: Page, served):

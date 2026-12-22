@@ -6,8 +6,11 @@
 // and up is +y, in cm.
 
 import * as THREE from 'three';
-import { COLOURS, Robot, SEGMENTS } from './robot.js';
+import { COLOURS, Robot, partMaterial } from './robot.js';
 import { TRAILS } from './trails.js';
+
+// Sides on a look's larger round parts.
+const SEGMENTS = 32;
 
 // Colour schemes, by the name a look keeps: each maps some of
 // `COLOURS`' names to colours. `custom`'s come from a look's `body` and
@@ -93,8 +96,8 @@ export const MAX_RACE_NUMBER = 99;
 export const DEFAULT_LOOK = Object.freeze({
   scheme: 'classic',
   // `custom`'s colours, kept while another scheme is chosen.
-  body: '#62656b',
-  accent: '#c47e5f',
+  body: canvasColour(COLOURS.body),
+  accent: canvasColour(COLOURS.accent),
   rim: 'classic',
   decal: 'none',
   // The race number, from 0 to `MAX_RACE_NUMBER`.
@@ -217,7 +220,7 @@ export function dressedRobot(shape, look) {
   try {
     const all = { ...COLOURS, ...colours };
     const materials = Object.fromEntries(
-      Object.entries(all).map(([name, color]) => [name, new THREE.MeshLambertMaterial({ color })]),
+      Object.entries(all).map(([name, color]) => [name, partMaterial(name, color)]),
     );
     const parts = { robot, shape, look, colours: all, materials };
     if (look.rim !== 'classic') {
@@ -470,15 +473,19 @@ const RIM_BUILDERS = {
     const solid = (outline, depth) =>
       new THREE.ExtrudeGeometry(outline, { depth, bevelEnabled: false, curveSegments: 6 });
 
-    wheel.add(onFace(new THREE.CircleGeometry(disc, 2 * SEGMENTS), materials.panel, face, 0.03));
+    // Its layers, each a share of how far out from the face a part may
+    // stand: the gears, the ticks and the planets' carrier on them, and
+    // the hub and pins on that.
+    const [ground, gears, carrier, pins] = [0.1, 0.45, 0.7, 0.95].map((share) => share * face.depth);
+    wheel.add(onFace(new THREE.CircleGeometry(disc, 2 * SEGMENTS), materials.panel, face, ground));
     // The ring's teeth point in, a gap at angle 0, where the first
     // planet's tooth meets it.
     const ring = new THREE.Shape();
     ring.absarc(0, 0, disc, 0, 2 * Math.PI, false);
     ring.holes.push(new THREE.Path(gear(teeth.ring, -1.25, -1, Math.PI / teeth.ring)));
-    wheel.add(onFace(solid(ring, 0.15), materials.body, face, 0.03));
+    wheel.add(onFace(solid(ring, gears - ground), materials.body, face, ground));
     const sun = new THREE.Shape(gear(teeth.sun, 1.25, 1, 0));
-    wheel.add(onFace(solid(sun, 0.25), materials.trim, face, 0.03));
+    wheel.add(onFace(solid(sun, gears - ground), materials.trim, face, ground));
     // The first planet on +x, a gap facing the sun's tooth at angle 0;
     // the others turned from it.
     const arm = pitch(teeth.sun) + pitch(teeth.planet);
@@ -486,14 +493,14 @@ const RIM_BUILDERS = {
     for (let i = 0; i < planets; i++) {
       const turn = (i / planets) * 2 * Math.PI;
       const placed = (geometry) => geometry.translate(arm, 0, 0).rotateZ(turn);
-      wheel.add(onFace(placed(solid(planet, 0.22)), materials.accent, face, 0.03));
-      const carrierArm = new THREE.BoxGeometry(arm, 0.45 * pitch(teeth.planet), 0.08).translate(-arm / 2, 0, 0.04);
-      wheel.add(onFace(placed(carrierArm), materials.dark, face, 0.27));
+      wheel.add(onFace(placed(solid(planet, gears - ground)), materials.accent, face, ground));
+      const carrierArm = new THREE.PlaneGeometry(arm, 0.45 * pitch(teeth.planet)).translate(-arm / 2, 0, 0);
+      wheel.add(onFace(placed(carrierArm), materials.dark, face, carrier));
       const pin = new THREE.CircleGeometry(0.4 * pitch(teeth.planet), SEGMENTS);
-      wheel.add(onFace(placed(pin), materials.trim, face, 0.36));
+      wheel.add(onFace(placed(pin), materials.trim, face, pins));
     }
     const hub = new THREE.CircleGeometry(0.55 * pitch(teeth.sun), SEGMENTS);
-    wheel.add(onFace(hub, materials.body, face, 0.36));
+    wheel.add(onFace(hub, materials.body, face, pins));
     const tickFrom = pitch(teeth.ring) + 1.25 * size + 0.15;
     const tickTo = disc - 0.1;
     for (let i = 0; i < 12; i++) {
@@ -502,7 +509,7 @@ const RIM_BUILDERS = {
       const tick = new THREE.PlaneGeometry(length, twelve ? 0.3 : 0.14)
         .translate(tickTo - length / 2, 0, 0)
         .rotateZ(Math.PI / 2 + (i / 12) * 2 * Math.PI);
-      wheel.add(onFace(tick, twelve ? materials.trim : materials.panel, face, 0.19));
+      wheel.add(onFace(tick, twelve ? materials.trim : materials.panel, face, carrier));
     }
   },
 };
@@ -563,46 +570,28 @@ function gearOutline(count, root, tip, phase) {
 // strip.
 const DECAL_BUILDERS = {
   // Twin stripes in the accent colour, pinstriped in the trim, over the
-  // controller's top either side of its dark top, so neither covers the
+  // controller's lid either side of its opening, so neither covers the
   // arrow or a name, and down its front and back; and along each arm.
-  stripes({ robot, materials, colours }) {
-    const { controller, top } = robot.places;
+  stripes({ robot, colours }) {
+    const { controller } = robot.places;
     const accent = canvasColour(colours.accent);
     const trim = canvasColour(colours.trim);
-    // Out from the middle, in cm: each stripe's edges, and its material
-    // and colour.
-    const inner = top.width / 2 + 0.15;
+    // Out from the middle, in cm: each stripe's edges, and its colour.
+    const inner = controller.openingWidth / 2 + 0.05;
     const edge = controller.width / 2;
     const stripes = [
-      { from: inner, to: inner + 0.12, material: materials.trim, colour: trim },
-      { from: inner + 0.24, to: edge - 0.32, material: materials.accent, colour: accent },
-      { from: edge - 0.2, to: edge - 0.08, material: materials.trim, colour: trim },
+      { from: inner, to: inner + 0.12, colour: trim },
+      { from: inner + 0.24, to: edge - 0.32, colour: accent },
+      { from: edge - 0.2, to: edge - 0.08, colour: trim },
     ];
-    // On the top, each stripe runs from the controller's front edge to
-    // its back, where its rounded corners leave it.
-    const front = controller.width / 2 - controller.radius;
-    const end = (x) => controller.length / 2 - controller.radius
-      + Math.sqrt(Math.max(controller.radius ** 2 - (x - front) ** 2, 0));
-    const steps = 6;
-    for (const { from, to, material } of stripes) {
-      const outline = new THREE.Shape();
-      for (let i = 0; i <= steps; i++) {
-        const x = from + ((to - from) * i) / steps;
-        if (i === 0) outline.moveTo(x, end(x));
-        else outline.lineTo(x, end(x));
+    paintLid(robot, (context, { length, height }) => {
+      for (const { from, to, colour } of stripes) {
+        context.fillStyle = colour;
+        context.fillRect(0, height / 2 + from, length, to - from);
+        context.fillRect(0, height / 2 - to, length, to - from);
       }
-      for (let i = steps; i >= 0; i--) {
-        const x = from + ((to - from) * i) / steps;
-        outline.lineTo(x, -end(x));
-      }
-      const geometry = new THREE.ShapeGeometry(outline);
-      for (const side of [-1, 1]) {
-        const part = flatUp(geometry, material, 0, controller.top + STAND_OFF, 0);
-        part.scale.x = side;
-        robot.object.add(part);
-      }
-    }
-    // Down the front and back, from where they leave the top.
+    });
+    // Down the front and back, from where they leave the lid.
     paintSides(robot, (context, { length, height }, along) => {
       for (const { from, to, colour } of stripes) {
         const [start, stop] = [along.across(from), along.across(to)];
@@ -618,8 +607,8 @@ const DECAL_BUILDERS = {
           context.fillStyle = colour;
           context.fillRect(0, height / 2 + side * from, length, side * (to - from));
         };
-        band(0.3, 0.75, accent);
-        band(0.84, 0.92, trim);
+        band(0.24, height / 2 - 0.18, accent);
+        band(height / 2 - 0.12, height / 2 - 0.04, trim);
       }
     });
   },
@@ -715,20 +704,21 @@ const DECAL_BUILDERS = {
     // The strips' edges, in cm up from `sideBottom`.
     const below = lights.bottom - sideBottom(controller);
     const above = lights.top - sideBottom(controller);
-    const pinstripe = 0.12;
-    // Small enough to stay clear of the `exhausts` topper's tail.
-    const radius = 1.5;
+    const pinstripe = 0.1;
+    // Small enough to fit between the opening for the ports and the
+    // `exhausts` topper's tail.
+    const radius = 1.2;
     paintSides(robot, (context, { length, height }, along, side) => {
       // From the middle of the front, where the two sides' bands meet.
       const band = (bottom, top, colour) => {
         context.fillStyle = colour;
         context.fillRect(0, bottom, length, top - bottom);
       };
-      band(0.5, height - 0.5, accent);
+      band(0.5, height, accent);
       band(below - 2 * pinstripe, below - pinstripe, trim);
       band(above + pinstripe, above + 2 * pinstripe, trim);
-      // Either side of the side's strip, halfway along.
-      const out = lights.sideLength / 2 + LIGHT_CLEARANCE + radius;
+      // Either side of the side's opening for the ports, halfway along.
+      const out = controller.portsLength / 2 + 0.1 + radius;
       for (const s of [length / 2 - out, length / 2 + out]) {
         roundel(context, String(look.number), s, height / 2, radius, side);
       }
@@ -745,46 +735,39 @@ const DECAL_BUILDERS = {
   // from the front of the controller block under its light strips,
   // round its corners and along its sides, with a tongue from each end
   // of the front strip; and along the dark strip on each arm's top.
-  hotrod({ robot, materials }) {
-    const { controller, arms, lights } = robot.places;
-    const add = (parent, place, size, tongues = FLAMES) => {
-      parent.add(mesh(flameGeometry(tongues, place, size, STAND_OFF), materials.accent));
-      parent.add(mesh(
-        flameGeometry(innerFlames(tongues), place, size, 2 * STAND_OFF), materials.trim,
-      ));
+  hotrod({ robot, colours }) {
+    const { controller, lights } = robot.places;
+    // Paints `tongues` in both layers, in a space `size.length` by
+    // `size.height` cm whose front and bottom are at `x`, `y`.
+    const flames = (context, size, x = 0, y = 0, tongues = FLAMES) => {
+      for (const [layer, colour] of [[tongues, colours.accent], [innerFlames(tongues), colours.trim]]) {
+        context.fillStyle = canvasColour(colour);
+        for (const tongue of layer) {
+          context.beginPath();
+          flameOutline(tongue, size).forEach(([s, up]) => context.lineTo(x + s, y + up));
+          context.fill();
+        }
+      }
     };
     const margin = 0.2;
-    const bottom = sideBottom(controller) + margin;
-    const height = heightUnderLights(robot.places) - margin;
     // The front strip's tongue runs, in a space as high as the strips and
     // `LIGHT_CLEARANCE` round them, from the front strip's end to short
     // of the side's.
-    const stripBottom = lights.bottom - LIGHT_CLEARANCE;
-    const stripHeight = lights.top + LIGHT_CLEARANCE - stripBottom;
-    for (const side of [-1, 1]) {
-      const along = controllerSide(controller, side);
-      add(robot.object, (s, y) => along.place(margin + s, bottom + y), {
-        length: along.back - 2 * margin, height,
-      });
+    const stripBottom = lights.bottom - LIGHT_CLEARANCE - sideBottom(controller);
+    const stripHeight = lights.top - lights.bottom + 2 * LIGHT_CLEARANCE;
+    paintSides(robot, (context, { length }, along) => {
+      flames(context, {
+        length: along.back - 2 * margin, height: heightUnderLights(robot.places) - margin,
+      }, margin, margin);
       const from = along.across(lights.frontLength / 2 + LIGHT_CLEARANCE);
-      const to = along.length / 2 - lights.sideLength / 2 - LIGHT_CLEARANCE;
-      add(robot.object, (s, y) => along.place(from + s, stripBottom + y), {
-        length: to - from, height: stripHeight,
-      }, [STRIP_FLAME]);
-    }
-    for (const { group, strip, backward } of arms) {
-      const length = strip.to - strip.from;
-      // From the strip's front end back, its height across the strip.
-      const z = (s) => (backward > 0 ? strip.from + s : strip.to - s);
-      add(group, (s, y) => ({
-        point: new THREE.Vector3(y - strip.width / 2, strip.y, z(s)),
-        normal: new THREE.Vector3(0, 1, 0),
-      }), { length, height: strip.width });
-    }
+      const to = length / 2 - lights.sideLength / 2 - LIGHT_CLEARANCE;
+      flames(context, { length: to - from, height: stripHeight }, from, stripBottom, [STRIP_FLAME]);
+    });
+    paintArms(robot, (context, size) => flames(context, size));
   },
 };
 
-// The `hotrod` decal's outer layer: tongues for `flameGeometry`, in
+// The `hotrod` decal's outer layer: tongues for `flameOutline`, in
 // shares of the space they're laid in, from its front and bottom.
 const FLAMES = [
   { from: 0, to: 0.82, y: 0.7, rise: 0.12, height: 0.5, wave: 0.07 },
@@ -808,97 +791,68 @@ function innerFlames(tongues) {
   }));
 }
 
-// Returns flames' geometry, laid on a surface `size.length` by
-// `size.height` cm by `place(s, y)`, which returns `{ point, normal }`:
-// the point `s` cm back from the space's front and `y` cm up from its
-// bottom, and the surface's outward normal there, each a
-// `THREE.Vector3` it may change. Each of `tongues` runs back from
-// `from` to `to`, its middle rising from `y` by `rise` and waving
-// `wave` either side, `height` tall behind its round front and
-// pointed at its tip, all in shares of `size`. It stands `out` cm off
-// the surface.
-function flameGeometry(tongues, place, size, out) {
-  const positions = [];
-  const normals = [];
-  const triangle = (a, b, c) => {
-    const facing = new THREE.Vector3()
-      .subVectors(b.point, a.point)
-      .cross(new THREE.Vector3().subVectors(c.point, a.point))
-      .dot(a.normal);
-    for (const corner of facing < 0 ? [a, c, b] : [a, b, c]) {
-      positions.push(...corner.point.toArray());
-      normals.push(...corner.normal.toArray());
-    }
-  };
-  for (const tongue of tongues) {
-    const lengthCm = (tongue.to - tongue.from) * size.length;
-    const halfCm = (tongue.height * size.height) / 2;
-    const steps = Math.ceil(lengthCm / CORNER_STEP_CM);
-    let previous = null;
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const nose = Math.min((t * lengthCm) / halfCm, 1);
-      const half = halfCm * Math.sqrt(1 - (1 - nose) ** 2) * (1 - t) ** 1.2;
-      const wave = tongue.wave * Math.sin(1.5 * Math.PI * t);
-      const middle = (tongue.y + tongue.rise * t + wave) * size.height;
-      const s = tongue.from * size.length + t * lengthCm;
-      const row = [middle - half, middle + half].map((y) => {
-        const { point, normal } = place(s, y);
-        return { point: point.addScaledVector(normal, out), normal };
-      });
-      if (previous) {
-        triangle(previous[0], row[0], row[1]);
-        triangle(previous[0], row[1], previous[1]);
-      }
-      previous = row;
-    }
+// Returns the outline of `tongue`, a flame in a space `size.length` by
+// `size.height` cm, as points `[s, y]`: `s` cm back from the space's
+// front and `y` cm up from its bottom. It runs back from `tongue.from`
+// to `to`, its middle rising from `y` by `rise` and waving `wave` either
+// side, `height` tall behind its round front and pointed at its tip,
+// all in shares of `size`.
+function flameOutline(tongue, size) {
+  const lengthCm = (tongue.to - tongue.from) * size.length;
+  const halfCm = (tongue.height * size.height) / 2;
+  const steps = Math.ceil(lengthCm / FLAME_STEP_CM);
+  const lower = [];
+  const upper = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const nose = Math.min((t * lengthCm) / halfCm, 1);
+    const half = halfCm * Math.sqrt(1 - (1 - nose) ** 2) * (1 - t) ** 1.2;
+    const wave = tongue.wave * Math.sin(1.5 * Math.PI * t);
+    const middle = (tongue.y + tongue.rise * t + wave) * size.height;
+    const s = tongue.from * size.length + t * lengthCm;
+    lower.push([s, middle - half]);
+    upper.push([s, middle + half]);
   }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  return geometry;
+  return [...lower, ...upper.reverse()];
 }
 
-// How far apart, in cm, rows or columns laid round the controller are:
-// near enough to follow its rounded corners.
-const CORNER_STEP_CM = 0.25;
+// How far apart, in cm, the points along a flame's edge are.
+const FLAME_STEP_CM = 0.1;
 
-// Returns `{ place, length, back, across }`: a `place` for
-// `flameGeometry` around `controller`'s side `side` (-1 left, 1 right),
-// from the middle of its front, round its rounded corner, back along
-// its flat and round its back corner to the middle of its back,
-// `length` cm; the back corner starts `back` cm along. `across(x)` is
-// how far along the front corner is `x` cm out from the middle, for an
-// `x` on it.
+// Returns `{ length, back, across, at }` for painting round
+// `controller`'s side `side` (-1 left, 1 right): from the middle of its
+// front, round its rounded corner, back along its flat and round its
+// back corner to the middle of its back, `length` cm at its widest; the
+// back corner starts `back` cm along. `across(x)` is how far along the
+// front corner is `x` cm out from the middle, for an `x` on it. `at(point)`
+// is how far along a point of the sides is, before 0 or past `length`
+// for one on the other side, and `outward(point)` the way out there,
+// level with the floor.
 function controllerSide(controller, side) {
   const { radius } = controller;
   const front = controller.width / 2 - radius;
   const corner = (Math.PI / 2) * radius;
   const flat = controller.length / 2 - radius;
   const length = 2 * (front + corner + flat);
-  const place = (s, y) => {
-    // The back half mirrors the front half.
-    const ahead = s <= length / 2;
-    const t = ahead ? s : length - s;
-    let x;
-    let z;
-    let angle;
-    if (t < front) {
-      [x, z, angle] = [t, -controller.length / 2, 0];
-    } else if (t < front + corner) {
-      angle = (t - front) / radius;
-      [x, z] = [front + radius * Math.sin(angle), -flat - radius * Math.cos(angle)];
-    } else {
-      [x, z, angle] = [front + radius, -flat + t - front - corner, Math.PI / 2];
-    }
-    const way = ahead ? 1 : -1;
-    return {
-      point: new THREE.Vector3(side * x, y, way * z),
-      normal: new THREE.Vector3(side * Math.sin(angle), 0, -way * Math.cos(angle)),
-    };
+  // How far round the nearer corner `point` is, in radians from facing
+  // straight ahead or back.
+  const turn = ({ x, z }) => {
+    if (side * x <= front) return 0;
+    if (Math.abs(z) <= flat) return Math.PI / 2;
+    return Math.atan2(side * x - front, Math.abs(z) - flat);
+  };
+  const at = (point) => {
+    const angle = turn(point);
+    if (Math.abs(point.z) <= flat && side * point.x > front) return length / 2 + point.z;
+    const t = angle === 0 ? side * point.x : front + radius * angle;
+    return point.z < 0 ? t : length - t;
+  };
+  const outward = (point) => {
+    const angle = turn(point);
+    return new THREE.Vector3(side * Math.sin(angle), 0, Math.sign(point.z) * Math.cos(angle));
   };
   const across = (x) => front + radius * Math.asin(Math.min((x - front) / radius, 1));
-  return { place, length, back: front + corner + 2 * flat, across };
+  return { length, back: front + corner + 2 * flat, across, at, outward };
 }
 
 // The lowest part of the controller block's sides that the motors and
@@ -939,81 +893,164 @@ function paintedCanvas(size, paint) {
   return canvas;
 }
 
-// Returns a part showing a painting, laid on a surface `size.length` by
-// `size.height` cm by `place`, as `flameGeometry`'s, and `STAND_OFF` off
-// it. `paint(context)` paints it, in cm: x back from the space's front,
-// y up from its bottom.
-function paintedSkin(place, size, paint) {
-  const canvas = paintedCanvas(size, paint);
+// Returns a part showing a painting `size.length` by `size.height` cm
+// on the triangles of `surfaces`, geometries, `STAND_OFF` off them.
+// `paint(context)` paints it, in cm: x from its left, y up from its
+// bottom. `at(point)` is where on the painting a point of the surfaces
+// is, as `[x, y]`; `inside` lists what a point must be to be painted,
+// each a function that's negative past its edge; and `shown(normal,
+// point)` is whether a triangle facing `normal`, with its middle at
+// `point`, is painted at all.
+function paintedOn(surfaces, size, paint, { at, inside, shown }) {
+  // Each triangle shown, as its corners; and by where a corner is, the
+  // way off the surface there: the mean of the triangles' that meet at
+  // it, so no crack opens between them.
+  const triangles = [];
+  const ways = new Map();
+  const place = (point) => point.toArray().map((cm) => cm.toFixed(3)).join();
+  for (const { index, attributes } of surfaces) {
+    for (let i = 0; i < index.count; i += 3) {
+      const corners = [0, 1, 2].map((j) => {
+        const vertex = index.getX(i + j);
+        return {
+          point: new THREE.Vector3().fromBufferAttribute(attributes.position, vertex),
+          normal: new THREE.Vector3().fromBufferAttribute(attributes.normal, vertex),
+        };
+      });
+      const triangle = new THREE.Triangle(...corners.map(({ point }) => point));
+      const facing = triangle.getNormal(new THREE.Vector3());
+      if (!shown(facing, triangle.getMidpoint(new THREE.Vector3()))) continue;
+      triangles.push(corners);
+      for (const { point } of corners) {
+        if (!ways.has(place(point))) ways.set(place(point), new THREE.Vector3());
+        ways.get(place(point)).add(facing);
+      }
+    }
+  }
+  for (const way of ways.values()) way.normalize();
 
-  // A strip of quads across the surface, short enough along it to
-  // follow the controller's rounded corners.
   const positions = [];
   const normals = [];
   const uvs = [];
-  const columns = Math.max(1, Math.ceil(size.length / CORNER_STEP_CM));
-  for (let i = 0; i <= columns; i++) {
-    const s = (i / columns) * size.length;
-    for (const y of [0, size.height]) {
-      const { point, normal } = place(s, y);
-      positions.push(...point.addScaledVector(normal, STAND_OFF).toArray());
-      normals.push(...normal.toArray());
-      uvs.push(s / size.length, y / size.height);
+  for (const triangle of triangles) {
+    const corners = triangle.map((corner) => ({ ...corner, way: ways.get(place(corner.point)) }));
+    const kept = inside.reduce(clipped, corners);
+    for (let j = 1; j < kept.length - 1; j++) {
+      for (const { point, normal, way } of [kept[0], kept[j], kept[j + 1]]) {
+        const [x, y] = at(point);
+        positions.push(...point.clone().addScaledVector(way, STAND_OFF).toArray());
+        normals.push(...normal.toArray());
+        uvs.push(x / size.length, y / size.height);
+      }
     }
-  }
-  // Each quad's two triangles, wound to face out along the normal.
-  const corner = (i) => new THREE.Vector3().fromArray(positions, 3 * i);
-  const facing = new THREE.Vector3()
-    .subVectors(corner(2), corner(0))
-    .cross(new THREE.Vector3().subVectors(corner(1), corner(0)))
-    .dot(new THREE.Vector3().fromArray(normals, 0));
-  const index = [];
-  for (let i = 0; i < columns; i++) {
-    const [a, b, c, d] = [2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 3];
-    if (facing > 0) index.push(a, c, b, b, c, d);
-    else index.push(a, b, c, b, d, c);
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geometry.setIndex(index);
-  const part = mesh(geometry, textMaterial(canvas));
+  const part = mesh(geometry, textMaterial(paintedCanvas(size, paint)));
   part.castShadow = false;
   return part;
 }
 
+// Returns the part of a flat polygon where `within(point)` isn't
+// negative, `within` being linear; `corners` are its corners in order,
+// each `{ point, normal, way }`.
+function clipped(corners, within) {
+  const kept = [];
+  corners.forEach((corner, i) => {
+    const next = corners[(i + 1) % corners.length];
+    const [here, there] = [within(corner.point), within(next.point)];
+    if (here >= 0) kept.push(corner);
+    if ((here < 0) === (there < 0)) return;
+    const t = here / (here - there);
+    kept.push({
+      point: corner.point.clone().lerp(next.point, t),
+      normal: corner.normal.clone().lerp(next.normal, t).normalize(),
+      way: corner.way.clone().lerp(next.way, t),
+    });
+  });
+  return kept;
+}
+
 // Paints the controller block's sides in view, each from the middle of
 // its front round to the middle of its back, by
-// `paint(context, size, along, side)`: `paintedSkin`'s `paint`, on a
-// space `size.length` by `size.height` cm, `along` the side's
-// `controllerSide`, and `side` -1 for left and 1 for right. Seen from
-// outside, the left side's painting reads left to right, and the
-// right's right to left (`upright`).
+// `paint(context, size, along, side)`: `paintedOn`'s `paint`, on a
+// space `size.length` by `size.height` cm, x back from the front,
+// `along` the side's `controllerSide`, and `side` -1 for left and 1 for
+// right. Seen from outside, the left side's painting reads left to
+// right, and the right's right to left (`upright`). Openings in the
+// sides stay open.
 function paintSides(robot, paint) {
   const { controller } = robot.places;
   const bottom = sideBottom(controller);
   for (const side of [-1, 1]) {
     const along = controllerSide(controller, side);
     const size = { length: along.length, height: controller.top - bottom };
-    robot.object.add(paintedSkin(
-      (s, y) => along.place(s, bottom + y), size, (context) => paint(context, size, along, side),
-    ));
+    robot.object.add(paintedOn(controller.sides, size, (context) => paint(context, size, along, side), {
+      at: (point) => [along.at(point), point.y - bottom],
+      inside: [
+        (point) => side * point.x,
+        (point) => point.y - bottom,
+        (point) => controller.top - point.y,
+      ],
+      // Not the walls of openings, which face along the side, nor what
+      // faces up or down.
+      shown: (normal, point) => normal.dot(along.outward(point)) > 0.2,
+    }));
   }
 }
 
+// Paints the controller's lid, seen from above, by
+// `paint(context, size)`: `paintedOn`'s `paint`, on a space
+// `size.length` by `size.height` cm, x back from its front and y from
+// its left to its right. What's upright or faces down isn't painted.
+function paintLid(robot, paint) {
+  const { controller } = robot.places;
+  const size = { length: controller.length, height: controller.width };
+  robot.object.add(paintedOn(controller.lid, size, (context) => paint(context, size), {
+    at: (point) => [point.z + size.length / 2, point.x + size.height / 2],
+    inside: [],
+    shown: (normal) => normal.y > 0.1,
+  }));
+}
+
 // Paints the dark strip along each arm's top by `paint(context, size)`:
-// `paintedSkin`'s `paint`, on a space `size.length` by `size.height` cm,
+// `paintedOn`'s `paint`, on a space `size.length` by `size.height` cm,
 // x back from the strip's front end and y across it.
 function paintArms(robot, paint) {
   for (const { group, strip, backward } of robot.places.arms) {
     const size = { length: strip.to - strip.from, height: strip.width };
-    const z = (s) => (backward > 0 ? strip.from + s : strip.to - s);
-    group.add(paintedSkin((s, y) => ({
-      point: new THREE.Vector3(y - strip.width / 2, strip.y, z(s)),
-      normal: new THREE.Vector3(0, 1, 0),
-    }), size, (context) => paint(context, size)));
+    const middle = (strip.from + strip.to) / 2;
+    const surface = new THREE.PlaneGeometry(size.height, size.length)
+      .rotateX(-Math.PI / 2)
+      .translate(0, strip.y, middle);
+    group.add(paintedOn([surface], size, (context) => {
+      context.beginPath();
+      context.roundRect(0, 0, size.length, size.height, strip.radius);
+      context.clip();
+      paint(context, size);
+    }, {
+      at: ({ x, z }) => [size.length / 2 + backward * (z - middle), x + size.height / 2],
+      inside: [],
+      shown: () => true,
+    }));
   }
+}
+
+// Returns how high the controller's lid is, in cm, at the lowest of
+// `points`, each `[x, z]`, so what stands on it there has no gap under
+// it. Those off the lid, as over its opening, don't count. Throws if
+// none is on it.
+function lidHeight(robot, points) {
+  const lid = robot.places.controller.lid.map((geometry) => new THREE.Mesh(geometry));
+  const down = new THREE.Vector3(0, -1, 0);
+  const heights = points.flatMap(([x, z]) => {
+    const ray = new THREE.Raycaster(new THREE.Vector3(x, 100, z), down);
+    return ray.intersectObjects(lid).slice(0, 1).map(({ point }) => point.y);
+  });
+  if (heights.length === 0) throw new Error('No point is on the controller\'s lid.');
+  return Math.min(...heights);
 }
 
 // Runs `draw(context)` with `context`'s origin at `x`, `y`, in cm, and
@@ -1129,12 +1166,13 @@ const TOPPER_BUILDERS = {
     const thickness = 0.35;
     const z = controller.length / 2 - 0.2;
     const wingY = top.y + 3;
-    const postZ = controller.length / 2 - 1;
-    const postHeight = wingY - controller.top;
+    const post = { x: 2.6, z: controller.length / 2 - 1, width: 0.5, depth: 0.8 };
+    const postBottom = lidHeight(robot, [[post.x + post.width / 2, post.z + post.depth / 2]]);
+    const postHeight = wingY - postBottom;
     for (const side of [-1, 1]) {
       robot.object.add(mesh(
-        new THREE.BoxGeometry(0.5, postHeight, 0.8), materials.dark,
-        side * 2.6, controller.top + postHeight / 2, postZ,
+        new THREE.BoxGeometry(post.width, postHeight, post.depth), materials.dark,
+        side * post.x, postBottom + postHeight / 2, post.z,
       ));
       robot.object.add(mesh(
         new THREE.BoxGeometry(0.3, 1.8, chord + 0.4), materials.body,
@@ -1157,14 +1195,20 @@ const TOPPER_BUILDERS = {
   antenna({ robot, shape, materials, colours }) {
     const { controller } = robot.places;
     const { coil, height, sweep } = WHIP;
-    const x = -(controller.width / 2 - 0.85);
-    const z = controller.length / 2 - 1.4;
-    const mountHeight = 0.35;
+    // On the lid's corner, behind the dark top.
+    const x = -(controller.width / 2 - 1.45);
+    const z = controller.length / 2 - 1.6;
+    const mountRadius = 0.5;
+    const mountBottom = lidHeight(robot, Array.from({ length: 8 }, (_, i) => {
+      const angle = (i / 8) * 2 * Math.PI;
+      return [x + mountRadius * Math.cos(angle), z + mountRadius * Math.sin(angle)];
+    }));
+    const coilBottom = lidHeight(robot, [[x, z]]) + 0.2;
+    const mountHeight = coilBottom - mountBottom;
     robot.object.add(mesh(
-      new THREE.CylinderGeometry(0.55, 0.6, mountHeight, 12), materials.dark,
-      x, controller.top + mountHeight / 2, z,
+      new THREE.CylinderGeometry(0.45, mountRadius, mountHeight, 12), materials.dark,
+      x, mountBottom + mountHeight / 2, z,
     ));
-    const coilBottom = controller.top + mountHeight;
     const coilTop = coilBottom + coil.height;
     const turns = [];
     const steps = coil.turns * 12;
@@ -1258,18 +1302,20 @@ const TOPPER_BUILDERS = {
   exhausts({ robot, materials }) {
     const { controller, lights } = robot.places;
     const { width, bevel, tipRadius, tipOut } = SUPERCAR;
-    // The tail's side, in z, y: from inside the controller's back to its
-    // own, flat on top, where the bevel raises it to `LIGHT_CLEARANCE`
+    // The tail's side, in z, y: from inside the controller, far enough
+    // for its rounded corners to meet the tail's edges, to the tail's
+    // back, flat on top, where the bevel raises it to `LIGHT_CLEARANCE`
     // under the back light strip.
+    const inside = controller.length / 2 - 1.8;
     const front = controller.length / 2 - 0.5;
     const back = front + SUPERCAR.length;
     const bottom = controller.bottom + 0.1;
     const top = lights.bottom - LIGHT_CLEARANCE - bevel;
     const profile = new THREE.Shape();
-    profile.moveTo(front, bottom);
+    profile.moveTo(inside, bottom);
     profile.lineTo(back, bottom);
     profile.lineTo(back, top);
-    profile.lineTo(front, top);
+    profile.lineTo(inside, top);
     profile.closePath();
     robot.object.add(mesh(alongX(profile, width - 2 * bevel, bevel), materials.body));
     // The bevel stands the tail's faces `bevel` off `profile`.
@@ -1353,12 +1399,14 @@ const TOPPER_BUILDERS = {
       new THREE.BoxGeometry(2 * x, wing.thickness, wing.back - wing.front), materials.dark,
       0, wing.y, (wing.front + wing.back) / 2,
     ));
-    // The pylon, swept back from the controller's top behind the dark
-    // top up to the wing.
+    // The pylon, swept back from inside the lid, behind the dark top, up
+    // to the wing.
     const below = wing.y - wing.thickness / 2 + 0.05;
     const pylon = new THREE.Shape();
-    pylon.moveTo(top.z + top.length / 2 + 0.1, controller.top);
-    pylon.lineTo(controller.length / 2 - 0.2, controller.top);
+    const foot = [top.z + top.length / 2 + 0.1, controller.length / 2 - 0.5];
+    const footY = top.y - 0.5;
+    pylon.moveTo(foot[0], footY);
+    pylon.lineTo(foot[1], footY);
     pylon.lineTo(wing.back - 0.4, below);
     pylon.lineTo(wing.front + 0.3, below);
     pylon.closePath();
@@ -1376,6 +1424,8 @@ const TOPPER_BUILDERS = {
     // Each wing's plane leans `tilt` out from upright, from its root
     // beside the dark top, up to the robot's outline.
     const rootX = top.width / 2 + 0.2;
+    // Inside the lid, which its root's bone stands out of.
+    const rootY = top.y - 0.5;
     const span = (shape.width_cm / 2 - WINGS.margin - rootX) / Math.sin(tilt);
     const front = top.z - 1;
     const back = shape.length_cm / 2 - WINGS.margin;
@@ -1388,7 +1438,7 @@ const TOPPER_BUILDERS = {
       // A point of the wing's plane, in cm as `flat` gives it, in the
       // robot's frame.
       const lean = (along, up) => new THREE.Vector3(
-        side * (rootX + up * Math.sin(tilt)), controller.top + up * Math.cos(tilt), along,
+        side * (rootX + up * Math.sin(tilt)), rootY + up * Math.cos(tilt), along,
       );
       const place = (point) => lean(...flat(point).toArray());
 
@@ -1589,12 +1639,13 @@ function fitText(context, text, width, height, weight) {
   }
 }
 
-// A see-through material showing `canvas`.
+// A see-through material showing `canvas`. It writes no depth, so that
+// where two paintings meet on one surface they don't flicker.
 function textMaterial(canvas) {
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
-  return new THREE.MeshLambertMaterial({ map: texture, transparent: true });
+  return new THREE.MeshLambertMaterial({ map: texture, transparent: true, depthWrite: false });
 }
 
 // Returns a label showing `name` above the robot of `shape`, which

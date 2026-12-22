@@ -320,19 +320,26 @@ function blankTexture() {
   return texture;
 }
 
+// Returns the image of the card picture at `url`, which may not have
+// loaded yet. One that failed to load is asked for again, so requires
+// calling when a card changes, not at each frame.
+export function pictureImage(url) {
+  let image = pictures.get(url);
+  if (!image || (image.complete && !image.naturalWidth)) {
+    image = new Image();
+    image.src = url;
+    pictures.set(url, image);
+  }
+  return image;
+}
+
 // Has `material`, a card's face, show the picture at the card's
 // `picture_url`, as camera.py's `_paste` does, once it has loaded: a texture
 // of its own, as one keeps the size it was first drawn at. The
 // material keeps a map meanwhile, so the picture compiles no shader
 // again.
 function showPicture(material, card) {
-  let image = pictures.get(card.picture_url);
-  // One that failed to load is asked for again.
-  if (!image || (image.complete && !image.naturalWidth)) {
-    image = new Image();
-    image.src = card.picture_url;
-    pictures.set(card.picture_url, image);
-  }
+  const image = pictureImage(card.picture_url);
   const show = () => {
     const texture = new THREE.Texture(image);
     texture.colorSpace = THREE.SRGBColorSpace;

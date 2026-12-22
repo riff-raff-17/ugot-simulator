@@ -167,6 +167,9 @@ on top. Both faces are 18 ahead of the back of the controller block,
 the camera's centre 7.5 above the floor and the distance sensor's 3.
 The readings above were taken with the distance sensor on top.
 
+Not measured: where the motors are, the sizes of the wheels' rollers and
+covers, and the controller's shape within the block above.
+
 ## Engineer
 
 The mecanum's chassis, with an arm on top of the controller, in front

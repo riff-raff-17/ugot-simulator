@@ -20,11 +20,14 @@ An example to start from:
 
 In the view, click **Edit arena** to draw boxes, walls, props, cards
 and tracks from above, and to move the robot's start; the panel lists
-anything the simulator can't use. **Save** writes the arena file in
-use, and **Save as…** a new one. Either way, the simulator uses the
-arena at once, with the robot back at its start. Save doesn't write
-over a file that has changed since you started editing it, by hand or
-from another page: save as a new file instead.
+anything the simulator can't use. Each card's picture is shown behind
+it, unless you untick **Card pictures**; choose a face, hand or body
+card and click its picture in the panel to see all it can show.
+**Save** writes the arena file in use, and **Save as…** a new one.
+Either way, the simulator uses the arena at once, with the robot back
+at its start. Save doesn't write over a file that has changed since you
+started editing it, by hand or from another page: save as a new file
+instead.
 
 The view lists the arena files in the arena folder: the folder of the
 file you started the simulator with, or else the folder you started it

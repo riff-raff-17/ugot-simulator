@@ -703,6 +703,8 @@ class View {
     this._mode = 'orbit';
     // The camera's mode before `setEditing`, while editing.
     this._modeBeforeEditing = null;
+    // `setEditing`'s `roomPx`.
+    this._topRoomPx = 0;
     // Called after each frame is drawn, while editing.
     this.onFrame = null;
     this.trail = new Trail();
@@ -824,9 +826,12 @@ class View {
   }
 
   // Shows the arena from above, without the robot or shadows, while
-  // `editing`; otherwise as before. Shadows from above lie beside each
-  // box, as grey as its top, and blur thin walls into them.
-  setEditing(editing) {
+  // `editing`, with `roomPx` CSS pixels free on each side of it, or as
+  // many as `_frameTop` leaves; otherwise as before. Shadows from above lie
+  // beside each box, as grey as its top, and blur thin walls into them.
+  setEditing(editing, roomPx = 0) {
+    this._topRoomPx = roomPx;
+    this._frameTop();
     if (editing) {
       this._modeBeforeEditing = this._mode;
       this.setCamera('top');
@@ -1103,17 +1108,28 @@ class View {
       camera.aspect = aspect;
       camera.updateProjectionMatrix();
     }
-    if (this._arena) {
-      // The arena and its walls, with a margin, as large as fits.
-      const halfWidth = 0.55 * this._arena.width_cm + 2;
-      const halfDepth = 0.55 * this._arena.depth_cm + 2;
-      const halfHeight = Math.max(halfDepth, halfWidth / aspect);
-      this._topCamera.left = -halfHeight * aspect;
-      this._topCamera.right = halfHeight * aspect;
-      this._topCamera.top = halfHeight;
-      this._topCamera.bottom = -halfHeight;
-      this._topCamera.updateProjectionMatrix();
-    }
+    this._frameTop();
+  }
+
+  // Has the top camera see the arena and its walls, with a margin, as
+  // large as fits.
+  _frameTop() {
+    const width = this._container.clientWidth;
+    const height = this._container.clientHeight;
+    if (width === 0 || height === 0 || !this._arena) return;
+    const aspect = width / height;
+    // The share of `px` pixels that `_topRoomPx` on both sides leaves: at
+    // least half, in however small a window.
+    const left = (px) => Math.max(0.5, 1 - (2 * this._topRoomPx) / px);
+    const { width_cm: widthCm, depth_cm: depthCm } = this._arena;
+    const halfWidth = Math.max(0.55 * widthCm + 2, widthCm / 2 / left(width));
+    const halfDepth = Math.max(0.55 * depthCm + 2, depthCm / 2 / left(height));
+    const halfHeight = Math.max(halfDepth, halfWidth / aspect);
+    this._topCamera.left = -halfHeight * aspect;
+    this._topCamera.right = halfHeight * aspect;
+    this._topCamera.top = halfHeight;
+    this._topCamera.bottom = -halfHeight;
+    this._topCamera.updateProjectionMatrix();
   }
 }
 

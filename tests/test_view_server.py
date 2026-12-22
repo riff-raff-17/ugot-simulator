@@ -1,6 +1,7 @@
 """The view server, serving a simulation on a clock the tests set."""
 
 import http.client
+import io
 import json
 import logging
 import posixpath
@@ -13,9 +14,19 @@ import time
 from dataclasses import replace
 
 import pytest
+from PIL import Image
 
 from ugot_simulator import card_pictures, mecanum, view_server
-from ugot_simulator.arena import MAX_SIDE_CM, Body, Card, Face, Hand, Text
+from ugot_simulator.arena import (
+    CARD_CELLS,
+    MAX_SIDE_CM,
+    Body,
+    Card,
+    Face,
+    Hand,
+    Tag,
+    Text,
+)
 from ugot_simulator.arena_file import (
     arena_from_json,
     default_arena,
@@ -263,6 +274,27 @@ def test_text_cards_picture_is_served_at_the_url_the_arena_gives(served):
     assert answer.status == 200
     assert answer.read() == card_pictures.png(text)
     assert get(server, "/card-picture?text=Caf%C3%A9").status == 404
+
+
+def test_tag_cards_picture_is_its_cells_in_a_white_border(served):
+    server, *_ = served
+    answer = get(server, "/card-picture?tag_id=7")
+    assert answer.status == 200
+    image = Image.open(io.BytesIO(answer.read())).convert("L")
+    cell = image.width / CARD_CELLS
+    rows = [
+        "".join(
+            "#"
+            if image.getpixel((int((x + 0.5) * cell), int((y + 0.5) * cell))) < 128
+            else "."
+            for x in range(CARD_CELLS)
+        )
+        for y in range(CARD_CELLS)
+    ]
+    blank = "." * CARD_CELLS
+    assert rows == [blank, *(f".{row}." for row in Tag(7, 10).cells()), blank]
+    assert get(server, "/card-picture?tag_id=10").status == 404
+    assert get(server, "/card-picture?tag_id=x").status == 404
 
 
 def test_editor_works_out_a_text_cards_width_as_the_simulator_does(served):
