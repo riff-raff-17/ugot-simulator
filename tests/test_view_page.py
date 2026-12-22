@@ -2580,6 +2580,40 @@ def test_every_look_is_built_without_giving_way(page: Page):
     assert warnings == []
 
 
+@pytest.mark.parametrize("model", mecanum.MODELS)
+def test_name_on_the_robot_shows_from_behind(page: Page, served, model: str):
+    """The Engineer's arm doesn't stand on it."""
+    _, simulation, *_ = served
+    simulation.use_model(model)
+    shape = view_server.arena_message(simulation)["robot"]
+    shown = page.evaluate(
+        """async (shape) => {
+          const THREE = await import('three');
+          const looks = await import('./looks.js');
+          const robot = looks.dressedRobot(shape, { ...looks.DEFAULT_LOOK, name: 'Zippy' });
+          robot.nameTag.removeFromParent();
+          robot.object.updateMatrixWorld(true);
+          const written = [];
+          robot.object.traverse((part) => {
+            if (part.isMesh && part.material.isMeshLambertMaterial) written.push(part);
+          });
+          if (written.length !== 1) return `${written.length} names`;
+          const box = new THREE.Box3().setFromObject(written[0]);
+          const eye = new THREE.Vector3(0, 60, 60);
+          const at = (from, to, share) => from + (to - from) * share;
+          return [0.1, 0.5, 0.9].flatMap((x) => [0.1, 0.5, 0.9].map((z) => {
+            const point = new THREE.Vector3(
+              at(box.min.x, box.max.x, x), box.max.y, at(box.min.z, box.max.z, z),
+            );
+            const ray = new THREE.Raycaster(eye, point.sub(eye).normalize());
+            return ray.intersectObject(robot.object)[0]?.object === written[0];
+          }));
+        }""",
+        shape,
+    )
+    assert shown == [True] * 9
+
+
 def test_no_look_reaches_outside_the_robots_outline(page: Page, served):
     """Seen from above (ADR-0038): a part outside it would seem to go
     through walls. Measures what's drawn, with the wheels turned a few
@@ -2618,7 +2652,7 @@ def test_no_look_reaches_outside_the_robots_outline(page: Page, served):
         }""",
         shape,
     )
-    assert {"rim clockwork", "decal number", "topper wings"} <= reaches.keys()
+    assert {"rim clockwork", "decal stripes", "topper wings"} <= reaches.keys()
     # Not "outside it", which a part whose place isn't a number never is.
     not_inside = {
         look: reach
@@ -2715,7 +2749,7 @@ def test_robot_look_is_kept_after_a_reload(page: Page):
     open_garage(page)
     choose(page, "scheme", "lava")
     choose(page, "trail", "paws")
-    choose(page, "decal", "number")
+    choose(page, "decal", "stripes")
     page.locator("#garage-number").fill("42")
     page.locator("#garage-number").dispatch_event("change")
     page.locator("#garage-name").fill("Zippy")
@@ -2726,7 +2760,7 @@ def test_robot_look_is_kept_after_a_reload(page: Page):
     expect_look_shown(
         page,
         CLASSIC_LOOK
-        | {"scheme": "lava", "decal": "number", "trail": "paws", "name": "Zippy"},
+        | {"scheme": "lava", "decal": "stripes", "trail": "paws", "name": "Zippy"},
     )
     show_part(page, "decal")
     expect(page.locator("#garage-number")).to_have_value("42")
@@ -2742,10 +2776,14 @@ def test_robot_look_is_kept_after_a_reload(page: Page):
             ),
             CLASSIC_LOOK | {"scheme": "lava", "name": "Z" * 12},
         ),
+        (
+            json.dumps({"rim": "disc", "decal": "number"}),
+            CLASSIC_LOOK | {"rim": "reactor", "decal": "stripes"},
+        ),
     ],
-    ids=["unreadable", "some-fields-wrong"],
+    ids=["unreadable", "some-fields-wrong", "choices-since-replaced"],
 )
-def test_kept_look_takes_the_classic_choice_for_what_it_gets_wrong(
+def test_kept_look_is_shown_as_near_as_it_can_be(
     page: Page, kept: str, shown: dict[str, str]
 ):
     page.add_init_script(
