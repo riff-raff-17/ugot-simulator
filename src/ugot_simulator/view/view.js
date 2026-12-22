@@ -590,6 +590,8 @@ class View {
     // shadow wrongly and draw nothing.
     this._renderer.shadowMap.type = THREE.PCFShadowMap;
     container.append(this._renderer.domElement);
+    // Those `keepPrograms` has kept.
+    this._keptPrograms = new Set();
 
     this._scene = new THREE.Scene();
     this._scene.background = new THREE.Color(0xdde3ea);
@@ -887,7 +889,21 @@ class View {
     }
     if (pose) this.trail.follow(pose, nowS, camera);
     this._renderer.render(this._scene, camera);
+    this.keepPrograms();
     this.onFrame?.();
+  }
+
+  // Keeps the shader programs compiled so far for as long as the page is
+  // open. three.js deletes a program once no material uses it, as when
+  // the garage's robot is built again without a decal, and compiling it
+  // again is slow on Windows (`showArena` says why). So the view counts
+  // as one more user of each, in three.js's own count.
+  keepPrograms() {
+    for (const program of this._renderer.info.programs) {
+      if (this._keptPrograms.has(program)) continue;
+      this._keptPrograms.add(program);
+      program.usedTimes += 1;
+    }
   }
 
   // Draws what the robot's camera sees into the canvas `picture`, the
