@@ -2050,6 +2050,55 @@ def test_no_trail_needs_a_shader_program_the_robot_has_not_got(page: Page, serve
     assert with_trail == dict.fromkeys(with_trail, robots)
 
 
+# Run in the page before its own scripts: counts, in
+# `window.programsLinked`, the shader programs WebGL links.
+_COUNT_PROGRAMS = """(() => {
+  window.programsLinked = 0;
+  const link = WebGL2RenderingContext.prototype.linkProgram;
+  WebGL2RenderingContext.prototype.linkProgram = function (...args) {
+    window.programsLinked += 1;
+    return link.apply(this, args);
+  };
+})();"""
+
+
+def test_garage_compiles_no_shader_program_again(page: Page):
+    """Compiling one stops the view for a while on Windows
+    (`View.keepPrograms`). Once a part's pictures are drawn, pointing at
+    them compiles none, nor does typing a name or closing the garage a
+    second time.
+    """
+    page.add_init_script(_COUNT_PROGRAMS)
+    page.reload()
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+
+    def linked() -> int:
+        page.evaluate(_TWO_FRAMES)
+        return page.evaluate("window.programsLinked")
+
+    def name_and_close() -> None:
+        for name in ("Zip", ""):
+            page.locator("#garage-name").fill(name)
+            page.evaluate(_TWO_FRAMES)
+        page.locator("#garage-done").click()
+
+    open_garage(page)
+    for part in PARTS:
+        show_part(page, part)
+        drawn = linked()
+        assert drawn > 0
+        for picture in page.locator(
+            f'#garage-tiles [data-part="{part}"] [data-value]'
+        ).all():
+            picture.hover()
+            assert linked() == drawn, part
+    name_and_close()
+    once = linked()
+    open_garage(page)
+    name_and_close()
+    assert linked() == once
+
+
 def test_robot_look_is_kept_after_a_reload(page: Page):
     open_garage(page)
     choose(page, "scheme", "lava")

@@ -308,6 +308,7 @@ export class Garage {
     const renderer = this._view.renderer;
     renderer.shadowMap.needsUpdate = true;
     renderer.render(this._scene, this._camera);
+    this._view.keepPrograms();
   }
 
   // Draws each picture of `_part` whose look has changed since it was
@@ -381,6 +382,8 @@ export class Garage {
     renderer.setScissor(0, 0, width / ratio, height / ratio);
     renderer.shadowMap.needsUpdate = true;
     renderer.render(this._scene, camera);
+    // Before the robot is freed, so trying the picture on compiles none.
+    this._view.keepPrograms();
     this._scene.remove(robot.object);
     robot.dispose();
     if (road) {
