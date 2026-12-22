@@ -2270,7 +2270,7 @@ def test_no_look_reaches_outside_the_robots_outline(page: Page, served):
         }""",
         shape,
     )
-    assert {"rim clockwork", "decal number", "topper wings"} <= reaches.keys()
+    assert {"rim clockwork", "decal stripes", "topper wings"} <= reaches.keys()
     # Not "outside it", which a part whose place isn't a number never is.
     not_inside = {
         look: reach
@@ -2367,7 +2367,7 @@ def test_robot_look_is_kept_after_a_reload(page: Page):
     open_garage(page)
     choose(page, "scheme", "lava")
     choose(page, "trail", "paws")
-    choose(page, "decal", "number")
+    choose(page, "decal", "stripes")
     page.locator("#garage-number").fill("42")
     page.locator("#garage-number").dispatch_event("change")
     page.locator("#garage-name").fill("Zippy")
@@ -2378,7 +2378,7 @@ def test_robot_look_is_kept_after_a_reload(page: Page):
     expect_look_shown(
         page,
         CLASSIC_LOOK
-        | {"scheme": "lava", "decal": "number", "trail": "paws", "name": "Zippy"},
+        | {"scheme": "lava", "decal": "stripes", "trail": "paws", "name": "Zippy"},
     )
     show_part(page, "decal")
     expect(page.locator("#garage-number")).to_have_value("42")
@@ -2394,10 +2394,14 @@ def test_robot_look_is_kept_after_a_reload(page: Page):
             ),
             CLASSIC_LOOK | {"scheme": "lava", "name": "Z" * 12},
         ),
+        (
+            json.dumps({"rim": "disc", "decal": "number"}),
+            CLASSIC_LOOK | {"rim": "reactor", "decal": "stripes"},
+        ),
     ],
-    ids=["unreadable", "some-fields-wrong"],
+    ids=["unreadable", "some-fields-wrong", "choices-since-replaced"],
 )
-def test_kept_look_takes_the_classic_choice_for_what_it_gets_wrong(
+def test_kept_look_is_shown_as_near_as_it_can_be(
     page: Page, kept: str, shown: dict[str, str]
 ):
     page.add_init_script(

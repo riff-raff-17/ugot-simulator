@@ -28,12 +28,11 @@ export const COLOURS = {
 // off photos of the robot, or from drawings made for this project where
 // a comment says so. So are the shapes and sizes below that have no name.
 //
-// The controller block: its lower part, between the motors, and the
-// controller on top, from `BODY_BOTTOM` to `BODY_TOP` above the floor as
-// measured, though its lid curves on up to the robot's height. The
-// controller's corners, seen from above, are rounded to `radius`.
+// The controller block: its lower part, between the motors, from
+// `BODY_BOTTOM` above the floor, and the controller on top, whose lid
+// curves up to the robot's height. The controller's corners, seen from
+// above, are rounded to `radius`.
 const BODY_BOTTOM = 4;
-const BODY_TOP = 11.5;
 const CONTROLLER = { length: 14, width: 9.5, radius: 3.5 };
 const LOWER_BODY = { length: 9, width: 6, height: 3.5 };
 const MOTOR_DIAMETER = 4;
@@ -48,16 +47,21 @@ const BEAM = { radius: 0.3, color: 0xe5484d, opacity: 0.6 };
 // How far, in 0-255 steps of red, green and blue together, a screen's
 // colour must be from the drawn screen's for the arrow to take it.
 const ARROW_CONTRAST = 120;
-// The light strips, in the middle of each side of the controller block
-// near its top (docs/robot-behaviour.md › Lights): each one's length
-// on the front and back, and on the left and right; their height; how
-// far below the block's top they are, to their middle; and how far they
-// stand out, past a look's decals. Unlit, they're this colour. Lit, each
-// has a halo, `glow` cm wide round it, as bright as the strip is lit.
-const LIGHT_STRIP = {
-  frontLength: 2.4, sideLength: 6, height: 0.55, below: 0.9, out: 0.2, unlit: 0x2a2d32,
-  glow: 1.6,
+// The light strips (docs/robot-behaviour.md › Lights), those on the front
+// and back, `ends`, and those on the left and right, `sides`, under the
+// ports: each one's length and height; how high its middle is; how far
+// out from the robot's centre its middle is; and how far out its halo is.
+// The ends' stand out past a look's decals. The sides' are inside the
+// openings for the ports, their halos level with the openings' frames,
+// which would hide them any further in.
+const LIGHT_STRIPS = {
+  ends: { length: 2.4, height: 0.3, y: 9.75, out: 7, haloOut: 7.21 },
+  sides: { length: 6, height: 0.32, y: 8.5, out: 4, haloOut: 4.62 },
 };
+// How far each strip reaches either side of its middle, in and out; its
+// colour, unlit; and lit, how wide its halo is round it, as bright as the
+// strip is lit.
+const LIGHT_STRIP = { halfDepth: 0.2, unlit: 0x2a2d32, glow: 1.6 };
 // The halos' pictures, in pixels per cm.
 const GLOW_PX_PER_CM = 24;
 
@@ -127,25 +131,27 @@ export class Robot {
     });
     // Where a look's parts go, in cm in the robot's frame. `top`: the
     // controller's dark top, at height `y`, `width` across and `length`
-    // long, centred at `z`; the heading arrow on it ends at `arrowBack`.
+    // long, centred at `z`. `ahead`: the plain space ahead of it, in the
+    // body's colour, given as `top` is.
     // `controller`: the block round it. Its sides, seen from above,
     // are at their widest `width` across and `length` long, with corners
-    // rounded to `radius`, and run from `bottom` up to `top`, where the
-    // curved lid starts; the lid's opening for the dark top is
-    // `openingWidth` across, and each side's opening for the ports
-    // `portsLength` long. `sides` and `lid` are the shapes of their
-    // surfaces, for painting on: geometries in the robot's frame, which
-    // are never drawn.
+    // rounded to `radius`, at height `widest`, and slope in from there
+    // down to `bottom` and up over the curved lid, whose opening for the
+    // dark top is `openingWidth` across. `sides` and `lid` are the shapes
+    // of their surfaces, for painting on: geometries in the robot's
+    // frame, which are never drawn. The rim between them is in both.
     // `arms`: one for each motor's arm, in the order of `wheels`, each
     // `{ group, strip, backward }`. In `group`, the dark strip along the
     // arm's top, facing +y, runs along z from `strip.from` to `strip.to`,
     // `strip.width` across centred on x = 0, its corners rounded to
     // `strip.radius`, and nothing on it is higher than `strip.y`;
     // `backward`, -1 or 1, is the way along z towards the robot's back.
-    // `lights`: the light strips, from height `bottom` to `top`, each
-    // centred on its side of the controller, `frontLength` long on the
-    // front and back and `sideLength` on the left and right.
-    this.places = { arms: [] };
+    // `motorCaps`: the round outer face of each motor's arm, in the order
+    // of `wheels`, each `{ side, x, y, z, radius }`: `side` -1 for left
+    // and 1 for right, the way it faces, and `x` just off what's on it.
+    // `lights`: the light strips on the controller's front and back, from
+    // height `bottom` to `top`, centred, `length` long.
+    this.places = { arms: [], motorCaps: [] };
     // The light strips' materials, and their halos', by side.
     this._lights = {};
     this._halos = {};
@@ -316,17 +322,18 @@ export class Robot {
 
     const { width, length, radius } = CONTROLLER;
     const top = shape.height_cm;
-    // Where the shell's openings end and its rim starts, and its top.
+    // Where the shell's openings end and its rim starts, and where it's
+    // widest.
     const rimBottom = 10.05;
-    const shellTop = 11.12;
+    const widest = 10.52;
     const shell = this._mesh(shellGeometry([
       [7.9, 13.06, 2.85, lowerTop],
       [8.55, 13.2, 3.05, 7.95],
       [9.44, 13.9, 3.45, rimBottom],
-      [width, length, radius, 10.52],
+      [width, length, radius, widest],
       [9.44, 13.94, 3.45, 10.88],
       [8.98, 13.72, 3.44, 11.05],
-      [8.62, 13.46, 3.45, shellTop],
+      [8.62, 13.46, 3.45, 11.12],
     ], rimBottom), 'body', 0, 0, 0);
     this.object.add(shell);
     const openingWidth = 7.19;
@@ -347,8 +354,7 @@ export class Robot {
     this._layer(7.57, 11.93, 2.6, 11.1, top - 0.36, 'panel');
     this._buildTop(top);
 
-    const portsLength = 7.7;
-    const sides = [shell, band, ...this._buildPorts(portsLength)];
+    const sides = [band, ...this._buildPorts(7.7)];
     for (const end of [-1, 1]) {
       sides.push(this._buildEndFace(end));
       for (const side of [-1, 1]) {
@@ -362,16 +368,17 @@ export class Robot {
       roundedBlock(2.37, 0.27, 0.59, 0.18).rotateX(Math.PI / 2), 'body', 0, 11.19, 6.98,
     ));
 
+    const baked = (mesh) => bakedGeometry(mesh, this.object);
+    const rim = baked(shell);
     this.places.controller = {
       bottom: lowerTop,
-      top: shellTop,
+      widest,
       width,
       length,
       radius,
       openingWidth,
-      portsLength,
-      sides: sides.map((mesh) => bakedGeometry(mesh, this.object)),
-      lid: [shell, lid].map((mesh) => bakedGeometry(mesh, this.object)),
+      sides: [rim, ...sides.map(baked)],
+      lid: [rim, baked(lid)],
     };
   }
 
@@ -407,14 +414,12 @@ export class Robot {
     }
 
     // An arrow on the top, pointing forward, to show the heading from
-    // above. The robot has none. Its back edge is `arrowBack` behind
-    // the panel's centre.
-    const arrowBack = 0.8;
+    // above. The robot has none.
     const arrow = new THREE.Shape();
     arrow.moveTo(0, 2.4);
-    arrow.lineTo(1.85, -arrowBack);
+    arrow.lineTo(1.85, -0.8);
     arrow.lineTo(0, 0);
-    arrow.lineTo(-1.85, -arrowBack);
+    arrow.lineTo(-1.85, -0.8);
     arrow.closePath();
     const arrowMesh = this._mesh(new THREE.ShapeGeometry(arrow), 'mark', 0, top - 0.04, panelZ);
     // Its own, for `setScreenColour`.
@@ -431,8 +436,8 @@ export class Robot {
       z: panelZ,
       width: panel.width,
       length: panel.length,
-      arrowBack: panelZ + arrowBack,
     };
+    this.places.ahead = { y: top - 0.1, z: -4, width: 4.9, length: 1.9 };
   }
 
   // The ports on the left and right, each side's behind an opening
@@ -461,33 +466,32 @@ export class Robot {
   // A strip on each side of the controller block, glowing in its own
   // colour whatever the lighting.
   _buildLights() {
-    const { frontLength, sideLength, height, below, out, glow } = LIGHT_STRIP;
-    const y = BODY_TOP - below;
+    const { halfDepth, glow } = LIGHT_STRIP;
+    const { ends } = LIGHT_STRIPS;
     this.places.lights = {
-      bottom: y - height / 2,
-      top: y + height / 2,
-      frontLength,
-      sideLength,
+      bottom: ends.y - ends.height / 2,
+      top: ends.y + ends.height / 2,
+      length: ends.length,
     };
+    // Each side's strip, and the turn about y from facing the back to
+    // facing out.
     const strips = {
-      front: [frontLength, 0, -CONTROLLER.length / 2],
-      back: [frontLength, 0, CONTROLLER.length / 2],
-      left: [sideLength, -CONTROLLER.width / 2, 0],
-      right: [sideLength, CONTROLLER.width / 2, 0],
+      front: [ends, Math.PI],
+      back: [ends, 0],
+      left: [LIGHT_STRIPS.sides, -Math.PI / 2],
+      right: [LIGHT_STRIPS.sides, Math.PI / 2],
     };
-    for (const [side, [length, x, z]] of Object.entries(strips)) {
+    for (const [side, [{ length, height, y, out, haloOut }, turn]] of Object.entries(strips)) {
+      const place = (part, distance) => {
+        part.rotation.y = turn;
+        part.position.set(Math.sin(turn) * distance, y, Math.cos(turn) * distance);
+        this.object.add(part);
+      };
       const material = new THREE.MeshBasicMaterial({ color: LIGHT_STRIP.unlit });
-      // Half inside the block, half standing out.
-      const across = side === 'front' || side === 'back';
-      const geometry = across
-        ? new THREE.BoxGeometry(length, height, 2 * out)
-        : new THREE.BoxGeometry(2 * out, height, length);
-      const strip = new THREE.Mesh(geometry, material);
-      strip.position.set(x, y, z);
-      this.object.add(strip);
+      place(new THREE.Mesh(new THREE.BoxGeometry(length, height, 2 * halfDepth), material), out);
       this._lights[side] = material;
 
-      // The halo, flat against the strip's face, facing out.
+      // The halo, flat, facing out.
       const halo = new THREE.MeshBasicMaterial({
         map: glowTexture(length, height, glow),
         color: 0x000000,
@@ -495,15 +499,10 @@ export class Robot {
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       });
-      const plane = new THREE.Mesh(
+      place(new THREE.Mesh(
         new THREE.PlaneGeometry(length + 2 * glow, height + 2 * glow),
         halo,
-      );
-      const outward = { front: Math.PI, back: 0, left: -Math.PI / 2, right: Math.PI / 2 }[side];
-      plane.rotation.y = outward;
-      const face = out + 0.01;
-      plane.position.set(x + Math.sin(outward) * face, y, z + Math.cos(outward) * face);
-      this.object.add(plane);
+      ), haloOut);
       this._halos[side] = halo;
     }
   }
@@ -562,10 +561,6 @@ export class Robot {
     group.add(this._mesh(
       roundedBlock(4.2, 0.24, 1.72, 0.51).rotateX(Math.PI / 2),
       'panel', 0, 8.16, 6.49 - inset(8.16),
-    ));
-    group.add(this._mesh(
-      roundedBlock(2.19, 0.27, 0.36, 0.18).rotateX(Math.PI / 2),
-      'panel', 0, 9.75, 6.88 - inset(9.75),
     ));
     return face;
   }
@@ -744,8 +739,9 @@ export class Robot {
       new THREE.CylinderGeometry(0.61, 0.61, reach.inner - shaftInner + 0.12, 16, 1, true),
       'body', (side * (shaftInner + reach.inner)) / 2,
     );
+    const bevel = 0.22;
     axial(
-      roundEnd(radius, reach.outer - reach.inner, 0.22),
+      roundEnd(radius, reach.outer - reach.inner, bevel),
       'body', (side * (reach.inner + reach.outer)) / 2,
     );
     for (const [inner, outer, offset, material] of [
@@ -756,6 +752,9 @@ export class Robot {
       ring.position.set(side * (reach.outer + offset), y, z);
       this.object.add(ring);
     }
+    this.places.motorCaps.push({
+      side, x: side * (reach.outer + 0.04), y, z, radius: radius - bevel,
+    });
     // The accent-coloured band round it.
     axial(
       new THREE.CylinderGeometry(radius + 0.015, radius + 0.015, 0.24, 16),
