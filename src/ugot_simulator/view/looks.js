@@ -341,21 +341,44 @@ function alongX(shape, width, bevel) {
 // Each rim adds its parts to `wheel`, the group that turns, on `face`, a
 // `Robot.wheelFaces` entry; `parts` is `dressedRobot`'s.
 const RIM_BUILDERS = {
-  // Six swept blades in the trim colour around a dark hub.
-  turbine({ shape, materials }, wheel, face) {
+  // A jet engine sunk into the wheel: blades in the trim, swept over a ring
+  // of dark vanes, and a spinner with a white swirl, in a casing with
+  // hazard stripes, one patch of them in the trim. The swirl and that
+  // patch show it turning.
+  turbine(parts, wheel, face) {
+    const { shape, colours, materials } = parts;
     const radius = shape.wheel_diameter_cm / 2;
-    wheel.add(onFace(new THREE.CircleGeometry(radius * 0.88, SEGMENTS), materials.body, face, 0.03));
-    const blade = new THREE.Shape();
-    blade.moveTo(-0.08 * radius, 0.24 * radius);
-    blade.lineTo(0.08 * radius, 0.24 * radius);
-    blade.lineTo(0.42 * radius, 0.8 * radius);
-    blade.lineTo(0.14 * radius, 0.84 * radius);
-    blade.closePath();
-    for (let i = 0; i < 6; i++) {
-      const geometry = new THREE.ShapeGeometry(blade).rotateZ((i / 6) * 2 * Math.PI);
-      wheel.add(onFace(geometry, materials.trim, face, 0.06));
+    const { wall, spinner, fan, vanes } = TURBINE;
+    const painting = paintedFace(parts, (context) => {
+      paintCasing(context, colours);
+      context.scale(spinner.radius / FACE_SHARE, spinner.radius / FACE_SHARE);
+      paintSpinner(context, colours);
+    });
+    const deep = partMaterial('accent', darker(colours.accent, 0.5));
+
+    const casing = new THREE.RingGeometry(0.99 * wall * radius, FACE_SHARE * radius, 2 * SEGMENTS);
+    wheel.add(onPaintedFace(casing, painting, shape, face, 0.05));
+    wheel.add(onFace(wellWall(wall * radius, 0.05), deep, face, 0));
+    const floor = new THREE.CircleGeometry(wall * radius, 2 * SEGMENTS);
+    wheel.add(onFace(floor, partMaterial('panel', BLACK), face, -WELL_DEPTH));
+    // `blades`, from `from` to `to` across each, in shares of its width.
+    const add = (blades, material, from, to, lift) => wheel.add(
+      onFace(facets(bladeFacets(blades, radius, from, to, lift), face.side), material, face, 0),
+    );
+    add(vanes, deep, 0, 1);
+    add(fan, materials.trim, 0, 0.5);
+    add(fan, partMaterial('trim', darker(colours.trim, 0.4)), 0.5, 1);
+    // Each blade's front edge, a hair ahead of it.
+    add(fan, partMaterial('trim', lighter(colours.trim, 0.6)), 0, 0.13, 0.015);
+
+    const dome = new THREE.RingGeometry(0, spinner.radius * radius, SEGMENTS, 8);
+    const points = dome.getAttribute('position');
+    for (let i = 0; i < points.count; i++) {
+      const out = Math.hypot(points.getX(i), points.getY(i)) / (spinner.radius * radius);
+      points.setZ(i, spinner.height * (1 - out ** 2));
     }
-    wheel.add(onFace(new THREE.CircleGeometry(radius * 0.26, SEGMENTS), materials.panel, face, 0.06));
+    dome.computeVertexNormals();
+    wheel.add(onPaintedFace(dome, painting, shape, face, spinner.out));
   },
 
   // A power core sunk into the wheel: armour plates round a well, one of
@@ -365,8 +388,8 @@ const RIM_BUILDERS = {
     const radius = shape.wheel_diameter_cm / 2;
     const { wall, plates, coils, windings, cage } = REACTOR;
     const pale = partMaterial('accent', lighter(colours.accent, 0.4));
-    const steel = partMaterial('accent', REACTOR.steel);
-    const black = partMaterial('panel', REACTOR.black);
+    const steel = partMaterial('accent', STEEL);
+    const black = partMaterial('panel', BLACK);
     const inside = partMaterial('accent', darker(colours.accent, 0.55));
     // `outline`, `[x, y]`s in shares of the wheel's radius, `turn` turns
     // round the face, as a shape in cm.
@@ -380,13 +403,10 @@ const RIM_BUILDERS = {
     const each = (count, shapeAt) => Array.from({ length: count }, (_, i) => shapeAt(i));
 
     // The well: its rim, its wall, which faces in, and its floor.
-    wheel.add(onFace(new THREE.RingGeometry(wall * radius, 0.88 * radius, 2 * SEGMENTS), black, face, 0.02));
-    const tube = new THREE.CylinderGeometry(
-      wall * radius, 0.94 * wall * radius, REACTOR.depth, 2 * SEGMENTS, 1, true,
-    ).scale(-1, 1, 1).rotateX(Math.PI / 2);
-    tube.computeVertexNormals();
-    wheel.add(onFace(tube, inside, face, 0.02 - REACTOR.depth / 2));
-    wheel.add(onFace(new THREE.CircleGeometry(wall * radius, 2 * SEGMENTS), black, face, -REACTOR.depth));
+    const lip = new THREE.RingGeometry(wall * radius, FACE_SHARE * radius, 2 * SEGMENTS);
+    wheel.add(onFace(lip, black, face, 0.02));
+    wheel.add(onFace(wellWall(wall * radius, 0.02), inside, face, 0));
+    wheel.add(onFace(new THREE.CircleGeometry(wall * radius, 2 * SEGMENTS), black, face, -WELL_DEPTH));
 
     const arc = (r, steps = 4) => each(steps + 1, (k) => {
       const angle = (2 * k / steps - 1) * plates.half;
@@ -420,111 +440,83 @@ const RIM_BUILDERS = {
     wheel.add(onFace(core(0.09, 0.09, 0.1, 3), black, face, -0.02));
   },
 
-  // A two-armed spiral in the accent colour on a near-black disc, so a
-  // rolling wheel seems to drill out going forward and in going back,
-  // on both sides. A trim dot at one arm's end keeps it from looking the
-  // same a half turn on.
-  hypno({ shape, materials }, wheel, face) {
-    const disc = (shape.wheel_diameter_cm / 2) * 0.88;
-    const black = new THREE.MeshLambertMaterial({ color: HYPNO.black });
-    wheel.add(onFace(new THREE.CircleGeometry(disc, 2 * SEGMENTS), black, face, 0.03));
-    // The arm's middle runs out from the centre, `HYPNO.halfWidth` short
-    // of the disc's edge; drawn mirrored on the left, as seen from
-    // outside each turns the same way.
-    const reach = disc - HYPNO.halfWidth;
-    const point = (start, t, offset) => {
-      const angle = face.side * (start + t * HYPNO.turns * 2 * Math.PI);
-      const r = t * reach + offset;
-      return new THREE.Vector2(r * Math.cos(angle), r * Math.sin(angle));
-    };
-    for (const start of [0, Math.PI]) {
-      const outer = [];
-      const inner = [];
-      for (let i = 0; i <= HYPNO.steps; i++) {
-        const t = i / HYPNO.steps;
-        // Pointed at the centre.
-        const half = HYPNO.halfWidth * Math.min(1, t / HYPNO.pointShare);
-        outer.push(point(start, t, half));
-        inner.push(point(start, t, -half));
+  // A tunnel twisting down into the wheel: hexagonal steps, each smaller,
+  // deeper and turned back from the last, their sides in the accent
+  // colour and black in turn, with one in the trim, which shows it
+  // turning.
+  hypno(parts, wheel, face) {
+    const { shape, colours } = parts;
+    const radius = FACE_SHARE * (shape.wheel_diameter_cm / 2);
+    const { steps, outer, shrink, turn, rim } = HYPNO;
+    // Corner `i` of step `k`'s edge, `[x, y]` in shares of the face's
+    // radius, `share` of the way out to it. The last step's inner edge is
+    // the middle.
+    const corner = (i, k, share = 1) => polar(
+      k > steps ? 0 : share * outer * shrink ** k, Math.PI / 2 - (i / 6) * 2 * Math.PI + turn * k,
+    );
+    const sides = [colours.accent, BLACK, colours.accent, BLACK, colours.trim, BLACK];
+    const painting = paintedFace(parts, (context) => {
+      for (let k = 0; k < steps; k++) {
+        sides.forEach((colour, i) => {
+          const black = colour === BLACK;
+          fillShape(context, [
+            corner(i, k), corner(i + 1, k), corner(i + 1, k + 1), corner(i, k + 1),
+          ], black ? colour : darker(colour, 0.055 * k));
+          // Its edge, which catches the light.
+          fillShape(context, [
+            corner(i, k), corner(i + 1, k), corner(i + 1, k, 0.955), corner(i, k, 0.955),
+          ], black ? HYPNO.blackEdge : lighter(colour, 0.55));
+        });
       }
-      const geometry = new THREE.ShapeGeometry(new THREE.Shape([...outer, ...inner.reverse()]));
-      wheel.add(onFace(geometry, materials.accent, face, 0.06));
+      fillShape(context, sides.map((_, i) => corner(i, steps)), colours.trim);
+    });
+    // How far out from the face step `k`'s edge is, in cm: the first two
+    // above the wheel's cover, which is under them.
+    const out = (k) => {
+      if (k === 0) return rim;
+      const down = Math.min(k, steps) - 1;
+      const deep = (1 - 0.8 ** down) / (1 - 0.8 ** (steps - 1));
+      return HYPNO.second - (HYPNO.second + WELL_DEPTH) * deep;
+    };
+    const at = (i, k) => {
+      const [x, y] = corner(i, k);
+      return [x * radius, y * radius, out(k)];
+    };
+    const quads = [];
+    for (let k = 0; k <= steps; k++) {
+      for (let i = 0; i < 6; i++) quads.push([at(i, k + 1), at(i + 1, k + 1), at(i + 1, k), at(i, k)]);
     }
-    const end = point(0, 1, 0);
-    const dot = new THREE.CircleGeometry(HYPNO.halfWidth * 0.7, SEGMENTS).translate(end.x, end.y, 0);
-    wheel.add(onFace(dot, materials.trim, face, 0.09));
+    wheel.add(onPaintedFace(facets(quads, face.side), painting, shape, face, 0));
+
+    const frame = new THREE.Shape();
+    frame.absarc(0, 0, radius, 0, 2 * Math.PI);
+    frame.holes.push(new THREE.Path(sides.map((_, i) => new THREE.Vector2(...at(i, 0)))));
+    wheel.add(onFace(
+      new THREE.ExtrudeGeometry(frame, { depth: rim - 0.03, bevelEnabled: false, curveSegments: SEGMENTS }),
+      partMaterial('panel', HYPNO.frame), face, 0.02,
+    ));
   },
 
-  // A dragon biting its own tail, painted round the face, with spines in
-  // the trim along its back and scales down its middle. Its head leads
-  // as the wheel rolls forward, on both sides, chasing its tail.
-  ouroboros({ shape, colours }, wheel, face) {
-    const disc = (shape.wheel_diameter_cm / 2) * 0.88;
-    const middle = OUROBOROS.middle * disc;
-    const thickness = OUROBOROS.thickness * disc;
-    // A point on the canvas `r` cm from the face's centre, `angle` round
-    // from where the head's back is. Rolling forward turns the face
-    // towards smaller `angle`; drawn mirrored on the left, as `hypno`'s
-    // spiral is.
-    const at = (angle, r) => {
-      const turned = face.side * (Math.PI / 2 + angle);
-      return [disc + r * Math.cos(turned), disc + r * Math.sin(turned)];
-    };
-    // Along the body, `t` from 0 at the head's back to 1 at the tail's
-    // tip, inside the open jaws.
-    const along = (t) => t * OUROBOROS.length * 2 * Math.PI;
-    const half = (t) => (thickness / 2) * (1 - OUROBOROS.taper * t);
-    // A point on the head, `[f, n]` in body thicknesses: `f` forward of
-    // its back, `n` out from the body's middle.
-    const onHead = ([f, n]) => at((-f * thickness) / middle, middle + n * thickness);
-    const canvas = paintedCanvas({ length: 2 * disc, height: 2 * disc }, (context) => {
-      const fill = (points, colour) => {
-        context.fillStyle = canvasColour(colour);
-        context.beginPath();
-        points.forEach(([x, y], i) => (i ? context.lineTo(x, y) : context.moveTo(x, y)));
-        context.closePath();
-        context.fill();
-      };
-      const circle = (r, colour) => {
-        context.fillStyle = canvasColour(colour);
-        context.beginPath();
-        context.arc(disc, disc, r, 0, 2 * Math.PI);
-        context.fill();
-      };
-      circle(disc, colours.panel);
-      const outer = [];
-      const inner = [];
-      for (let i = 0; i <= OUROBOROS.steps; i++) {
-        const t = i / OUROBOROS.steps;
-        outer.push(at(along(t), middle + half(t)));
-        inner.push(at(along(t), middle - half(t)));
+  // A calm machine dragon with its tail in its mouth, painted round the
+  // face: overlapping armour plates in the accent colour, some in the
+  // trim, with short fins, round a hexagonal core. Its head leads as the
+  // wheel rolls forward, on both sides, chasing its tail.
+  ouroboros(parts, wheel, face) {
+    const { shape, colours } = parts;
+    const painting = paintedFace(parts, (context) => {
+      fillCircle(context, 0, 0, 1, BLACK);
+      paintHoneycomb(context, darker(colours.trim, 0.78));
+      fillArc(context, 0.965, 1, 0, 1, darker(colours.accent, 0.45));
+      for (let i = 0; i < 48; i++) {
+        if (i % 6 === 5) continue;
+        fillArc(context, 0.976, 0.992, i / 48, (i + 0.6) / 48, i % 12 < 2 ? colours.trim : colours.accent);
       }
-      fill([...outer, ...inner.reverse()], colours.accent);
-      const { from, to, every } = OUROBOROS.spines;
-      for (let t = from; t < to; t += every) {
-        const h = half(t);
-        // A spine swept back, its base just inside the body's edge.
-        fill([
-          at(along(t), middle + 0.9 * h), at(along(t + 0.55 * every), middle + 0.9 * h),
-          at(along(t + 0.9 * every), middle + 2.1 * h),
-        ], colours.trim);
-        fill([
-          at(along(t), middle), at(along(t + 0.22 * every), middle + 0.35 * h),
-          at(along(t + 0.44 * every), middle), at(along(t + 0.22 * every), middle - 0.35 * h),
-        ], colours.dark);
-      }
-      fill(OUROBOROS.head.map(onHead), colours.accent);
-      for (const horn of OUROBOROS.horns) fill(horn.map(onHead), colours.trim);
-      for (const fang of OUROBOROS.fangs) fill(fang.map(onHead), PAPER);
-      fill(OUROBOROS.eye.map(onHead), INK);
-      circle(0.3 * disc, colours.accent);
-      circle(0.2 * disc, colours.dark);
+      paintDragonBody(context, colours);
+      paintDragonHead(context, colours);
+      paintCore(context, colours);
     });
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 4;
-    const material = new THREE.MeshLambertMaterial({ map: texture });
-    wheel.add(onFace(new THREE.CircleGeometry(disc, 2 * SEGMENTS), material, face, 0.03));
+    const disc = new THREE.CircleGeometry(FACE_SHARE * (shape.wheel_diameter_cm / 2), 2 * SEGMENTS);
+    wheel.add(onPaintedFace(disc, painting, shape, face, 0.03));
   },
 
   // A planetary gearset, as in a watch, standing out from the face in
@@ -533,7 +525,7 @@ const RIM_BUILDERS = {
   // a clock's ticks on it, the one at twelve longer, in the trim.
   clockwork({ shape, materials }, wheel, face) {
     const radius = shape.wheel_diameter_cm / 2;
-    const disc = radius * 0.88;
+    const disc = radius * FACE_SHARE;
     const { planets } = CLOCKWORK;
     const teeth = { sun: CLOCKWORK.sunTeeth, planet: CLOCKWORK.planetTeeth };
     teeth.ring = teeth.sun + 2 * teeth.planet;
@@ -590,43 +582,58 @@ const RIM_BUILDERS = {
   },
 };
 
+// How far out a rim covers a wheel's face, in shares of the wheel's radius.
+const FACE_SHARE = 0.88;
+
+// How far into the wheel from its face a rim may go, in cm: any further,
+// the end of the hub (`Robot._buildHub`) would show through it.
+const WELL_DEPTH = 0.74;
+
+// The pixels across a painting of a wheel's face (`paintedFace`).
+const FACE_PX = 1024;
+
+// The rims' colours that are the same in every scheme.
+const BLACK = '#0b0d13';
+const STEEL = '#aab2bd';
+const IVORY = '#f3ead2';
+
+// The `turbine` rim, its sizes across the face in shares of the wheel's
+// radius: the well's edge; its spinner, `height` cm high from `out` cm
+// out from the face; and its two rings of blades, as `bladeFacets` takes
+// them.
+const TURBINE = {
+  wall: 0.71,
+  spinner: { radius: 0.27, height: 0.34, out: -0.22 },
+  fan: { count: 12, inner: 0.2, outer: 0.695, width: 0.42, sweep: 0.42, front: 0.02, back: -0.42 },
+  vanes: { count: 11, inner: 0.24, outer: 0.69, width: -0.34, sweep: -0.3, front: -0.72, back: -0.5 },
+};
+
 // The `reactor` rim, its sizes across the face in shares of the wheel's
-// radius: the well's edge, and its depth, in cm; its armour plates, how
-// far each reaches either side of its middle, in radians, and how far
-// out from the face, in cm; its coils, how far out each is wound with a
-// band, and which band is steel; the ring round its core; and the
-// colours that are the same in every scheme.
+// radius: the well's edge; its armour plates, how far each reaches either
+// side of its middle, in radians, and how far out from the face, in cm;
+// its coils, how far out each is wound with a band, and which band is
+// steel; and the ring round its core.
 const REACTOR = {
-  wall: 0.72, depth: 0.8,
+  wall: 0.72,
   plates: { count: 12, half: 0.225, inner: 0.75, outer: 0.87, out: 0.11 },
   coils: 9, windings: [0.43, 0.5, 0.57, 0.64], steelWinding: 2,
-  cage: 0.335, steel: '#aab2bd', black: '#0b0d13',
+  cage: 0.335,
 };
 
-// The `hypno` rim: its disc's colour; how many turns each arm makes;
-// half an arm's width, in cm; the share of its length over which it
-// widens from its point; and the steps each arm is drawn in.
-const HYPNO = { black: '#141619', turns: 1.5, halfWidth: 0.28, pointShare: 0.25, steps: 64 };
-
-// The `ouroboros` rim: how far out its body's middle runs, and its
-// thickness behind the head, in shares of the face's radius; its length,
-// in turns; the share of its thickness it loses by the tail's tip; and
-// the steps it's drawn in. Its spines run `from` `to` along it, one
-// `every`, in shares of its length. Its head, horns, fangs and eye are
-// outlines of `[f, n]` points, as its `onHead` takes them; the jaws open
-// on the tail's tip, which ends a turn less `length` ahead of the head's
-// back.
-const OUROBOROS = {
-  middle: 0.67, thickness: 0.26, length: 0.9, taper: 0.8, steps: 96,
-  spines: { from: 0.06, to: 0.9, every: 0.055 },
-  head: [
-    [0, 0.55], [0.5, 0.7], [1.1, 0.55], [1.75, 0.32], [1.6, 0.12], [0.75, 0.04],
-    [1.55, -0.18], [1.6, -0.42], [0.9, -0.55], [0, -0.55],
-  ],
-  horns: [[[0.15, 0.5], [0.55, 0.66], [-0.9, 1.05]], [[0.1, 0.3], [0.4, 0.45], [-0.7, 0.75]]],
-  fangs: [[[1.2, 0.08], [1.35, 0.1], [1.27, -0.12]], [[1.0, -0.1], [1.15, -0.12], [1.08, 0.1]]],
-  eye: [[0.65, 0.3], [0.95, 0.38], [1.1, 0.27], [0.8, 0.22]],
+// The `hypno` rim: its steps; how far out the first one's corners are, in
+// shares of the face's radius, and each one's size in shares of the
+// last's; how far each is turned back from the last, in radians; how far
+// out from the face the first two's edges are, in cm; and the colours of
+// its frame and of the black sides' edges.
+const HYPNO = {
+  steps: 11, outer: 0.977, shrink: 0.82, turn: 0.3, rim: 0.12, second: 0.07,
+  frame: '#171a23', blackEdge: '#2a2f3d',
 };
+
+// The `ouroboros` rim's dragon: how far out its body's middle runs, and
+// its thickness at the neck, in shares of the face's radius; its length,
+// in radians; and the share of its thickness it loses by the tail's tip.
+const DRAGON = { middle: 0.65, thickness: 0.37, length: 0.88 * 2 * Math.PI, taper: 0.78 };
 
 // The `clockwork` rim: its planets; the sun's and each planet's teeth;
 // and the sun's pitch radius, in shares of the wheel's radius. For each
@@ -650,6 +657,292 @@ function gearOutline(count, root, tip, phase) {
     );
   }
   return points;
+}
+
+// Returns a material showing a wheel's face as `paint(context)` paints it,
+// in shares of the face's radius from its middle: x towards the robot's
+// front and y up, on either side of the robot. `parts`, `dressedRobot`'s,
+// keeps it, so it's painted once for the four wheels.
+function paintedFace(parts, paint) {
+  if (!parts.facePainting) {
+    const canvas = paintedCanvas({ length: 2, height: 2 }, (context) => {
+      context.translate(1, 1);
+      paint(context);
+    }, FACE_PX / 2);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 4;
+    parts.facePainting = new THREE.MeshLambertMaterial({ map: texture });
+  }
+  return parts.facePainting;
+}
+
+// Returns `geometry` on a wheel's face, as `onFace` does, with the part of
+// `painting`, a `paintedFace`, that's straight over it.
+function onPaintedFace(geometry, painting, shape, face, out) {
+  const across = FACE_SHARE * shape.wheel_diameter_cm;
+  const points = geometry.getAttribute('position');
+  const uv = new THREE.Float32BufferAttribute(2 * points.count, 2);
+  for (let i = 0; i < points.count; i++) {
+    uv.setXY(i, 0.5 + (face.side * points.getX(i)) / across, 0.5 + points.getY(i) / across);
+  }
+  geometry.setAttribute('uv', uv);
+  return onFace(geometry, painting, face, out);
+}
+
+// Returns flat facets for `onFace`, on the wheels on `side`: `quads`, each
+// four corners `[x, y, out]` in cm, x towards the robot's front, y up and
+// `out` from the face, counterclockwise as seen from the robot's right.
+function facets(quads, side) {
+  const positions = quads.flatMap((quad) => {
+    const [a, b, c, d] = (side > 0 ? quad : [...quad].reverse())
+      .map(([x, y, out]) => [side * x, y, out]);
+    return [a, b, c, a, c, d].flat();
+  });
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  // No two share a corner, so each is lit as flat.
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+// Returns the wall of a round well in a wheel's face, for `onFace`: facing
+// in, from `top` cm out from the face, `radius` cm out from its middle
+// there, down to `WELL_DEPTH`, narrowing a little.
+function wellWall(radius, top) {
+  const depth = top + WELL_DEPTH;
+  const wall = new THREE.CylinderGeometry(radius, 0.94 * radius, depth, 2 * SEGMENTS, 1, true)
+    .scale(-1, 1, 1)
+    .rotateX(Math.PI / 2)
+    .translate(0, 0, top - depth / 2);
+  wall.computeVertexNormals();
+  return wall;
+}
+
+// Returns `quads` for `facets`: a ring of `count` curved blades on a wheel
+// of `radius` cm, from `inner` to `outer` out from its centre, in shares
+// of its radius. Each is about `width` radians wide, back from its front
+// edge as the wheel rolls forward, or ahead of it where `width` is
+// negative, and swept back by `sweep` by its tip; its front edge is
+// `front` cm out from the face and its back edge `back`. Only the strip
+// from `from` to `to` across each, in shares of its width, `lift` cm
+// further out.
+function bladeFacets({ count, inner, outer, width, sweep, front, back }, radius, from, to, lift = 0) {
+  const steps = 7;
+  const point = (blade, t, across) => {
+    const wide = width * (0.75 + 0.45 * Math.sin(0.9 * Math.PI * t));
+    const turn = (blade / count) * 2 * Math.PI - sweep * Math.sin(2.2 * t) - wide * across;
+    const [x, y] = polar((inner + (outer - inner) * t) * radius, Math.PI / 2 - turn);
+    return [x, y, front + (back - front) * across + lift];
+  };
+  const quads = [];
+  for (let blade = 0; blade < count; blade++) {
+    for (let i = 0; i < steps; i++) {
+      const [near, far] = [i / steps, (i + 1) / steps];
+      const quad = [
+        point(blade, near, from), point(blade, far, from), point(blade, far, to), point(blade, near, to),
+      ];
+      quads.push(width > 0 ? quad : quad.reverse());
+    }
+  }
+  return quads;
+}
+
+// Paints the `turbine` rim's casing, in `paintedFace`'s space.
+function paintCasing(context, colours) {
+  const { accent, trim } = colours;
+  fillCircle(context, 0, 0, 1, accent);
+  fillArc(context, 0.955, 1, 0, 1, darker(accent, 0.45));
+  fillArc(context, 0.8, 0.835, 0, 1, BLACK);
+  // Four patches of stripes, and between them a slot between two bolts.
+  for (let i = 0; i < 4; i++) {
+    const patch = (i / 4) * 2 * Math.PI + 0.5;
+    const turns = (angle) => angle / (2 * Math.PI);
+    fillArc(context, 0.845, 0.945, turns(patch - 0.36), turns(patch + 0.36), BLACK);
+    for (let k = -3; k <= 3; k++) {
+      const at = patch + 0.1 * k;
+      fillShape(context, [
+        polar(0.852, at - 0.045), polar(0.938, at + 0.01), polar(0.938, at + 0.06), polar(0.852, at + 0.005),
+      ], i === 0 ? trim : lighter(accent, 0.45));
+    }
+    const slot = patch + Math.PI / 4;
+    fillArc(context, 0.885, 0.905, turns(slot - 0.16), turns(slot + 0.16), BLACK);
+    for (const side of [-0.27, 0.27]) {
+      fillCircle(context, ...polar(0.895, slot + side), 0.024, BLACK);
+      fillCircle(context, ...polar(0.895, slot + side), 0.012, STEEL);
+    }
+  }
+}
+
+// Paints the `turbine` rim's spinner, 1 out from the middle.
+function paintSpinner(context, colours) {
+  fillCircle(context, 0, 0, 1, colours.accent);
+  fillCircle(context, 0, 0, 0.86, BLACK);
+  const swirl = Array.from({ length: 40 }, (_, i) => polar((0.78 * i) / 39, (-5.2 * i) / 39));
+  // Widening from the middle, then closing off in a round end.
+  fillShape(context, ribbon(swirl, (t) => 0.06 + 0.34 * t * Math.min(1, (1 - t) / 0.07)), '#ffffff');
+}
+
+// Paints a honeycomb of `colour` lines over a wheel's face, in
+// `paintedFace`'s space.
+function paintHoneycomb(context, colour) {
+  const cell = hexagon(0.078, Math.PI / 6);
+  for (let row = -8; row <= 8; row++) {
+    for (let column = -11; column <= 11; column++) {
+      // Every other row half a cell along.
+      const [x, y] = [0.15 * (column + (row % 2) / 2), 0.13 * row];
+      if (Math.hypot(x, y) > 1.05) continue;
+      strokeLoop(context, cell.map(([dx, dy]) => [x + dx, y + dy]), 0.009, colour);
+    }
+  }
+}
+
+// Returns the point on the `ouroboros` rim's dragon `angle` radians back
+// along it from its neck, and `n` out from its middle, in shares of its
+// thickness there, in `paintedFace`'s space.
+function onDragon(angle, n) {
+  return polar(DRAGON.middle + n * DRAGON.thickness, Math.PI / 2 + angle);
+}
+
+// Paints the `ouroboros` rim's dragon, but for its head: armour plates
+// with fins, over a cable.
+function paintDragonBody(context, { accent, trim }) {
+  const { length, taper } = DRAGON;
+  // Half its thickness `angle` back, as `onDragon`'s `n`.
+  const half = (angle) => 0.5 * (1 - taper * (angle / length) ** 1.3);
+  const lengthwise = (share) => Array.from({ length: 90 }, (_, i) => {
+    const angle = (i / 89) * length;
+    return onDragon(angle, share * half(angle));
+  });
+  strokeLine(context, lengthwise(0), 0.075, darker(accent, 0.72));
+  for (const share of [-0.35, 0.35]) strokeLine(context, lengthwise(share), 0.014, trim);
+
+  // Each plate's front and back, shorter towards the tail.
+  const plates = [];
+  for (let from = 0.1; from < length - 0.1;) {
+    const long = 0.29 * (1 - (0.62 * from) / length);
+    plates.push([from, Math.min(from + long, length - 0.02)]);
+    from += long;
+  }
+  // From the tail, each over the one behind it.
+  for (const [i, [front, end]] of [...plates.entries()].reverse()) {
+    const long = end - front;
+    const back = end - 0.12 * long;
+    const [thick, thin] = [half(front), half(back)];
+    const colour = i % 5 === 4 ? trim : accent;
+    const along = (share) => front + share * long;
+    // A strip along the plate, between two shares of its half thickness.
+    const strip = (outer, inner) => {
+      const edge = (share) => Array.from({ length: 5 }, (_, k) => {
+        const t = k / 4;
+        return onDragon(front + (back - front) * t, share * (thick + (thin - thick) * t));
+      });
+      return [...edge(outer), ...edge(inner).reverse()];
+    };
+
+    // The fin on its back, in two facets.
+    const rise = thick + 0.06 + 0.34 * thick;
+    const finTop = [onDragon(along(0.64), rise), onDragon(along(1), rise - 0.03)];
+    fillEdged(context, [
+      onDragon(along(0.05), 0.8 * thick), ...finTop, onDragon(along(0.87), 0.8 * thin),
+    ], trim, 0.014);
+    fillShape(context, [
+      onDragon(along(0.15), 0.98 * thick), ...finTop, onDragon(along(0.62), thick + 0.45 * (rise - thick)),
+    ], lighter(trim, 0.5));
+
+    // The plate, pointed at the back, lit along its top and dark under.
+    const plate = strip(1, -1);
+    plate.splice(5, 0, onDragon(along(1.06), 0.1 * thin));
+    fillEdged(context, plate, colour, 0.016);
+    fillShape(context, strip(0.94, 0.6), lighter(colour, 0.5));
+    fillShape(context, strip(-0.42, -0.94), darker(colour, 0.45));
+    for (const share of [0.26, 0.53]) {
+      const rib = half(along(share));
+      strokeLine(context, [
+        onDragon(along(share), -0.44 * rib), onDragon(along(share) + 0.01, -0.92 * rib),
+      ], 0.012, BLACK);
+    }
+    // A bolt or a seam, in turn.
+    const middle = half(along(0.44));
+    if (i % 2) {
+      fillCircle(context, ...onDragon(along(0.44), 0.08 * middle), 0.045 * middle + 0.004, BLACK);
+    } else {
+      strokeLine(context, [
+        onDragon(along(0.22), 0.2 * middle), onDragon(along(0.56), 0.2 * middle),
+        onDragon(along(0.68), -0.12 * middle),
+      ], 0.013, BLACK);
+    }
+  }
+}
+
+// Paints the `ouroboros` rim's dragon's head, its mouth closed on the
+// tail's tip. Its outlines are `[f, n]`: `f` forward of the neck, in the
+// dragon's thicknesses, and `n` as `onDragon`'s.
+function paintDragonHead(context, { accent, trim }) {
+  const at = ([f, n]) => onDragon((-f * DRAGON.thickness) / DRAGON.middle, n);
+  const part = (outline, colour, edge) => fillEdged(context, outline.map(at), colour, edge);
+  // A horn laid back, with a band round it.
+  part([
+    [0.36, 0.52], [0.5, 0.66], [0.12, 0.82], [-0.42, 0.88], [-0.48, 0.8], [-0.02, 0.7], [0.08, 0.5],
+  ], IVORY, 0.013);
+  part([[0.02, 0.63], [0.2, 0.785], [0.03, 0.835], [-0.14, 0.72]], trim, 0.01);
+  // The skull, then the jaw, the brow, the snout and the cheek over it.
+  part([
+    [-0.2, 0.5], [0.3, 0.62], [0.8, 0.57], [1.12, 0.4], [1.4, 0.3], [1.68, 0.3], [1.86, 0.15],
+    [1.88, -0.1], [1.74, -0.32], [1.25, -0.48], [0.5, -0.58], [-0.2, -0.5],
+  ], accent, 0.016);
+  part([
+    [1.84, -0.14], [1.5, -0.22], [1.1, -0.26], [0.82, -0.2], [0.66, -0.06], [0.52, -0.24],
+    [0.36, -0.54], [0.5, -0.58], [1.25, -0.48], [1.74, -0.32],
+  ], lighter(accent, 0.6), 0.014);
+  part([
+    [0.3, 0.62], [0.8, 0.57], [1.1, 0.41], [0.82, 0.44], [0.4, 0.46], [-0.12, 0.38], [-0.2, 0.5],
+  ], lighter(accent, 0.45), 0.01);
+  part([[1.4, 0.3], [1.68, 0.3], [1.85, 0.15], [1.6, 0.17], [1.36, 0.22]], lighter(accent, 0.4), 0.01);
+  part([[-0.16, 0.16], [0.2, 0.2], [0.36, 0], [0.22, -0.3], [-0.16, -0.34]], lighter(accent, 0.2), 0.01);
+  for (const n of [0.02, -0.16]) fillCircle(context, ...at([0.06, n]), 0.016, BLACK);
+  // A nostril.
+  strokeLine(context, [at([1.68, 0.12]), at([1.76, 0.05])], 0.016, BLACK);
+
+  // The eye, in a dark socket.
+  const socket = [
+    [0.54, 0.16], [0.64, 0.33], [0.9, 0.36], [1.13, 0.27], [1.18, 0.12], [1.02, 0], [0.72, 0],
+  ];
+  part(socket, BLACK, 0.012);
+  context.save();
+  context.beginPath();
+  for (const [f, n] of socket) context.lineTo(...at([0.12 + 0.86 * f, 0.027 + 0.84 * n]));
+  context.clip();
+  const [x, y] = at([0.9, 0.16]);
+  fillCircle(context, x, y, 0.2, PAPER);
+  fillCircle(context, x, y, 0.072, trim);
+  fillCircle(context, x, y, 0.045, BLACK);
+  fillCircle(context, x - 0.022, y + 0.026, 0.019, '#ffffff');
+  fillCircle(context, x + 0.022, y - 0.02, 0.009, '#ffffff');
+  context.restore();
+
+  // The collar behind it.
+  part([[-0.34, 0.6], [-0.16, 0.62], [-0.16, -0.6], [-0.34, -0.58]], trim, 0.014);
+  part([[-0.31, 0.53], [-0.19, 0.55], [-0.19, 0.2], [-0.31, 0.2]], lighter(trim, 0.5), 0.004);
+}
+
+// Paints the `ouroboros` rim's core, a bolted hexagon round a dial, in
+// `paintedFace`'s space.
+function paintCore(context, { accent, trim }) {
+  fillEdged(context, hexagon(0.345), darker(accent, 0.55), 0.02);
+  fillEdged(context, hexagon(0.325), accent, 0.014);
+  const [outer, inner] = [hexagon(0.315), hexagon(0.25)];
+  // Its upper sides, which catch the light.
+  for (const i of [1, 2]) {
+    fillShape(context, [outer[i], outer[i + 1], inner[i + 1], inner[i]], lighter(accent, 0.45));
+  }
+  for (const [x, y] of hexagon(0.285)) fillCircle(context, x, y, 0.017, BLACK);
+  fillEdged(context, hexagon(0.235), BLACK, 0.01);
+  for (let i = 0; i < 9; i++) {
+    fillArc(context, 0.13, 0.19, (i + 0.12) / 9, (i + 0.82) / 9, i % 3 ? accent : trim);
+  }
+  fillEdged(context, hexagon(0.1, Math.PI / 6), trim, 0.01);
+  fillShape(context, [-0.25, 1 / 12, 5 / 12].map((turns) => polar(0.05, turns * 2 * Math.PI)), BLACK);
 }
 
 // Each decal adds its parts to the robot; `parts` is `dressedRobot`'s.
@@ -686,8 +979,9 @@ const DECAL_BUILDERS = {
   },
 
   // Forked lightning, pale-cored in the trim and edged in the accent
-  // colour: striking down each corner and along over the ports, down each
-  // arm, and out from the middle of each cap.
+  // colour: across the front over its light strip, down each corner and
+  // along over the ports, down each arm, and out from the middle of each
+  // cap.
   flash({ robot, colours }) {
     paintBody(robot, (context, { length }) => {
       paintLightning(context, [
@@ -697,7 +991,8 @@ const DECAL_BUILDERS = {
         ...lightning([length - 2.6, 3.3], [length - 2.2, 0.4], {
           width: 0.3, seed: 29, forks: 2, breaks: 3,
         }),
-        ...lightning([1.7, 4.9], [6, 0.1], { width: 1, seed: 8, forks: 5 }),
+        // From the middle of the front, where it meets the other side's.
+        ...lightning([0, 4.1], [6, 0.1], { width: 1, seed: 8, forks: 5, sway: 0.15 }),
         ...lightning([1.7, 3.3], [3, 0], { width: 0.42, seed: 17, forks: 3, breaks: 3 }),
         ...lightning([4, 3], [6.2, 4.9], { width: 0.4, seed: 31, forks: 2, breaks: 3 }),
       ], colours);
@@ -868,6 +1163,41 @@ function fillShape(context, points, colour) {
   context.fillStyle = canvasColour(colour);
   context.beginPath();
   for (const [x, y] of points) context.lineTo(x, y);
+  context.fill();
+}
+
+// Returns a hexagon's corners, each `[x, y]`, `radius` out from the
+// middle, the first at angle `turn`.
+function hexagon(radius, turn = 0) {
+  return Array.from({ length: 6 }, (_, i) => polar(radius, turn + (i / 6) * 2 * Math.PI));
+}
+
+// Strokes the closed loop through `points`, each `[x, y]`.
+function strokeLoop(context, points, width, colour) {
+  context.strokeStyle = canvasColour(colour);
+  context.lineWidth = width;
+  context.lineJoin = 'round';
+  context.beginPath();
+  for (const [x, y] of points) context.lineTo(x, y);
+  context.closePath();
+  context.stroke();
+}
+
+// Fills the shape through `points`, each `[x, y]`, with a black line
+// `edge` wide round it.
+function fillEdged(context, points, colour, edge) {
+  fillShape(context, points, colour);
+  strokeLoop(context, points, edge, BLACK);
+}
+
+// Fills the part of a ring round the middle from `inner` to `outer` out,
+// and from `from` to `to` turns round it.
+function fillArc(context, inner, outer, from, to, colour) {
+  const [start, end] = [from * 2 * Math.PI, to * 2 * Math.PI];
+  context.fillStyle = canvasColour(colour);
+  context.beginPath();
+  context.arc(0, 0, outer, start, end);
+  context.arc(0, 0, inner, end, start, true);
   context.fill();
 }
 
@@ -1197,12 +1527,13 @@ function canvasColour(colour) {
 const INK = '#1f2933';
 const PAPER = '#f5f7fa';
 
-// Returns a canvas `size.length` by `size.height` cm, painted by
-// `paint(context)` in cm: x from its left, y up from its bottom.
-function paintedCanvas(size, paint) {
+// Returns a canvas `size.length` by `size.height` cm, or any other unit
+// `pxPerUnit` is for, painted by `paint(context)` in it: x from its left,
+// y up from its bottom.
+function paintedCanvas(size, paint, pxPerUnit = TEXT_PX_PER_CM) {
   const canvas = document.createElement('canvas');
-  canvas.width = Math.ceil(size.length * TEXT_PX_PER_CM);
-  canvas.height = Math.ceil(size.height * TEXT_PX_PER_CM);
+  canvas.width = Math.ceil(size.length * pxPerUnit);
+  canvas.height = Math.ceil(size.height * pxPerUnit);
   const context = canvas.getContext('2d');
   context.setTransform(
     canvas.width / size.length, 0, 0, -canvas.height / size.height, 0, canvas.height,
