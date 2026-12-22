@@ -101,34 +101,77 @@ export function partMaterial(name, color) {
   return new THREE.MeshStandardMaterial({ color, roughness: name === 'roller' ? 0.78 : 0.46 });
 }
 
+// Returns a robot's materials in `colours`, as `Robot` takes them, by
+// `COLOURS`' names, and those made from them or the same on every robot.
+function robotMaterials(colours) {
+  const materials = Object.fromEntries(
+    Object.entries({ ...COLOURS, ...colours }).map(([name, color]) => [name, partMaterial(name, color)]),
+  );
+  const { body, panel } = materials;
+  // Made from the scheme's colours: the smoked lid from the body's, and
+  // the screen from the panel's, a little lighter, so that what shows on
+  // one shows on the other.
+  materials.lid = new THREE.MeshStandardMaterial({
+    color: body.color, roughness: 0.29, metalness: 0.18,
+  });
+  materials.screen = new THREE.MeshStandardMaterial({
+    color: panel.color.clone().lerp(new THREE.Color(0xffffff), 0.055), roughness: 0.23,
+  });
+  materials.glass = new THREE.MeshStandardMaterial({
+    color: CAMERA_COLOURS.glass, roughness: 0.18, metalness: 0.16,
+  });
+  materials.lens = new THREE.MeshStandardMaterial({
+    color: CAMERA_COLOURS.lens, roughness: 0.12,
+  });
+  return materials;
+}
+
+// Geometries and textures more than one robot uses, which
+// `Robot.dispose` leaves: kept for as long as the page is open.
+const shared = new WeakSet();
+
+// Has robots share `resource`, a geometry or a texture. Returns it.
+export function share(resource) {
+  shared.add(resource);
+  return resource;
+}
+
+// A robot of each shape asked for, by the shape as JSON, never drawn.
+const originals = new Map();
+
+// Returns the robot of `shape` that the others of it are copies of. Its
+// shapes take most of the time a robot takes to build, and the garage
+// builds dozens each time a look changes.
+function original(shape) {
+  const key = JSON.stringify(shape);
+  let robot = originals.get(key);
+  if (!robot) {
+    robot = Object.create(Robot.prototype);
+    robot._materials = robotMaterials({});
+    robot._build(shape);
+    robot.object.traverse(({ isMesh, geometry, material }) => {
+      if (!isMesh) return;
+      share(geometry);
+      if (material.map) share(material.map);
+    });
+    originals.set(key, robot);
+  }
+  return robot;
+}
+
 export class Robot {
   // `shape` is the `arena` event's `robot`; `colours` maps any of
   // `COLOURS`' names to a colour three.js reads, such as 0x62656b or
   // '#62656b'.
   constructor(shape, colours = {}) {
+    this._materials = robotMaterials(colours);
+    this._copy(original(shape));
+  }
+
+  // Builds the robot of `shape` from nothing, in `_materials`: what
+  // `original` keeps, and every other robot is a copy of.
+  _build(shape) {
     this.object = new THREE.Group();
-    this._materials = Object.fromEntries(
-      Object.entries({ ...COLOURS, ...colours }).map(([name, color]) => [
-        name,
-        partMaterial(name, color),
-      ]),
-    );
-    const { body, panel } = this._materials;
-    // Made from the scheme's colours: the smoked lid from the body's, and
-    // the screen from the panel's, a little lighter, so that what shows
-    // on one shows on the other.
-    this._materials.lid = new THREE.MeshStandardMaterial({
-      color: body.color, roughness: 0.29, metalness: 0.18,
-    });
-    this._materials.screen = new THREE.MeshStandardMaterial({
-      color: panel.color.clone().lerp(new THREE.Color(0xffffff), 0.055), roughness: 0.23,
-    });
-    this._materials.glass = new THREE.MeshStandardMaterial({
-      color: CAMERA_COLOURS.glass, roughness: 0.18, metalness: 0.16,
-    });
-    this._materials.lens = new THREE.MeshStandardMaterial({
-      color: CAMERA_COLOURS.lens, roughness: 0.12,
-    });
     // Where a look's parts go, in cm in the robot's frame. `top`: the
     // controller's dark top, at height `y`, `width` across and `length`
     // long, centred at `z`. `ahead`: the plain space ahead of it, in the
@@ -185,6 +228,47 @@ export class Robot {
     this._wheelInk.depthWrite = false;
     this.wheels = corners.map(([side, end]) => this._buildWheel(shape, side, end));
     this._mergeParts();
+  }
+
+  // Makes this a copy of `robot`, one `_build` built, in `_materials`:
+  // with its shapes and textures, which the two share, and materials of
+  // its own.
+  _copy(robot) {
+    const materials = new Map(
+      Object.entries(robot._materials).map(([name, material]) => [material, this._materials[name]]),
+    );
+    const materialFor = (material) => {
+      if (!materials.has(material)) materials.set(material, material.clone());
+      return materials.get(material);
+    };
+    const copies = new Map();
+    const copy = (object) => {
+      const made = object.clone(false);
+      if (made.isMesh) made.material = materialFor(object.material);
+      copies.set(object, made);
+      for (const child of object.children) made.add(copy(child));
+      return made;
+    };
+    const copied = (object, of) => Object.fromEntries(
+      Object.entries(object).map(([key, value]) => [key, of(value)]),
+    );
+    this.object = copy(robot.object);
+    this.wheels = robot.wheels.map((wheel) => copies.get(wheel));
+    this.wheelFaces = robot.wheelFaces.map((face) => ({ ...face, group: copies.get(face.group) }));
+    this.places = {
+      ...robot.places,
+      arms: robot.places.arms.map((arm) => ({ ...arm, group: copies.get(arm.group) })),
+    };
+    this.nameTag = null;
+    this.spinners = [];
+    this._beam = copies.get(robot._beam);
+    this._lights = copied(robot._lights, materialFor);
+    this._halos = copied(robot._halos, materialFor);
+    // In colours of the scheme's, but not among its materials.
+    this._arrow = materialFor(robot._arrow);
+    this._arrow.color.copy(this._materials.mark.color);
+    this._wheelInk = materialFor(robot._wheelInk);
+    this._wheelInk.color.copy(this._materials.trim.color);
   }
 
   // Draws the parts that share a material and never move apart as one
@@ -259,7 +343,7 @@ export class Robot {
   }
 
   // Frees the GPU memory of everything in `object`, a look's parts
-  // included.
+  // included, but for what robots share (`share`).
   dispose() {
     const owned = new Set();
     this.object.traverse((object) => {
@@ -272,7 +356,7 @@ export class Robot {
       }
     });
     for (const material of Object.values(this._materials)) owned.add(material);
-    for (const resource of owned) resource.dispose();
+    for (const resource of owned) if (!shared.has(resource)) resource.dispose();
   }
 
   _mesh(geometry, material, x, y, z) {

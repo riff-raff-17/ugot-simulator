@@ -2305,6 +2305,44 @@ def test_no_look_reaches_outside_the_robots_outline(page: Page, served):
     assert not_inside == {}
 
 
+def test_robots_share_shapes_but_no_material(page: Page, served):
+    """A robot is a copy of one built before (`Robot._copy`). A material
+    left shared would colour or light every robot as the last one, as the
+    garage's pictures are drawn.
+    """
+    _, simulation, *_ = served
+    shape = view_server.arena_message(simulation)["robot"]
+    shapes, materials = page.evaluate(
+        """async (shape) => {
+          const { Robot } = await import('./robot.js');
+          const used = (robot) => {
+            const [shapes, materials] = [new Set(), new Set()];
+            const add = (value) => {
+              if (value?.isMaterial) materials.add(value);
+            };
+            robot.object.traverse(({ geometry, material }) => {
+              if (geometry) shapes.add(geometry);
+              add(material);
+            });
+            // Those kept in the robot's own fields too.
+            for (const field of Object.values(robot)) {
+              add(field);
+              if (field?.constructor === Object) Object.values(field).forEach(add);
+            }
+            return [shapes, materials];
+          };
+          const [one, other] = [new Robot(shape), new Robot(shape)].map(used);
+          return [0, 1].map((i) => [
+            one[i].size, [...one[i]].filter((value) => other[i].has(value)).length,
+          ]);
+        }""",
+        shape,
+    )
+    assert shapes[0] == shapes[1] > 0
+    assert materials[0] > 0
+    assert materials[1] == 0
+
+
 def test_no_trail_needs_a_shader_program_the_robot_has_not_got(page: Page, served):
     """Compiling one stops the view for a while on Windows
     (`View.showArena`): in the garage as a trail is chosen, or in the
@@ -2349,11 +2387,11 @@ _COUNT_PROGRAMS = """(() => {
 })();"""
 
 
-def test_garage_compiles_no_shader_program_again(page: Page):
+def test_garage_compiles_no_shader_program(page: Page):
     """Compiling one stops the view for a while on Windows
-    (`View.keepPrograms`). Once every part's pictures are drawn, pointing
-    at them compiles none, nor does typing a name or closing the garage a
-    second time.
+    (`View.keepPrograms`). Opening the garage, which draws every choice's
+    picture, compiles none, nor does pointing at them, nor typing a name
+    or closing the garage a second time.
     """
     page.add_init_script(_COUNT_PROGRAMS)
     page.reload()
@@ -2369,18 +2407,19 @@ def test_garage_compiles_no_shader_program_again(page: Page):
             page.evaluate(_TWO_FRAMES)
         page.locator("#garage-done").click()
 
+    before = linked()
+    assert before > 0
     open_garage(page)
     for part in PARTS:
         wait_for_pictures(page, part)
-    drawn = linked()
-    assert drawn > 0
+    assert linked() == before
     for part in PARTS:
         show_part(page, part)
         for picture in page.locator(
             f'#garage-tiles [data-part="{part}"] [data-value]'
         ).all():
             picture.hover()
-            assert linked() == drawn, part
+            assert linked() == before, part
     name_and_close()
     once = linked()
     open_garage(page)

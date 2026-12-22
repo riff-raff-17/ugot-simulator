@@ -168,6 +168,8 @@ export class Garage {
     this.look = loadLook();
     this._shape = null;
     this._robot = null;
+    // What `_build` last built, as JSON.
+    this._built = null;
     // The rolling road under it, or `null` while its trails aren't shown.
     this._road = null;
     this._lastFrameS = null;
@@ -184,10 +186,6 @@ export class Garage {
     // is pointed at or has the focus; or `null`.
     this._tryingOn = null;
     this._pictureCamera = new THREE.PerspectiveCamera(20, PICTURE_ASPECT, 1, 500);
-    // The picture being prepared, or `null`: as `_pictureToDraw` returns
-    // it, with its `robot`, and whether that's `ready` to draw without
-    // waiting for a shader program.
-    this._nextPicture = null;
 
     this._scene = new THREE.Scene();
     this._scene.background = new THREE.Color(0xdde3ea);
@@ -289,7 +287,6 @@ export class Garage {
     this._elements.garage.hidden = true;
     this._controls.enabled = false;
     this._view.setControlsOn(true);
-    this._dropNextPicture();
     this._dropRobot();
     this._onStop();
   }
@@ -320,11 +317,9 @@ export class Garage {
     this._view.keepPrograms();
   }
 
-  // Brings the pictures up to date, at most one a frame: each builds a
-  // robot, and many at once would hold the page up. A picture's robot is
-  // built in one frame and drawn in a later one, once the shader programs
-  // it needs are compiled, which the browser does meanwhile. Until then
-  // the picture shows what it did.
+  // Brings the pictures up to date, one a frame: each builds a robot, and
+  // many at once would hold the page up. Until its turn, a picture shows
+  // what it did.
   // Drawn here, not shipped as image files: those would need making
   // again whenever a part changes, which nothing checks, and would show
   // one look, not the student's.
@@ -332,15 +327,10 @@ export class Garage {
   // before the garage is drawn over it, as `View._drawRobotCamera` draws
   // its picture (the file's header says why there's one WebGL context).
   _drawPictures(nowS) {
-    const next = this._nextPicture;
-    if (next?.ready) {
-      // Even if the look has changed since, and it's drawn again later:
-      // dragging a colour picker may change it on every frame.
-      this._drawPicture(next, nowS);
-      next.tile.drawn = next.key;
-      this._dropNextPicture();
-    }
-    if (!this._nextPicture) this._prepareNextPicture();
+    const picture = this._pictureToDraw();
+    if (!picture) return;
+    this._drawPicture(picture, nowS);
+    picture.tile.drawn = picture.key;
   }
 
   // Returns the next picture whose look has changed since it was drawn, as
@@ -381,34 +371,17 @@ export class Garage {
     return look;
   }
 
-  // Builds the robot for the next picture to draw, if there is one, and
-  // starts compiling the shader programs it needs.
-  _prepareNextPicture() {
-    const wanted = this._pictureToDraw();
-    if (!wanted) return;
+  // Draws a picture, as `_pictureToDraw` returns it: its robot from its
+  // part's view, with its trail, as it is at the page's time `nowS`, if
+  // that's what the part's pictures show.
+  _drawPicture({ part, tile: { canvas }, look, width, height }, nowS) {
     let robot;
     try {
-      robot = dressedRobot(this._shape, wanted.look);
+      robot = dressedRobot(this._shape, look);
     } catch (error) {
       console.warn('A picture\'s look could not be built, so it shows the robot without one.', error);
       robot = new Robot(this._shape);
     }
-    const next = { ...wanted, robot, ready: false };
-    this._nextPicture = next;
-    const ready = () => { next.ready = true; };
-    // On failing, drawn all the same, which compiles what's left.
-    this._view.renderer.compileAsync(robot.object, this._pictureCamera, this._scene).then(ready, ready);
-  }
-
-  _dropNextPicture() {
-    this._nextPicture?.robot.dispose();
-    this._nextPicture = null;
-  }
-
-  // Draws a `_nextPicture`: its robot from its part's view, with its
-  // trail, as it is at the page's time `nowS`, if that's what the part's
-  // pictures show.
-  _drawPicture({ part, tile: { canvas }, look, width, height, robot }, nowS) {
     const [position, target, fov] = PICTURE_VIEWS[PARTS[part].view](this._shape);
     const camera = this._pictureCamera;
     camera.fov = fov;
@@ -431,6 +404,7 @@ export class Garage {
     // Before the robot is freed, so trying the picture on compiles none.
     this._view.keepPrograms();
     this._scene.remove(robot.object);
+    robot.dispose();
     if (road) {
       this._scene.remove(road.object);
       road.dispose();
@@ -458,9 +432,14 @@ export class Garage {
   }
 
   // Builds the robot in `_shownLook`, or a plain `Robot` if that fails,
-  // and its trail on a rolling road while its trails are shown.
+  // and its trail on a rolling road while its trails are shown. Does
+  // nothing where they're there already, as when what it's trying on is
+  // kept.
   _build() {
+    const built = JSON.stringify([this._shownLook(), this._part === 'trail']);
+    if (this._robot && this._built === built) return;
     this._dropRobot();
+    this._built = built;
     try {
       this._robot = dressedRobot(this._shape, this._shownLook());
     } catch (error) {
