@@ -21,6 +21,8 @@ from ugot_simulator.arena_file import (
     default_arena_json,
     load_arena,
 )
+from ugot_simulator.audio import Audio
+from ugot_simulator.controller import Controller
 from ugot_simulator.registered_faces import RegisteredFaces
 
 log = logging.getLogger("ugot_simulator")
@@ -159,6 +161,12 @@ def main() -> None:
     # Shared by the fake robot and the picture port, until the simulator
     # stops (ADR-0029).
     faces = RegisteredFaces()
+    # The screen and lights, which the fake robot changes and the view
+    # shows (ADR-0035).
+    controller = Controller()
+    # What the robot plays, which the fake robot changes and the view
+    # shows (ADR-0037).
+    audio = Audio()
     try:
         _require_no_listener(args.host, fake_robot.PORT)
         server = fake_robot.serve(
@@ -167,6 +175,8 @@ def main() -> None:
             keep_position,
             warning_log.program_started,
             faces=faces,
+            controller=controller,
+            audio=audio,
         )
     except OSError:
         sys.exit(
@@ -189,6 +199,8 @@ def main() -> None:
             arena_path,
             arena_folder,
             keep_position,
+            controller,
+            audio,
         )
     except OSError:
         server.stop(grace=None)

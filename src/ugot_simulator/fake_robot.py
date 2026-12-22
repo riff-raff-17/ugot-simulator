@@ -31,6 +31,8 @@ from google.protobuf.message import Message
 from ugot.grpc_pb import device_pb2
 
 from ugot_simulator import camera, mecanum
+from ugot_simulator.audio import Audio
+from ugot_simulator.controller import Controller
 from ugot_simulator.registered_faces import RegisteredFaces
 from ugot_simulator.simulation import Simulation
 
@@ -69,12 +71,9 @@ Handler = Callable[[Message, grpc.ServicerContext], Message | None]
 # Requests the SDK's cleanup sends when a program ends, in text format.
 # Unless a handler models them, they're answered with defaults and no
 # warning: what they stop isn't simulated. A student's own
-# `turn_off_lights()`, `stop_audio()` and `clear_gpio_serial()` send
-# the same requests, and so go unwarned too.
+# `clear_gpio_serial()` sends the same request, and so goes unwarned too.
 _CLEANUP_REQUESTS = {
     "/ModelPackage.ModelServiceGrpc/mecanumStop": 'type: "all"',
-    "/AudioPackage.AudioServiceGrpc/stopPlayAudio": "",
-    "/DevicePackage.DeviceServiceGrpc/showLightEffect": "effect: 1 level: 2",
     "/GpioPackage.GpioServiceGrpc/clearAllGpioAndSerial": "",
     "/ServoPackage.ServoServiceGrpc/stopServoRotate": "is_all: true",
     "/AIVisionPackage.AIVisionServiceGrpc/releaseModel": "",
@@ -120,12 +119,6 @@ _SENT_BY: dict[str, tuple[str, ...]] = {
     "/AudioPackage.AudioServiceGrpc/enableAudioDirection": ("enable_audio_direction",),
     "/AudioPackage.AudioServiceGrpc/getAsrAndDoa": ("start_audio_asr_doa",),
     "/AudioPackage.AudioServiceGrpc/getDirectionOfAudio": ("get_audio_direction",),
-    "/AudioPackage.AudioServiceGrpc/playAudioFile": (
-        "play_record",
-        "play_sound",
-        "play_sound_upload",
-        "play_tone",
-    ),
     "/AudioPackage.AudioServiceGrpc/setAudioAsr": ("start_audio_asr",),
     "/AudioPackage.AudioServiceGrpc/setAudioNlp": ("start_audio_nlp",),
     "/AudioPackage.AudioServiceGrpc/setAudioTts": ("play_audio_tts", "start_audio_nlp"),
@@ -299,6 +292,15 @@ _SENT_BY_FIELD: dict[
             "setTrackingColorAndLineType": ("set_track_recognition_line",),
         },
     ),
+    # `E_Audio.Type`'s values.
+    "/AudioPackage.AudioServiceGrpc/playAudioFile": (
+        lambda request: request.audio_type,
+        {
+            0: ("play_sound_upload",),
+            1: ("play_record",),
+            2: ("play_sound", "play_tone"),
+        },
+    ),
     "/ModelPackage.ModelServiceGrpc/modelCommonControl": (
         lambda request: request.type,
         {
@@ -431,6 +433,9 @@ class FakeRobot(grpc.GenericRpcHandler):
     (`camera.Pace`).
 
     Faces are registered in `faces`, which a `PictureServer` shares.
+    The screen's and lights' requests change `controller`, and the
+    sounds' and speech's `audio`, which a program starting leaves as
+    they are (ADR-0035, ADR-0037).
     """
 
     def __init__(
@@ -440,6 +445,8 @@ class FakeRobot(grpc.GenericRpcHandler):
         on_program_start: Callable[[], None] | None = None,
         paced: bool = True,
         faces: RegisteredFaces | None = None,
+        controller: Controller | None = None,
+        audio: Audio | None = None,
     ) -> None:
         self._methods = sdk_methods()
         self._simulation = simulation
@@ -454,6 +461,10 @@ class FakeRobot(grpc.GenericRpcHandler):
             **mecanum.handlers(
                 simulation, self._pace, RegisteredFaces() if faces is None else faces
             ),
+            **(Controller() if controller is None else controller).handlers(),
+            **(Audio() if audio is None else audio).handlers(
+                self._pace, self.warn_once
+            ),
         }
         self._cleanup_requests = {
             path: text_format.Parse(
@@ -462,7 +473,10 @@ class FakeRobot(grpc.GenericRpcHandler):
             for path, text in _CLEANUP_REQUESTS.items()
             if path in self._methods
         }
+        # The skipped calls `_warn_once` has warned of since a program
+        # started, and the keys `warn_once` has.
         self._warned: set[str] = set()
+        self._warned_keys: set[str] = set()
         self._warned_lock = threading.Lock()
 
     def service(self, handler_call_details):
@@ -507,6 +521,7 @@ class FakeRobot(grpc.GenericRpcHandler):
         # records, so it marks a program starting.
         with self._warned_lock:
             self._warned.clear()
+            self._warned_keys.clear()
         self._pace.start_program()
         if self._on_program_start is not None:
             self._on_program_start()
@@ -520,6 +535,17 @@ class FakeRobot(grpc.GenericRpcHandler):
         # Devices and model); the engineer vehicle's is the name the
         # SDK checks for (ADR-0033).
         return device_pb2.DeviceModelResponse(name=self._simulation.model)
+
+    def warn_once(self, key: str, message: str) -> None:
+        """Warns with `message` the first time `key` is given since a
+        program started, as `view_server.WarningLog` shows a program's
+        warnings.
+        """
+        with self._warned_lock:
+            if key in self._warned_keys:
+                return
+            self._warned_keys.add(key)
+        log.warning(message, extra={"from_program": True})
 
     def _warn_once(self, path: str, request: Message) -> None:
         name = _sent_by(path, request)
@@ -563,10 +589,12 @@ def serve(
     on_program_start: Callable[[], None] | None = None,
     paced: bool = True,
     faces: RegisteredFaces | None = None,
+    controller: Controller | None = None,
+    audio: Audio | None = None,
 ) -> grpc.Server:
     """Starts a `FakeRobot` server on `host` and `PORT`, commanding
-    `simulation`, with `keep_position`, `on_program_start`, `paced` and
-    `faces` as `FakeRobot` takes them.
+    `simulation`, with `keep_position`, `on_program_start`, `paced`,
+    `faces`, `controller` and `audio` as `FakeRobot` takes them.
 
     Raises `OSError` when the port can't be opened, such as when another
     program already listens on it.
@@ -578,7 +606,17 @@ def serve(
         options=[("grpc.so_reuseport", 0)],
     )
     server.add_generic_rpc_handlers(
-        (FakeRobot(simulation, keep_position, on_program_start, paced, faces),)
+        (
+            FakeRobot(
+                simulation,
+                keep_position,
+                on_program_start,
+                paced,
+                faces,
+                controller,
+                audio,
+            ),
+        )
     )
     try:
         server.add_insecure_port(f"{host}:{PORT}")

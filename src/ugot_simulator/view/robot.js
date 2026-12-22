@@ -45,6 +45,21 @@ const MOTOR_OFFSET = 3.7;
 const FRONT_MODULE = { size: 3.4, depth: 2.4 };
 // The distance sensor's beam: its radius, its colour, and how opaque it is.
 const BEAM = { radius: 0.3, color: 0xe5484d, opacity: 0.6 };
+// How far, in 0-255 steps of red, green and blue together, a screen's
+// colour must be from the top's for the arrow to take it.
+const ARROW_CONTRAST = 120;
+// The light strips, in the middle of each side of the controller block
+// near its top (docs/robot-behaviour.md › Lights): each one's length
+// on the front and back, and on the left and right; their height; how
+// far below the block's top they are, to their middle; and how far they
+// stand out, past a look's decals. Unlit, they're this colour. Lit, each
+// has a halo, `glow` cm wide round it, as bright as the strip is lit.
+const LIGHT_STRIP = {
+  frontLength: 2.4, sideLength: 6, height: 0.55, below: 0.9, out: 0.2, unlit: 0x2a2d32,
+  glow: 1.6,
+};
+// The halos' pictures, in pixels per cm.
+const GLOW_PX_PER_CM = 24;
 
 // The engineer vehicle's arm (ADR-0033), in cm, standing up as in the
 // photos its sizes are read off, against the wheels' measured size, until
@@ -87,7 +102,7 @@ const ARM = {
 const ROLLERS = 12;
 // How far each wheel's outer face is set into the wheel, in cm, between
 // the rollers' ends: what stands on it no further out stays inside the
-// robot's outline (ADR-0024).
+// robot's outline (ADR-0038).
 const FACE_RECESS = 0.5;
 // Sides on round parts: enough to read as round, few enough to stay
 // low-poly.
@@ -115,7 +130,9 @@ export class Robot {
     // arm's top, facing +y, runs along z from `strip.from` to `strip.to`,
     // `strip.width` across centred on x = 0, and nothing on it is higher
     // than `strip.y`; `backward`, -1 or 1, is the way along z towards
-    // the robot's back.
+    // the robot's back. `lights`: the light strips, from height `bottom`
+    // to `top`, each centred on its side of the controller, `frontLength`
+    // long on the front and back and `sideLength` on the left and right.
     this.places = { arms: [] };
     // How high the robot reaches, in cm, its arm standing up: what a
     // look's label floats above.
@@ -128,7 +145,14 @@ export class Robot {
     this.jaws = null;
     // Its two fingers and jaws, for `setClamp`, or `null` without an arm.
     this._fingers = null;
+    // The heading arrow's material, for `setScreenColour`, or `null` with
+    // an arm, which stands in its place.
+    this._arrow = null;
+    // The light strips' materials, and their halos', by side.
+    this._lights = {};
+    this._halos = {};
     this._buildBody(shape);
+    this._buildLights();
     this._buildFront(shape);
     if (shape.model === 'engineer') this._buildArm(shape);
     // In the order of `Wheels` in simulation.py.
@@ -213,6 +237,38 @@ export class Robot {
     if (distanceCm !== null) this._beam.scale.z = Math.max(distanceCm, 0.01);
   }
 
+  // Lights each strip in `colours`, by side ('front', 'back', 'left' or
+  // 'right'), as a colour three.js reads, such as '#62656b'; `null`
+  // leaves them unlit.
+  setLights(colours) {
+    const unlit = new THREE.Color(LIGHT_STRIP.unlit);
+    for (const [side, material] of Object.entries(this._lights)) {
+      material.color.set(colours ? colours[side] : LIGHT_STRIP.unlit);
+      // Added to what's behind it: the light alone, black when unlit.
+      this._halos[side].color.copy(material.color).sub(unlit);
+    }
+  }
+
+  // Draws the heading arrow in `colour`, the screen's background as a
+  // colour three.js reads, such as '#0000ff'; or, for `null` or a colour
+  // too near the top's to show on it, in its own. Without an arrow, does
+  // nothing.
+  setScreenColour(colour) {
+    if (!this._arrow) return;
+    const own = this._materials.mark.color;
+    if (colour === null) {
+      this._arrow.color.copy(own);
+      return;
+    }
+    const wanted = new THREE.Color(colour);
+    const [hex, topHex] = [wanted, this._materials.panel.color]
+      .map((c) => c.getHex(THREE.SRGBColorSpace));
+    const apart = Math.hypot(
+      ...[16, 8, 0].map((shift) => ((hex >> shift) & 255) - ((topHex >> shift) & 255)),
+    );
+    this._arrow.color.copy(apart < ARROW_CONTRAST ? own : wanted);
+  }
+
   // Frees the GPU memory of everything in `object`, a look's parts
   // included.
   dispose() {
@@ -281,6 +337,9 @@ export class Robot {
       arrow.lineTo(-2.2, -arrowBack);
       arrow.closePath();
       const arrowMesh = this._mesh(new THREE.ShapeGeometry(arrow), 'mark', 0, top + 0.02, panelZ);
+      // Its own, for `setScreenColour`.
+      arrowMesh.material = this._materials.mark.clone();
+      this._arrow = arrowMesh.material;
       // The shape is drawn in x, y, facing +z; laid flat facing up, its
       // +y points forward.
       arrowMesh.rotation.x = -Math.PI / 2;
@@ -302,6 +361,56 @@ export class Robot {
       length: CONTROLLER.length,
       radius: controllerRadius,
     };
+  }
+
+  // A strip on each side of the controller block, glowing in its own
+  // colour whatever the lighting.
+  _buildLights() {
+    const { frontLength, sideLength, height, below, out, glow } = LIGHT_STRIP;
+    const y = BODY_TOP - below;
+    this.places.lights = {
+      bottom: y - height / 2,
+      top: y + height / 2,
+      frontLength,
+      sideLength,
+    };
+    const strips = {
+      front: [frontLength, 0, -CONTROLLER.length / 2],
+      back: [frontLength, 0, CONTROLLER.length / 2],
+      left: [sideLength, -CONTROLLER.width / 2, 0],
+      right: [sideLength, CONTROLLER.width / 2, 0],
+    };
+    for (const [side, [length, x, z]] of Object.entries(strips)) {
+      const material = new THREE.MeshBasicMaterial({ color: LIGHT_STRIP.unlit });
+      // Half inside the block, half standing out.
+      const across = side === 'front' || side === 'back';
+      const geometry = across
+        ? new THREE.BoxGeometry(length, height, 2 * out)
+        : new THREE.BoxGeometry(2 * out, height, length);
+      const strip = new THREE.Mesh(geometry, material);
+      strip.position.set(x, y, z);
+      this.object.add(strip);
+      this._lights[side] = material;
+
+      // The halo, flat against the strip's face, facing out.
+      const halo = new THREE.MeshBasicMaterial({
+        map: glowTexture(length, height, glow),
+        color: 0x000000,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const plane = new THREE.Mesh(
+        new THREE.PlaneGeometry(length + 2 * glow, height + 2 * glow),
+        halo,
+      );
+      const outward = { front: Math.PI, back: 0, left: -Math.PI / 2, right: Math.PI / 2 }[side];
+      plane.rotation.y = outward;
+      const face = out + 0.01;
+      plane.position.set(x + Math.sin(outward) * face, y, z + Math.cos(outward) * face);
+      this.object.add(plane);
+      this._halos[side] = halo;
+    }
   }
 
   // The camera and the distance sensor on the front, and the sensor's
@@ -670,6 +779,34 @@ export class Robot {
     this.object.add(wheel);
     return wheel;
   }
+}
+
+// Returns a halo's picture for a strip `length` by `height` cm: white,
+// strongest over the strip and fading out to `glow` cm round it, on
+// black, which adds nothing.
+function glowTexture(length, height, glow) {
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round((length + 2 * glow) * GLOW_PX_PER_CM);
+  canvas.height = Math.round((height + 2 * glow) * GLOW_PX_PER_CM);
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#000';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  const inset = glow * GLOW_PX_PER_CM;
+  context.fillStyle = '#fff';
+  context.shadowColor = '#fff';
+  context.shadowBlur = inset * 0.8;
+  // Each fill adds to the glow near the strip.
+  for (let i = 0; i < 4; i++) {
+    context.beginPath();
+    context.roundRect(
+      inset, inset, canvas.width - 2 * inset, canvas.height - 2 * inset,
+      (height * GLOW_PX_PER_CM) / 2,
+    );
+    context.fill();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
 }
 
 // A box `width` by `height` by `depth` (along x, y and z), centred on

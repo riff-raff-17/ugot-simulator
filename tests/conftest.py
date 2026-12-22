@@ -27,6 +27,8 @@ from ugot import ugot
 from ugot_simulator import fake_robot, mecanum, view_server
 from ugot_simulator.arena import Arena
 from ugot_simulator.arena_file import default_arena, default_arena_json
+from ugot_simulator.audio import Audio
+from ugot_simulator.controller import Controller
 from ugot_simulator.registered_faces import RegisteredFaces
 from ugot_simulator.simulation import Simulation
 
@@ -234,9 +236,9 @@ def start_simulation(simulator_ports, simulator_address, registered_faces):
     """Returns a function that starts a simulation in `arena`, default
     `default_arena()`, of the robot built as `model`, with a fake robot
     serving it on `simulator_address`, and returns the
-    simulation. `keep_position` and `paced` are `fake_robot.serve`'s;
-    unpaced by default, so tests don't wait out the robot's answer
-    times. Faces are registered in `registered_faces`. Each is stopped
+    simulation. `keep_position`, `paced`, `controller` and `audio` are
+    `fake_robot.serve`'s; unpaced by default, so tests don't wait out
+    the robot's answer times. Faces are registered in `registered_faces`. Each is stopped
     after the test. With no `picture_server`, the SDK's picture uploads
     fail.
     """
@@ -247,6 +249,8 @@ def start_simulation(simulator_ports, simulator_address, registered_faces):
         keep_position: threading.Event | None = None,
         paced: bool = False,
         model: str = mecanum.MODELS[0],
+        controller: Controller | None = None,
+        audio: Audio | None = None,
     ) -> Simulation:
         simulation = mecanum.simulation(arena or default_arena(), model=model)
         simulation.start()
@@ -256,6 +260,8 @@ def start_simulation(simulator_ports, simulator_address, registered_faces):
             keep_position,
             paced=paced,
             faces=registered_faces,
+            controller=controller,
+            audio=audio,
         )
         running.append((server, simulation))
         return simulation

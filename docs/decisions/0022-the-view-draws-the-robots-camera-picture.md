@@ -31,12 +31,13 @@ Integrated Browser) and a weaker Windows machine (Edge).
 
 - The view draws the panel's picture with three.js, each frame, from
   the robot's camera's place, tilt, picture size and focal length,
-  which the `arena` event sends, with the robot where the 3D view
-  draws it. The robot, its trail and the cards' labels aren't in it.
+  which the view server sends with the arena, with the robot where the
+  3D view draws it. The robot, its trail and the cards' labels aren't
+  in it.
 - It's drawn first, into a corner of the 3D view's canvas, in its one
   WebGL context, and copied into the panel's canvas; then the 3D view
   is drawn over it.
-- It isn't drawn while hidden, unticked, or while the arena is being
+- It isn't drawn while out of sight, or while the arena is being
   edited.
 - What stands of 0015:
   - The pictures programs get are drawn in Python, with Pillow, when
@@ -81,8 +82,8 @@ Integrated Browser) and a weaker Windows machine (Edge).
 - What stands of 0015's:
   - Programs' pictures look flatter than the view: no shadows, and the
     mat's numbers aren't drawn.
-  - Each new kind of arena object is drawn twice, in `view/arena.js`
-    and `camera.py`, and the colours are kept in both.
+  - Each new kind of arena object is drawn twice, by the view and for
+    programs' pictures, and the colours are kept in both.
   - Programs' pictures don't depend on a browser, and tests check them.
   - Drawing far to near holds only for boxes upright on the floor, with
     sides along the walls, that don't overlap.

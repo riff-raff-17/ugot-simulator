@@ -1,12 +1,13 @@
-// Robot looks: the colours, parts and name a student chooses for the
-// robot in the garage (garage.js), kept in this browser alone. Only for
-// show, and every part keeps to ADR-0024's rules for a look.
+// Robot looks: the colours, parts, trail and name a student chooses for
+// the robot in the garage (garage.js), kept in this browser alone. Only
+// for show, and every part keeps to ADR-0038's rules for a look.
 //
 // In the robot's own frame, as robot.js's: forward is -z, right is +x
 // and up is +y, in cm.
 
 import * as THREE from 'three';
 import { COLOURS, Robot, SEGMENTS } from './robot.js';
+import { TRAILS } from './trails.js';
 
 // Colour schemes, by the name a look keeps: each maps some of
 // `COLOURS`' names to colours. `custom`'s come from a look's `body` and
@@ -99,6 +100,9 @@ export const DEFAULT_LOOK = Object.freeze({
   // The race number, from 0 to `MAX_RACE_NUMBER`.
   number: 7,
   topper: 'none',
+  // What it leaves on the mat, drawn by trails.js's `Trail`, not
+  // `dressedRobot`.
+  trail: 'classic',
   // Floats above the robot, the same size on screen in every view, as
   // `Robot.nameTag`.
   name: '',
@@ -130,6 +134,10 @@ const TEXT_PX_PER_CM = 64;
 // don't flicker where they meet.
 const STAND_OFF = 0.03;
 
+// How far, in cm, a look's parts near the light strips (`Robot`'s
+// `places.lights`) keep from them, so the strips show whole.
+const LIGHT_CLEARANCE = 0.2;
+
 // Returns `value`, as read from storage or anywhere else, as a look:
 // each field that isn't one a look can have is `DEFAULT_LOOK`'s.
 function checkedLook(value) {
@@ -146,6 +154,7 @@ function checkedLook(value) {
   pick('decal', oneOf(DECALS));
   pick('number', (number) => Number.isInteger(number) && number >= 0 && number <= MAX_RACE_NUMBER);
   pick('topper', oneOf(TOPPERS));
+  pick('trail', oneOf(TRAILS));
   if (typeof value.name === 'string') look.name = cleanName(value.name);
   pick('nameOnRobot', (shown) => typeof shown === 'boolean');
   return look;
@@ -182,8 +191,8 @@ export function saveLook(look) {
   }
 }
 
-// Returns a look with a random scheme, rim, decal, topper and number,
-// keeping `look`'s name and custom colours.
+// Returns a look with a random scheme, rim, decal, topper, trail and
+// number, keeping `look`'s name and custom colours.
 export function randomLook(look) {
   const any = (choices) => {
     const keys = Object.keys(choices);
@@ -196,6 +205,7 @@ export function randomLook(look) {
     decal: any(DECALS),
     number: Math.floor(Math.random() * (MAX_RACE_NUMBER + 1)),
     topper: any(TOPPERS),
+    trail: any(TRAILS),
   };
 }
 
@@ -548,7 +558,9 @@ function gearOutline(count, root, tip, phase) {
 
 // Each decal adds its parts to the robot; `parts` is `dressedRobot`'s.
 // Those painted round the controller block (`paintSides`) cover its
-// sides in view whole, so they read from every camera.
+// sides in view whole, so they read from every camera; nothing they
+// paint but a plain ground comes within `LIGHT_CLEARANCE` of a light
+// strip.
 const DECAL_BUILDERS = {
   // Twin stripes in the accent colour, pinstriped in the trim, over the
   // controller's top either side of its dark top, so neither covers the
@@ -613,29 +625,29 @@ const DECAL_BUILDERS = {
   },
 
   // A forked lightning bolt in the accent colour, edged dark with a core
-  // in the trim, striking back from the middle of the front along each
-  // side; and one down each arm.
+  // in the trim, striking from each end of the front light strip and
+  // back along each side under its strip; and one down each arm.
   flash({ robot, colours }) {
+    const { controller, lights } = robot.places;
     // Each bolt's points, in shares of the space it's painted on from
-    // its front and bottom, and its width in cm.
+    // its front and bottom, and its width in cm. On the sides, that
+    // space is `heightUnderLights` high, and the first bolt starts at
+    // the front strip.
     const sideBolts = [
       {
-        // Level across the middle of the front, where the two sides'
-        // bolts meet as one.
-        points: [
-          [-0.02, 0.84], [0.04, 0.84],
-          [0.3, 0.3], [0.26, 0.72], [0.62, 0.2], [0.58, 0.62], [0.98, 0.14],
-        ],
-        width: 0.95,
+        points: [[0.3, 0.3], [0.26, 0.72], [0.62, 0.2], [0.58, 0.62], [0.98, 0.14]],
+        width: 0.7,
       },
-      { points: [[0.3, 0.3], [0.38, 0.1], [0.37, 0.2], [0.46, 0.05]], width: 0.3 },
-      { points: [[0.26, 0.72], [0.36, 0.92], [0.35, 0.84], [0.45, 0.96]], width: 0.28 },
-      { points: [[0.58, 0.62], [0.68, 0.86], [0.665, 0.78], [0.78, 0.94]], width: 0.26 },
+      { points: [[0.3, 0.3], [0.38, 0.1], [0.37, 0.2], [0.46, 0.05]], width: 0.22 },
+      { points: [[0.26, 0.72], [0.36, 0.92], [0.35, 0.84], [0.45, 0.96]], width: 0.21 },
+      { points: [[0.58, 0.62], [0.68, 0.86], [0.665, 0.78], [0.78, 0.94]], width: 0.2 },
     ];
     const armBolts = [
       { points: [[0.02, 0.7], [0.42, 0.38], [0.36, 0.62], [0.98, 0.26]], width: 0.5 },
     ];
-    const paint = (bolts) => (context, { length, height }) => {
+    // Paints `bolts` on a space `size.length` by `size.height` cm, the
+    // first starting from `start`, points in cm, if given.
+    const paint = (context, bolts, { length, height }, start = []) => {
       // Each layer's colour, and its width for a bolt `width` wide.
       const layers = [
         [canvasColour(colours.panel), (width) => width + 0.3],
@@ -644,57 +656,80 @@ const DECAL_BUILDERS = {
       ];
       for (const [colour, layerWidth] of layers) {
         context.fillStyle = context.strokeStyle = colour;
-        for (const { points, width } of bolts) {
+        bolts.forEach(({ points, width }, i) => {
           const at = points.map(([s, y]) => new THREE.Vector2(s * length, y * height));
-          strokeBolt(context, at, layerWidth(width));
-        }
+          strokeBolt(context, i === 0 ? [...start, ...at] : at, layerWidth(width));
+        });
       }
     };
-    paintSides(robot, paint(sideBolts));
-    paintArms(robot, paint(armBolts));
+    paintSides(robot, (context, { length }, along) => {
+      // From the front strip's end, level with its middle, for a bolt's
+      // width, then down.
+      const s = along.across(lights.frontLength / 2 + LIGHT_CLEARANCE);
+      const y = (lights.bottom + lights.top) / 2 - sideBottom(controller);
+      const start = [new THREE.Vector2(s, y), new THREE.Vector2(s + sideBolts[0].width, y)];
+      paint(context, sideBolts, { length, height: heightUnderLights(robot.places) }, start);
+    });
+    paintArms(robot, (context, size) => paint(context, armBolts, size));
   },
 
-  // A chequered flag's squares round the front, breaking up into squares
-  // flying back along each side; and along each arm.
+  // A chequered flag's squares round the front, round a plain slot for
+  // each light strip, breaking up into squares flying back along each
+  // side; and along each arm.
   chequered({ robot }) {
-    paintSides(robot, (context, { length, height }, along, side) => {
+    const { controller, lights } = robot.places;
+    // Four rows under the strips, so the slots' bottoms are rows' edges.
+    const below = heightUnderLights(robot.places);
+    const square = below / 4;
+    const above = lights.top + LIGHT_CLEARANCE - sideBottom(controller);
+    paintSides(robot, (context, size, along, side) => {
       // From solid, round the front corner, to none.
       const density = (s) =>
         Math.min(1, Math.max(0, 1 - (s - along.length * 0.3) / (along.length * 0.5)));
+      // The front and back strips' halves on this side, and the side's
+      // own, halfway along.
+      const end = along.across(lights.frontLength / 2 + LIGHT_CLEARANCE);
+      const half = lights.sideLength / 2 + LIGHT_CLEARANCE;
+      const slots = [
+        [0, end],
+        [size.length / 2 - half, size.length / 2 + half],
+        [size.length - end, size.length],
+      ].map(([from, to]) => ({ from, to, bottom: below, top: above }));
       // The two sides' squares meet in turn at the middle of the front.
-      chequers(context, { length, height }, 6, density, side > 0 ? 1 : 0);
+      chequers(context, size, square, density, side > 0 ? 1 : 0, slots);
     });
     paintArms(robot, (context, { length, height }) => {
-      chequers(context, { length, height }, 4, (s) => Math.min(1, 1.4 - (1.4 * s) / length), 0);
+      const density = (s) => Math.min(1, 1.4 - (1.4 * s) / length);
+      chequers(context, { length, height }, height / 4, density, 0);
     });
   },
 
-  // The look's number in a light roundel on each side and on the back,
-  // on a sash in the accent colour pinstriped in the trim, raked
-  // forward, and the sash along each arm.
+  // The look's number in a light roundel on each corner of the
+  // controller, either side of each side's light strip, on a sash in the
+  // accent colour all the way round, with pinstripes in the trim framing
+  // the strips; and the sash along each arm.
   number({ robot, look, colours }) {
+    const { controller, lights } = robot.places;
     const accent = canvasColour(colours.accent);
     const trim = canvasColour(colours.trim);
+    // The strips' edges, in cm up from `sideBottom`.
+    const below = lights.bottom - sideBottom(controller);
+    const above = lights.top - sideBottom(controller);
+    const pinstripe = 0.12;
+    // Small enough to stay clear of the `exhausts` topper's tail.
+    const radius = 1.5;
     paintSides(robot, (context, { length, height }, along, side) => {
-      // The sash's front edge, at height `y`: further forward higher up.
-      const lead = (y, start) => start + 1.2 * (1 - y / height);
-      const band = (bottom, top, start, colour) => {
+      // From the middle of the front, where the two sides' bands meet.
+      const band = (bottom, top, colour) => {
         context.fillStyle = colour;
-        context.beginPath();
-        context.moveTo(lead(bottom, start), bottom);
-        context.lineTo(length, bottom);
-        context.lineTo(length, top);
-        context.lineTo(lead(top, start), top);
-        context.closePath();
-        context.fill();
+        context.fillRect(0, bottom, length, top - bottom);
       };
-      band(0.5, height - 0.5, 0.6, accent);
-      band(0.18, 0.34, 1.2, trim);
-      band(height - 0.34, height - 0.18, 0.2, trim);
-      // At the middle of the side's flat, and at the middle of the back,
-      // where each side paints half.
-      const radius = height / 2 - 0.04;
-      for (const s of [length / 2, length]) {
+      band(0.5, height - 0.5, accent);
+      band(below - 2 * pinstripe, below - pinstripe, trim);
+      band(above + pinstripe, above + 2 * pinstripe, trim);
+      // Either side of the side's strip, halfway along.
+      const out = lights.sideLength / 2 + LIGHT_CLEARANCE + radius;
+      for (const s of [length / 2 - out, length / 2 + out]) {
         roundel(context, String(look.number), s, height / 2, radius, side);
       }
     });
@@ -707,22 +742,35 @@ const DECAL_BUILDERS = {
   },
 
   // Flames in two layers, the accent colour and the trim, licking back
-  // from the front of the controller block, round its corners and along
-  // its sides, and along the dark strip on each arm's top.
+  // from the front of the controller block under its light strips,
+  // round its corners and along its sides, with a tongue from each end
+  // of the front strip; and along the dark strip on each arm's top.
   hotrod({ robot, materials }) {
-    const { controller, arms } = robot.places;
-    const add = (parent, place, size) => {
-      parent.add(mesh(flameGeometry(FLAMES, place, size, STAND_OFF), materials.accent));
-      parent.add(mesh(flameGeometry(innerFlames(), place, size, 2 * STAND_OFF), materials.trim));
+    const { controller, arms, lights } = robot.places;
+    const add = (parent, place, size, tongues = FLAMES) => {
+      parent.add(mesh(flameGeometry(tongues, place, size, STAND_OFF), materials.accent));
+      parent.add(mesh(
+        flameGeometry(innerFlames(tongues), place, size, 2 * STAND_OFF), materials.trim,
+      ));
     };
     const margin = 0.2;
     const bottom = sideBottom(controller) + margin;
-    const height = controller.top - margin - bottom;
+    const height = heightUnderLights(robot.places) - margin;
+    // The front strip's tongue runs, in a space as high as the strips and
+    // `LIGHT_CLEARANCE` round them, from the front strip's end to short
+    // of the side's.
+    const stripBottom = lights.bottom - LIGHT_CLEARANCE;
+    const stripHeight = lights.top + LIGHT_CLEARANCE - stripBottom;
     for (const side of [-1, 1]) {
       const along = controllerSide(controller, side);
       add(robot.object, (s, y) => along.place(margin + s, bottom + y), {
         length: along.back - 2 * margin, height,
       });
+      const from = along.across(lights.frontLength / 2 + LIGHT_CLEARANCE);
+      const to = along.length / 2 - lights.sideLength / 2 - LIGHT_CLEARANCE;
+      add(robot.object, (s, y) => along.place(from + s, stripBottom + y), {
+        length: to - from, height: stripHeight,
+      }, [STRIP_FLAME]);
     }
     for (const { group, strip, backward } of arms) {
       const length = strip.to - strip.from;
@@ -745,9 +793,14 @@ const FLAMES = [
   { from: 0.3, to: 0.92, y: 0.86, rise: 0.04, height: 0.22, wave: -0.04 },
 ];
 
-// The `hotrod` decal's inner layer: `FLAMES` thinner and shorter.
-function innerFlames() {
-  return FLAMES.map((tongue) => ({
+// The `hotrod` decal's tongue from the front light strip, as `FLAMES`'
+// are, starting level with the strip's middle.
+const STRIP_FLAME = { from: 0, to: 1, y: 0.5, rise: -0.2, height: 0.6, wave: 0.05 };
+
+// Returns the `hotrod` decal's inner layer for `tongues`: thinner and
+// shorter.
+function innerFlames(tongues) {
+  return tongues.map((tongue) => ({
     ...tongue,
     from: tongue.from + 0.03,
     to: tongue.from + 0.03 + (tongue.to - tongue.from) * 0.7,
@@ -852,6 +905,13 @@ function controllerSide(controller, side) {
 // arms leave in view, in cm above the floor.
 function sideBottom(controller) {
   return controller.bottom + 0.6;
+}
+
+// Returns how far up from `sideBottom`, in cm, what's laid round the
+// controller block can reach and keep `LIGHT_CLEARANCE` under the light
+// strips; `places` is `Robot`'s.
+function heightUnderLights({ controller, lights }) {
+  return lights.bottom - LIGHT_CLEARANCE - sideBottom(controller);
 }
 
 // Returns `colour`, any colour three.js reads, as '#rrggbb', for a
@@ -993,24 +1053,34 @@ function strokeBolt(context, points, width) {
   context.fill();
 }
 
-// Paints chequers `rows` deep over a space `size.length` by
-// `size.height` cm, kept where `density(s)`, from 1 to 0, at `s` cm
-// back from the front: where it's under 1, squares go missing, shrink
-// and fly back, the same ones each time it's painted. `turn` (0 or 1)
-// chooses which colour starts.
-function chequers(context, size, rows, density, turn) {
-  const square = size.height / rows;
+// Paints chequers `square` cm across, in rows up from the bottom, over
+// a space `size.length` by `size.height` cm, the top row cut off where
+// it doesn't fit; kept where `density(s)`, from 1 to 0, at `s` cm back
+// from the front: where it's under 1, squares go missing, shrink and fly
+// back, the same ones each time it's painted. A square that would touch
+// one of `holes`, `{ from, to, bottom, top }` in cm back from the front
+// and up from the bottom, is left out. `turn` (0 or 1) chooses which
+// colour starts.
+function chequers(context, size, square, density, turn, holes = []) {
   const columns = Math.ceil(size.length / square);
+  const rows = Math.ceil(size.height / square);
+  // A hair, in cm, so that a square whose edge is a hole's isn't left
+  // out for rounding.
+  const hair = 0.01;
   for (let column = 0; column < columns; column++) {
     for (let row = 0; row < rows; row++) {
       const kept = density((column + 0.5) * square);
       if (kept <= 0 || (kept < 1 && scatter(column, row) > kept)) continue;
       const side = square * (0.45 + 0.55 * kept);
       const back = (1 - kept) * square * 2 * scatter(row, column + 101);
+      const x = (column + 0.5) * square - side / 2 + back;
+      const y = (row + 0.5) * square - side / 2;
+      const inHole = holes.some((hole) =>
+        x + side > hole.from + hair && x < hole.to - hair
+        && y + side > hole.bottom + hair && y < hole.top - hair);
+      if (inHole) continue;
       context.fillStyle = (column + row + turn) % 2 ? INK : PAPER;
-      context.fillRect(
-        (column + 0.5) * square - side / 2 + back, (row + 0.5) * square - side / 2, side, side,
-      );
+      context.fillRect(x, y, side, side);
     }
   }
 }
@@ -1044,6 +1114,7 @@ function roundel(context, text, x, y, radius, side) {
 }
 
 // Each topper adds its parts to the robot; `parts` is `dressedRobot`'s.
+// Each leaves the light strips (`Robot`'s `places.lights`) in view.
 // A topper with somewhere to write the name sets `parts.nameBoard` to
 // `{ y, z, width, depth, colour }`: a flat top at height `y`, centred at
 // `z`, of that colour.
@@ -1185,46 +1256,40 @@ const TOPPER_BUILDERS = {
   // runs across the back in the accent colour, which would look like a
   // light.
   exhausts({ robot, materials }) {
-    const { controller } = robot.places;
+    const { controller, lights } = robot.places;
     const { width, bevel, tipRadius, tipOut } = SUPERCAR;
-    // The tail's side, in z, y: from inside the controller's back,
-    // sloping down to the back. Where it leaves the controller, its top,
-    // raised by the bevel, is above the controller's, so it covers what
-    // `paintSides` paints on the controller's back.
+    // The tail's side, in z, y: from inside the controller's back to its
+    // own, flat on top, where the bevel raises it to `LIGHT_CLEARANCE`
+    // under the back light strip.
     const front = controller.length / 2 - 0.5;
     const back = front + SUPERCAR.length;
     const bottom = controller.bottom + 0.1;
-    const frontTop = controller.top;
-    const backTop = frontTop - SUPERCAR.drop;
+    const top = lights.bottom - LIGHT_CLEARANCE - bevel;
     const profile = new THREE.Shape();
     profile.moveTo(front, bottom);
     profile.lineTo(back, bottom);
-    profile.lineTo(back, backTop);
-    profile.lineTo(front, frontTop);
+    profile.lineTo(back, top);
+    profile.lineTo(front, top);
     profile.closePath();
     robot.object.add(mesh(alongX(profile, width - 2 * bevel, bevel), materials.body));
     // The bevel stands the tail's faces `bevel` off `profile`.
     const backFace = back + bevel;
 
     // Louvres across the engine cover.
-    const slope = Math.atan2(frontTop - backTop, back - front);
     const louvre = new THREE.BoxGeometry(width - 2, 0.15, 0.35);
     for (const share of [0.3, 0.5, 0.7]) {
-      const part = mesh(
-        louvre, materials.dark, 0,
-        frontTop + bevel + 0.05 - share * (frontTop - backTop), front + share * (back - front),
-      );
-      part.rotation.x = slope;
-      robot.object.add(part);
+      robot.object.add(mesh(
+        louvre, materials.dark, 0, top + bevel + 0.05, front + share * (back - front),
+      ));
     }
 
     // The dark panel on the back, and the tips through it.
-    const panelHeight = backTop - bottom;
+    const panelHeight = top - bottom;
     robot.object.add(mesh(
       new THREE.BoxGeometry(width - 0.6, panelHeight, 0.1), materials.panel,
-      0, (bottom + backTop) / 2, backFace + 0.05,
+      0, (bottom + top) / 2, backFace + 0.05,
     ));
-    const tipY = (bottom + backTop) / 2 + 0.1;
+    const tipY = (bottom + top) / 2 + 0.1;
     const tipX = width / 2 - tipRadius - 0.45;
     const liner = materials.panel.clone();
     liner.side = THREE.BackSide;
@@ -1380,13 +1445,13 @@ const WHIP = {
 };
 
 // The `exhausts` topper, in cm: the tail's width across, its length
-// back from inside the controller, how far its top drops to the back,
-// and the bevel on its edges; each tip's radius, corner to corner, and
-// how far it stands out of the tail; and the diffuser's fins, and how
-// far below the tail they reach at the back.
+// back from inside the controller, and the bevel on its edges; each
+// tip's radius, corner to corner, and how far it stands out of the
+// tail; and the diffuser's fins, and how far below the tail they reach
+// at the back.
 const SUPERCAR = {
-  width: 7.2, length: 4.3, drop: 0.7, bevel: 0.15,
-  tipRadius: 1.4, tipOut: 0.8,
+  width: 7.2, length: 4.3, bevel: 0.15,
+  tipRadius: 1.1, tipOut: 0.8,
   fins: 5, finDepth: 2.8,
 };
 

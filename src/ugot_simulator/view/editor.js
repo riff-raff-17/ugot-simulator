@@ -4,9 +4,11 @@
 // a curve stays a curve. Each change is sent to the view server's
 // `/arena/check`, one at a time, the newest change next; its answer
 // lists the problems, and has the arena as the `arena` event sends it,
-// curves made into points, which the 3D view draws. The rules are the
-// simulator's alone: nothing here decides what's a problem. Saving sends
-// the draft to `/arena` (view_server.py's module docstring has both).
+// curves made into points, which the 3D view draws, unless
+// `ViewServer.check` gives none: the 3D view then keeps the arena it
+// drew last. The rules are the simulator's alone: nothing here decides
+// what's a problem. Saving sends the draft to `/arena` (view_server.py's
+// module docstring has both).
 //
 // The 3D view shows the arena; a canvas over it shows the editor's
 // handles, outlines and problems, in arena centimetres turned into
@@ -58,18 +60,22 @@ const FACINGS = [[0, 'Up (0°)'], [90, 'Left (90°)'], [180, 'Down (180°)'], [2
 // What a card can show, by the name `cardPicture` gives it, in a
 // student's words; and every key an arena file gives one of them with,
 // as arena_file.py's `_card` reads them.
-const CARD_PICTURES = [['tag', 'AprilTag'], ['face', 'Face'], ['hand', 'Hand'], ['text', 'Text']];
+const CARD_PICTURES = [
+  ['tag', 'AprilTag'], ['face', 'Face'], ['hand', 'Hand'], ['body', 'Body'], ['text', 'Text'],
+];
 const CARD_PICTURE_KEYS = [
-  'tag_id', 'tag_cm', 'face', 'emotion', 'mask', 'face_cm', 'hand', 'text', 'text_cm',
+  'tag_id', 'tag_cm', 'face', 'emotion', 'mask', 'face_cm', 'hand', 'body', 'body_cm',
+  'text', 'text_cm',
 ];
 // What a new text card says.
 const NEW_TEXT = ['Start'];
 
-// Returns what a card in an arena file shows: 'face', 'hand', 'text' or
-// 'tag'.
+// Returns what a card in an arena file shows: 'face', 'hand', 'body',
+// 'text' or 'tag'.
 function cardPicture(card) {
   if ('face' in card) return 'face';
   if ('text' in card) return 'text';
+  if ('body' in card) return 'body';
   return 'hand' in card ? 'hand' : 'tag';
 }
 
@@ -78,6 +84,7 @@ function cardLabel(card) {
   const shows = cardPicture(card);
   if (shows === 'face') return `Face ${card.face}`;
   if (shows === 'text') return `Text ${textName(card.text)}`;
+  if (shows === 'body') return `Body ${card.body}`;
   return shows === 'hand' ? `Hand ${gestureName(card.hand)}` : `ID ${card.tag_id}`;
 }
 
@@ -93,26 +100,21 @@ function textLines(typed, rules) {
     .slice(0, rules.most_text_lines);
 }
 
+// What a tool does that trying it wouldn't show, or how to use one that
+// has nothing to set (`_showMiddle`); a tool left out has no hint.
 const HINTS = {
-  select: 'Click a thing to choose it; drag to move it. Drag a chosen box\'s '
-    + 'edge to size it. Drag across empty floor to choose the boxes, props and '
-    + 'cards there, and the tracks wholly inside, or Shift-click to add or take '
-    + 'away one. Delete removes what\'s chosen; R turns a card or the start.',
-  box: 'Drag to draw a box, or click for one 20 cm across.',
-  wall: 'Drag to draw a wall, along x or y, as thin and as high as the '
-    + 'arena\'s walls. It\'s a box: choose it with Select to change it.',
-  prop: 'Click to place a ball or a cube.',
-  card: 'Click to place a card. Near a wall it stands against it, facing in; '
-    + 'R turns it.',
-  track: 'Click to add points; Esc or Enter ends the track, and Delete takes '
-    + 'back its last point. Click another track\'s point or straight piece to '
-    + 'join it there; clicking the first point closes a loop. With Curve, the '
-    + 'next piece curves on from the last to near where you click.',
+  select: 'Click to choose, drag to move. Shift-click or drag across the floor '
+    + 'to choose more.',
+  box: 'Click to add a box, or drag to draw one.',
+  wall: 'Drag to draw a wall.',
+  card: 'R turns a card.',
+  track: 'Enter ends the track. Click the first point to close a loop.',
 };
 
 const ids = ['editor', 'editor-overlay', 'editor-file', 'editor-prop-options',
   'editor-prop-shape', 'editor-prop-colour', 'editor-track-options', 'editor-curve',
-  'editor-hint', 'editor-selected-title', 'editor-selected', 'editor-width',
+  'editor-hint', 'editor-middle', 'editor-arena', 'editor-chosen',
+  'editor-selected-title', 'editor-selected', 'editor-width',
   'editor-depth', 'editor-wall-height', 'editor-undo', 'editor-redo', 'editor-empty',
   'editor-problems', 'editor-save-as-row', 'editor-name', 'editor-save', 'editor-save-as',
   'editor-save-new', 'editor-done',
@@ -329,7 +331,7 @@ export class Editor {
         return;
       }
       e['editor-leave-check'].hidden = false;
-      // Below the Save row, which can be the last thing scrolled into view.
+      // In a window too short for the panel, it can be out of sight.
       e['editor-leave-check'].scrollIntoView({ block: 'nearest' });
     });
     e['editor-leave'].addEventListener('click', () => this._stop());
@@ -366,23 +368,39 @@ export class Editor {
     fill(this._elements['editor-prop-colour'], this._rules.prop_colours);
   }
 
+  // Takes up `tool`. One that adds things leaves nothing chosen, so the
+  // panel shows what it would add.
   _setTool(tool) {
     if (this._drawing) this._endDrawing();
     this._tool = tool;
     for (const button of document.querySelectorAll('[data-tool]')) {
       button.setAttribute('aria-pressed', String(button.dataset.tool === tool));
     }
-    this._elements['editor-prop-options'].hidden = tool !== 'prop';
-    this._elements['editor-track-options'].hidden = tool !== 'track';
-    this._elements['editor-hint'].textContent = HINTS[tool];
+    this._elements['editor-hint'].textContent = HINTS[tool] ?? '';
+    this._elements['editor-hint'].hidden = !(tool in HINTS);
     this._view.canvas.style.cursor = tool === 'select' ? '' : 'crosshair';
+    if (tool === 'select') this._showSelected();
+    else this._select(null);
+  }
+
+  // Shows the parts of the panel's middle that apply: what's chosen, or
+  // else what the tool has to set, which for Select is the arena's size.
+  // A track's is shown while it's drawn too, though it's then chosen.
+  _showMiddle() {
+    const e = this._elements;
+    const tool = this._tool;
+    const chosen = Boolean(this._selected) || this._group.length > 0;
+    e['editor-chosen'].hidden = !chosen;
+    e['editor-prop-options'].hidden = chosen || tool !== 'prop';
+    e['editor-track-options'].hidden = tool !== 'track';
+    e['editor-arena'].hidden = chosen || tool !== 'select';
   }
 
   _showFile() {
     const e = this._elements;
     e['editor-file'].textContent = this._fileName
       ? `Saves to ${this._fileName}.`
-      : 'The default arena: save it as a new file to keep your changes.';
+      : 'The default arena: save it as a new file.';
     e['editor-save'].hidden = !this._fileName;
     e['editor-save-as'].hidden = !this._fileName;
     e['editor-save-as-row'].hidden = Boolean(this._fileName) && !this._savingAs;
@@ -411,6 +429,12 @@ export class Editor {
   _showSelected() {
     const selected = this._selected;
     const item = selected ? this._item(selected) : null;
+    this._showMiddle();
+    if (this._tool === 'prop' && selected?.kind === 'props') {
+      // The next prop is as the one just added is now, changed or undone.
+      this._elements['editor-prop-shape'].value = item.shape;
+      this._elements['editor-prop-colour'].value = item.colour;
+    }
     const layout = JSON.stringify([
       this._group,
       selected,
@@ -425,6 +449,7 @@ export class Editor {
     this._selectedLayout = layout;
     this._selectedUpdates = [];
     this._buildSelected();
+    this._elements['editor-middle'].scrollTop = 0;
   }
 
   // Builds the fields of what's chosen. Requires `_selectedUpdates`
@@ -447,14 +472,7 @@ export class Editor {
       container.append(buttons);
       return;
     }
-    if (!selected) {
-      title.textContent = 'Chosen';
-      const none = document.createElement('p');
-      none.className = 'note';
-      none.textContent = 'Nothing. Click a thing with Select to choose it.';
-      container.append(none);
-      return;
-    }
+    if (!selected) return;
     const item = () => this._item(selected);
     // Shows `element`'s value from `read`, now and at each
     // `_showSelected`, unless it's being typed into.
@@ -539,6 +557,7 @@ export class Editor {
         for (const key of CARD_PICTURE_KEYS) delete card[key];
         if (shows.value === 'face') card.face = this._rules.people[0];
         else if (shows.value === 'hand') card.hand = this._rules.gestures[0];
+        else if (shows.value === 'body') card.body = this._rules.postures[0];
         else if (shows.value === 'text') card.text = [...NEW_TEXT];
         else card.tag_id = this._nextTagId();
       }));
@@ -550,6 +569,8 @@ export class Editor {
         choice('Mask', 'mask', named(this._rules.masks), undefined, defaults.mask);
       } else if (cardPicture(item()) === 'hand') {
         choice('Gesture', 'hand', this._rules.gestures.map((g) => [g, gestureName(g)]));
+      } else if (cardPicture(item()) === 'body') {
+        choice('Pose', 'body', named(this._rules.postures));
       } else if (cardPicture(item()) === 'text') {
         const text = document.createElement('textarea');
         text.rows = this._rules.most_text_lines;
@@ -576,6 +597,8 @@ export class Editor {
         number('Face width, cm', 'face_cm', { optional: true, placeholder: defaults.face_cm });
       } else if (cardPicture(item()) === 'tag') {
         number('Tag size, cm', 'tag_cm', { optional: true, placeholder: defaults.tag_cm });
+      } else if (cardPicture(item()) === 'body') {
+        number('Height, cm', 'body_cm', { optional: true, placeholder: defaults.body_cm });
       } else if (cardPicture(item()) === 'text') {
         number('Capitals, cm', 'text_cm', { optional: true, placeholder: defaults.text_cm });
       }
@@ -659,7 +682,7 @@ export class Editor {
     const status = this._elements['editor-save-status'];
     status.textContent = text;
     status.classList.toggle('failed', failed);
-    // Below the Save row, which can be the last thing scrolled into view.
+    // In a window too short for the panel, it can be out of sight.
     if (text) status.scrollIntoView({ block: 'nearest' });
   }
 
@@ -982,6 +1005,7 @@ export class Editor {
     const sizes = {
       face: () => (item.face_cm ?? defaults.face_cm) * this._rules.card_cm_per_face_cm,
       hand: () => this._rules.hand_card_cm,
+      body: () => (item.body_cm ?? defaults.body_cm) * this._rules.card_cm_per_body_cm,
       text: () => {
         const { text_advances: advances, text_margin: margin } = this._rules;
         const longest = Math.max(...item.text.map(
@@ -1179,7 +1203,9 @@ export class Editor {
   // Returns `centre` moved along `axis` so that one side of a thing
   // `size` across meets an edge within reach (`_edges`, with `across`),
   // or else so that its low side, or its centre when `byCentre`, is on
-  // the grid. Unsnapped when `free`, to 0.1 cm.
+  // the grid; then moved inside the walls, if it fits between them, as
+  // meeting a wall's edge from outside, or the grid on or past a wall,
+  // would put it in the wall. Neither when `free`: to 0.1 cm.
   _snapAxis(centre, size, axis, across, except, free, byCentre) {
     if (free) return rounded(centre, 1);
     const reach = this._cm(SNAP_PX);
@@ -1193,10 +1219,13 @@ export class Editor {
         }
       }
     }
-    if (best) return rounded(best.moved);
-    if (byCentre) return rounded(Math.round(centre / GRID_CM) * GRID_CM);
-    const low = Math.round((centre - size / 2) / GRID_CM) * GRID_CM;
-    return rounded(low + size / 2);
+    let snapped;
+    if (best) snapped = best.moved;
+    else if (byCentre) snapped = Math.round(centre / GRID_CM) * GRID_CM;
+    else snapped = Math.round((centre - size / 2) / GRID_CM) * GRID_CM + size / 2;
+    const length = axis === 0 ? this._draft.width_cm : this._draft.depth_cm;
+    if (size <= length) snapped = Math.min(Math.max(snapped, size / 2), length - size / 2);
+    return rounded(snapped);
   }
 
   _snapGrid(value, free) {
@@ -1377,7 +1406,9 @@ export class Editor {
     } else if (hit.edge) {
       this._dragEdge(hit, original, p, free);
     } else {
-      const box = this._footprint(hit.kind, original);
+      // Its sizes as it is now, not `original`'s: a card turned
+      // (`_turnSelected`) while held swaps them.
+      const box = this._footprint(hit.kind, item);
       const byCentre = hit.kind !== 'obstacles';
       const y = original.y_cm + dy;
       item.x_cm = this._snapAxis(original.x_cm + dx, box.w, 0, [y, box.d], [hit], free, byCentre);
@@ -1953,7 +1984,9 @@ export class Editor {
       arrow(context, [cx, cy], [cx + dx * 14, cy + dy * 14]);
       const text = cardLabel(card);
       const width = context.measureText(text).width + 6;
-      const [lx, ly] = [cx + dx * 26, cy + dy * 26];
+      // Its near edge just past the arrow's tip, however long the text.
+      const away = 18 + Math.abs(dx) * width / 2 + Math.abs(dy) * 8;
+      const [lx, ly] = [cx + dx * away, cy + dy * away];
       context.fillStyle = 'rgba(255, 255, 255, 0.9)';
       context.fillRect(lx - width / 2, ly - 8, width, 16);
       context.fillStyle = COLOURS.pointEdge;

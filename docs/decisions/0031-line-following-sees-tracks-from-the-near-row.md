@@ -32,16 +32,18 @@ report at all.
   label 0, as the robot labelled them. Junctions aren't recognised
   from the picture.
 - Points come from which pixels show a track. The simulator draws the
-  tracks, then the boxes and props over them, far to near, in a second
-  picture half the robot's size, as the robot measures one: every x
-  it reported was even. Each point is the mean x of the track's pixels
-  on its row, so a row across a Y's two branches reads between them,
-  as on the robot. The rows are fixed, at 445 and 351. When the near
-  row shows a track and the far row doesn't, the far point takes the
-  near one's x. When the near row shows none, no line is seen: both
-  points are `[-1, -1]` and the offset -1, whatever the far row shows.
+  tracks, then everything standing in the arena over them, far to
+  near, in a second picture half the robot's size, as the robot
+  measures one: every x it reported was even. Each point is the mean
+  x of the track's pixels on its row, so a row across a Y's two
+  branches reads between them, as on the robot. The rows are fixed,
+  at 445 and 351. When the near row shows a track and the far row
+  doesn't, the far point takes the near one's x. When the near row
+  shows none, no line is seen: both points are `[-1, -1]` and the
+  offset -1, whatever the far row shows.
 - A junction is reported when its centre shows in the picture, not
-  hidden, at most `JUNCTION_SEEN_CM` ahead of the camera, in `vision.py`,
+  hidden, near enough ahead of the camera, from where the robot stopped
+  reporting one ([Line following](../robot-behaviour.md#line-following)),
   with the robot's 120 by 84 box centred on it.
 - Releasing the line model forgets its line type, as on the robot.
   Double-track line following isn't simulated: it gets the default

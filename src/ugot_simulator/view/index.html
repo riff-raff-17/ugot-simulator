@@ -32,7 +32,10 @@
     position: absolute; inset: 0; margin: auto; height: fit-content;
     max-width: 28em; padding: 1em; text-align: center;
   }
+  /* A column, so the warnings can take what's left of its height
+     (`#warnings`). */
   #panel {
+    display: flex; flex-direction: column;
     width: var(--panel-width); flex: none; overflow-y: auto; padding: var(--panel-padding);
     box-sizing: border-box; background: var(--panel);
     box-shadow: 0 0 12px rgba(0, 0, 0, 0.12);
@@ -79,10 +82,34 @@
     background: var(--accent); border-color: var(--accent); color: #fff;
   }
   #camera-picture {
-    display: block; width: 100%; height: auto; margin-top: 8px;
+    display: block; width: 100%; height: auto;
     border-radius: 6px; background: #eef1f4;
   }
-  #camera-picture[hidden] { display: none; }
+  #view-show { margin-top: 8px; }
+  /* A heading that folds its section away, with a triangle before it. */
+  details > summary { list-style: none; cursor: pointer; }
+  details > summary::-webkit-details-marker { display: none; }
+  details > summary h2 { display: flex; align-items: center; gap: 6px; }
+  details > summary h2::before {
+    content: ""; border-left: 5px solid currentColor;
+    border-top: 4px solid transparent; border-bottom: 4px solid transparent;
+    transition: transform 0.15s;
+  }
+  details[open] > summary h2::before { transform: rotate(90deg); }
+  #screen { display: block; width: 100%; border-radius: 6px; }
+  #screen.touchable { cursor: pointer; }
+  #sound { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; }
+  #sound-name {
+    flex: 1; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  #sound.quiet #sound-name { color: var(--muted); }
+  .sound-bar {
+    flex: none; width: 60px; height: 6px; border-radius: 3px;
+    background: #e3e8ee; overflow: hidden;
+  }
+  #sound-left { display: block; height: 100%; background: var(--accent); }
+  #sound.silent .sound-bar { visibility: hidden; }
   #doing { font-weight: 600; }
   #blocked {
     background: var(--warn-bg); color: var(--warn-text);
@@ -93,7 +120,18 @@
   dd { margin: 0; font-variant-numeric: tabular-nums; }
   #wheels { white-space: pre; }
   #skipped-note { color: var(--muted); margin: 0 0 8px; }
-  #warnings { padding: 0; margin: 0; list-style: none; }
+  /* Only the warnings scroll, so what's above them stays in view, down
+     to their least height; in a window too short for that, the whole
+     panel scrolls. */
+  #watching { flex: 1 0 auto; display: flex; flex-direction: column; }
+  #watching > :not(#warnings) { flex: none; }
+  /* Spaced as if the panel's margins met, as they do outside a column. */
+  #panel > h1, #connection { margin-bottom: 0; }
+  #watching-above > :last-child { margin-bottom: 0; }
+  #warnings {
+    flex: 1 1 0; min-height: 120px; overflow-y: auto;
+    padding: 0; margin: 0; list-style: none;
+  }
   #warnings li {
     background: var(--warn-bg); color: var(--warn-text);
     padding: 6px 8px; border-radius: 6px; margin-bottom: 6px;
@@ -126,7 +164,32 @@
   #editor label.field[hidden], #garage label.field[hidden], #garage-custom[hidden] {
     display: none;
   }
-  #editor .segmented { flex-wrap: wrap; }
+  /* While editing, only what's between the tools and the Save row
+     scrolls, so neither moves whatever is chosen; in a window too short
+     for that, the whole panel scrolls, under `#editor-foot`. */
+  #editor { flex: 1 0 auto; display: flex; flex-direction: column; }
+  /* Room for the editor in a short window, as on a laptop at 150%: the
+     connection shows only once it's lost. */
+  #panel:has(> #editor:not([hidden])) > :is(h1, #connection.connected) { display: none; }
+  #editor-title { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  #editor-title h2, #editor-title .buttons { margin: 0; }
+  #editor-title .buttons { flex-wrap: nowrap; }
+  #editor-tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-top: 8px; }
+  /* Its sides reach out so as not to cut off a field's focus ring, and
+     its scrollbar's width is kept free, so fields don't change width. */
+  #editor-middle {
+    flex: 1 1 0; min-height: 120px; overflow-y: auto; scrollbar-gutter: stable;
+    margin: 8px -4px 0; padding: 0 4px 8px; border-top: 1px solid #e4e7eb;
+  }
+  #editor-middle h2 { margin-top: 12px; }
+  #editor-foot h2 { margin-top: 0; }
+  /* Room for "Saved", so the buttons beside it don't move. */
+  #editor-save { min-width: 5em; }
+  #editor-foot > .buttons:last-child { margin-bottom: 0; }
+  #editor-save-as-row { display: flex; gap: 6px; margin-top: 8px; }
+  #editor-save-as-row[hidden] { display: none; }
+  #editor-name { flex: 1; }
+  #editor-save-new { flex: none; }
   #editor label.field, #garage label.field {
     display: grid; grid-template-columns: 7em 1fr; align-items: center;
     gap: 6px; margin: 3px 0;
@@ -139,12 +202,10 @@
   #editor textarea { resize: vertical; }
   #garage input[type="color"] { width: 100%; height: 28px; padding: 0 2px; }
   #garage .show { margin: 8px 0; }
-  /* While the garage is open, its buttons stay at the panel's foot, and
-     what's above them scrolls. Without `:has()` (Firefox before 121)
-     they sit after the pictures instead. */
-  #panel:has(> #garage:not([hidden])) { display: flex; flex-direction: column; }
+  /* While the garage is open, or the arena edited, its buttons stay at
+     the panel's foot, and what's above them scrolls. */
   #garage { flex: 1 0 auto; display: flex; flex-direction: column; }
-  #garage-actions {
+  #garage-actions, #editor-foot {
     position: sticky; bottom: calc(-1 * var(--panel-padding));
     margin: auto calc(-1 * var(--panel-padding)) calc(-1 * var(--panel-padding));
     padding: 10px var(--panel-padding) 12px;
@@ -156,7 +217,10 @@
      two once a scrollbar takes some of the panel's width, as on Windows. */
   #garage-done { flex-basis: 100%; }
   #garage-parts { display: flex; margin: 4px 0 8px; }
-  #garage-parts button { flex: 1; padding: 5px 4px; }
+  /* Each as wide as its word and an even share of what's left: five of
+     one width would crowd the longest once a scrollbar takes some of the
+     panel's, as on Windows. */
+  #garage-parts button { flex: auto; padding: 5px 2px; }
   /* A part's pictures, two to a row. */
   #garage-tiles .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
   #garage-tiles .tiles[hidden] { display: none; }
@@ -192,7 +256,7 @@
   .note.failed { color: #a12622; }
   #arena-file, #robot-model { font: inherit; width: 100%; padding: 3px 5px; }
   #robot-model-label { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
-  #editor-problems { padding: 0; margin: 0; list-style: none; }
+  #editor-problems { padding: 0; margin: 0; list-style: none; max-height: min(120px, 16vh); overflow-y: auto; }
   #editor-problems li {
     background: #fdecea; color: #a12622; padding: 6px 8px;
     border-radius: 6px; margin-bottom: 6px; overflow-wrap: anywhere;
@@ -256,6 +320,7 @@
   <p id="connection">Connecting to the simulator…</p>
 
   <div id="watching">
+  <div id="watching-above">
   <h2>Arena</h2>
   <div id="arena-files" hidden>
     <select id="arena-file" aria-label="Arena"></select>
@@ -276,17 +341,16 @@
   <button type="button" id="edit-arena" disabled>Edit arena</button>
   <p id="edit-arena-note" class="note" hidden></p>
 
-  <h2>Camera</h2>
+  <h2>View</h2>
   <div class="segmented" role="group" aria-label="Camera">
     <button type="button" data-camera="orbit" aria-pressed="true">Orbit</button>
     <button type="button" data-camera="top" aria-pressed="false">Top-down</button>
     <button type="button" data-camera="follow" aria-pressed="false">Follow</button>
   </div>
 
-  <h2>Show</h2>
   <!-- autocomplete="off": the page starts with everything shown, so a
        reload mustn't restore an unticked box. -->
-  <div class="show">
+  <div class="show" id="view-show">
     <div class="row">
       <label><input type="checkbox" id="trail" checked autocomplete="off"> Trail</label>
       <button type="button" id="clear-trail" class="link">Clear</button>
@@ -295,10 +359,7 @@
     <label><input type="checkbox" id="card-labels" checked autocomplete="off"> Card labels</label>
     <!-- view.js's `showLookChoices` shows it. -->
     <label hidden><input type="checkbox" id="name-tag" checked autocomplete="off"> Name tag</label>
-    <label><input type="checkbox" id="robot-camera" checked autocomplete="off"> Robot's camera</label>
   </div>
-  <canvas id="camera-picture" role="img" aria-label="What the robot's camera sees"
-          width="640" height="480"></canvas>
 
   <h2>Robot</h2>
   <!-- Its choices and choice from the simulator's `arena` event; usable
@@ -322,18 +383,43 @@
     <dt>Distance</dt><dd id="distance"></dd>
   </dl>
 
+  <!-- Each starts open on every load, as the boxes above start ticked;
+       folded, it isn't drawn. -->
+  <details id="camera-section" open>
+    <summary><h2>Robot's camera</h2></summary>
+    <canvas id="camera-picture" role="img" aria-label="What the robot's camera sees"
+            width="640" height="480"></canvas>
+  </details>
+  <details id="screen-section" open>
+    <summary><h2>Screen, lights and sound</h2></summary>
+    <!-- screen.js draws it; view.js's `onArena` makes it clickable where
+         this computer may touch it. -->
+    <canvas id="screen" role="img" aria-label="The robot's screen and lights"></canvas>
+    <!-- sound.js names what the robot plays; the page plays nothing. -->
+    <p id="sound" class="silent quiet"><span id="sound-name">Silent</span><span
+      class="sound-bar"><span id="sound-left"></span></span></p>
+  </details>
+  </div>
+
   <h2>Warnings</h2>
-  <p id="skipped-note" hidden>Your program carries on past a skipped call, and
-    any reading it asked for is 0 or empty. Each call is listed once for each
-    run of your program.</p>
+  <p id="skipped-note" hidden>Your program carries on past each of these: a
+    skipped call, whose reading is 0 or empty, or a sound the robot hasn't
+    got, which plays nothing. Each is listed once for each run of your
+    program.</p>
   <ul id="warnings"><li class="none">None so far.</li></ul>
   </div>
 
   <!-- editor.js fills in what's chosen, and the problems. -->
   <section id="editor" hidden>
-    <h2>Editing the arena</h2>
+    <div id="editor-title">
+      <h2>Editing the arena</h2>
+      <div class="buttons">
+        <button type="button" id="editor-undo">Undo</button>
+        <button type="button" id="editor-redo">Redo</button>
+      </div>
+    </div>
     <p id="editor-file" class="note"></p>
-    <div class="segmented" role="group" aria-label="Tool">
+    <div id="editor-tools" role="group" aria-label="Tool">
       <button type="button" data-tool="select" aria-pressed="true">Select</button>
       <button type="button" data-tool="box" aria-pressed="false">Box</button>
       <button type="button" data-tool="wall" aria-pressed="false">Wall</button>
@@ -341,53 +427,67 @@
       <button type="button" data-tool="card" aria-pressed="false">Card</button>
       <button type="button" data-tool="track" aria-pressed="false">Track</button>
     </div>
-    <div id="editor-prop-options" hidden>
-      <label class="field">Shape <select id="editor-prop-shape"></select></label>
-      <label class="field">Colour <select id="editor-prop-colour"></select></label>
-    </div>
-    <div id="editor-track-options" hidden>
-      <label><input type="checkbox" id="editor-curve" autocomplete="off"> Curve (C)</label>
-    </div>
-    <p id="editor-hint" class="note"></p>
-    <p class="note">Things snap to the mat's grid and to each other; hold
-      Alt (Option on a Mac) while you drag or click for them not to.
-      Scroll to zoom; right-drag to move the view.</p>
 
-    <h2 id="editor-selected-title">Chosen</h2>
-    <div id="editor-selected"></div>
-
-    <h2>Arena</h2>
-    <label class="field">Width, cm <input type="number" id="editor-width" min="1" step="any"></label>
-    <label class="field">Depth, cm <input type="number" id="editor-depth" min="1" step="any"></label>
-    <label class="field">Walls, cm <input type="number" id="editor-wall-height" min="1" step="any"></label>
-    <div class="buttons">
-      <button type="button" id="editor-undo">Undo</button>
-      <button type="button" id="editor-redo">Redo</button>
-      <button type="button" id="editor-empty">Empty the arena</button>
+    <!-- editor.js's `_showMiddle` shows the parts that apply. -->
+    <div id="editor-middle">
+      <div id="editor-prop-options" hidden>
+        <h2>New prop</h2>
+        <label class="field">Shape <select id="editor-prop-shape"></select></label>
+        <label class="field">Colour <select id="editor-prop-colour"></select></label>
+      </div>
+      <div id="editor-track-options" hidden>
+        <h2>Drawing a track</h2>
+        <label><input type="checkbox" id="editor-curve" autocomplete="off"> Curve (C)</label>
+      </div>
+      <div id="editor-arena">
+        <h2>Arena</h2>
+        <label class="field">Width, cm <input type="number" id="editor-width" min="1" step="any"></label>
+        <label class="field">Depth, cm <input type="number" id="editor-depth" min="1" step="any"></label>
+        <label class="field">Walls, cm <input type="number" id="editor-wall-height" min="1" step="any"></label>
+        <div class="buttons">
+          <button type="button" id="editor-empty">Empty the arena</button>
+        </div>
+      </div>
+      <div id="editor-chosen" hidden>
+        <h2 id="editor-selected-title"></h2>
+        <div id="editor-selected"></div>
+      </div>
+      <p id="editor-hint" class="note"></p>
+      <details id="editor-keys">
+        <summary><h2>Mouse and keys</h2></summary>
+        <dl>
+          <dt>Delete</dt><dd>Remove what's chosen, or the last point drawn</dd>
+          <dt>R</dt><dd>Turn a card or the start</dd>
+          <dt>Esc or Enter</dt><dd>End a track</dd>
+          <dt>Shift-click</dt><dd>Add a thing to what's chosen, or take it away</dd>
+          <dt>Alt or Option</dt><dd>Hold while you drag or click, not to snap</dd>
+          <dt>Scroll</dt><dd>Zoom</dd>
+          <dt>Right-drag</dt><dd>Move the view</dd>
+          <dt>Track</dt><dd>While drawing, click another track's point or straight piece to join it</dd>
+        </dl>
+      </details>
     </div>
 
-    <h2>Problems</h2>
-    <ul id="editor-problems"></ul>
-
-    <h2>Save</h2>
-    <div class="buttons">
-      <button type="button" id="editor-save" class="primary">Save</button>
-      <button type="button" id="editor-save-as">Save as…</button>
-      <button type="button" id="editor-done">Done</button>
-    </div>
-    <div id="editor-save-as-row" hidden>
-      <label class="field">New file
-        <input type="text" id="editor-name" autocomplete="off" placeholder="my-arena"></label>
-      <div class="buttons">
+    <div id="editor-foot">
+      <h2>Problems</h2>
+      <ul id="editor-problems"></ul>
+      <div id="editor-save-as-row" hidden>
+        <input type="text" id="editor-name" autocomplete="off" placeholder="my-arena"
+               aria-label="New file's name">
         <button type="button" id="editor-save-new" class="primary">Save as a new file</button>
       </div>
-    </div>
-    <p id="editor-save-status"></p>
-    <div id="editor-leave-check" class="confirm" hidden>
-      <p>Leave without saving? Your changes will be lost.</p>
+      <p id="editor-save-status"></p>
+      <div id="editor-leave-check" class="confirm" hidden>
+        <p>Leave without saving? Your changes will be lost.</p>
+        <div class="buttons">
+          <button type="button" id="editor-leave">Leave</button>
+          <button type="button" id="editor-stay">Keep editing</button>
+        </div>
+      </div>
       <div class="buttons">
-        <button type="button" id="editor-leave">Leave</button>
-        <button type="button" id="editor-stay">Keep editing</button>
+        <button type="button" id="editor-save" class="primary">Save</button>
+        <button type="button" id="editor-save-as">Save as…</button>
+        <button type="button" id="editor-done">Done</button>
       </div>
     </div>
   </section>
@@ -399,7 +499,7 @@
     <p class="note">Drag to turn the robot round, and scroll to zoom.
       Point at a picture to try it on the robot; click it to keep it.
       Its look is only for show, and kept in this browser. To hide its
-      name above it in the arena, untick Name tag under Show.</p>
+      name above it in the arena, untick Name tag under View.</p>
     <label class="field">Name
       <input type="text" id="garage-name" autocomplete="off" placeholder="Rover"></label>
     <div class="show">
@@ -411,6 +511,7 @@
       <button type="button" data-part="rim">Rims</button>
       <button type="button" data-part="decal">Decals</button>
       <button type="button" data-part="topper">Topper</button>
+      <button type="button" data-part="trail">Trail</button>
     </div>
     <div id="garage-tiles"></div>
     <div id="garage-custom">

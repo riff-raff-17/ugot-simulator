@@ -1,6 +1,6 @@
 """The robot's camera: where it sits, the pictures it takes of the arena,
-where props, tracks, tags, faces, hands and text show in them, and the
-handlers for its requests.
+where props, tracks, tags, faces, hands, text and bodies show in them,
+and the handlers for its requests.
 
 The pictures programs get are drawn in Python, by the simulator; the
 view draws its own (ADR-0022). Flat-shaded polygons, and the pictures
@@ -33,6 +33,7 @@ from ugot_simulator.arena import (
     TAG_CELLS,
     TRACK_CM,
     Arena,
+    Body,
     Card,
     Face,
     Hand,
@@ -123,8 +124,8 @@ class Pace:
     """Holds back the camera's and vision's answers so each goes out its
     time after its request came, as the robot's do, however long working
     it out took (ADR-0027), and a model just loaded until it's ready
-    (ADR-0030). Unpaced, they go out at once, and models are ready at
-    once.
+    (ADR-0030); and audio's, by the robot's delays (ADR-0037). Unpaced,
+    they go out at once, and models are ready at once.
 
     `clock` and `sleep` are in seconds, as `time.perf_counter` and
     `time.sleep` are. Not `time.monotonic`, which on Windows before
@@ -145,6 +146,11 @@ class Pace:
         # first load counts as one.
         self._first_load = True
         self._lock = threading.Lock()
+
+    @property
+    def paced(self) -> bool:
+        """Whether answers go out as late as the robot's."""
+        return self._paced
 
     def now(self) -> float:
         """Returns when a request comes, for `answer` and `ready_s`."""
@@ -349,6 +355,54 @@ def seen_texts(arena: Arena, pose: Pose, camera: Camera) -> list[Card]:
     return _seen_whole(arena, pose, camera, Text, text_box)
 
 
+def seen_bodies(arena: Arena, pose: Pose, camera: Camera) -> list[tuple[Card, int]]:
+    """Returns each body card of `arena` whose face is towards the lens of
+    `camera` on a robot at `pose`, with how many of its `body_joints`
+    show: in the picture, with nothing in front. In the order of
+    `arena.cards`. Requires what `_seen_whole` requires.
+    """
+    view = _View(pose, camera, 1)
+    numbers = {
+        id(card): number
+        for number, card in enumerate(arena.cards, 1)
+        if isinstance(card.picture, Body) and _faces(card, view.eye)
+    }
+    if not numbers:
+        return []
+    ids = Image.new("L", (WIDTH_PX, HEIGHT_PX), 0)
+    canvas = ImageDraw.Draw(ids)
+
+    def fill(corners: list[tuple[float, float, float]], number: int) -> None:
+        points = view.polygon(corners)
+        if len(points) >= 3:
+            canvas.polygon(points, fill=number)
+
+    def face(card: Card):
+        if id(card) in numbers:
+            yield picture_corners(card), numbers[id(card)]
+
+    _draw_things(fill, view, arena, lambda thing, normal: 0, face)
+    seen = []
+    for card in arena.cards:
+        if id(card) not in numbers:
+            continue
+        points = [view.point(joint) for joint in body_joints(card)]
+        shown = sum(
+            in_picture(point)
+            and ids.getpixel((int(point[0]), int(point[1]))) == numbers[id(card)]
+            for point in points
+        )
+        seen.append((card, shown))
+    return seen
+
+
+def in_picture(point: tuple[float, float] | None) -> bool:
+    """Returns whether `point`, as `where_shown` gives it, is in the
+    picture.
+    """
+    return point is not None and 0 <= point[0] < WIDTH_PX and 0 <= point[1] < HEIGHT_PX
+
+
 def _seen_whole(
     arena: Arena,
     pose: Pose,
@@ -533,6 +587,18 @@ def text_capitals(card: Card) -> list[list[tuple[float, float, float]]]:
     return [
         _rectangle(card, (line.box[0], line.capitals[0], line.box[2], line.capitals[1]))
         for line in card_pictures.text_lines(card.picture.lines)
+    ]
+
+
+def body_joints(card: Card) -> list[tuple[float, float, float]]:
+    """Returns where the person's points (`card_pictures.body_joints`) are
+    on `card`'s face, in the arena's x and y and the height above the
+    floor, in cm. Requires a body card.
+    """
+    assert isinstance(card.picture, Body)
+    return [
+        _on_picture(card, across, down)
+        for across, down in card_pictures.body_joints(card.picture.posture)
     ]
 
 

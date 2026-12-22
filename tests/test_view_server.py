@@ -15,8 +15,9 @@ from dataclasses import replace
 import pytest
 
 from ugot_simulator import card_pictures, mecanum, view_server
-from ugot_simulator.arena import Card, Face, Hand, Text
+from ugot_simulator.arena import MAX_SIDE_CM, Body, Card, Face, Hand, Text
 from ugot_simulator.arena_file import (
+    arena_from_json,
     default_arena,
     default_arena_json,
     load_arena,
@@ -27,9 +28,14 @@ from ugot_simulator.simulation import START_BLOCKED
 TIMEOUT_S = 5
 
 
-def get(server: view_server.ViewServer, path: str) -> http.client.HTTPResponse:
+def get(
+    server: view_server.ViewServer, path: str, host: str | None = None
+) -> http.client.HTTPResponse:
+    """Sends a GET to `server` at 127.0.0.1. `host` is the `Host` header,
+    by default that address and the port.
+    """
     connection = http.client.HTTPConnection("127.0.0.1", server.port, TIMEOUT_S)
-    connection.request("GET", path)
+    connection.request("GET", path, headers={} if host is None else {"Host": host})
     return connection.getresponse()
 
 
@@ -237,6 +243,17 @@ def test_hand_cards_picture_is_served_at_the_url_the_arena_gives(served):
     assert get(server, "/card-picture?hand=wave").status == 404
 
 
+def test_body_cards_picture_is_served_at_the_url_the_arena_gives(served):
+    server, *_ = served
+    body = Body("left arm out", 30)
+    arena = replace(default_arena(), cards=(Card(50, 2, 0, body),))
+    [sent] = view_server.arena_json(arena)["cards"]
+    answer = get(server, f"/{sent['picture_url']}")
+    assert answer.status == 200
+    assert answer.read() == card_pictures.png(body)
+    assert get(server, "/card-picture?body=waving").status == 404
+
+
 def test_text_cards_picture_is_served_at_the_url_the_arena_gives(served):
     server, *_ = served
     text = Text(("Turn left", "at 3"), 2)
@@ -364,7 +381,7 @@ def test_check_answers_with_the_arena_and_its_problems(served):
     assert status == 200
     assert answer["problems"] == [
         {
-            "message": "the 1st obstacle overlaps the 2nd obstacle",
+            "message": "Box 1 overlaps Box 2",
             "things": [["obstacles", 0], ["obstacles", 1]],
             "at": None,
         }
@@ -392,6 +409,20 @@ def test_check_says_what_isnt_an_arena_and_whether_the_start_is_clear(served):
     _, answer = edit(server, "POST", "/arena/check", value)
     assert answer["problems"] == [
         {"message": START_BLOCKED, "things": [["start", 0]], "at": [35, 210]}
+    ]
+
+
+@pytest.mark.parametrize("side", [MAX_SIDE_CM + 1, 0])
+def test_check_sends_no_arena_to_draw_with_a_side_out_of_range(served, side):
+    server, *_ = served
+    value = default_value()
+    value["width_cm"] = side
+
+    _, answer = edit(server, "POST", "/arena/check", value)
+    assert answer["arena"] is None
+    assert answer["track_ends"] is None
+    assert [problem["message"] for problem in answer["problems"]] == [
+        problem.message for problem in arena_from_json(value).problems()
     ]
 
 
@@ -487,9 +518,7 @@ def test_arena_with_problems_isnt_saved(served, tmp_path):
     value["obstacles"][1].update(x_cm=40, y_cm=200)
     status, answer = edit(server, "PUT", "/arena", {"value": value, "name": "maze"})
     assert status == 409
-    assert answer["problems"][0]["message"] == (
-        "the 1st obstacle overlaps the 2nd obstacle"
-    )
+    assert answer["problems"][0]["message"] == "Box 1 overlaps Box 2"
     assert list(tmp_path.iterdir()) == []
     assert simulation.arena == default_arena()
 
@@ -553,6 +582,50 @@ def test_edit_at_localhost_is_taken(served):
         server, "POST", "/arena/check", default_value(), f"localhost:{server.port}"
     )
     assert (status, answer["problems"]) == (200, [])
+
+
+# invariant: only-addresses-at-loopback
+@pytest.mark.parametrize("path", ["/", "/view.js", "/card-picture?hand=palm", "/state"])
+def test_a_name_pointed_at_this_computer_is_refused(served, path):
+    # As a web page at a name it has pointed at this computer sends it.
+    server, *_ = served
+    answer = get(server, path, f"example.com:{server.port}")
+    assert answer.status == 403
+    assert f"http://localhost:{server.port}" in json.loads(answer.read())["error"]
+
+
+# invariant: only-addresses-at-loopback
+@pytest.mark.parametrize("host", ["localhost", "127.0.0.1"])
+def test_the_view_is_served_at_localhost_and_an_address(served, host):
+    server, *_ = served
+    at = f"{host}:{server.port}"
+    for path in ("/", "/view.js", "/card-picture?hand=palm"):
+        assert get(server, path, at).status == 200
+    assert next_event(get(server, "/state", at), "arena")["editing"]["allowed"]
+
+
+# invariant: only-addresses-at-loopback
+def test_a_name_still_watches_where_other_computers_can(tmp_path):
+    # As another computer that reaches the simulator by its name on the
+    # network, under `--watch-from-network`, sends it.
+    simulation = mecanum.simulation(default_arena())
+    server = view_server.ViewServer(
+        "0.0.0.0",
+        0,
+        simulation,
+        view_server.WarningLog(),
+        default_value(),
+        None,
+        tmp_path,
+    )
+    server.start()
+    try:
+        at = f"example.com:{server.port}"
+        assert get(server, "/", at).status == 200
+        arena = next_event(get(server, "/state", at), "arena")
+        assert arena["editing"]["allowed"] is False
+    finally:
+        server.close()
 
 
 def test_request_larger_than_the_most_read_is_refused_unread(served):
@@ -728,7 +801,7 @@ def test_arena_file_that_cant_be_used_says_why_and_changes_nothing(served, tmp_p
 
     status, answer = edit(server, "POST", "/arena/use", {"file": "overlap.json"})
     assert status == 409
-    assert "the 1st obstacle overlaps the 2nd obstacle" in answer["error"]
+    assert "Box 1 overlaps Box 2" in answer["error"]
     status, answer = edit(server, "POST", "/arena/use", {"file": "blocked.json"})
     assert status == 409
     assert START_BLOCKED in answer["error"]
@@ -864,3 +937,53 @@ def test_keep_position_from_another_web_page_is_refused(served):
     )
     assert status == 403
     assert not server.keep_position.is_set()
+
+
+def test_the_screen_and_lights_are_sent_and_again_when_they_change(served):
+    server, *_ = served
+    stream = get(server, "/state")
+    assert next_event(stream, "controller")["screen"]["menu"] is True
+
+    server.controller.print_text("Hi", "#ffffff", False)
+    screen = next_event(stream, "controller")["screen"]
+    assert (screen["menu"], screen["lines"]) == (
+        False,
+        [[{"text": "Hi", "colour": "#ffffff"}]],
+    )
+
+
+def test_what_plays_is_sent_and_again_when_it_changes(served):
+    server, *_ = served
+    stream = get(server, "/state")
+    assert next_event(stream, "audio") == {"playing": None}
+
+    server.audio.play("speech", "Hello", 2.0, 1.5)
+    playing = next_event(stream, "audio")["playing"]
+    assert (playing["kind"], playing["name"], playing["heard_after_s"]) == (
+        "speech",
+        "Hello",
+        1.5,
+    )
+    assert playing["length_s"] == pytest.approx(3.5)
+
+    server.audio.stop()
+    assert next_event(stream, "audio") == {"playing": None}
+
+
+def test_a_touch_brings_the_menu_back_and_every_page_is_told(served):
+    server, *_ = served
+    server.controller.print_text("Hi", "#ffffff", False)
+    stream = get(server, "/state")
+    assert next_event(stream, "controller")["screen"]["menu"] is False
+
+    assert edit(server, "POST", "/touch-screen", {}) == (200, {})
+    assert next_event(stream, "controller")["screen"]["menu"] is True
+
+
+# invariant: edits-from-this-computer
+def test_a_touch_from_another_web_page_is_refused(served):
+    server, *_ = served
+    server.controller.print_text("Hi", "#ffffff", False)
+    status, _ = edit(server, "POST", "/touch-screen", {}, origin="http://example.com")
+    assert status == 403
+    assert server.controller.message()[1]["screen"]["menu"] is False

@@ -19,6 +19,7 @@ from ugot_simulator.arena import (
     BALL_CM,
     CARD_THICKNESS_CM,
     CUBE_CM,
+    DEFAULT_BODY_CM,
     DEFAULT_EMOTION,
     DEFAULT_FACE_CM,
     DEFAULT_MASK,
@@ -26,6 +27,7 @@ from ugot_simulator.arena import (
     DEFAULT_TEXT_CM,
     DEFAULT_WALL_HEIGHT_CM,
     Arena,
+    Body,
     Card,
     Face,
     Hand,
@@ -36,7 +38,7 @@ from ugot_simulator.arena import (
     Text,
     Track,
     arc_points,
-    nth,
+    numbered,
 )
 
 
@@ -144,7 +146,7 @@ def arena_from_json(value: Any) -> Arena:
         depth_cm=fields["depth_cm"],
         wall_height_cm=fields.get("wall_height_cm", DEFAULT_WALL_HEIGHT_CM),
         start=_start(fields["start"]),
-        obstacles=_each(fields, "obstacles", "obstacle", _obstacle),
+        obstacles=_each(fields, "obstacles", "box", _obstacle),
         props=_each(fields, "props", "prop", _prop),
         tracks=_each(fields, "tracks", "track", _track),
         cards=_each(fields, "cards", "card", _card),
@@ -228,12 +230,12 @@ def _each(
     fields: dict[str, Any], key: str, kind: str, read: Callable[[Any, str], Any]
 ) -> tuple:
     """Returns what `read` makes of each item in `fields[key]`, if it's
-    there, named as `nth` names an item of `kind`. A `ValueError` its
+    there, named as `numbered` names an item of `kind`. A `ValueError` its
     constructor raises is said to be about that item.
     """
     items = []
     for index, value in enumerate(fields.get(key, [])):
-        name = nth(kind, index)
+        name = numbered(kind, index)
         try:
             items.append(read(value, name))
         except ValueError as error:
@@ -293,7 +295,7 @@ def track_ends(value: Any) -> list[list[int]]:
     each of the file's points ends: a curve's last point.
     """
     return [
-        _track_points(track, nth("track", i))[1]
+        _track_points(track, numbered("track", i))[1]
         for i, track in enumerate(value.get("tracks", []))
     ]
 
@@ -306,8 +308,8 @@ def _track_points(value: Any, name: str) -> tuple[list[tuple[float, float]], lis
     fields = _fields(value, name, required={"points": _list}, optional={})
     points: list[tuple[float, float]] = []
     ends = []
-    for index, point in enumerate(fields["points"]):
-        point_name = f"{name}'s {nth('point', index).removeprefix('the ')}"
+    for number, point in enumerate(fields["points"], 1):
+        point_name = f"{name}'s point {number}"
         if isinstance(point, dict):
             curve = _fields(
                 point,
@@ -338,7 +340,7 @@ def _point(value: Any, name: str) -> tuple[float, float]:
 
 # What a card can have printed on it, by the name that says so in an
 # arena file.
-_PICTURES = ("tag_id", "face", "hand", "text")
+_PICTURES = ("tag_id", "face", "hand", "text", "body")
 
 
 def _card(value: Any, name: str) -> Card:
@@ -353,7 +355,7 @@ def _card(value: Any, name: str) -> Card:
             else f"{name} has {' and '.join(json.dumps(key) for key in pictures)}; "
             f"it can have only one of {named}"
         )
-    picture: Tag | Face | Hand | Text
+    picture: Tag | Face | Hand | Text | Body
     if pictures == ["tag_id"]:
         fields = _fields(
             value,
@@ -373,6 +375,14 @@ def _card(value: Any, name: str) -> Card:
             optional={"text_cm": _number},
         )
         picture = Text(fields["text"], fields.get("text_cm", DEFAULT_TEXT_CM))
+    elif pictures == ["body"]:
+        fields = _fields(
+            value,
+            name,
+            required={"body": _string, **place},
+            optional={"body_cm": _number},
+        )
+        picture = Body(fields["body"], fields.get("body_cm", DEFAULT_BODY_CM))
     else:
         fields = _fields(
             value,

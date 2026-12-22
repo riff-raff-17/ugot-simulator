@@ -182,8 +182,8 @@ MAX_SIDE_CM = 1000.0
 # the floats `camera.draw` places a point with run out of precision.
 MAX_HEIGHT_CM = 1000.0
 # The most props an arena may have, and the most cards: as many as
-# `camera.seen_props` and `camera.seen_tags`, `camera.seen_faces` and
-# `camera.seen_hands` can number in an 8-bit picture.
+# `camera.seen_props`, `camera.seen_bodies` and `camera._seen_whole` can
+# number in an 8-bit picture.
 MAX_PROPS_OR_CARDS = 255
 # The default arena's walls' height, and an arena file's unless it
 # gives one.
@@ -403,6 +403,47 @@ class Text:
         return width * self.text_cm, height * self.text_cm
 
 
+# How a body card's person can stand, by the name an arena file gives
+# each. Left and right are the person's own (ADR-0039).
+POSTURES = (
+    "standing",
+    "arms up",
+    "arms out",
+    "left arm up",
+    "right arm up",
+    "left arm out",
+    "right arm out",
+    "squatting",
+)
+# A body's height, standing, unless an arena file gives it (ADR-0039).
+DEFAULT_BODY_CM = 30.0
+# A body card's side, in bodies' heights: room for raised arms.
+BODY_CARD_PER_BODY = 4 / 3
+
+
+@dataclass(frozen=True)
+class Body:
+    """A drawn person, head to feet, printed on a card, which pose
+    recognition sees (ADR-0039). `card_pictures` draws it.
+    """
+
+    # One of `POSTURES`.
+    posture: str
+    # Its height, from soles to hair, when it stands.
+    body_cm: float
+
+    def __post_init__(self) -> None:
+        if self.posture not in POSTURES:
+            raise ValueError(
+                f'a body\'s pose is {_one_of(POSTURES)}, not "{self.posture}"'
+            )
+
+    def card_cm(self) -> tuple[float, float]:
+        """Returns its card's width and height."""
+        side = self.body_cm * BODY_CARD_PER_BODY
+        return side, side
+
+
 @dataclass(frozen=True)
 class Card:
     """A white card standing upright on the floor, its face towards one
@@ -415,7 +456,7 @@ class Card:
     y_cm: float
     # Which way its face looks, as `Pose.heading_deg`: a multiple of 90.
     facing_deg: float
-    picture: Tag | Face | Hand | Text
+    picture: Tag | Face | Hand | Text | Body
 
     def __post_init__(self) -> None:
         if self.facing_deg % 90 != 0:
@@ -573,7 +614,7 @@ class Arena:
 
     def problems(self) -> list[Problem]:
         """Returns what in it the simulator can't simulate as it should,
-        each naming the things it's about as `nth` does: an empty list
+        each naming the things it's about as `numbered` does: an empty list
         when nothing is. A size that isn't above 0, a side longer than
         `MAX_SIDE_CM`, or walls or an obstacle higher than
         `MAX_HEIGHT_CM`; more props or cards than `MAX_PROPS_OR_CARDS`; an
@@ -616,15 +657,15 @@ class Arena:
         # Each thing's name, its place in the arena's fields, and its box.
         things = (
             [
-                (nth("obstacle", i), ("obstacles", i), box)
+                (numbered("box", i), ("obstacles", i), box)
                 for i, box in enumerate(self.obstacles)
             ]
             + [
-                (nth("prop", i), ("props", i), prop.footprint())
+                (numbered("prop", i), ("props", i), prop.footprint())
                 for i, prop in enumerate(self.props)
             ]
             + [
-                (nth("card", i), ("cards", i), card.footprint())
+                (numbered("card", i), ("cards", i), card.footprint())
                 for i, card in enumerate(self.cards)
             ]
         )
@@ -638,7 +679,7 @@ class Arena:
             if obstacle.height_cm > MAX_HEIGHT_CM:
                 found.append(
                     Problem(
-                        f"{nth('obstacle', i)}'s height_cm is "
+                        f"{numbered('box', i)}'s height_cm is "
                         f"{_in_full(obstacle.height_cm)}; it can be at most "
                         f"{MAX_HEIGHT_CM:g}",
                         (("obstacles", i),),
@@ -655,7 +696,7 @@ class Arena:
         # Each straight piece's track's name and index, start and end.
         pieces = []
         for i, track in enumerate(self.tracks):
-            name = nth("track", i)
+            name = numbered("track", i)
             thing = ("tracks", i)
             for x, y in track.points:
                 if not _inside(self, x, 0, y, 0):
@@ -714,7 +755,13 @@ class Arena:
                         at,
                     )
                 )
-        return found
+        # Once each: a track can list a point again, and several of its
+        # pieces can meet another at one point, worked out from each with
+        # a rounding error that the message leaves out.
+        once: dict[str, Problem] = {}
+        for problem in found:
+            once.setdefault(problem.message, problem)
+        return list(once.values())
 
     def _boxes(self, balls: bool) -> list[Obstacle]:
         """Returns the obstacles, and the props' and cards' footprints:
@@ -774,16 +821,12 @@ def _in_full(number: float) -> str:
 _SAME_CM = 1e-6
 
 
-def nth(kind: str, index: int) -> str:
-    """Returns how a student names the thing at `index`, from 0, in a
-    list of things of `kind`: "the 1st card" for 0.
+def numbered(kind: str, index: int) -> str:
+    """Returns the name of the thing at `index`, from 0, in a list of
+    things of `kind`, as the view's editor titles it: "Card 1" for 0. An
+    obstacle's kind is "box" there.
     """
-    number = index + 1
-    if number % 100 in (11, 12, 13):
-        suffix = "th"
-    else:
-        suffix = {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
-    return f"the {number}{suffix} {kind}"
+    return f"{kind.capitalize()} {index + 1}"
 
 
 def _inside(

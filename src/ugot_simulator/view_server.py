@@ -5,7 +5,8 @@ simulation's state to the page as server-sent events (ADR-0026).
 `Simulation.arena`, and changes only its arena, when a page saves one,
 or uses or deletes an arena file (ADR-0026), whether a program
 starting leaves the robot where it is (`keep_position`, ADR-0021), and
-the robot's model (ADR-0033).
+the robot's model (ADR-0033), and the screen, when a page touches it
+(`Controller.touch`, ADR-0035).
 Each page holds one `/state` stream, which sends, in this order:
 
 - `arena`: the arena and the robot's shape, as `arena_message` returns
@@ -15,6 +16,11 @@ Each page holds one `/state` stream, which sends, in this order:
   time `ViewServer.set_model` changes it.
 - `keep-position`: whether `keep_position` is set, `{"keep": true}`,
   then again each time `ViewServer.set_keep_position` is called.
+- `controller`: the screen and lights, as `Controller.message` gives
+  them, then again when they've changed, at most once each
+  `SEND_INTERVAL_S`.
+- `audio`: what the robot plays, as `Audio.message` gives it, then
+  again when it has changed, at most once each `SEND_INTERVAL_S`.
 - `warning`: every warning `WarningLog` keeps, then each new one, with
   whether a program drew it.
 - `program`, each time `WarningLog.program_started` is called: the
@@ -23,20 +29,20 @@ Each page holds one `/state` stream, which sends, in this order:
   `SEND_INTERVAL_S`.
 
 A browser reconnects a stream that ends, such as when the simulator
-restarts, and is sent the arena, `model`, `keep-position`, the warnings
-and the state again.
+restarts, and is sent the arena, `model`, `keep-position`,
+`controller`, `audio`, the warnings and the state again.
 
-The requests that read or change arena files, `keep_position` or the
-robot's model are taken only from a page this server served, on this
-computer (invariant: edits-from-this-computer):
+The requests that read or change arena files, `keep_position`, the
+robot's model or the screen are taken only from a page this server
+served, on this computer (invariant: edits-from-this-computer):
 
 - `GET /arenas`: the arena folder, the arena files in it
   (`ViewServer.arena_files`), and the one in use, `null` for the
   default arena.
 - `POST /arena/check`, with an arena file's JSON: answers with its
   problems, as `ViewServer.check` finds them, and the arena as the
-  `arena` event sends it, with each track's `track_ends`. Changes
-  nothing.
+  `arena` event sends it, with each track's `track_ends`, or `null` for
+  both when `ViewServer.check` gives no arena. Changes nothing.
 - `PUT /arena`, with `{"value": JSON, "file": "...", "base": JSON,
   "name": "..."}`: `ViewServer.save`.
 - `POST /arena/use`, with `{"file": "..."}`: `ViewServer.use`.
@@ -45,11 +51,17 @@ computer (invariant: edits-from-this-computer):
   `ViewServer.set_keep_position`, answered with it.
 - `POST /model`, with `{"model": "engineer"}`, one of `mecanum.MODELS`:
   `ViewServer.set_model`.
+- `POST /touch-screen`, with `{}`: `Controller.touch`, answered with
+  `{}`.
 
 Any page may also `GET /card-picture`, with a face card's `face`,
-`emotion` and `mask`, a hand card's `hand`, or a text card's lines, top
-first, each as a `text`: its picture, as
+`emotion` and `mask`, a hand card's `hand`, a body card's `body`, or a
+text card's lines, top first, each as a `text`: its picture, as
 `card_pictures.png` draws it (ADR-0032), at the URL `arena_json` gives.
+
+While the server listens at this computer's loopback alone, it refuses
+every request under a name other than `localhost`
+(invariant: only-addresses-at-loopback).
 """
 
 import ipaddress
@@ -72,9 +84,11 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from ugot_simulator import camera, card_pictures, mecanum
 from ugot_simulator.arena import (
     BALL_CM,
+    BODY_CARD_PER_BODY,
     CARD_CELLS,
     CARD_THICKNESS_CM,
     CUBE_CM,
+    DEFAULT_BODY_CM,
     DEFAULT_EMOTION,
     DEFAULT_FACE_CM,
     DEFAULT_MASK,
@@ -91,12 +105,14 @@ from ugot_simulator.arena import (
     MOST_TEXT_LINES,
     PEOPLE,
     POINT_DECIMALS,
+    POSTURES,
     PROP_COLOURS,
     PROP_SHAPES,
     QUARTER_PIECES,
     TAG_CELLS,
     TAG_INSIDES,
     Arena,
+    Body,
     Face,
     Hand,
     Problem,
@@ -112,6 +128,8 @@ from ugot_simulator.arena_file import (
     save_arena,
     track_ends,
 )
+from ugot_simulator.audio import Audio
+from ugot_simulator.controller import Controller
 from ugot_simulator.simulation import START_BLOCKED, Simulation, Snapshot
 
 # The port the view is served on, unless the caller gives another.
@@ -174,7 +192,7 @@ _LONGEST_FILE_NAME = 100
 class WarningLog(logging.Handler):
     """Keeps the message of every warning logged, for pages that connect
     later. A warning whose record has a true `from_program`, as
-    `FakeRobot` logs a skipped call's, is kept until `program_started`
+    `FakeRobot` logs those a program draws, is kept until `program_started`
     (ADR-0014). Thread-safe.
     """
 
@@ -260,6 +278,8 @@ def arena_json(arena: Arena) -> dict:
             query = {"text": printed.lines}
         elif isinstance(printed, Hand):
             query = {"hand": printed.gesture}
+        elif isinstance(printed, Body):
+            query = {"body": printed.posture}
         else:
             query = {
                 "face": printed.person,
@@ -282,10 +302,12 @@ _EDITING = {
         "emotion": DEFAULT_EMOTION,
         "mask": DEFAULT_MASK,
         "text_cm": DEFAULT_TEXT_CM,
+        "body_cm": DEFAULT_BODY_CM,
     },
     "card_cm_per_tag_cm": CARD_CELLS / TAG_CELLS,
     "card_cm_per_face_cm": FACE_CARD_PER_FACE,
     "hand_card_cm": HAND_CARD_CM,
+    "card_cm_per_body_cm": BODY_CARD_PER_BODY,
     "most_text_lines": MOST_TEXT_LINES,
     "most_line_characters": MOST_LINE_CHARACTERS,
     # What a text card's width is worked out from, in its capitals'
@@ -300,6 +322,7 @@ _EDITING = {
     "emotions": EMOTIONS,
     "masks": MASKS,
     "gestures": GESTURES,
+    "postures": POSTURES,
     "max_side_cm": MAX_SIDE_CM,
     # What a curve's end is worked out with, as `arc_points` works it out.
     "curve_quarter_pieces": QUARTER_PIECES,
@@ -340,6 +363,8 @@ class ViewServer(ThreadingHTTPServer):
         arena_path: Path | None,
         arena_folder: Path,
         keep_position: threading.Event | None = None,
+        controller: Controller | None = None,
+        audio: Audio | None = None,
     ) -> None:
         """`arena_value` is the simulation's arena as an arena file's
         JSON, and `arena_path` the file it was read from, which `save`
@@ -348,12 +373,20 @@ class ViewServer(ThreadingHTTPServer):
         deleted and saved as new; both paths are absolute.
         `keep_position` is the view's Keep position box, which the
         `FakeRobot` serving `simulation` reads, and `set_keep_position`
-        changes; `None`, one of its own.
+        changes; `None`, one of its own. `controller` is the screen and
+        lights that `FakeRobot` changes too, and `audio` what it plays;
+        `None`, one of its own.
 
         Raises `OSError` when the port can't be opened, such as when
         another program already listens on it.
         """
         super().__init__((host, port), _Handler)
+        # Whether only this computer can reach the view: then nobody
+        # watching needs a name other than `localhost`, and a web page
+        # that points one here is refused. ADR-0036.
+        self.at_loopback_alone = ipaddress.ip_address(
+            self.server_address[0]
+        ).is_loopback
         self.simulation = simulation
         self.warning_log = warning_log
         # Replaced whole by `_use`, before the simulation's arena, so a
@@ -370,6 +403,8 @@ class ViewServer(ThreadingHTTPServer):
         # How many times `set_model` has been called, for the same reason.
         self.model_changes = 0
         self._keep_position_lock = threading.Lock()
+        self.controller = Controller() if controller is None else controller
+        self.audio = Audio() if audio is None else audio
         # Held while the arena, or a file, changes.
         self._changing = threading.Lock()
         # The connections from other computers open now: no more than
@@ -435,13 +470,20 @@ class ViewServer(ThreadingHTTPServer):
         """Returns the arena `value`, an arena file's JSON, describes, and
         its problems: what `arena_from_json` refuses, with no arena;
         otherwise `Arena.problems`, and, if none is about the arena as a
-        whole, whether `Simulation.blocks_start`.
+        whole, whether `Simulation.blocks_start`. An arena with a side
+        `Arena.problems` refuses, not above 0 or longer than
+        `MAX_SIDE_CM`, comes with no arena too, so the view doesn't draw
+        it.
         """
         try:
             arena = arena_from_json(value)
         except ValueError as error:
             return None, [Problem(str(error))]
         problems = arena.problems()
+        if not all(
+            0 < side <= MAX_SIDE_CM for side in (arena.width_cm, arena.depth_cm)
+        ):
+            return None, problems
         if all(problem.things for problem in problems) and (
             self.simulation.blocks_start(arena)
         ):
@@ -731,6 +773,17 @@ class _Handler(BaseHTTPRequestHandler):
         super().send_response(code, message)
 
     def do_GET(self) -> None:
+        # invariant: only-addresses-at-loopback
+        if self.server.at_loopback_alone and not self._at_address_or_localhost():
+            port = self.server.port
+            self._send_json(
+                403,
+                {
+                    "error": f"Open the view at http://127.0.0.1:{port} "
+                    f"or http://localhost:{port}."
+                },
+            )
+            return
         path = urlsplit(self.path).path
         if path == "/state":
             self._stream()
@@ -768,6 +821,7 @@ class _Handler(BaseHTTPRequestHandler):
             "/arena/delete",
             "/keep-position",
             "/model",
+            "/touch-screen",
         ):
             self.send_error(404)
             return
@@ -786,6 +840,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif path == "/model":
             model = request.get("model") if isinstance(request, dict) else None
             self._send_json(*self.server.set_model(model))
+        elif path == "/touch-screen":
+            self.server.controller.touch()
+            self._send_json(200, {})
         elif path == "/arena/check":
             arena, problems = self.server.check(request)
             answer = {
@@ -821,17 +878,21 @@ class _Handler(BaseHTTPRequestHandler):
         )
 
     def _from_this_computer(self) -> bool:
-        """Returns whether the request comes from this computer, to
-        `localhost` or an address rather than another name, which a web
-        page could have pointed here.
+        """Returns whether the request comes from this computer, and
+        `_at_address_or_localhost`.
 
         A forwarder on this computer (`socat`, a proxy) in front of the
         view would make every request it passes on come from this
         computer, and let every viewer edit (invariant:
         edits-from-this-computer). ADR-0026.
         """
-        if not _is_loopback(self.client_address):
-            return False
+        return _is_loopback(self.client_address) and self._at_address_or_localhost()
+
+    def _at_address_or_localhost(self) -> bool:
+        """Returns whether the request's `Host` is `localhost` or an
+        address, rather than another name, which a web page could have
+        pointed here.
+        """
         try:
             hostname = urlsplit(f"//{self.headers.get('Host', '')}").hostname
             if hostname != "localhost":
@@ -879,12 +940,14 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _send_card_picture(self) -> None:
         query = parse_qs(urlsplit(self.path).query)
-        printed: Face | Hand | Text
+        printed: Face | Hand | Text | Body
         try:
             if "text" in query:
                 printed = Text(tuple(query["text"]), DEFAULT_TEXT_CM)
             elif "hand" in query:
                 printed = Hand(query["hand"][0])
+            elif "body" in query:
+                printed = Body(query["body"][0], DEFAULT_BODY_CM)
             else:
                 printed = Face(
                     *(query.get(key, [""])[0] for key in ("face", "emotion", "mask")),
@@ -919,6 +982,8 @@ class _Handler(BaseHTTPRequestHandler):
         arena_sent = None
         model_changes_sent = None
         keep_changes_sent = None
+        controller_changes_sent = None
+        audio_changes_sent = None
         try:
             self.wfile.write(f"retry: {_RETRY_MS}\n\n".encode())
             while not server.closed.is_set():
@@ -946,6 +1011,12 @@ class _Handler(BaseHTTPRequestHandler):
                     # Read first: a newer change than this is sent again.
                     keep_changes_sent = server.keep_position_changes
                     self._send("keep-position", {"keep": server.keep_position.is_set()})
+                if server.controller.changes != controller_changes_sent:
+                    controller_changes_sent, message = server.controller.message()
+                    self._send("controller", message)
+                if server.audio.changes != audio_changes_sent:
+                    audio_changes_sent, message = server.audio.message()
+                    self._send("audio", message)
                 programs, messages = server.warning_log.read()
                 if programs != programs_seen:
                     self._send("program", {})
