@@ -51,8 +51,9 @@ screen are taken only from a page this server served, on this computer
 
 Any page may also `GET /card-picture`, with a face card's `face`,
 `emotion` and `mask`, a hand card's `hand`, a body card's `body`, or a
-text card's lines, top first, each as a `text`: its picture, as
-`card_pictures.png` draws it (ADR-0032), at the URL `arena_json` gives.
+text card's lines, top first, each as a `text`, as `arena_json`'s URLs
+have them, or a tag card's `tag_id`: its picture, as `card_pictures.png`
+draws it (ADR-0032).
 
 While the server listens at this computer's loopback alone, it refuses
 every request under a name other than `localhost`
@@ -911,10 +912,12 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _send_card_picture(self) -> None:
         query = parse_qs(urlsplit(self.path).query)
-        printed: Face | Hand | Text | Body
+        printed: Tag | Face | Hand | Text | Body
         try:
             if "text" in query:
                 printed = Text(tuple(query["text"]), DEFAULT_TEXT_CM)
+            elif "tag_id" in query:
+                printed = Tag(int(query["tag_id"][0]), DEFAULT_TAG_CM)
             elif "hand" in query:
                 printed = Hand(query["hand"][0])
             elif "body" in query:

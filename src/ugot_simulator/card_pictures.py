@@ -1,6 +1,7 @@
 """The pictures printed on cards other than tags, drawn once each with
 Pillow: programs' pictures paste them where the card shows, and the view
-gets the same image from the view server (ADR-0032).
+gets the same image from the view server (ADR-0032). `png` draws tags
+too, for the view's editor alone.
 
 A face card shows a drawn person's head and shoulders, in flat shapes,
 in units where the face is 100 wide from ear to ear and the card
@@ -36,13 +37,17 @@ from PIL import Image, ImageDraw, ImageFont
 
 from ugot_simulator.arena import (
     BODY_CARD_PER_BODY,
+    CARD_CELLS,
     DEFAULT_FACE_CM,
+    DEFAULT_TAG_CM,
     FACE_CARD_PER_FACE,
     HAND_CARD_CM,
+    TAG_CELLS,
     TEXT_CHARACTERS,
     Body,
     Face,
     Hand,
+    Tag,
     Text,
 )
 
@@ -50,6 +55,8 @@ from ugot_simulator.arena import (
 # card's face then has more pixels than the camera shows it with from as
 # near as the robot found one (docs/robot-behaviour.md › Faces).
 PICTURE_PX = 256
+# How many pixels a side of a tag's cell has in its card's picture.
+_TAG_PX_PER_CELL = 24
 # Drawn this many times larger, then reduced, for smooth edges.
 _SUPERSAMPLE = 4
 
@@ -98,8 +105,12 @@ def picture(printed: Face | Hand | Text | Body) -> Image.Image:
     return _face(printed.person, printed.emotion, printed.mask)
 
 
-def png(printed: Face | Hand | Text | Body) -> bytes:
-    """Returns `picture` of `printed` as a PNG file."""
+def png(printed: Tag | Face | Hand | Text | Body) -> bytes:
+    """Returns the picture of `printed` as a PNG file: `picture`'s, or a
+    tag card's face.
+    """
+    if isinstance(printed, Tag):
+        return _tag_png(printed.tag_id)
     if isinstance(printed, Body):
         return _body_png(printed.posture)
     if isinstance(printed, Text):
@@ -155,6 +166,21 @@ def body_joints(posture: str) -> list[tuple[float, float]]:
         ((_BODY_CARD / 2 + x) / _BODY_CARD, (_BODY_CARD - _SOLES - y) / _BODY_CARD)
         for x, y in _joints(posture)
     ]
+
+
+@cache
+def _tag_png(tag_id: int) -> bytes:
+    # A pixel to a cell, then each cell enlarged with its edges sharp.
+    image = Image.new("L", (CARD_CELLS, CARD_CELLS), 255)
+    border = (CARD_CELLS - TAG_CELLS) // 2
+    for y, row in enumerate(Tag(tag_id, DEFAULT_TAG_CM).cells()):
+        for x, cell in enumerate(row):
+            if cell == "#":
+                image.putpixel((border + x, border + y), 0)
+    side = CARD_CELLS * _TAG_PX_PER_CELL
+    output = io.BytesIO()
+    image.resize((side, side), Image.Resampling.NEAREST).save(output, "PNG")
+    return output.getvalue()
 
 
 @cache
