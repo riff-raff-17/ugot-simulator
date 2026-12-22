@@ -704,7 +704,13 @@ class Arena:
                         at,
                     )
                 )
-        return found
+        # Once each: a track can list a point again, and several of its
+        # pieces can meet another at one point, worked out from each with
+        # a rounding error that the message leaves out.
+        once: dict[str, Problem] = {}
+        for problem in found:
+            once.setdefault(problem.message, problem)
+        return list(once.values())
 
     def _boxes(self, balls: bool) -> list[Obstacle]:
         """Returns the obstacles, and the props' and cards' footprints:
