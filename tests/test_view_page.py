@@ -2389,8 +2389,8 @@ _COUNT_PROGRAMS = """(() => {
 
 def test_garage_compiles_no_shader_program(page: Page):
     """Compiling one stops the view for a while on Windows
-    (`View.keepPrograms`). Opening the garage, which draws every choice's
-    picture, compiles none, nor does pointing at them, nor typing a name
+    (`View.keepPrograms`). Opening the garage compiles none, nor does
+    drawing every choice's picture, or pointing at it, nor typing a name
     or closing the garage a second time.
     """
     page.add_init_script(_COUNT_PROGRAMS)
@@ -2411,10 +2411,9 @@ def test_garage_compiles_no_shader_program(page: Page):
     assert before > 0
     open_garage(page)
     for part in PARTS:
-        wait_for_pictures(page, part)
-    assert linked() == before
-    for part in PARTS:
         show_part(page, part)
+        wait_for_pictures(page, part)
+        assert linked() == before, part
         for picture in page.locator(
             f'#garage-tiles [data-part="{part}"] [data-value]'
         ).all():
@@ -2508,31 +2507,38 @@ _LOG_PICTURES = """(() => {
 })();"""
 
 
-def test_every_tabs_pictures_change_with_the_look_one_a_frame(page: Page):
-    """A tab opened after a change shows it from the start, rather than
-    picture by picture. Each picture builds a robot, so two in a frame
-    would hold the page up.
+def test_a_tabs_pictures_change_with_the_look_as_it_is_pointed_at(page: Page):
+    """A tab then shows the change from the start, rather than picture by
+    picture. Each picture draws a robot: two in a frame would hold the
+    page up, and those of tabs not pointed at, drawn after each change,
+    would make the robot turn in jerks.
     """
     page.add_init_script(_LOG_PICTURES)
     page.reload()
     open_garage(page)
     for part in PARTS:
-        wait_for_pictures(page, part)
-    # A colour scheme changes no picture of a scheme.
-    changed = page.locator(
-        '#garage-tiles .tiles:not([data-part="scheme"]) canvas'
-    ).count()
-    page.evaluate("window.picturesDrawn = []")
-    choose(page, "scheme", "lava")
-    page.wait_for_function(
-        f"window.picturesDrawn.length >= {changed}", timeout=TIMEOUT_S * 1000
-    )
-    for part in PARTS:
         show_part(page, part)
+        wait_for_pictures(page, part)
+    show_part(page, "scheme")
+    page.evaluate(_TWO_FRAMES)
+    page.evaluate("window.picturesDrawn = []")
+    # Which changes no picture of a scheme.
+    tile(page, "scheme", "lava").click()
+    for _ in range(3):
         page.evaluate(_TWO_FRAMES)
-    frames = [frame for frame, _ in page.evaluate("window.picturesDrawn")]
-    # Each once, none of them as its tab opened, and no two in one frame.
-    assert len(frames) == len(set(frames)) == changed
+    assert page.evaluate("window.picturesDrawn") == []
+
+    count = page.locator('#garage-tiles [data-part="rim"] canvas').count()
+    page.locator('#garage-parts [data-part="rim"]').hover()
+    page.wait_for_function(
+        f"window.picturesDrawn.length >= {count}", timeout=TIMEOUT_S * 1000
+    )
+    show_part(page, "rim")
+    page.evaluate(_TWO_FRAMES)
+    drawn = page.evaluate("window.picturesDrawn")
+    # Each once, none of them as the tab opened, and no two in one frame.
+    assert [part for _, part in drawn] == ["rim"] * count
+    assert len({frame for frame, _ in drawn}) == count
 
 
 def test_custom_picture_follows_a_colour_as_it_is_dragged(page: Page):
@@ -2543,8 +2549,7 @@ def test_custom_picture_follows_a_colour_as_it_is_dragged(page: Page):
     page.reload()
     open_garage(page)
     choose(page, "scheme", "custom")
-    for part in PARTS:
-        wait_for_pictures(page, part)
+    wait_for_pictures(page, "scheme")
     page.evaluate(
         """() => {
           window.picturesDrawn = [];
@@ -2560,7 +2565,7 @@ def test_custom_picture_follows_a_colour_as_it_is_dragged(page: Page):
         }"""
     )
     page.wait_for_function(
-        "window.picturesDrawn.filter(([, part]) => part === 'scheme').length >= 3",
+        "window.picturesDrawn.length >= 3",
         timeout=TIMEOUT_S * 1000,
     )
 

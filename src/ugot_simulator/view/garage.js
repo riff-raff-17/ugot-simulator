@@ -178,6 +178,9 @@ export class Garage {
     this._autoTurnTimer = null;
     // The part whose pictures are shown: one of `PARTS`.
     this._part = 'scheme';
+    // The part whose tab is pointed at or has the focus, so may be shown
+    // next, or `null`.
+    this._nextPart = null;
     // The pictures, by part, each as `_fillChoices` makes it.
     this._tiles = {};
     // The custom colours' swatches, on their picture: body, then accent.
@@ -317,9 +320,11 @@ export class Garage {
     this._view.keepPrograms();
   }
 
-  // Brings the pictures up to date, one a frame: each builds a robot, and
-  // many at once would hold the page up. Until its turn, a picture shows
-  // what it did.
+  // Brings the pictures shown up to date, and those of the tab about to
+  // be, so that they are by the time it opens: one a frame, as each draws
+  // a robot, and many at once would hold the page up. Until its turn, a
+  // picture shows what it did. The other tabs' wait: drawn after each
+  // change to the look, they'd make the robot turn in jerks.
   // Drawn here, not shipped as image files: those would need making
   // again whenever a part changes, which nothing checks, and would show
   // one look, not the student's.
@@ -337,8 +342,7 @@ export class Garage {
   // `{ part, tile, look, key, width, height }`: its part, one of `PARTS`;
   // its look, the robot in the kept one with that choice, and no name;
   // that as JSON; and its size, in pixels. Returns `null` for none.
-  // `_part`'s come first, then the hidden parts', so that those are up to
-  // date before they're shown.
+  // `_part`'s come first, then `_nextPart`'s.
   _pictureToDraw() {
     const source = this._view.renderer.domElement;
     // Every picture's size: a hidden one's canvas has none.
@@ -347,9 +351,8 @@ export class Garage {
     const height = Math.min(Math.round(width / PICTURE_ASPECT), source.height);
     // Hidden, with the panel: drawn once it's shown.
     if (width <= 0 || height <= 0) return null;
-    const hidden = Object.keys(PARTS).filter((part) => part !== this._part);
-    for (const part of [this._part, ...hidden]) {
-      for (const tile of this._tiles[part]) {
+    for (const part of [this._part, this._nextPart]) {
+      for (const tile of this._tiles[part] ?? []) {
         const look = this._pictureLook(part, tile.value);
         const key = JSON.stringify(look);
         if (tile.drawn !== key) return { part, tile, look, key, width, height };
@@ -601,6 +604,15 @@ export class Garage {
         this._aimCamera();
         this._build();
       });
+      const { part } = tab.dataset;
+      for (const type of ['pointerenter', 'focus']) {
+        tab.addEventListener(type, () => { this._nextPart = part; });
+      }
+      for (const type of ['pointerleave', 'blur']) {
+        tab.addEventListener(type, () => {
+          if (this._nextPart === part) this._nextPart = null;
+        });
+      }
     }
     // Pointing at a picture, or tabbing to it, tries its choice on; a
     // click, or a tap, keeps it.
