@@ -6,7 +6,7 @@
 // and up is +y, in cm.
 
 import * as THREE from 'three';
-import { COLOURS, Robot, partMaterial } from './robot.js';
+import { COLOURS, Robot, partMaterial, share } from './robot.js';
 import { TRAILS } from './trails.js';
 
 // Sides on a look's larger round parts.
@@ -1542,15 +1542,28 @@ function paintedCanvas(size, paint, pxPerUnit = TEXT_PX_PER_CM) {
   return canvas;
 }
 
-// Returns a part showing a painting `size.length` by `size.height` cm
-// on the triangles of `surfaces`, geometries, `STAND_OFF` off them.
-// `paint(context)` paints it, in cm: x from its left, y up from its
-// bottom. `at(point)` is where on the painting a point of the surfaces
-// is, as `[x, y]`; `inside` lists what a point must be to be painted,
-// each a function that's negative past its edge; and `shown(normal,
-// point)` is whether a triangle facing `normal`, with its middle at
-// `point`, is painted at all.
-function paintedOn(surfaces, size, paint, { at, inside, shown }) {
+// The shapes `keptShape` keeps, by place, then by key.
+const keptShapes = new WeakMap();
+
+// Returns the shape that `make()` returned the first time it was asked
+// for by this `place`, one of `Robot.places`' objects that robots share,
+// and `key`: a geometry, which robots then share too.
+function keptShape(place, key, make) {
+  if (!keptShapes.has(place)) keptShapes.set(place, new Map());
+  const shapes = keptShapes.get(place);
+  if (!shapes.has(key)) shapes.set(key, share(make()));
+  return shapes.get(key);
+}
+
+// Returns the shape of a part showing a painting `size.length` by
+// `size.height` cm on the triangles of `surfaces`, geometries,
+// `STAND_OFF` off them. `at(point)` is where on the painting a point of
+// the surfaces is, as `[x, y]` in cm, x from its left and y up from its
+// bottom; `inside` lists what a point must be to be painted, each a
+// function that's negative past its edge; and `shown(normal, point)` is
+// whether a triangle facing `normal`, with its middle at `point`, is
+// painted at all.
+function paintingShape(surfaces, size, { at, inside, shown }) {
   // Each triangle shown, as its corners; and by where a corner is, the
   // way off the surface there: the mean of the triangles' that meet at
   // it, so no crack opens between them.
@@ -1597,7 +1610,7 @@ function paintedOn(surfaces, size, paint, { at, inside, shown }) {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  return painted(geometry, textMaterial(paintedCanvas(size, paint)));
+  return geometry;
 }
 
 // Returns `geometry` as a painted part. Drawn before the light strips'
@@ -1631,7 +1644,7 @@ function clipped(corners, within) {
 
 // Paints the controller block's sides and its lid, each half from the
 // middle of its front round to the middle of its back, by
-// `paint(context, size, side)`: `paintedOn`'s `paint`, on a space
+// `paint(context, size, side)`: `paintedCanvas`'s `paint`, on a space
 // `size.length` by `size.height` cm, x back from the front and y up from
 // the block's bottom, then on over the lid, in towards its opening;
 // `side` is -1 for left and 1 for right. Openings in the sides stay open,
@@ -1639,21 +1652,14 @@ function clipped(corners, within) {
 function paintBody(robot, paint) {
   const { controller, lights, top } = robot.places;
   const { bottom, widest } = controller;
-  // The rim is in both.
-  const surfaces = new Set([...controller.sides, ...controller.lid]);
   for (const side of [-1, 1]) {
     const { length, at, inset, outward } = controllerSide(controller, side);
     // Room to spare: past the edge, a painting's last row is drawn on.
     const height = top.y - bottom + (controller.width - controller.openingWidth) / 2 + 0.2;
     const size = { length, height };
-    robot.object.add(paintedOn(surfaces, size, (context) => {
-      paint(context, size, side);
-      const half = lights.length / 2 + LIGHT_CLEARANCE;
-      const from = lights.bottom - LIGHT_CLEARANCE - bottom;
-      const high = lights.top - lights.bottom + 2 * LIGHT_CLEARANCE;
-      context.clearRect(0, from, half, high);
-      context.clearRect(length - half, from, half, high);
-    }, {
+    // The rim is in both.
+    const surfaces = new Set([...controller.sides, ...controller.lid]);
+    const shape = keptShape(controller, side, () => paintingShape(surfaces, size, {
       at: (point) => [at(point), point.y - bottom + (point.y > widest ? inset(point) : 0)],
       inside: [(point) => side * point.x, (point) => point.y - bottom],
       // Not the walls of openings, which face along the side or in, nor
@@ -1661,6 +1667,14 @@ function paintBody(robot, paint) {
       shown: (normal, point) => normal.dot(outward(point)) > 0.2
         || (point.y > widest && normal.y > 0.1),
     }));
+    robot.object.add(painted(shape, textMaterial(paintedCanvas(size, (context) => {
+      paint(context, size, side);
+      const half = lights.length / 2 + LIGHT_CLEARANCE;
+      const from = lights.bottom - LIGHT_CLEARANCE - bottom;
+      const high = lights.top - lights.bottom + 2 * LIGHT_CLEARANCE;
+      context.clearRect(0, from, half, high);
+      context.clearRect(length - half, from, half, high);
+    }))));
   }
 }
 
@@ -1684,25 +1698,28 @@ function paintCaps(robot, paint) {
 }
 
 // Paints the dark strip along each arm's top by `paint(context, size)`:
-// `paintedOn`'s `paint`, on a space `size.length` by `size.height` cm,
-// x back from the strip's front end and y across it.
+// `paintedCanvas`'s `paint`, on a space `size.length` by `size.height`
+// cm, x back from the strip's front end and y across it.
 function paintArms(robot, paint) {
   for (const { group, strip, backward } of robot.places.arms) {
     const size = { length: strip.to - strip.from, height: strip.width };
     const middle = (strip.from + strip.to) / 2;
-    const surface = new THREE.PlaneGeometry(size.height, size.length)
-      .rotateX(-Math.PI / 2)
-      .translate(0, strip.y, middle);
-    group.add(paintedOn([surface], size, (context) => {
+    const shape = keptShape(strip, 'strip', () => {
+      const surface = new THREE.PlaneGeometry(size.height, size.length)
+        .rotateX(-Math.PI / 2)
+        .translate(0, strip.y, middle);
+      return paintingShape([surface], size, {
+        at: ({ x, z }) => [size.length / 2 + backward * (z - middle), x + size.height / 2],
+        inside: [],
+        shown: () => true,
+      });
+    });
+    group.add(painted(shape, textMaterial(paintedCanvas(size, (context) => {
       context.beginPath();
       context.roundRect(0, 0, size.length, size.height, strip.radius);
       context.clip();
       paint(context, size);
-    }, {
-      at: ({ x, z }) => [size.length / 2 + backward * (z - middle), x + size.height / 2],
-      inside: [],
-      shown: () => true,
-    }));
+    }))));
   }
 }
 
@@ -1727,6 +1744,22 @@ function scatter(a, b) {
   let hash = Math.imul(a, 374761393) + Math.imul(b, 668265263);
   hash = Math.imul(hash ^ (hash >>> 13), 1274126177);
   return ((hash ^ (hash >>> 16)) >>> 0) / 2 ** 32;
+}
+
+// Returns `geometry`, an indexed one, with a back like its front, for a
+// thin part seen from both sides. A material that shows both sides would
+// do the same with a shader program of its own, which is slow to compile
+// on Windows.
+function twoSided({ index, attributes }) {
+  const count = attributes.position.count;
+  const geometry = new THREE.BufferGeometry();
+  for (const [name, { array, itemSize }] of Object.entries(attributes)) {
+    const back = name === 'normal' ? array.map((value) => -value) : array;
+    geometry.setAttribute(name, new THREE.Float32BufferAttribute([...array, ...back], itemSize));
+  }
+  const front = Array.from(index.array);
+  geometry.setIndex([...front, ...front.map((vertex) => vertex + count).reverse()]);
+  return geometry;
 }
 
 // Each topper adds its parts to the robot; `parts` is `dressedRobot`'s.
@@ -1823,14 +1856,6 @@ const TOPPER_BUILDERS = {
     const length = shape.length_cm / 2 - 0.4 - whip.getPoint(flagTo).z;
     const luff = whip.getLength() * (flagTo - WHIP.flagFrom);
     const canvas = paintedCanvas({ length, height: luff }, (context) => {
-      context.beginPath();
-      context.moveTo(0, 0);
-      context.lineTo(length, 0);
-      context.lineTo(length * 0.7, luff / 2);
-      context.lineTo(length, luff);
-      context.lineTo(0, luff);
-      context.closePath();
-      context.clip();
       context.fillStyle = canvasColour(colours.accent);
       context.fillRect(0, 0, length, luff);
       // Chevrons pointing back.
@@ -1860,7 +1885,10 @@ const TOPPER_BUILDERS = {
     const position = flag.getAttribute('position');
     const uv = flag.getAttribute('uv');
     for (let i = 0; i < position.count; i++) {
-      const [u, v] = [uv.getX(i), uv.getY(i)];
+      const v = uv.getY(i);
+      // Its end notched between its tails, halfway up, on a row of points.
+      const u = uv.getX(i) * (0.7 + 0.3 * Math.abs(2 * v - 1));
+      uv.setX(i, u);
       const point = whip.getPoint(WHIP.flagFrom + v * (flagTo - WHIP.flagFrom));
       point.x += WHIP.ripple * u * Math.sin(2.5 * Math.PI * u);
       point.y -= 0.6 * u * u;
@@ -1868,9 +1896,7 @@ const TOPPER_BUILDERS = {
       position.setXYZ(i, point.x, point.y, point.z);
     }
     flag.computeVertexNormals();
-    robot.object.add(mesh(flag, new THREE.MeshLambertMaterial({
-      map: texture, alphaTest: 0.5, side: THREE.DoubleSide,
-    })));
+    robot.object.add(mesh(twoSided(flag), new THREE.MeshLambertMaterial({ map: texture })));
   },
 
   // A supercar's rear: a tail behind the controller block in the body's
@@ -1916,8 +1942,6 @@ const TOPPER_BUILDERS = {
     ));
     const tipY = (bottom + top) / 2 + 0.1;
     const tipX = width / 2 - tipRadius - 0.45;
-    const liner = materials.panel.clone();
-    liner.side = THREE.BackSide;
     // Hexagons, turned so that, laid along z, their top and bottom are
     // flat.
     const hexagon = (radius, length, open) =>
@@ -1929,7 +1953,10 @@ const TOPPER_BUILDERS = {
       // Built around y, then laid along z, +y pointing back.
       tip.rotation.x = Math.PI / 2;
       tip.add(mesh(hexagon(tipRadius, tipLength, true), materials.body));
-      tip.add(mesh(hexagon(tipRadius - 0.08, tipLength, true), liner));
+      // Its lining, turned to face in.
+      const lining = hexagon(tipRadius - 0.08, tipLength, true).scale(-1, 1, 1);
+      lining.computeVertexNormals();
+      tip.add(mesh(lining, materials.panel));
       tip.add(mesh(hexagon(tipRadius + 0.12, 0.3, true), materials.accent, 0, tipLength / 2 - 0.15, 0));
       // The mouth, deep inside.
       tip.add(mesh(hexagon(tipRadius - 0.1, 0.05, false), materials.panel, 0, -tipLength / 2 + 0.3, 0));
@@ -2010,8 +2037,6 @@ const TOPPER_BUILDERS = {
     const z = (s) => front + s * (back - front);
     // In the wing's plane: `[s, h]`, as `WINGS` gives them, as cm.
     const flat = ([s, h]) => new THREE.Vector2(z(s), h * span);
-    const skinMaterial = materials.accent.clone();
-    skinMaterial.side = THREE.DoubleSide;
     for (const side of [-1, 1]) {
       // A point of the wing's plane, in cm as `flat` gives it, in the
       // robot's frame.
@@ -2038,7 +2063,7 @@ const TOPPER_BUILDERS = {
         position.setXYZ(i, ...lean(position.getX(i), position.getY(i)).toArray());
       }
       skin.computeVertexNormals();
-      robot.object.add(mesh(skin, skinMaterial));
+      robot.object.add(mesh(twoSided(skin), materials.accent));
 
       const bone = (points, radius) => robot.object.add(mesh(
         new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map(place)), 16, radius, 6),
@@ -2212,12 +2237,16 @@ function fitText(context, text, width, height, weight) {
 }
 
 // A see-through material showing `canvas`. It writes no depth, so that
-// where two paintings meet on one surface they don't flicker.
+// where two paintings meet on one surface they don't flicker. Of the kind
+// `Robot._wheelInk` is, which every robot has, so that a look compiles no
+// shader program for it.
 function textMaterial(canvas) {
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
-  return new THREE.MeshLambertMaterial({ map: texture, transparent: true, depthWrite: false });
+  return new THREE.MeshStandardMaterial({
+    map: texture, roughness: 1, transparent: true, depthWrite: false,
+  });
 }
 
 // Returns a label showing `name` above the robot of `shape`, which

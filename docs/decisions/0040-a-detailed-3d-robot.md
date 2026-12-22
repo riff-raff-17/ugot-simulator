@@ -77,9 +77,10 @@ How three.js is shipped: [0006](0006-three-js-in-the-package-no-js-build.md).
 - Installing the simulator adds one Python package next to `ugot`.
 - The project has two languages: Python for the simulator, JavaScript
   for the view.
-- The robot has about four times the triangles it had, and takes longer
-  to build, which the garage does for each picture and each choice tried
-  on. It takes fewer draw calls than before.
+- The robot has about four times the triangles it had, and its shapes
+  take longer to build. They're built once, and every robot shares them,
+  as the garage makes one for each picture and each choice tried on. It
+  takes fewer draw calls than before.
 - A look's parts and decals have to fit the robot's real surfaces rather
   than a plain block, so a change to its shape can mean changing them.
 - The view reads state, and changes only what
