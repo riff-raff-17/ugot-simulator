@@ -1,6 +1,6 @@
 # 0040: A detailed 3D robot, in a view drawn with three.js
 
-Status: Proposed
+Status: Accepted
 
 Supersedes [0005](0005-low-poly-3d-view-with-three-js.md), and restates
 the parts of it that stand: a Python simulator, with a browser view
@@ -15,10 +15,9 @@ it faced, but a student with the robot in front of them saw little of
 it on the screen: not the wheels' angled rollers, which are what let it
 drive sideways, nor the controller's shape.
 
-A collaborator has since modelled a roller and drawn a wheel's cover
-themself, and shaped the rest from photos. All of it is built in code,
-from three.js's own shapes, so there are no files to ship and no tools
-to run.
+A collaborator has since drawn and modelled its parts themself. They're
+built in code, from three.js's own shapes, so there are no files to ship
+and no tools to run.
 
 What else led to 0005 still holds. The simulator can be written in any
 language, but it has to speak the robot's gRPC protocol, whose
