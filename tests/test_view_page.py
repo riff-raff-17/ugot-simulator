@@ -837,7 +837,7 @@ def test_editor_shows_the_simulators_problems_and_saves_only_without_them(
     page.mouse.up()
 
     problems = page.locator("#editor-problems li")
-    expect(problems).to_have_text(["The 2nd obstacle overlaps the 3rd obstacle"])
+    expect(problems).to_have_text(["Box 2 overlaps Box 3"])
     expect(page.locator("#editor-save-new")).to_be_disabled()
 
     page.keyboard.press("Control+z")

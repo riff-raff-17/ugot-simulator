@@ -353,7 +353,7 @@ def test_check_answers_with_the_arena_and_its_problems(served):
     assert status == 200
     assert answer["problems"] == [
         {
-            "message": "the 1st obstacle overlaps the 2nd obstacle",
+            "message": "Box 1 overlaps Box 2",
             "things": [["obstacles", 0], ["obstacles", 1]],
             "at": None,
         }
@@ -490,9 +490,7 @@ def test_arena_with_problems_isnt_saved(served, tmp_path):
     value["obstacles"][1].update(x_cm=40, y_cm=200)
     status, answer = edit(server, "PUT", "/arena", {"value": value, "name": "maze"})
     assert status == 409
-    assert answer["problems"][0]["message"] == (
-        "the 1st obstacle overlaps the 2nd obstacle"
-    )
+    assert answer["problems"][0]["message"] == "Box 1 overlaps Box 2"
     assert list(tmp_path.iterdir()) == []
     assert simulation.arena == default_arena()
 
@@ -775,7 +773,7 @@ def test_arena_file_that_cant_be_used_says_why_and_changes_nothing(served, tmp_p
 
     status, answer = edit(server, "POST", "/arena/use", {"file": "overlap.json"})
     assert status == 409
-    assert "the 1st obstacle overlaps the 2nd obstacle" in answer["error"]
+    assert "Box 1 overlaps Box 2" in answer["error"]
     status, answer = edit(server, "POST", "/arena/use", {"file": "blocked.json"})
     assert status == 409
     assert START_BLOCKED in answer["error"]

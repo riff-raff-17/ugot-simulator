@@ -268,33 +268,33 @@ def test_comma_after_the_last_thing_is_said_in_a_students_terms(
         (
             {"props": [{"shape": "ball", "color": "red", "x_cm": 9, "y_cm": 9}]},
             (
-                ': the 1st prop has "color", which isn\'t a name it can have; it can '
+                ': Prop 1 has "color", which isn\'t a name it can have; it can '
                 "have shape, colour, x_cm, y_cm, size_cm"
             ),
         ),
         (
             {"props": [{"shape": "sphere", "colour": "red", "x_cm": 9, "y_cm": 9}]},
-            ': the 1st prop: a prop\'s shape is "ball" or "cube", not "sphere"',
+            ': Prop 1: a prop\'s shape is "ball" or "cube", not "sphere"',
         ),
         (
             {"props": [{"shape": "ball", "colour": "pink", "x_cm": 9, "y_cm": 9}]},
             (
-                ': the 1st prop: a prop\'s colour is "red", "orange", "yellow", '
+                ': Prop 1: a prop\'s colour is "red", "orange", "yellow", '
                 '"green", "blue" or "purple", not "pink"'
             ),
         ),
         (
             {"cards": [{"tag_id": 1.0, "x_cm": 50, "y_cm": 148, "facing_deg": 180}]},
-            ": the 1st card's tag_id is 1.0; it must be a whole number",
+            ": Card 1's tag_id is 1.0; it must be a whole number",
         ),
         (
             {"cards": [{"tag_id": 12, "x_cm": 50, "y_cm": 148, "facing_deg": 180}]},
-            ": the 1st card: a card's tag ID is from 0 to 9: 12",
+            ": Card 1: a card's tag ID is from 0 to 9: 12",
         ),
         (
             {"cards": [{"x_cm": 50, "y_cm": 148, "facing_deg": 180}]},
             (
-                ': the 1st card needs one of "tag_id", "face", "hand" or "text", '
+                ': Card 1 needs one of "tag_id", "face", "hand" or "text", '
                 "for what's printed on it"
             ),
         ),
@@ -305,14 +305,14 @@ def test_comma_after_the_last_thing_is_said_in_a_students_terms(
                 ]
             },
             (
-                ': the 1st card has "tag_id" and "face"; it can have only one of '
+                ': Card 1 has "tag_id" and "face"; it can have only one of '
                 '"tag_id", "face", "hand" or "text"'
             ),
         ),
         (
             {"cards": [{"hand": "wave", "x_cm": 5, "y_cm": 5, "facing_deg": 0}]},
             (
-                ': the 1st card: a hand\'s gesture is "stone", "scissor", "palm", '
+                ': Card 1: a hand\'s gesture is "stone", "scissor", "palm", '
                 '"ok", "good", "chaping", "1", "3", "4", "heart_two", "6", "7" or '
                 '"8", not "wave"'
             ),
@@ -324,46 +324,46 @@ def test_comma_after_the_last_thing_is_said_in_a_students_terms(
                 ]
             },
             (
-                ': the 1st card: a face\'s mask is "none", "worn" or "under the nose", '
+                ': Card 1: a face\'s mask is "none", "worn" or "under the nose", '
                 'not "on"'
             ),
         ),
         (
             {"cards": [{"text": "Stop", "x_cm": 5, "y_cm": 5, "facing_deg": 0}]},
-            ": the 1st card's text must be a list, in [ ]",
+            ": Card 1's text must be a list, in [ ]",
         ),
         (
             {"cards": [{"text": ["Go", 1], "x_cm": 5, "y_cm": 5, "facing_deg": 0}]},
-            ": the 1st card's text, line 2, is 1; it must be in double quotes",
+            ": Card 1's text, line 2, is 1; it must be in double quotes",
         ),
         (
             {"cards": [{"text": ["Café"], "x_cm": 5, "y_cm": 5, "facing_deg": 0}]},
             (
-                ": the 1st card: a line of a card's text is up to 20 letters A to Z "
+                ": Card 1: a line of a card's text is up to 20 letters A to Z "
                 'or a to z, digits and spaces, with no space at either end, not "Café"'
             ),
         ),
         (
             {"cards": [{"text": [], "x_cm": 5, "y_cm": 5, "facing_deg": 0}]},
-            ": the 1st card: a card's text is 1 to 3 lines, not 0",
+            ": Card 1: a card's text is 1 to 3 lines, not 0",
         ),
         (
             {"tracks": [{"points": [[10, 10], [20, 20, 30]]}]},
             (
-                ": the 1st track's 2nd point is [20, 20, 30]; it must be [x, y], or a "
+                ": Track 1's point 2 is [20, 20, 30]; it must be [x, y], or a "
                 'curve such as {"centre": [x, y], "turn_deg": 90}'
             ),
         ),
         (
             {"tracks": [{"points": [{"centre": [10, 10], "turn_deg": 90}]}]},
             (
-                ": the 1st track's 1st point is a curve, which must come after a "
+                ": Track 1's point 1 is a curve, which must come after a "
                 "point it starts from"
             ),
         ),
         (
             {"tracks": [{"points": [[10, 10], {"centre": [10, 10], "turn_deg": 90}]}]},
-            ": the 1st track: a curve's centre can't be the point it starts from",
+            ": Track 1: a curve's centre can't be the point it starts from",
         ),
     ],
 )
@@ -382,9 +382,7 @@ def test_every_problem_in_the_arena_is_listed(tmp_path):
         },
     )
     assert said == (
-        " has 2 problems:\n"
-        "  - the 1st card isn't inside the walls\n"
-        "  - the 1st obstacle overlaps the 2nd obstacle"
+        " has 2 problems:\n  - Card 1 isn't inside the walls\n  - Box 1 overlaps Box 2"
     )
 
 
