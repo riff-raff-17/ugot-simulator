@@ -563,7 +563,7 @@ class Arena:
 
     def problems(self) -> list[Problem]:
         """Returns what in it the simulator can't simulate as it should,
-        each naming the things it's about as `nth` does: an empty list
+        each naming the things it's about as `numbered` does: an empty list
         when nothing is. A size that isn't above 0, a side longer than
         `MAX_SIDE_CM`, or walls or an obstacle higher than
         `MAX_HEIGHT_CM`; more props or cards than `MAX_PROPS_OR_CARDS`; an
@@ -606,15 +606,15 @@ class Arena:
         # Each thing's name, its place in the arena's fields, and its box.
         things = (
             [
-                (nth("obstacle", i), ("obstacles", i), box)
+                (numbered("box", i), ("obstacles", i), box)
                 for i, box in enumerate(self.obstacles)
             ]
             + [
-                (nth("prop", i), ("props", i), prop.footprint())
+                (numbered("prop", i), ("props", i), prop.footprint())
                 for i, prop in enumerate(self.props)
             ]
             + [
-                (nth("card", i), ("cards", i), card.footprint())
+                (numbered("card", i), ("cards", i), card.footprint())
                 for i, card in enumerate(self.cards)
             ]
         )
@@ -628,7 +628,7 @@ class Arena:
             if obstacle.height_cm > MAX_HEIGHT_CM:
                 found.append(
                     Problem(
-                        f"{nth('obstacle', i)}'s height_cm is "
+                        f"{numbered('box', i)}'s height_cm is "
                         f"{_in_full(obstacle.height_cm)}; it can be at most "
                         f"{MAX_HEIGHT_CM:g}",
                         (("obstacles", i),),
@@ -645,7 +645,7 @@ class Arena:
         # Each straight piece's track's name and index, start and end.
         pieces = []
         for i, track in enumerate(self.tracks):
-            name = nth("track", i)
+            name = numbered("track", i)
             thing = ("tracks", i)
             for x, y in track.points:
                 if not _inside(self, x, 0, y, 0):
@@ -741,16 +741,12 @@ def _in_full(number: float) -> str:
 _SAME_CM = 1e-6
 
 
-def nth(kind: str, index: int) -> str:
-    """Returns how a student names the thing at `index`, from 0, in a
-    list of things of `kind`: "the 1st card" for 0.
+def numbered(kind: str, index: int) -> str:
+    """Returns the name of the thing at `index`, from 0, in a list of
+    things of `kind`, as the view's editor titles it: "Card 1" for 0. An
+    obstacle's kind is "box" there.
     """
-    number = index + 1
-    if number % 100 in (11, 12, 13):
-        suffix = "th"
-    else:
-        suffix = {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
-    return f"the {number}{suffix} {kind}"
+    return f"{kind.capitalize()} {index + 1}"
 
 
 def _inside(

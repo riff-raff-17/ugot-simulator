@@ -20,7 +20,7 @@ from ugot_simulator.arena import (
     Tag,
     Track,
     arc_points,
-    nth,
+    numbered,
 )
 from ugot_simulator.arena_file import default_arena
 
@@ -242,7 +242,7 @@ def with_things(**things) -> Arena:
         ),
         (
             with_things(obstacles=(box(50, 50, height_cm=1000.5),)),
-            "the 1st obstacle's height_cm is 1000.5; it can be at most 1000",
+            "Box 1's height_cm is 1000.5; it can be at most 1000",
         ),
         (
             with_things(props=(Prop("ball", "red", 50, 50, 4),) * 256),
@@ -250,41 +250,41 @@ def with_things(**things) -> Arena:
         ),
         (
             with_things(obstacles=(Obstacle(50, 50, 20, 0, 10),)),
-            "the 1st obstacle's sizes must be above 0",
+            "Box 1's sizes must be above 0",
         ),
         # Reaching 1 cm past the right wall.
         (
             with_things(obstacles=(box(191, 50),)),
-            "the 1st obstacle isn't inside the walls",
+            "Box 1 isn't inside the walls",
         ),
         (
             with_things(props=(Prop("ball", "red", 50, 199, 4),)),
-            "the 1st prop isn't inside the walls",
+            "Prop 1 isn't inside the walls",
         ),
         (
             with_things(obstacles=(box(50, 50),), cards=(Card(55, 55, 0, Tag(0, 5)),)),
-            "the 1st obstacle overlaps the 1st card",
+            "Box 1 overlaps Card 1",
         ),
         (
             with_things(tracks=(Track(((10, 10), (10, 10), (20, 10))),)),
-            "the 1st track has the point (10, 10) twice in a row",
+            "Track 1 has the point (10, 10) twice in a row",
         ),
         (
             with_things(tracks=(Track(((10, 10), (10, 201))),)),
-            "the 1st track's point (10, 201) isn't inside the walls",
+            "Track 1's point (10, 201) isn't inside the walls",
         ),
         (
             with_things(
                 tracks=(Track(((10, 50), (90, 50))), Track(((50, 10), (50, 90))))
             ),
-            f"the 1st track meets the 2nd track at (50, 50), {MEET_PARTWAY}",
+            f"Track 1 meets Track 2 at (50, 50), {MEET_PARTWAY}",
         ),
         # Ending partway along the other, as a T without a shared point.
         (
             with_things(
                 tracks=(Track(((10, 50), (90, 50))), Track(((50, 50), (50, 90))))
             ),
-            f"the 1st track meets the 2nd track at (50, 50), {MEET_PARTWAY}",
+            f"Track 1 meets Track 2 at (50, 50), {MEET_PARTWAY}",
         ),
         # The same on a slanted piece, at a point that floats put a
         # rounding error off its line.
@@ -295,7 +295,7 @@ def with_things(**things) -> Arena:
                     Track(((20.3, 30.7), (90, 30.7))),
                 )
             ),
-            f"the 1st track meets the 2nd track at (20.3, 30.7), {MEET_PARTWAY}",
+            f"Track 1 meets Track 2 at (20.3, 30.7), {MEET_PARTWAY}",
         ),
         # Running along the other from a point both list, likewise.
         (
@@ -305,18 +305,18 @@ def with_things(**things) -> Arena:
                     Track(((10.1, 10.3), (20.3, 30.7))),
                 )
             ),
-            f"the 1st track meets the 2nd track at (20.3, 30.7), {MEET_PARTWAY}",
+            f"Track 1 meets Track 2 at (20.3, 30.7), {MEET_PARTWAY}",
         ),
         # Doubling back along itself.
         (
             with_things(tracks=(Track(((10, 50), (90, 50), (60, 50))),)),
-            f"the 1st track meets itself at (60, 50), {MEET_ITSELF_PARTWAY}",
+            f"Track 1 meets itself at (60, 50), {MEET_ITSELF_PARTWAY}",
         ),
         (
             with_things(
                 tracks=(Track(((10, 50), (90, 50))), Track(((10, 50), (90, 50))))
             ),
-            f"the 1st track meets the 2nd track at (50, 50), {MEET_PARTWAY}",
+            f"Track 1 meets Track 2 at (50, 50), {MEET_PARTWAY}",
         ),
         (
             with_things(
@@ -404,17 +404,12 @@ def test_things_touching_each_other_or_the_walls_arent_problems():
 @pytest.mark.parametrize(
     ("index", "expected"),
     [
-        (0, "the 1st card"),
-        (1, "the 2nd card"),
-        (2, "the 3rd card"),
-        (3, "the 4th card"),
-        (10, "the 11th card"),
-        (11, "the 12th card"),
-        (20, "the 21st card"),
+        (0, "Card 1"),
+        (10, "Card 11"),
     ],
 )
-def test_nth_names_a_thing_as_a_student_counts(index, expected):
-    assert nth("card", index) == expected
+def test_numbered_names_a_thing_as_the_editor_counts(index, expected):
+    assert numbered("card", index) == expected
 
 
 @pytest.mark.parametrize("turn_deg", [90, -90, 180, 45])

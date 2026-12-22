@@ -163,3 +163,6 @@ Besides each name and value above, the simulator checks that:
 - every track's points are inside the walls, and tracks meet as above;
 - the robot, at its start, doesn't overlap a wall or anything in the
   arena.
+
+It names a thing by its place in its list, as the editor does: Card 2 is
+the second of `cards`, and Box 2 the second of `obstacles`.
