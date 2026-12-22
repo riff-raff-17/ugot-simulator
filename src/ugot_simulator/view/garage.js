@@ -25,6 +25,7 @@ import {
   shownName,
 } from './looks.js';
 import { Robot } from './robot.js';
+import { TRAILS, Trail } from './trails.js';
 
 // The turntable's radius and height, in cm: wider than the robot's
 // outline, corner to corner.
@@ -43,6 +44,19 @@ const AUTO_TURN_AFTER_S = 3;
 // How fast its wheels roll on the turntable, in degrees a second.
 const WHEEL_DEG_S = 60;
 
+// The rolling road the robot drives on while its trails are shown, which
+// carries its trail back from under it: from `front` to `back` along z,
+// in cm; how wide; how fast it rolls, in cm a second, fast enough for a
+// fire to show, and slow enough for it to be out by the back end; and
+// the lip over that end, `depth` cm deep, longer than any mark that stays
+// on the mat, so they go under it whole.
+const ROAD = {
+  front: -18, back: 52, width: 28, speed: 22, lip: { depth: 7, height: 0.6 },
+};
+// Where the camera looks while the road is there, and how far off it is,
+// in cm, for it all to show.
+const ROAD_CAMERA = { look: [0, 5, 14], distance: 92 };
+
 // The parts the garage has pictures of, by a look's field, as
 // index.html's `#garage-parts` tabs name them: each choice's name, what
 // the part is called after it ("Hypno rims"), and which of
@@ -56,21 +70,23 @@ const PARTS = {
   rim: { choices: RIMS, noun: 'rims', view: 'wheel' },
   decal: { choices: DECALS, noun: 'decal', view: 'block' },
   topper: { choices: TOPPERS, noun: 'topper', view: 'above' },
+  trail: { choices: TRAILS, noun: 'trail', view: 'behind' },
 };
 // A picture's width over its height.
 export const PICTURE_ASPECT = 4 / 3;
 // Where pictures are taken from, for a robot of `shape`, in cm in the
 // robot's frame (robot.js's header), on the turntable: the camera's
 // position, the point it looks at, and its vertical field of view in
-// degrees. All look from the front left; `wheel` looks at the front
-// left wheel's outer face, square on. `above` looks at the robot's top
-// and back, where toppers go, taking in each topper whole
+// degrees. All but `behind` look from the front left; `wheel` looks at
+// the front left wheel's outer face, square on. `above` looks at the
+// robot's top and back, where toppers go, taking in each topper whole
 // (`test_each_topper_is_whole_in_its_picture`) and letting the wheels
-// run off its edges.
+// run off its edges. `behind` looks at the trail on the rolling road.
 export const PICTURE_VIEWS = {
   whole: () => [[-45, 40, -45], [0, 4, 0], 20],
   above: () => [[-45, 55, -40], [0, 14, 5], 17],
   block: () => [[-30, 26, -30], [0, 8, 0], 18],
+  behind: () => [[-34, 46, 62], [0, 2, 15], 36],
   wheel: (shape) => {
     const centre = [-shape.track_cm / 2, shape.wheel_diameter_cm / 2, -shape.wheelbase_cm / 2];
     return [[centre[0] - 30, centre[1], centre[2]], centre, 17];
@@ -84,6 +100,60 @@ const ids = [
   'garage-reset', 'garage-done',
 ];
 
+// A road rolling back under a robot of `shape` that stays where it is,
+// with the robot's trail on it, as `object`.
+class RollingRoad {
+  // `trailName` is one of `TRAILS`. Its trail runs all along it, as it is
+  // at the page's time `nowS`, for `camera`.
+  constructor(shape, trailName, nowS, camera) {
+    this.object = new THREE.Group();
+    const add = (width, height, from, to, colour) => {
+      const part = new THREE.Mesh(
+        new THREE.BoxGeometry(width, height, to - from),
+        new THREE.MeshLambertMaterial({ color: colour }),
+      );
+      part.receiveShadow = true;
+      this.object.add(part);
+      part.position.z = (from + to) / 2;
+      return part;
+    };
+    // As high as the turntable's top, just above it so the two don't
+    // flicker.
+    add(ROAD.width, TURNTABLE.height, ROAD.front, ROAD.back, 0xf4f1e8).position.y =
+      0.03 - TURNTABLE.height / 2;
+    const { depth, height } = ROAD.lip;
+    add(ROAD.width + 1, TURNTABLE.height + height, ROAD.back - depth, ROAD.back + 0.5, 0xb4bfca)
+      .position.y = (height - TURNTABLE.height) / 2;
+
+    this._trail = new Trail();
+    this._trail.setLook(trailName, shape);
+    this.object.add(this._trail.object);
+    // How far it has rolled, in cm.
+    this._rolled = 0;
+    const length = ROAD.back + shape.wheelbase_cm;
+    for (let left = length; left > 0; left -= 1) this.roll(1, nowS - left / ROAD.speed, camera);
+    this.roll(0, nowS, camera);
+  }
+
+  // Rolls it on by `cm`, to the page's time `nowS`.
+  roll(cm, nowS, camera) {
+    this._rolled += cm;
+    const { object } = this._trail;
+    object.position.z = this._rolled;
+    this._trail.follow({ x: 0, z: -this._rolled, heading: 0 }, nowS, camera);
+    this._trail.hideBeyond(ROAD.back - ROAD.lip.depth - this._rolled);
+  }
+
+  dispose() {
+    this._trail.dispose();
+    for (const part of this.object.children) {
+      if (!part.isMesh) continue;
+      part.geometry.dispose();
+      part.material.dispose();
+    }
+  }
+}
+
 // The garage mode. Calls `onStop` once it has closed.
 export class Garage {
   constructor(view, onStop) {
@@ -94,6 +164,8 @@ export class Garage {
     this.look = loadLook();
     this._shape = null;
     this._robot = null;
+    // The rolling road under it, or `null` while its trails aren't shown.
+    this._road = null;
     this._lastFrameS = null;
     this._wheelDeg = 0;
     // The `setTimeout` that starts the robot turning again, or `null`.
@@ -174,6 +246,7 @@ export class Garage {
     this._lastFrameS = null;
     this._camera.position.set(...CAMERA_START);
     this._controls.target.set(...CAMERA_LOOK);
+    this._aimCamera();
     this._controls.autoRotate = true;
     this._controls.autoRotateSpeed = AUTO_TURN;
     this._controls.enabled = true;
@@ -182,6 +255,21 @@ export class Garage {
     this._showLook();
     this._elements.garage.hidden = false;
     this._build();
+  }
+
+  // Looks at the robot, or at the rolling road too while its trails are
+  // shown, from the side the student looks from.
+  _aimCamera() {
+    const { target } = this._controls;
+    const away = this._camera.position.clone().sub(target);
+    if (this._part === 'trail') {
+      target.set(...ROAD_CAMERA.look);
+      away.setLength(ROAD_CAMERA.distance);
+    } else {
+      target.set(...CAMERA_LOOK);
+      away.setLength(new THREE.Vector3(...CAMERA_START).distanceTo(target));
+    }
+    this._camera.position.copy(target).add(away);
   }
 
   // Closes the garage. Safe to call while closed, or after a failure.
@@ -210,10 +298,13 @@ export class Garage {
     }
     this._controls.update(frameS);
     if (this._robot) {
-      this._wheelDeg += WHEEL_DEG_S * frameS;
+      const wheelRadius = this._shape.wheel_diameter_cm / 2;
+      const degS = this._road ? THREE.MathUtils.radToDeg(ROAD.speed / wheelRadius) : WHEEL_DEG_S;
+      this._wheelDeg += degS * frameS;
       this._robot.setWheelAngles(this._robot.wheels.map(() => this._wheelDeg));
     }
-    this._drawPictures();
+    this._road?.roll(ROAD.speed * frameS, nowS, this._camera);
+    this._drawPictures(nowS);
     const renderer = this._view.renderer;
     renderer.shadowMap.needsUpdate = true;
     renderer.render(this._scene, this._camera);
@@ -227,10 +318,10 @@ export class Garage {
   // Each is drawn into the corner of the view's canvas and copied out,
   // before the garage is drawn over it, as `View._drawRobotCamera` draws
   // its picture (the file's header says why there's one WebGL context).
-  _drawPictures() {
+  _drawPictures(nowS) {
     const renderer = this._view.renderer;
     const source = renderer.domElement;
-    const shown = this._robot?.object;
+    const shown = [this._robot, this._road].filter(Boolean).map(({ object }) => object);
     let drawing = false;
     for (const tile of this._tiles[this._part]) {
       const look = { ...this.look, [this._part]: tile.value, name: '' };
@@ -239,6 +330,8 @@ export class Garage {
       if (look.scheme !== 'custom') {
         Object.assign(look, { body: DEFAULT_LOOK.body, accent: DEFAULT_LOOK.accent });
       }
+      // Likewise a trail, which only its own pictures show.
+      if (this._part !== 'trail') look.trail = DEFAULT_LOOK.trail;
       const key = JSON.stringify(look);
       if (tile.drawn === key) continue;
       const width = Math.min(Math.round(tile.canvas.clientWidth * window.devicePixelRatio), source.width);
@@ -247,23 +340,24 @@ export class Garage {
       if (width <= 0 || height <= 0) continue;
       if (!drawing) {
         drawing = true;
-        if (shown) shown.visible = false;
+        for (const object of shown) object.visible = false;
         renderer.setScissorTest(true);
       }
-      this._drawPicture(look, tile.canvas, width, height);
+      this._drawPicture(look, tile.canvas, width, height, nowS);
       tile.drawn = key;
     }
     if (!drawing) return;
     renderer.setScissorTest(false);
     const size = renderer.getSize(new THREE.Vector2());
     renderer.setViewport(0, 0, size.x, size.y);
-    if (shown) shown.visible = true;
+    for (const object of shown) object.visible = true;
   }
 
   // Draws the robot in `look` from `_part`'s view into `canvas`, `width`
-  // by `height` pixels. Requires the scissor test on, and the robot on
-  // the turntable hidden.
-  _drawPicture(look, canvas, width, height) {
+  // by `height` pixels, with its trail, as it is at the page's time
+  // `nowS`, if that's what `_part`'s pictures show. Requires the scissor
+  // test on, and what's on the turntable hidden.
+  _drawPicture(look, canvas, width, height, nowS) {
     let robot;
     try {
       robot = dressedRobot(this._shape, look);
@@ -277,16 +371,22 @@ export class Garage {
     camera.updateProjectionMatrix();
     camera.position.set(...position);
     camera.lookAt(...target);
+    const road = this._part === 'trail' ? new RollingRoad(this._shape, look.trail, nowS, camera) : null;
 
     const renderer = this._view.renderer;
     const ratio = renderer.getPixelRatio();
     this._scene.add(robot.object);
+    if (road) this._scene.add(road.object);
     renderer.setViewport(0, 0, width / ratio, height / ratio);
     renderer.setScissor(0, 0, width / ratio, height / ratio);
     renderer.shadowMap.needsUpdate = true;
     renderer.render(this._scene, camera);
     this._scene.remove(robot.object);
     robot.dispose();
+    if (road) {
+      this._scene.remove(road.object);
+      road.dispose();
+    }
 
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
@@ -305,7 +405,8 @@ export class Garage {
     return trying ? { ...this.look, [trying.part]: trying.value } : this.look;
   }
 
-  // Builds the robot in `_shownLook`, or a plain `Robot` if that fails.
+  // Builds the robot in `_shownLook`, or a plain `Robot` if that fails,
+  // and its trail on a rolling road while its trails are shown.
   _build() {
     this._dropRobot();
     try {
@@ -315,9 +416,18 @@ export class Garage {
       this._robot = new Robot(this._shape);
     }
     this._scene.add(this._robot.object);
+    if (this._part !== 'trail') return;
+    const nowS = this._lastFrameS ?? performance.now() / 1000;
+    this._road = new RollingRoad(this._shape, this._shownLook().trail, nowS, this._camera);
+    this._scene.add(this._road.object);
   }
 
   _dropRobot() {
+    if (this._road) {
+      this._scene.remove(this._road.object);
+      this._road.dispose();
+      this._road = null;
+    }
     if (!this._robot) return;
     this._scene.remove(this._robot.object);
     this._robot.dispose();
@@ -453,8 +563,12 @@ export class Garage {
     elements['garage-done'].addEventListener('click', () => this.stop());
     for (const tab of elements['garage-parts'].querySelectorAll('[data-part]')) {
       tab.addEventListener('click', () => {
+        const before = this._part;
         this._part = tab.dataset.part;
         this._showPart();
+        if ((before === 'trail') === (this._part === 'trail')) return;
+        this._aimCamera();
+        this._build();
       });
     }
     // Pointing at a picture, or tabbing to it, tries its choice on; a
