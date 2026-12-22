@@ -17,12 +17,14 @@ from ugot_simulator import mecanum
 from ugot_simulator.arena import (
     BALL_CM,
     CUBE_CM,
+    DEFAULT_BODY_CM,
     DEFAULT_EMOTION,
     DEFAULT_FACE_CM,
     DEFAULT_MASK,
     DEFAULT_TAG_CM,
     DEFAULT_TEXT_CM,
     DEFAULT_WALL_HEIGHT_CM,
+    Body,
     Card,
     Face,
     Hand,
@@ -294,7 +296,7 @@ def test_comma_after_the_last_thing_is_said_in_a_students_terms(
         (
             {"cards": [{"x_cm": 50, "y_cm": 148, "facing_deg": 180}]},
             (
-                ': Card 1 needs one of "tag_id", "face", "hand" or "text", '
+                ': Card 1 needs one of "tag_id", "face", "hand", "text" or "body", '
                 "for what's printed on it"
             ),
         ),
@@ -306,7 +308,7 @@ def test_comma_after_the_last_thing_is_said_in_a_students_terms(
             },
             (
                 ': Card 1 has "tag_id" and "face"; it can have only one of '
-                '"tag_id", "face", "hand" or "text"'
+                '"tag_id", "face", "hand", "text" or "body"'
             ),
         ),
         (
@@ -315,6 +317,14 @@ def test_comma_after_the_last_thing_is_said_in_a_students_terms(
                 ': Card 1: a hand\'s gesture is "stone", "scissor", "palm", '
                 '"ok", "good", "chaping", "1", "3", "4", "heart_two", "6", "7" or '
                 '"8", not "wave"'
+            ),
+        ),
+        (
+            {"cards": [{"body": "waving", "x_cm": 5, "y_cm": 5, "facing_deg": 0}]},
+            (
+                ': Card 1: a body\'s pose is "standing", "arms up", "arms out", '
+                '"left arm up", "right arm up", "left arm out", "right arm out" or '
+                '"squatting", not "waving"'
             ),
         ),
         (
@@ -425,6 +435,25 @@ def test_hand_card_is_read_with_its_gesture():
         "cards": [{"hand": "heart_two", "x_cm": 50, "y_cm": 2, "facing_deg": 0}]
     }
     assert arena_from_json(value).cards == (Card(50, 2, 0, Hand("heart_two")),)
+
+
+def test_body_card_is_read_with_its_pose_and_its_size_if_given():
+    value = LEAST | {
+        "cards": [
+            {"body": "arms up", "x_cm": 50, "y_cm": 2, "facing_deg": 0},
+            {
+                "body": "squatting",
+                "body_cm": 15,
+                "x_cm": 2,
+                "y_cm": 50,
+                "facing_deg": 270,
+            },
+        ]
+    }
+    assert arena_from_json(value).cards == (
+        Card(50, 2, 0, Body("arms up", DEFAULT_BODY_CM)),
+        Card(2, 50, 270, Body("squatting", 15)),
+    )
 
 
 def test_text_card_is_read_with_its_lines_and_its_size_if_given():

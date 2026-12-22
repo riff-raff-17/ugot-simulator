@@ -1,7 +1,7 @@
 """The vision models through the SDK: loading and releasing them, the
 answers of colour recognition, single-track line following, AprilTag
-recognition, face recognition and face attributes, gesture and text
-recognition, and registering faces.
+recognition, face recognition and face attributes, gesture, text and
+pose recognition, and registering faces.
 """
 
 import base64
@@ -17,8 +17,10 @@ from ugot.grpc_pb import vision_pb2
 from ugot_simulator import camera, fake_robot, mecanum, vision
 from ugot_simulator.arena import (
     CARD_THICKNESS_CM,
+    DEFAULT_BODY_CM,
     DEFAULT_FACE_CM,
     Arena,
+    Body,
     Card,
     Face,
     Hand,
@@ -38,6 +40,7 @@ from ugot_simulator.vision import (
     FACE_MODEL,
     GESTURE_MODEL,
     LINE_MODEL,
+    POSE_MODEL,
     SINGLE_TRACK,
     TEXT_MODEL,
 )
@@ -1029,3 +1032,126 @@ def test_text_comes_through_the_sdk_as_the_robots_does(start_simulation, connect
     time.sleep(vision.FIRST_LOAD_S)
     # Joined by the SDK, bottom line first.
     assert got.get_words_result() == "Right,Left"
+
+
+# A body's points, as the SDK's `E_Vision.Pose` numbers them.
+NOSE, RIGHT_SHOULDER, RIGHT_WRIST, LEFT_SHOULDER, LEFT_WRIST = 0, 2, 4, 5, 7
+RIGHT_HIP, RIGHT_ANKLE, LEFT_ANKLE = 8, 10, 13
+
+
+def body_card(
+    ahead_cm: float,
+    right_cm: float = 0,
+    posture: str = "standing",
+    body_cm: float = DEFAULT_BODY_CM,
+) -> Card:
+    """Returns a card with a person `body_cm` tall in `posture`,
+    `ahead_cm` ahead of `POSE`'s lens, face to face, and `right_cm` to
+    its right, facing it.
+    """
+    return Card(
+        POSE.x_cm + right_cm,
+        LENS_Y_CM + ahead_cm + CARD_THICKNESS_CM / 2,
+        180,
+        Body(posture, body_cm),
+    )
+
+
+def people(*things, pose: Pose = POSE) -> list[list[tuple[float, float]]]:
+    """Returns each person's 18 points in pose recognition's answer from
+    `pose`, with `things` alone in the default arena, [] for none.
+    """
+    simulation = mecanum.simulation(arena_with(*things, pose=pose))
+    answer = json.loads(vision.pose_answer(simulation, mecanum.CAMERA))
+    if answer is None:
+        return []
+    assert all(person["score"] == 1 for person in answer)
+    return [[(p["x"], p["y"]) for p in person["keypoint"]] for person in answer]
+
+
+def test_no_body_is_answered_as_the_robot_did():
+    """docs/robot-behaviour.md › Pose."""
+    simulation = mecanum.simulation(arena_with(pose=POSE))
+    assert vision.pose_answer(simulation, mecanum.CAMERA) == "null"
+
+
+def test_bodys_right_and_left_are_its_own():
+    """As the robot's: docs/robot-behaviour.md › Pose. It faces the robot,
+    so its right is on the picture's left.
+    """
+    [joints] = people(body_card(80, posture="right arm up"))
+    assert len(joints) == 18
+    assert joints[RIGHT_SHOULDER][0] < joints[LEFT_SHOULDER][0]
+    assert joints[RIGHT_WRIST][1] < joints[NOSE][1]
+    assert joints[LEFT_WRIST][1] > joints[LEFT_SHOULDER][1]
+
+
+@pytest.mark.parametrize(
+    ("card", "pose", "reported"),
+    [
+        (body_card(135), POSE, True),
+        (body_card(142), POSE, False),
+        # As far, in its own heights, as the robot found a drawn person,
+        # and where it didn't.
+        (body_card(51, body_cm=11.5), POSE, True),
+        (body_card(55, body_cm=11.5), POSE, False),
+        (body_card(80), facing_turned(body_card(80), 30, ahead_cm=80), True),
+        (body_card(80), facing_turned(body_card(80), 45, ahead_cm=80), False),
+        (replace(body_card(80), facing_deg=0), POSE, False),
+    ],
+    ids=[
+        "1.35 m",
+        "1.42 m",
+        "11.5 cm at 51 cm",
+        "11.5 cm at 55 cm",
+        "turned 30°",
+        "turned 45°",
+        "from behind",
+    ],
+)
+def test_body_is_reported_only_within_its_limits(card, pose, reported):
+    """`LEAST_BODY_PX` and `MOST_BODY_TURN_DEG`: docs/robot-behaviour.md ›
+    Pose.
+    """
+    assert len(people(card, pose=pose)) == reported
+
+
+def test_joints_outside_the_picture_are_minus_1():
+    """ADR-0039."""
+    # So near that its head and shoulders are above the picture.
+    [joints] = people(body_card(25))
+    assert joints[NOSE] == joints[RIGHT_SHOULDER] == (-1, -1)
+    x, y = joints[RIGHT_HIP]
+    assert 0 <= x < camera.WIDTH_PX
+    assert 0 <= y < camera.HEIGHT_PX
+
+
+def test_hidden_joints_are_given_where_they_are_while_enough_show():
+    """ADR-0039."""
+    card = body_card(80)
+    [joints] = people(card)
+    # A box in front that hides its legs, and one that hides all of it.
+    legs = Obstacle(card.x_cm, LENS_Y_CM + 60, 30, 2, 10)
+    whole = Obstacle(card.x_cm, LENS_Y_CM + 60, 30, 2, 40)
+    assert people(card, legs) == [joints]
+    assert people(card, whole) == []
+
+
+def test_bodies_come_largest_first():
+    """As the robot's: docs/robot-behaviour.md › Pose."""
+    nearer, farther = body_card(70, right_cm=-22), body_card(100, right_cm=22)
+    for cards in ((nearer, farther), (farther, nearer)):
+        first, second = people(*cards)
+        assert first[NOSE][0] < camera.WIDTH_PX / 2 < second[NOSE][0]
+
+
+def test_body_comes_through_the_sdk_as_the_robots_does(start_simulation, connect_sdk):
+    start_simulation(arena_with(body_card(80, posture="left arm up")))
+    got = connect_sdk()
+    assert got.load_models([POSE_MODEL])
+    [found] = got.get_pose_total_info()
+    # 17 points, without the neck, from the right ear, in the order the
+    # SDK's docstring gives.
+    assert len(found) == 34
+    right_hand_y, left_hand_y, nose_y = found[11], found[21], found[5]
+    assert left_hand_y < nose_y < right_hand_y
