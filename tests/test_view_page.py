@@ -929,7 +929,7 @@ def test_things_chosen_together_move_and_delete_together(page: Page, served):
     assert moved.obstacles[0] == arena.obstacles[0]
 
     page.keyboard.press("Delete")
-    expect(title).to_have_text("Chosen")
+    expect(title).to_be_hidden()
     page.locator("#editor-save").click()
     expect(page.locator("#editor-save-status")).to_contain_text("Saved")
     assert simulation.arena.obstacles == arena.obstacles[:1]
