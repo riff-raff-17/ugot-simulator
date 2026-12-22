@@ -228,9 +228,10 @@ covers, and the controller's shape within the block above.
 
 - Four strips, each in the middle of one side of the controller block,
   near its top, facing out: a short one on the front and on the back,
-  and a longer one along each side, under the ports. The SDK's light
-  IDs don't follow the robot: 0 (`top`) is on its right, 1 (`left`) the
-  front, 2 (`right`) the back and 3 (`bottom`) the left.
+  in the slot above the window there, and a longer one along each side,
+  under the ports. The SDK's light IDs don't follow the robot: 0 (`top`)
+  is on its right, 1 (`left`) the front, 2 (`right`) the back and 3
+  (`bottom`) the left.
 - `show_light_rgb` sets the strips it names and leaves the others as
   they are, at a brightness that falls with the values: red 60 was dim,
   10 dimmer, 0 off. `show_light_rgb_effect` sets all four: effect 0

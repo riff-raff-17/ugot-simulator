@@ -539,7 +539,7 @@ export class Garage {
     }
     for (const set of elements['garage-tiles'].children) set.hidden = set.dataset.part !== part;
     elements['garage-custom'].hidden = part !== 'scheme' || this.look.scheme !== 'custom';
-    elements['garage-number-field'].hidden = part !== 'decal' || this.look.decal !== 'number';
+    elements['garage-number-field'].hidden = part !== 'decal' || this.look.decal !== 'stripes';
   }
 
   _listen() {
