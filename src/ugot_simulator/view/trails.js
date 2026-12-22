@@ -19,8 +19,9 @@ export const TRAILS = {
   fire: 'Fire',
 };
 
-// The most quads a trail's marks have, and the most poses kept for
-// drawing them again in another way, before the oldest half is dropped.
+// The most quads a trail's marks have, unless it's given another number,
+// and the most poses kept for drawing them again in another way, before
+// the oldest half is dropped.
 const MOST_QUADS = 20000;
 const MOST_POSES = 20000;
 // How high flat marks lie above the mat, in cm.
@@ -38,7 +39,10 @@ const CORNER_STEP = Math.PI / 8;
 // trail that fails gives way to the classic one, with a warning in the
 // console.
 export class Trail {
-  constructor() {
+  // `most` is the most quads its marks have. All the room for them is
+  // sent to the GPU when it's first drawn.
+  constructor(most = MOST_QUADS) {
+    this._most = most;
     this.object = new THREE.Group();
     // The poses `add` was given, oldest first, and the last one the marks
     // have been drawn to.
@@ -48,7 +52,7 @@ export class Trail {
     this._nowS = -Infinity;
     this._name = 'classic';
     this._shapeKey = null;
-    this._marks = TRAIL_BUILDERS.classic();
+    this._marks = TRAIL_BUILDERS.classic(null, most);
     this.object.add(...this._marks.meshes);
   }
 
@@ -58,7 +62,7 @@ export class Trail {
     const shapeKey = JSON.stringify([shape.track_cm, shape.wheelbase_cm, shape.wheel_width_cm]);
     if (name === this._name && shapeKey === this._shapeKey) return;
     this._shapeKey = shapeKey;
-    this._guard(() => this._use(name, TRAIL_BUILDERS[name](shape)));
+    this._guard(() => this._use(name, TRAIL_BUILDERS[name](shape, this._most)));
   }
 
   // Draws the trail or hides it; hidden, it still grows.
@@ -129,13 +133,13 @@ export class Trail {
       draw();
     } catch (error) {
       console.warn('The robot\'s trail could not be drawn, so it is the classic one.', error);
-      this._use('classic', TRAIL_BUILDERS.classic());
+      this._use('classic', TRAIL_BUILDERS.classic(null, this._most));
     }
   }
 }
 
-// Each returns a trail's marks for a robot of `shape`, the `arena`
-// event's `robot`:
+// Each returns a trail's marks, at most `most` quads, for a robot of
+// `shape`, the `arena` event's `robot`, which `classic` doesn't need:
 // - `meshes`: what's drawn.
 // - `laid`: the `Quads` that stay on the mat.
 // - `move(from, to, nowS)`: marks the robot's way from one pose to the
@@ -147,7 +151,8 @@ export class Trail {
 // None is near black and as wide as a track's tape, which it could be
 // taken for.
 const TRAIL_BUILDERS = {
-  classic: () => new Ribbon({
+  classic: (shape, most) => new Ribbon({
+    most,
     width: 1.2,
     repeat: 1,
     paint(context) {
@@ -156,7 +161,8 @@ const TRAIL_BUILDERS = {
     },
   }),
 
-  rainbow: () => new Ribbon({
+  rainbow: (shape, most) => new Ribbon({
+    most,
     width: 5,
     repeat: 1,
     paint(context) {
@@ -171,7 +177,8 @@ const TRAIL_BUILDERS = {
   }),
 
   // A trace along the robot's way, with branches that end in pads.
-  circuit: () => new Ribbon({
+  circuit: (shape, most) => new Ribbon({
+    most,
     width: 6,
     repeat: 24,
     paint(context) {
@@ -200,10 +207,11 @@ const TRAIL_BUILDERS = {
 
   // Prints left and right of the robot's way, each pointing as the robot
   // faces, so strafing leaves them sideways on.
-  paws() {
+  paws(shape, most) {
     const size = { width: 5.2, length: 5.6 };
     const apart = 3.6;
     return new Stamps({
+      most,
       size,
       paint: paintPaw,
       lay: (stamp) => [new Walker(5.5, (pose) => pose, ({ x, z, heading, way, count }) => {
@@ -219,9 +227,10 @@ const TRAIL_BUILDERS = {
 
   // The mark of each wheel's rollers, which slant as they touch the mat:
   // the other way from a wheel's top ones (robot.js's `_buildWheel`).
-  tyres(shape) {
+  tyres(shape, most) {
     const width = shape.wheel_width_cm;
     return new Stamps({
+      most,
       size: { width, length: width },
       paint(context) {
         const [inset, slant] = [0.7, 0.8 * (width / 2 - 0.7)];
@@ -241,7 +250,7 @@ const TRAIL_BUILDERS = {
     });
   },
 
-  fire: (shape) => new Fire(shape),
+  fire: (shape, most) => new Fire(shape, most),
 };
 
 // Quads with one picture, drawn as one mesh: `length` of them, each
@@ -253,9 +262,10 @@ const TRAIL_BUILDERS = {
 // why). So it's unlit, and shows only from the side its corners go round
 // anticlockwise.
 class Quads {
-  // `map` is the picture, which it owns; `flat`, whether they lie on the
-  // mat; and `order`, the mesh's `renderOrder`.
-  constructor({ map, most = MOST_QUADS, flat = true, order }) {
+  // `map` is the picture, which it owns; `most`, how many there's room
+  // for; `flat`, whether they lie on the mat; and `order`, the mesh's
+  // `renderOrder`.
+  constructor({ map, most, flat = true, order }) {
     this._most = most;
     this.length = 0;
     // The first one drawn.
@@ -405,12 +415,12 @@ class Walker {
 // `paint(context)` paints it in cm: x from the left, y back from its
 // front.
 class Ribbon {
-  constructor({ width, repeat, paint }) {
+  constructor({ most, width, repeat, paint }) {
     this._half = width / 2;
     this._repeat = repeat;
     const map = picture(width, repeat, paint);
     map.wrapT = THREE.RepeatWrapping;
-    this.laid = new Quads({ map, order: -3 });
+    this.laid = new Quads({ map, most, order: -3 });
     this.meshes = [this.laid.mesh];
     this._walker = new Walker(RIBBON_STEP_CM, (pose) => pose, (point) => this._extend(point));
     this.clear();
@@ -523,8 +533,8 @@ class Ribbon {
 // a mark's middle, the heading its picture's front points to, and whether
 // its left and right are swapped.
 class Stamps {
-  constructor({ size, paint, lay }) {
-    this.laid = new Quads({ map: picture(size.width, size.length, paint), order: -3 });
+  constructor({ most, size, paint, lay }) {
+    this.laid = new Quads({ map: picture(size.width, size.length, paint), most, order: -3 });
     this.meshes = [this.laid.mesh];
     this._walkers = lay(({ x, z, heading, mirrored = false }) => {
       this.laid.makeRoom(1);
@@ -570,9 +580,9 @@ const FLAME_TONGUES = [
 // Flames behind the back wheels, some lying on the mat and some standing,
 // that die down to scorch marks, which stay.
 class Fire {
-  constructor(shape) {
+  constructor(shape, most) {
     this.laid = new Quads({
-      map: picture(SCORCH.width, SCORCH.length, paintScorch), order: -3,
+      map: picture(SCORCH.width, SCORCH.length, paintScorch), most, order: -3,
     });
     const flames = () => picture(FLAME.width * FLAME_TONGUES.length, FLAME.length, paintFlames);
     this._lying = new Quads({ map: flames(), most: MOST_FLAMES, order: -2 });

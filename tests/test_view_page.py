@@ -685,6 +685,39 @@ def test_marks_beyond_the_garages_rolling_road_are_not_drawn(page: Page, served)
     assert all(30 < z <= 45 for z in farthest.values()), farthest
 
 
+def test_garages_rolling_road_always_has_its_trail_to_the_end(page: Page, served):
+    """However long it rolls: the trail there has little room, and drops
+    its oldest marks each time it's full.
+    """
+    _, simulation, *_ = served
+    shape = view_server.arena_message(simulation)["robot"]
+    shortest, end = page.evaluate(
+        f"""async (shape) => {{
+          {_TRAILS}
+          const {{ ROAD }} = await import('./garage.js');
+          const end = ROAD.back - ROAD.lip.depth;
+          const shortest = Object.fromEntries(Object.keys(TRAILS).map((name) => {{
+            const trail = new Trail(ROAD.mostQuads);
+            trail.setLook(name, shape);
+            let shortest = Infinity;
+            for (let i = 0; i <= 3000; i++) {{
+              trail.add({{ x: 0, z: -i, heading: 0 }});
+              trail.hideBeyond(end - i);
+              if (i < 100 || i % 5 !== 0) continue;
+              const back = Math.max(...corners(trail).flat().map(([, , z]) => z));
+              shortest = Math.min(shortest, back + i);
+            }}
+            trail.dispose();
+            return [name, shortest];
+          }}));
+          return [shortest, end];
+        }}""",
+        shape,
+    )
+    # Marks are as long as they're far apart, but for how fire's scatter.
+    assert all(back > end - 2 for back in shortest.values()), (shortest, end)
+
+
 def test_fire_burns_out_once_the_robot_stops(page: Page, served):
     _, simulation, *_ = served
     shape = view_server.arena_message(simulation)["robot"]

@@ -49,9 +49,13 @@ const WHEEL_DEG_S = 60;
 // in cm; how wide; how fast it rolls, in cm a second, fast enough for a
 // fire to show, and slow enough for it to be out by the back end; and
 // the lip over that end, `depth` cm deep, longer than any mark that stays
-// on the mat, so they go under it whole.
-const ROAD = {
+// on the mat, so they go under it whole; and the most quads its trail
+// has: over twice what any trail has on it at once, as `Trail` drops the
+// oldest half, but few, as they're sent to the GPU each time a trail is
+// tried on.
+export const ROAD = {
   front: -18, back: 52, width: 28, speed: 22, lip: { depth: 7, height: 0.6 },
+  mostQuads: 1000,
 };
 // Where the camera looks while the road is there, and how far off it is,
 // in cm, for it all to show.
@@ -125,7 +129,7 @@ class RollingRoad {
     add(ROAD.width + 1, TURNTABLE.height + height, ROAD.back - depth, ROAD.back + 0.5, 0xb4bfca)
       .position.y = (height - TURNTABLE.height) / 2;
 
-    this._trail = new Trail();
+    this._trail = new Trail(ROAD.mostQuads);
     this._trail.setLook(trailName, shape);
     this.object.add(this._trail.object);
     // How far it has rolled, in cm.
