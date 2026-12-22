@@ -1,0 +1,3 @@
+# LF in every checkout, whatever `core.autocrlf` says, as on Windows:
+# the view's tests match lines of its JavaScript with their line ends.
+* text=auto eol=lf
