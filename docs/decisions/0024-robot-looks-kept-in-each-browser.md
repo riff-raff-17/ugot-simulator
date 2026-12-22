@@ -1,6 +1,6 @@
 # 0024: Robot looks are only for show, and kept in each browser
 
-Status: Accepted
+Status: Superseded by 0038
 
 ## Context
 

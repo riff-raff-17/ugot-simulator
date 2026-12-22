@@ -98,8 +98,8 @@ There you can also:
 
 - design arenas of your own, and keep them as files;
 - give the robot a look of your own in the garage: colours, rims,
-  decals, a topper and a name. It's only for show, and kept in your
-  browser.
+  decals, a topper, a trail and a name. It's only for show, and kept in
+  your browser.
 
 Planned: the other models (balance, transform, wheel-legged, spider,
 dog, engineer), pose and KNN recognition, and the robot's volume.
