@@ -1,6 +1,6 @@
 # 0005: Low-poly 3D view with three.js
 
-Status: Accepted
+Status: Superseded by 0040
 
 Supersedes [0002](0002-python-simulator-browser-view.md), and restates
 the part of it that stands: a Python simulator with a browser view.

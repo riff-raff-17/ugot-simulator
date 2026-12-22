@@ -34,7 +34,7 @@ student program
 Why a fake robot rather than a replacement SDK:
 [0001](docs/decisions/0001-fake-robot-behind-real-sdk.md). Why Python
 and a browser view:
-[0005](docs/decisions/0005-low-poly-3d-view-with-three-js.md).
+[0040](docs/decisions/0040-a-detailed-3d-robot.md).
 
 One process, started by one command, holds three parts:
 
@@ -78,7 +78,7 @@ simulation's state as server-sent events
 at the names invariant: only-addresses-at-loopback allows
 ([0036](docs/decisions/0036-the-view-answers-names-only-when-on-the-network.md)).
 The view draws it in 3D with three.js
-([0005](docs/decisions/0005-low-poly-3d-view-with-three-js.md)),
+([0040](docs/decisions/0040-a-detailed-3d-robot.md)),
 copied into the package
 ([0006](docs/decisions/0006-three-js-in-the-package-no-js-build.md)),
 and the robot's camera picture in its panel the same way; programs get
@@ -207,7 +207,7 @@ so it can change without changing the rest of the simulation.
 - [0002: Python simulator with a browser view](docs/decisions/0002-python-simulator-browser-view.md) (superseded by 0005)
 - [0003: Ideal motion, no physics engine](docs/decisions/0003-ideal-motion-no-physics-engine.md)
 - [0004: Accept any ugot from 0.2.13 on](docs/decisions/0004-any-ugot-from-0-2-13.md)
-- [0005: Low-poly 3D view with three.js](docs/decisions/0005-low-poly-3d-view-with-three-js.md)
+- [0005: Low-poly 3D view with three.js](docs/decisions/0005-low-poly-3d-view-with-three-js.md) (superseded by 0040)
 - [0006: three.js in the package, no JavaScript build](docs/decisions/0006-three-js-in-the-package-no-js-build.md)
 - [0007: Require Python 3.11 or later](docs/decisions/0007-require-python-3-11.md)
 - [0008: The view gets the state by server-sent events](docs/decisions/0008-view-state-by-server-sent-events.md) (superseded by 0020)
@@ -240,3 +240,4 @@ so it can change without changing the rest of the simulation.
 - [0037: Sounds and speech play as long as the robot's, and the view shows what plays](docs/decisions/0037-sounds-and-speech-play-as-long-as-the-robots.md)
 - [0038: Robot looks have a trail too, are only for show, and stay in each browser](docs/decisions/0038-robot-looks-have-a-trail-and-stay-in-each-browser.md)
 - [0039: Whole bodies are cards, reported joint by joint](docs/decisions/0039-bodies-are-cards-with-joints-reported-where-they-show.md)
+- [0040: A detailed 3D robot, in a view drawn with three.js](docs/decisions/0040-a-detailed-3d-robot.md)
