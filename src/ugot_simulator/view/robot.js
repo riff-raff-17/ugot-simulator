@@ -251,10 +251,10 @@ export class Robot {
     const top = shape.height_cm;
     const panelZ = 0.88;
     const panel = { width: 6.46, length: 7.42 };
-    layer(6.24, 10.8, 2, lowerTop, 10.52, 0.4, 'panel');
-    layer(8.7, 11.42, 2.1, 7.32, 7.87, 0.21, 'dark');
-    layer(8.34, 11.22, 1.58, 5.46, 7.62, 0.39, 'dark');
-    layer(9.3, 13.72, 3.36, 9.97, 10.64, 0.26, 'body');
+    layer(6.24, 10.8, 2, lowerTop, 10.52, 0, 'panel');
+    layer(8.7, 11.42, 2.1, 7.32, 7.87, 0, 'dark');
+    layer(8.34, 11.22, 1.58, 5.46, 7.62, 0, 'dark');
+    layer(9.3, 13.72, 3.36, 9.97, 10.64, 0, 'body');
     // The rolled edge surrounds a recessed face. Each section gives
     // width, length, corner radius and height above the floor in cm.
     this.object.add(this._mesh(controllerShell([
@@ -280,7 +280,7 @@ export class Robot {
       [6.98, 11.4, 1.78, top - 0.14],
       [6.97, 11.38, 1.78, top - 0.35],
     ], false), 'cover', 0, 0, 0));
-    layer(7.57, 11.93, 2.29, 11.1, top - 0.2, 0.19, 'panel');
+    layer(7.57, 11.93, 2.29, 11.1, top - 0.2, 0, 'panel');
     // The narrow front tab and the screen bezel share a single lip.
     const bezel = new THREE.Shape();
     bezel.moveTo(-1.57, 5.25);
@@ -330,7 +330,7 @@ export class Robot {
       this._buildHousing(end);
       for (const side of [-1, 1]) {
         this.object.add(this._mesh(
-          roundedBlock(2.62, 1.05, 1.92, 0.68, 0.38), 'body', side * 3.61, 5.56, end * 4.82,
+          roundedBlock(2.62, 1.05, 1.92, 0.68, 0), 'body', side * 3.61, 5.56, end * 4.82,
         ));
       }
     }
@@ -442,7 +442,7 @@ export class Robot {
     bumper.lineTo(-1.36, -1.77);
     bumper.quadraticCurveTo(-2.65, -1.77, -2.65, 0);
     const lowerLip = new THREE.ExtrudeGeometry(bumper, {
-      depth: 1.36, bevelSize: 0.1, bevelThickness: 0.1, bevelSegments: 1, curveSegments: 5,
+      depth: 1.36, bevelSize: 0.1, bevelThickness: 0.1, bevelSegments: 1, curveSegments: 3,
     });
     // Keep the seam fixed and bring the lower edge out past the tilted face.
     lowerLip.applyMatrix4(new THREE.Matrix4().makeShear(0, 0, 0, -0.28, 0, 0));
@@ -581,7 +581,7 @@ export class Robot {
       this.object.add(ring);
     }
     const collar = this._mesh(
-      new THREE.CylinderGeometry(radius + 0.235, radius + 0.235, 0.24, 20),
+      new THREE.CylinderGeometry(radius + 0.235, radius + 0.235, 0.24, 16),
       'accent', side * (motorOuter + armWidth / 2), motorY, motorZ,
     );
     collar.rotation.z = Math.PI / 2;
@@ -606,7 +606,7 @@ export class Robot {
       [seat - 0.6, seat - 0.4, 1.56, 'panel'],
     ]) {
       const hub = this._mesh(
-        new THREE.CylinderGeometry(r, r, outer - inner, 16),
+        new THREE.CylinderGeometry(r, r, outer - inner, 12),
         material, side * (inner + outer) / 2, axleY, axleZ,
       );
       hub.rotation.z = Math.PI / 2;
@@ -774,7 +774,7 @@ export class Robot {
 function controllerShell(sections, recessed) {
   const positions = [];
   const triangles = [];
-  const steps = 10;
+  const steps = recessed ? 5 : 6;
   const count = 4 * (steps + 1);
   for (const [width, length, radius, y] of sections) {
     for (let corner = 0; corner < 4; corner++) {
@@ -787,7 +787,7 @@ function controllerShell(sections, recessed) {
         const cut = recessed && y <= 10.05;
         // Stop the curved corners inside the frame, beyond the port opening.
         const edge = corner % 2 === 0 ? i : steps - i;
-        const inset = cut ? Math.max(0, 1 - edge / 4) : 0;
+        const inset = cut ? Math.max(0, 1 - edge / 2) : 0;
         const k = positions.length / 3;
         // The lid narrows around the tab in front of the screen.
         const neck = recessed ? 0 : THREE.MathUtils.smoothstep(-z, 2.2, 4.3)
@@ -797,7 +797,7 @@ function controllerShell(sections, recessed) {
           * THREE.MathUtils.smoothstep(width, 7.12, 8.64);
         positions.push(x - sx * (inset * 0.66 + neck * 0.56), y - crown, z);
         if (k < count) continue;
-        const windowEdge = corner % 2 === 0 ? i >= steps - 2 : i < 2;
+        const windowEdge = corner % 2 === 0 ? i >= steps - 1 : i < 1;
         if (cut && (windowEdge || i === steps)) continue;
         const next = (k + 1) % count === 0 ? k + 1 - count : k + 1;
         triangles.push(k - count, k, next, k - count, next, next - count);
@@ -827,26 +827,21 @@ function armRail(width, height, span, overhang) {
   outline.bezierCurveTo(-neck, 2, -outer, 2.2, -outer, 0);
   return new THREE.ExtrudeGeometry(outline, {
     depth: height - 2 * bevel, bevelSize: bevel, bevelThickness: bevel,
-    bevelSegments: 1, curveSegments: 3,
+    bevelSegments: 1, curveSegments: 2,
   }).rotateX(Math.PI / 2).translate(0, height / 2, -span / 2);
 }
 
 // Rounded shoulders on the cylindrical ends of each arm.
 function housing(radius, width, bevel) {
   const half = width / 2;
-  const profile = [new THREE.Vector2(0, -half)];
-  const steps = bevel > 0.25 ? 2 : 1;
-  for (const sign of [-1, 1]) {
-    for (let i = 0; i <= steps; i++) {
-      const angle = (sign < 0 ? steps - i : i) * Math.PI / (2 * steps);
-      profile.push(new THREE.Vector2(
-        radius - bevel + bevel * Math.cos(angle),
-        sign * (half - bevel + bevel * Math.sin(angle)),
-      ));
-    }
-  }
-  profile.push(new THREE.Vector2(0, half));
-  return closedLathe(profile, 20);
+  return closedLathe([
+    new THREE.Vector2(0, -half),
+    new THREE.Vector2(radius - bevel, -half),
+    new THREE.Vector2(radius, -half + bevel),
+    new THREE.Vector2(radius, half - bevel),
+    new THREE.Vector2(radius - bevel, half),
+    new THREE.Vector2(0, half),
+  ], 16);
 }
 
 // Each profile ends on the axis. At each pole one triangle in every
@@ -920,8 +915,8 @@ function wheelPlate(radius, edge, seatX, side, offset, outside) {
   // One repeat of hubcap_outline.svg, sampled more densely at the
   // rounded return. Each pair is a fraction of a pitch and a radius in mm.
   const profile = [
-    [-0.47798, 41.364], [-0.20163, 44.329], [-0.10274, 45.159],
-    [0, 45.490], [0.08053, 45.318], [0.14199, 44.558],
+    [-0.47798, 41.364], [-0.34255, 42.770], [-0.20163, 44.329], [-0.10274, 45.159],
+    [0, 45.490], [0.08053, 45.318], [0.11352, 45.029], [0.14199, 44.558],
     [0.17291, 43.420], [0.21466, 40.009], [0.23131, 39.641], [0.26678, 39.414],
     [0.34420, 39.702],
   ];
@@ -934,8 +929,7 @@ function wheelPlate(radius, edge, seatX, side, offset, outside) {
       const lip = seatX + 0.02 + side * outside * Math.sin(phase * 2 * Math.PI) * curl / (2 * Math.PI);
       const rows = [
         [edge, side === outside ? hubScale(radius) * RIM_SCALE * 31.3 : 2],
-        // Only the outward-facing cap needs the extra rounded shoulder.
-        ...(side === outside ? [[edge - 0.055 * curl - 0.015, r - 0.19]] : []),
+        [edge - 0.055 * curl - 0.015, r - 0.19],
         [edge - 0.20 * curl - 0.105, r],
         [Math.min(lip, edge - 0.27 * curl - 0.20), r - 0.14],
         [seatX, 2],
@@ -1016,7 +1010,7 @@ function roundedBlock(width, height, depth, radius, bevel = 0, opening = null) {
     bevelThickness: bevel,
     bevelSegments: 1,
     // Reserve extra corner samples for the larger silhouettes.
-    curveSegments: radius >= 0.5 ? 2 : 1,
+    curveSegments: radius >= 0.7 ? 2 : 1,
   });
   // Extruded from the outline in x, y along +z: stood up and centred.
   geometry.rotateX(-Math.PI / 2);
