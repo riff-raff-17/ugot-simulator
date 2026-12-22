@@ -531,9 +531,8 @@ class FakeRobot(grpc.GenericRpcHandler):
         return device_pb2.GetLangResponse(code=0, lang="Global")
 
     def _get_device_model(self, request: Message, context) -> Message:
-        # The mecanum's answer is the robot's (docs/robot-behaviour.md ›
-        # Devices and model); the engineer vehicle's is the name the
-        # SDK checks for (ADR-0033).
+        # Each model's name in `mecanum.MODELS` is the robot's answer
+        # (docs/robot-behaviour.md › Devices and model).
         return device_pb2.DeviceModelResponse(name=self._simulation.model)
 
     def warn_once(self, key: str, message: str) -> None:
@@ -560,7 +559,7 @@ class FakeRobot(grpc.GenericRpcHandler):
         if path in mecanum.ARM_PATHS and self._simulation.model != mecanum.ARM_MODEL:
             log.warning(
                 "The simulated robot has no arm, so skipped: %s. To give it "
-                "one, choose Engineer vehicle in the Model list, under Robot in "
+                "one, choose Engineer in the Model list, under Robot in "
                 "the view.",
                 name,
                 extra=extra,

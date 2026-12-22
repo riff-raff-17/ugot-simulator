@@ -90,7 +90,7 @@ change through the view server
 the Keep position box
 ([0021](docs/decisions/0021-keep-position-box-in-the-view.md)), the
 robot's model
-([0033](docs/decisions/0033-the-engineer-vehicle-is-the-mecanum-with-an-arm.md)),
+([0033](docs/decisions/0033-the-engineer-is-the-mecanum-with-an-arm.md)),
 and the robot's screen, which a click on the panel's touches
 ([0035](docs/decisions/0035-the-view-shows-the-robots-screen-and-lights.md)),
 so it can change without changing the rest of the simulation.
@@ -152,9 +152,9 @@ so it can change without changing the rest of the simulation.
 - **Model**: the robot's build as the SDK names it (`mecanum`,
   `balance`, ...), which the `getDeviceModel` request reports, and
   the view's Model list chooses among those simulated.
-- **Engineer vehicle**: the model `engineer`, the mecanum with an
+- **Engineer**: the model `engineer`, the mecanum with an
   arm and a clamp on top
-  ([0033](docs/decisions/0033-the-engineer-vehicle-is-the-mecanum-with-an-arm.md)).
+  ([0033](docs/decisions/0033-the-engineer-is-the-mecanum-with-an-arm.md)).
 - **Arena**: the simulated floor with its walls, obstacles, props,
   tracks and cards.
 - **Arena file**: an arena written as JSON, which `ugot-sim --arena`
@@ -168,8 +168,8 @@ so it can change without changing the rest of the simulation.
 - **Prop**: a ball or cube in the arena, in one of the colours colour
   recognition names, which vision sees
   ([0016](docs/decisions/0016-colour-recognition-measures-props-from-a-picture.md)),
-  which blocks the robot as an obstacle does, and which the engineer
-  vehicle's clamp picks up
+  which blocks the robot as an obstacle does, and which the Engineer's
+  clamp picks up
   ([0034](docs/decisions/0034-the-clamp-holds-the-prop-its-jaws-close-on.md)).
 - **Track**: black tape on the arena's floor, as straight pieces
   between points, which line following follows
@@ -243,7 +243,7 @@ so it can change without changing the rest of the simulation.
 - [0030: A model just loaded is ready as late as the robot's](docs/decisions/0030-a-model-just-loaded-is-ready-as-late-as-the-robots.md)
 - [0031: Line following measures tracks from a picture of their own, from the near row](docs/decisions/0031-line-following-sees-tracks-from-the-near-row.md)
 - [0032: Faces, hands and text are cards reported whole; hands make the robot's thirteen gestures, with limits by gesture](docs/decisions/0032-hands-make-the-robots-gestures-with-limits-by-gesture.md)
-- [0033: The engineer vehicle is the mecanum with an arm, chosen in the view](docs/decisions/0033-the-engineer-vehicle-is-the-mecanum-with-an-arm.md)
+- [0033: The Engineer is the mecanum with an arm, chosen in the view](docs/decisions/0033-the-engineer-is-the-mecanum-with-an-arm.md)
 - [0034: The clamp holds the prop its jaws close on](docs/decisions/0034-the-clamp-holds-the-prop-its-jaws-close-on.md)
 - [0035: The simulator keeps the robot's screen and lights, and the view shows them](docs/decisions/0035-the-view-shows-the-robots-screen-and-lights.md)
 - [0036: The view answers at a name other than `localhost` only when it's on the network](docs/decisions/0036-the-view-answers-names-only-when-on-the-network.md)

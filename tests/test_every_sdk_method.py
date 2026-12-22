@@ -89,9 +89,12 @@ SDK_METHODS = sorted(
 # Longer than any wait the SDK makes itself in `SDK_METHODS`.
 CALL_TIMEOUT_S = 15
 
-# How a skipped request's warning begins, before the `UGOT` methods it
-# names.
-SKIPPED = "Not simulated yet, so skipped: "
+# A skipped request's warning, whether nothing simulates it or the
+# simulated robot has no arm, as far as the `UGOT` methods it names.
+SKIPPED = re.compile(
+    r"(?:Not simulated yet|The simulated robot has no arm), so skipped: "
+    r"(?P<methods>[\w, ]+)"
+)
 
 
 def call(got: ugot.UGOT, name: str, **arguments) -> None:
@@ -134,9 +137,9 @@ def call(got: ugot.UGOT, name: str, **arguments) -> None:
 def skipped(caplog) -> list[str]:
     """Returns the `UGOT` methods each skipped request's warning names."""
     return [
-        r.getMessage().removeprefix(SKIPPED).split(" (")[0].removesuffix(".")
+        found["methods"].rstrip()
         for r in caplog.records
-        if r.levelno == logging.WARNING and r.getMessage().startswith(SKIPPED)
+        if r.levelno == logging.WARNING and (found := SKIPPED.match(r.getMessage()))
     ]
 
 
@@ -157,6 +160,15 @@ def test_every_sdk_method_completes(got, caplog, name, request):
 
     for warned in skipped(caplog):
         assert names(warned, name), f"{name}'s warning names {warned}"
+
+
+# The arm's methods, on the mecanum, which has none.
+@pytest.mark.parametrize("name", [n for n in SDK_METHODS if "mechanical_" in n])
+def test_skipped_arm_method_is_named(got, caplog, name):
+    call(got, name)
+
+    [warned] = skipped(caplog)
+    assert names(warned, name), f"{name}'s warning names {warned}"
 
 
 # Wheel motor methods, which `SDK_ARGUMENTS`'s `id` drives as a wheel,

@@ -40,6 +40,8 @@ from ugot_simulator.arena import (
     Face,
     Hand,
     Junction,
+    Pose,
+    Prop,
     Text,
     arc_points,
 )
@@ -213,6 +215,8 @@ def test_model_list_changes_and_shows_the_simulators_model(page: Page, served):
     models = page.locator("#robot-model")
     expect(models).to_be_enabled()
     expect(models).to_have_value("mecanum")
+    # As the no-arm warning and the arm's examples call them.
+    expect(models.locator("option")).to_have_text(["Mecanum", "Engineer"])
 
     models.select_option("engineer")
     deadline = time.monotonic() + TIMEOUT_S
@@ -594,7 +598,8 @@ def change_trails(page: Page, old: str, new: str) -> None:
     """Has `page` load trails.js with `old`, which it has once, as `new`."""
 
     def changed(route):
-        body = route.fetch().text()
+        # With Windows' line endings, where Git checks files out with them.
+        body = route.fetch().text().replace("\r\n", "\n")
         assert body.count(old) == 1
         route.fulfill(body=body.replace(old, new), content_type="text/javascript")
 
@@ -2005,8 +2010,154 @@ def test_model_changed_elsewhere_keeps_the_garages_camera(page: Page, served):
     assert page.evaluate(distance) == pytest.approx(moved_cm, abs=0.5)
 
 
+# Resolves to how far from the middle of the garage's view the robot on
+# its turntable reaches, or, given a robot's `shape`, the robot of that
+# shape in its Colours picture: 1 at the edges, more beyond them.
+_ROBOT_REACH_IN_GARAGE = """async (shape) => {
+  const THREE = await import('three');
+  let { _robot: robot, _camera: camera } = shape ? {} : window.garage;
+  if (shape) {
+    const { Robot } = await import('./robot.js');
+    const { PICTURE_ASPECT, PICTURE_VIEWS } = await import('./garage.js');
+    robot = new Robot(shape);
+    const [position, target, fov] = PICTURE_VIEWS.whole(shape, robot.height);
+    camera = new THREE.PerspectiveCamera(fov, PICTURE_ASPECT, 1, 500);
+    camera.position.set(...position);
+    camera.lookAt(...target);
+  }
+  camera.updateMatrixWorld();
+  robot.object.updateMatrixWorld(true);
+  let reach = 0;
+  const point = new THREE.Vector3();
+  robot.object.traverseVisible((object) => {
+    if (!object.isMesh) return;
+    const corners = object.geometry.getAttribute('position');
+    for (let i = 0; i < corners.count; i++) {
+      point.fromBufferAttribute(corners, i).applyMatrix4(object.matrixWorld).project(camera);
+      reach = Math.max(reach, Math.abs(point.x), Math.abs(point.y));
+    }
+  });
+  if (shape) robot.dispose();
+  return reach;
+}"""
+
+
+@pytest.mark.parametrize("served", mecanum.MODELS, indirect=True)
+def test_garage_shows_the_whole_robot_on_every_tab(page: Page, served):
+    """The Trail tab moves the camera, and leaving it moves it back."""
+    _, simulation, *_ = served
+    page.evaluate(_KEEP_GARAGE)
+    open_garage(page)
+    page.wait_for_function("() => window.garage", timeout=TIMEOUT_S * 1000)
+    distance = "() => garage._camera.position.distanceTo(garage._controls.target)"
+    height = "() => garage._controls.target.y"
+
+    def aimed() -> tuple[float, float]:
+        page.evaluate(_TWO_FRAMES)
+        assert page.evaluate(_ROBOT_REACH_IN_GARAGE, None) < 1
+        return page.evaluate(distance), page.evaluate(height)
+
+    at_start = aimed()
+    show_part(page, "trail")
+    assert aimed()[0] > at_start[0] + 5
+    show_part(page, "scheme")
+    assert aimed() == pytest.approx(at_start, abs=0.5)
+    shape = view_server.arena_message(simulation)["robot"]
+    # A wheel's edge may just run off its picture.
+    assert page.evaluate(_ROBOT_REACH_IN_GARAGE, shape) < 1.05
+
+
+# Keeps the view's robot as `robot`, and, in `propsDrawn`, where each
+# frame drew the arena's props. A prop is `[x, y, height, turned]`: its
+# middle in the arena, in cm, and how far, in radians, it's turned from
+# the clamp's jaws, or from the arena without any.
+_KEEP_PROPS_DRAWN = """async ([widthCm, depthCm]) => {
+  const THREE = await import('three');
+  const { Robot } = await import('./robot.js');
+  const { setClamp } = Robot.prototype;
+  window.propsDrawn = [];
+  Robot.prototype.setClamp = function (...args) {
+    window.robot = this;
+    setClamp.apply(this, args);
+    const props = this.object.parent?.children.find((group) => group.userData.props);
+    if (!props) return;
+    const jaws = new THREE.Quaternion();
+    this.jaws?.getWorldQuaternion(jaws);
+    window.propsDrawn.push(props.userData.props.map(({ position, quaternion }) => [
+      position.x + widthCm / 2, depthCm / 2 - position.z, position.y,
+      quaternion.angleTo(jaws),
+    ]));
+  };
+}"""
+
+# Returns whether the last frame drew each prop in `places`, by its index,
+# within 0.1 cm of `[x, y, height]`.
+_PROPS_ARE_AT = """(places) => {
+  const drawn = window.propsDrawn.at(-1);
+  return drawn !== undefined && Object.entries(places).every(([index, place]) =>
+    place.every((cm, i) => Math.abs(drawn[index][i] - cm) < 0.1));
+}"""
+
+
 @pytest.mark.parametrize("served", ["engineer"], indirect=True)
-def test_engineer_vehicle_is_drawn_in_the_view_and_the_garage(page: Page):
+def test_props_are_drawn_in_the_jaws_and_where_theyre_put_down(page: Page, served):
+    server, simulation, clock, _ = served
+    reaching = (0, -20, -50)
+    lifted = (90, 45, -45)
+    _, ahead_cm, _ = mecanum.ARM.jaws_cm(reaching)
+    arena = Arena(
+        width_cm=200,
+        depth_cm=200,
+        wall_height_cm=15,
+        obstacles=(),
+        start=Pose(100, 100, 0),
+        props=(
+            Prop("cube", "blue", 100, 100 + ahead_cm, 5),
+            Prop("ball", "red", 40, 40, 4),
+        ),
+    )
+    left_alone = {1: [40, 40, 2]}
+
+    def expect_props_at(places: dict[int, list[float]]) -> None:
+        page.wait_for_function(
+            _PROPS_ARE_AT, arg=places | left_alone, timeout=TIMEOUT_S * 1000
+        )
+
+    page.evaluate(_KEEP_PROPS_DRAWN, [arena.width_cm, arena.depth_cm])
+    simulation.use_arena(arena)
+    expect_props_at({0: [100, 100 + ahead_cm, 2.5]})
+
+    simulation.move_clamp(close=False)
+    simulation.turn_joints_to(dict(enumerate(reaching)), 1)
+    clock.now_s += 1
+    simulation.move_clamp(close=True)
+    clock.now_s += mecanum.ARM.clamp_s
+    assert simulation.snapshot().held_prop == 0
+    simulation.turn_joints_to(dict(enumerate(lifted)), 1)
+    simulation.drive(mecanum.motion(0, 10, 0))
+    clock.now_s += 1
+    simulation.stop()
+    right_cm, ahead_cm, height_cm = mecanum.ARM.jaws_cm(lifted)
+    in_jaws = [100 + right_cm, 110 + ahead_cm, height_cm]
+    expect_props_at({0: in_jaws})
+    page.evaluate(_TWO_FRAMES)
+    held_turned = page.evaluate("() => propsDrawn.at(-1)[0][3]")
+    assert held_turned == pytest.approx(0, abs=1e-3)
+
+    # Its model changed, the robot has no jaws to draw it in, and lets go
+    # of it: it's never drawn back where the arena has it.
+    page.evaluate("() => { propsDrawn.length = 0; }")
+    clock.now_s += 0.5
+    server.set_model("mecanum")
+    expect_props_at({0: [*in_jaws[:2], 2.5]})
+    drawn = page.evaluate("() => propsDrawn.map((props) => props[0])")
+    assert all(
+        (x, y) == pytest.approx(tuple(in_jaws[:2]), abs=0.1) for x, y, *_ in drawn
+    )
+
+
+@pytest.mark.parametrize("served", ["engineer"], indirect=True)
+def test_engineer_is_drawn_in_the_view_and_the_garage(page: Page):
     """Its arm (ADR-0033) is drawn without errors, which `page` fails on."""
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
     open_garage(page)
@@ -2030,7 +2181,7 @@ _ARM_REACH = """async ([shape, armDeg]) => {
 
 @pytest.mark.parametrize("served", ["engineer"], indirect=True)
 def test_arm_is_drawn_with_each_joint_turned_the_robots_way(page: Page, served):
-    """docs/robot-behaviour.md › Engineer vehicle."""
+    """docs/robot-behaviour.md › Engineer."""
     _, simulation, *_ = served
     shape = view_server.arena_message(simulation)["robot"]
 
@@ -2040,7 +2191,7 @@ def test_arm_is_drawn_with_each_joint_turned_the_robots_way(page: Page, served):
     length_cm, width_cm = mecanum.OUTLINE_CM
     level, upright = reach(0, 0, 0), reach(0, 90, 0)
     # At 0, level and pointing forward; at 90, joint 2 stands it up.
-    assert level["ahead"] > length_cm
+    assert level["ahead"] > mecanum.ARM.jaws_cm((0, 0, 0))[1] > length_cm / 2
     assert upright["ahead"] == pytest.approx(length_cm / 2, abs=0.1)
     assert upright["up"] > level["up"] + 10
     # Joint 1 turns it left, and at negative angles right.
@@ -2075,13 +2226,34 @@ _JAWS = """async ([shape, armDeg, openCm]) => {
 
 
 @pytest.mark.parametrize("served", ["engineer"], indirect=True)
-@pytest.mark.parametrize("arm_deg", [(0, 90, 0), (30, -10, -70), (-60, 45, -45)])
+@pytest.mark.parametrize("arm_deg", [(0, 90, 0), (30, -20, -50), (-60, 45, -45)])
 def test_jaws_are_drawn_where_the_simulation_has_them(page: Page, served, arm_deg):
     _, simulation, *_ = served
     shape = view_server.arena_message(simulation)["robot"]
     jaws = page.evaluate(_JAWS, [shape, arm_deg, 5])
     assert jaws["at"] == pytest.approx(mecanum.ARM.jaws_cm(arm_deg), abs=1e-3)
     assert jaws["apart"] == pytest.approx(5, abs=1e-3)
+
+
+# Resolves to whether, with the clamp closed, each jaw of the robot of
+# `shape`, the `arena` event's `robot`, reaches its finger.
+_JAWS_REACH_FINGERS = """async (shape) => {
+  const THREE = await import('three');
+  const { Robot } = await import('./robot.js');
+  const robot = new Robot(shape);
+  robot.object.updateMatrixWorld(true);
+  const box = (object) => new THREE.Box3().setFromObject(object, true);
+  const reach = robot._fingers.map(({ finger, jaw }) => box(finger).intersectsBox(box(jaw)));
+  robot.dispose();
+  return reach;
+}"""
+
+
+@pytest.mark.parametrize("served", ["engineer"], indirect=True)
+def test_closed_jaws_are_drawn_on_the_fingers(page: Page, served):
+    _, simulation, *_ = served
+    shape = view_server.arena_message(simulation)["robot"]
+    assert page.evaluate(_JAWS_REACH_FINGERS, shape) == [True, True]
 
 
 def test_panel_hides_and_shows_with_the_view_taking_its_place(page: Page):

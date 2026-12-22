@@ -32,6 +32,19 @@ def test_answers_model_and_language_as_the_robot(got):
     assert (language.code, language.lang) == (0, "Global")
 
 
+def test_engineer_answers_its_model_and_drives_as_the_mecanum(
+    start_simulation, connect_sdk, caplog
+):
+    """docs/robot-behaviour.md › Devices and model."""
+    simulation = start_simulation(model="engineer")
+    got = connect_sdk()
+    assert got.DEVICE.getDeviceModel() == "engineer"
+
+    got.model_common_move(20, 0)
+    assert simulation.snapshot().motion.forward_cm_s == 20
+    assert not warnings(caplog)
+
+
 def test_unmodelled_request_warns_once_naming_the_methods_that_send_it(got, caplog):
     got.turn_servo_speed(7, 30)
     got.turn_servo_speed(7, 30)

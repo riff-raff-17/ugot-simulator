@@ -3,7 +3,7 @@ velocity and its wheels' speeds, its distance sensor and camera, and
 the handlers for its requests, its wheel motors', distance sensor's,
 camera's, vision models' and controller's gyro and attitude included,
 for the list of its devices, and for the joints and the clamp of the
-engineer vehicle's arm.
+Engineer's arm.
 
 Sizes and directions are the robot's: docs/robot-behaviour.md ›
 Mecanum robot.
@@ -37,26 +37,26 @@ if TYPE_CHECKING:
     from ugot_simulator.registered_faces import RegisteredFaces
 
 # The builds on this chassis, as `getDeviceModel` names them: the
-# mecanum, and the engineer vehicle, a mecanum with an arm on top,
+# mecanum, and the Engineer, a mecanum with an arm on top,
 # which drives as the mecanum does (ADR-0033). The simulator starts as
 # the first; the view chooses another.
 MODELS = ("mecanum", "engineer")
 # The one of `MODELS` with an arm.
 ARM_MODEL = "engineer"
 
-# The robot's length and width overall, without the engineer
-# vehicle's arm, which can reach past it (ADR-0033).
+# The robot's length and width overall, without the Engineer's
+# arm, which can reach past it (ADR-0033).
 OUTLINE_CM = (29.0, 21.0)
 HEIGHT_CM = 12.0
-# The engineer vehicle's arm, read off photos of one robot against the
-# wheels' measured size, until docs/robot-behaviour.md has it measured,
-# as it has `clamp_open_cm` and `clamp_s`.
+# The Engineer's arm: docs/robot-behaviour.md › Engineer.
+# `column_ahead_cm` and `clamp_right_cm` alone are read off photos of one
+# robot against the wheels' measured size, until they're measured.
 ARM = ArmShape(
     column_ahead_cm=2.5,
-    shoulder_ahead_cm=10.5,
-    shoulder_height_cm=15,
-    upper_arm_cm=7,
-    forearm_cm=12.15,
+    shoulder_ahead_cm=6.6,
+    shoulder_height_cm=17.2,
+    upper_arm_cm=9.5,
+    forearm_cm=11.7,
     clamp_right_cm=0,
     clamp_open_cm=8,
     clamp_s=0.5,
@@ -89,6 +89,15 @@ _DEVICES = (
     ("motor", WHEEL_IDS.rf, "V2.1.7_S_20230529"),
     ("Infrared", DISTANCE_SENSOR_ID, "V1.1.8"),
 )
+# Those `ARM_MODEL` lists besides, after them: the joints' servos and the
+# clamp (docs/robot-behaviour.md › Engineer). `servo` is the SDK's
+# name for the type, in `get_peripheral_devices_list`'s docstring.
+_ARM_DEVICES = (
+    ("servo", 51, "V2.1.9_T_20231110"),
+    ("servo", 52, "V2.1.9_T_20231110"),
+    ("servo", 53, "V2.1.9_T_20231110"),
+    ("Clamp", 51, "V1.2.7"),
+)
 
 # Standard gravity, in m/s², which the controller's accelerometer reads
 # flat and still (ADR-0012).
@@ -119,11 +128,20 @@ _SERVICE = "/ModelPackage.ModelServiceGrpc"
 _SERVO_SERVICE = "/ServoPackage.ServoServiceGrpc"
 _SENSOR_SERVICE = "/SensorPackage.SensorServiceGrpc"
 _DEVICE_SERVICE = "/DevicePackage.DeviceServiceGrpc"
-# The requests that only `ARM_MODEL` answers.
+# The arm's requests, which a model without one can't answer.
 _JOINTS_PATH = f"{_SERVO_SERVICE}/roboticArmSetJointPosition"
 _CLAMP_PATH = f"{_SERVO_SERVICE}/controlSingleClamp"
 _CLAMP_STATUS_PATH = f"{_SERVO_SERVICE}/getClampStatus"
-ARM_PATHS = frozenset({_JOINTS_PATH, _CLAMP_PATH, _CLAMP_STATUS_PATH})
+ARM_PATHS = frozenset(
+    {
+        _JOINTS_PATH,
+        _CLAMP_PATH,
+        _CLAMP_STATUS_PATH,
+        # Not simulated for `ARM_MODEL` either yet (ADR-0033).
+        f"{_SERVO_SERVICE}/roboticArmRestory",
+        f"{_SERVO_SERVICE}/roboticArmMoveToTargetPostion",
+    }
+)
 # What the SDK sends to open and close the clamp, and reads its status as.
 _CLAMP_OPEN, _CLAMP_CLOSED = 0, 1
 
@@ -324,14 +342,16 @@ class _Handlers:
         return servo_pb2.ServoRotateResponse()
 
     def stop_motors(self, request: Message, context) -> Message | None:
-        # `is_all` leaves the arm's joints turning, and its clamp: the SDK
-        # sends it as a program ends, and whether the robot's arm stops
+        # `is_all`, which the SDK also sends as a program ends, stops the
+        # arm's joints too, but not its clamp, as whether the robot's stops
         # isn't known (ADR-0033). No other servos are simulated.
         wheels = (
             range(len(WHEEL_IDS)) if request.is_all else _wheels(request.servo_list)
         )
         if wheels is None:
             return None
+        if request.is_all:
+            self._simulation.stop_joints()
         self._simulation.turn_wheels(dict.fromkeys(wheels, 0.0))
         return servo_pb2.ServoCommonResponse()
 
@@ -372,7 +392,7 @@ class _Handlers:
         )
 
     # Answered straight away, with the joints still turning
-    # (docs/robot-behaviour.md › Engineer vehicle).
+    # (docs/robot-behaviour.md › Engineer).
     def turn_joints(self, request: Message, context) -> Message | None:
         if self._simulation.model != ARM_MODEL or not request.params:
             return None
@@ -386,7 +406,7 @@ class _Handlers:
         return servo_pb2.ServoCommonResponse()
 
     # Answered straight away, with the clamp still moving
-    # (docs/robot-behaviour.md › Engineer vehicle).
+    # (docs/robot-behaviour.md › Engineer).
     def move_clamp(self, request: Message, context) -> Message | None:
         if self._simulation.model != ARM_MODEL:
             return None
@@ -444,9 +464,12 @@ class _Handlers:
         # No serial numbers: a robot's are its own. The SDK reads the
         # devices under every key of `data`, and drops the keys and each
         # device's `status`, so which the robot sends isn't known.
+        listed = _DEVICES
+        if self._simulation.model == ARM_MODEL:
+            listed += _ARM_DEVICES
         devices = [
             device_pb2.DeviceInfo(deviceId=str(device_id), type=kind, firmware=firmware)
-            for kind, device_id, firmware in _DEVICES
+            for kind, device_id, firmware in listed
         ]
         return device_pb2.DeviceListResponse(
             data={"devices": device_pb2.DeviceListInfo(device_list=devices)}

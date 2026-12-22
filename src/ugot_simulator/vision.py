@@ -262,11 +262,10 @@ def colour_answer(simulation: Simulation, camera_: Camera) -> str:
     """Returns what colour recognition answers for `camera_` on the
     robot `simulation` moves now: the `data` of its inference, as JSON.
     """
+    arena, pose = simulation.arena_and_pose()
     seen = [
         item
-        for item in camera.seen_props(
-            simulation.arena_now, simulation.snapshot().pose, camera_
-        )
+        for item in camera.seen_props(arena, pose, camera_)
         if min(item.box[2:]) >= LEAST_SIZE_PX
     ]
     if not seen:
@@ -291,8 +290,7 @@ def line_answer(simulation: Simulation, camera_: Camera) -> str:
     on the robot `simulation` moves now: the `data` of its inference, as
     JSON (ADR-0031).
     """
-    arena = simulation.arena_now
-    pose = simulation.snapshot().pose
+    arena, pose = simulation.arena_and_pose()
     shown = camera.seen_tracks(arena, pose, camera_, _LINE_SCALE)
     near = _track_x(shown, LINE_NEAR_ROW_PX)
     far = _track_x(shown, LINE_FAR_ROW_PX)
@@ -316,10 +314,10 @@ def apriltag_answer(simulation: Simulation, camera_: Camera) -> str:
     robot `simulation` moves now: the `data` of its inference, as JSON
     (ADR-0018).
     """
-    pose = simulation.snapshot().pose
+    arena, pose = simulation.arena_and_pose()
     eye, right, up, ahead = camera.lens(pose, camera_)
     tags = []
-    for card in camera.seen_tags(simulation.arena_now, pose, camera_):
+    for card in camera.seen_tags(arena, pose, camera_):
         tag = card.picture
         assert isinstance(tag, Tag)
         middle = card.face_point(0, card.height_cm() / 2)
@@ -365,9 +363,8 @@ def face_answer(simulation: Simulation, camera_: Camera, faces: RegisteredFaces)
     `simulation` moves now, naming the people registered in `faces`: the
     `data` of its inference, as JSON (ADR-0032).
     """
-    shown = _faces_shown(
-        simulation.arena_now, simulation.snapshot().pose, camera_, MOST_FACE_TURN_DEG
-    )
+    arena, pose = simulation.arena_and_pose()
+    shown = _faces_shown(arena, pose, camera_, MOST_FACE_TURN_DEG)
     if not shown:
         return "null"
     answer = []
@@ -388,12 +385,8 @@ def face_attribute_answer(simulation: Simulation, camera_: Camera) -> str:
     `simulation` moves now: the `data` of its inference, as JSON
     (ADR-0032).
     """
-    shown = _faces_shown(
-        simulation.arena_now,
-        simulation.snapshot().pose,
-        camera_,
-        MOST_FACE_ATTRIBUTE_TURN_DEG,
-    )
+    arena, pose = simulation.arena_and_pose()
+    shown = _faces_shown(arena, pose, camera_, MOST_FACE_ATTRIBUTE_TURN_DEG)
     if not shown:
         return "null"
     return json.dumps(
@@ -452,10 +445,10 @@ def gesture_answer(simulation: Simulation, camera_: Camera) -> str:
     `MOST_HAND_TURN_DEG`). A heart's second hand's key points are its
     `keypoints_2` (ADR-0032).
     """
-    pose = simulation.snapshot().pose
+    arena, pose = simulation.arena_and_pose()
     eye, _, _, ahead = camera.lens(pose, camera_)
     largest: tuple[float, dict] | None = None
-    for card in camera.seen_hands(simulation.arena_now, pose, camera_):
+    for card in camera.seen_hands(arena, pose, camera_):
         hand = card.picture
         assert isinstance(hand, Hand)
         corners = camera.hand_box(card)
@@ -494,12 +487,12 @@ def text_answer(simulation: Simulation, camera_: Camera) -> str:
     lines whose capitals share a height in the picture, the right one
     first (ADR-0032).
     """
-    pose = simulation.snapshot().pose
+    arena, pose = simulation.arena_and_pose()
     eye, _, _, ahead = camera.lens(pose, camera_)
     # Each line reported: its capitals' top and bottom in the picture, the
     # middle of its capitals across, and its text.
     shown: list[tuple[float, float, float, str]] = []
-    for card in camera.seen_texts(simulation.arena_now, pose, camera_):
+    for card in camera.seen_texts(arena, pose, camera_):
         text = card.picture
         assert isinstance(text, Text)
         corners = camera.text_box(card)
@@ -538,10 +531,10 @@ def pose_answer(simulation: Simulation, camera_: Camera) -> str:
     `MOST_BODY_TURN_DEG`). A joint in the picture is given where it is,
     hidden or not (ADR-0039).
     """
-    pose = simulation.snapshot().pose
+    arena, pose = simulation.arena_and_pose()
     eye, _, _, ahead = camera.lens(pose, camera_)
     people: list[tuple[float, dict]] = []
-    for card, joints_shown in camera.seen_bodies(simulation.arena_now, pose, camera_):
+    for card, joints_shown in camera.seen_bodies(arena, pose, camera_):
         body = card.picture
         assert isinstance(body, Body)
         middle = card.face_point(0, card.height_cm() / 2)

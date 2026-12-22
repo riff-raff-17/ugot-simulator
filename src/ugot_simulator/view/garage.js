@@ -33,7 +33,7 @@ const TURNTABLE = { radius: 24, height: 1.2 };
 // The camera: where it starts, and where it looks, in cm from the
 // turntable's centre on the floor, for a robot `CAMERA_FOR_HEIGHT` high;
 // and how near and far it may go. For each cm a robot is taller, such as
-// the engineer vehicle with its arm up, the camera looks
+// the Engineer with its arm up, the camera looks
 // `CAMERA_FOR_TALLER.up` cm higher and stands `CAMERA_FOR_TALLER.away` cm
 // further off, so it all shows.
 const CAMERA_START = [42, 30, 42];
@@ -84,16 +84,22 @@ const PARTS = {
 };
 // A picture's width over its height.
 export const PICTURE_ASPECT = 4 / 3;
-// Where pictures are taken from, for a robot of `shape`, in cm in the
-// robot's frame (robot.js's header), on the turntable: the camera's
-// position, the point it looks at, and its vertical field of view in
-// degrees. All but `behind` look from the front left; `wheel` looks at
+// Where pictures are taken from, for a robot of `shape`, `height` cm high,
+// in cm in the robot's frame (robot.js's header), on the turntable: the
+// camera's position, the point it looks at, and its vertical field of view
+// in degrees. All but `behind` look from the front left; `whole` from
+// further off the taller the robot, so its arm shows; `wheel` looks at
 // the front left wheel's outer face, square on. `above` looks at the
 // robot's top and back, where toppers go, taking in each topper whole
 // (`test_each_topper_is_whole_in_its_picture`) and letting the wheels
 // run off its edges. `behind` looks at the trail on the rolling road.
 export const PICTURE_VIEWS = {
-  whole: () => [[-45, 40, -45], [0, 4, 0], 20],
+  whole: (shape, height) => {
+    const taller = Math.max(0, height - CAMERA_FOR_HEIGHT);
+    const look = 4 + 0.45 * taller;
+    const off = 1 + taller / 35;
+    return [[-45 * off, look + 36 * off, -45 * off], [0, look, 0], 20];
+  },
   above: () => [[-45, 55, -40], [0, 14, 5], 17],
   block: () => [[-30, 26, -30], [0, 8, 0], 18],
   behind: () => [[-34, 46, 62], [0, 2, 15], 36],
@@ -388,7 +394,7 @@ export class Garage {
       console.warn('A picture\'s look could not be built, so it shows the robot without one.', error);
       robot = new Robot(this._shape);
     }
-    const [position, target, fov] = PICTURE_VIEWS[PARTS[this._part].view](this._shape);
+    const [position, target, fov] = PICTURE_VIEWS[PARTS[this._part].view](this._shape, robot.height);
     const camera = this._pictureCamera;
     camera.fov = fov;
     camera.updateProjectionMatrix();

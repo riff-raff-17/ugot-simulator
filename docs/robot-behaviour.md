@@ -86,7 +86,8 @@ here is tested on one before it's relied on.
 - A device's ID is its port number followed by its place in the chain
   on that port: 12 is the second device on port 1.
 - A robot built as a mecanum answers `getDeviceModel` with the name
-  `mecanum`, and `getLanguage` with code 0 and language `Global`.
+  `mecanum`, and one built as an Engineer with `engineer`. The
+  mecanum answers `getLanguage` with code 0 and language `Global`.
 
 ## Mecanum robot
 
@@ -166,32 +167,72 @@ on top. Both faces are 18 ahead of the back of the controller block,
 the camera's centre 7.5 above the floor and the distance sensor's 3.
 The readings above were taken with the distance sensor on top.
 
-## Engineer vehicle
+## Engineer
 
 The mecanum's chassis, with an arm on top of the controller, in front
 of its screen: a column it turns on, then a shoulder and an elbow that
 raise it, a wrist, and a clamp whose two fingers meet at the tip. In
 photos of one robot, it stands straight up above the camera, the clamp
-in line with the robot's middle. Of its sizes, only how far the clamp
-opens is measured.
+in line with the robot's middle. The readings on stopping, the clamp's
+status, the arm's lengths and the devices are from one robot, on robot
+software 1.15.2.1C with `ugot` 0.2.13.
+
+### Joints
 
 The arm's joints, by `mechanical_joint_control` and
 `mechanical_single_joint_control`, in degrees:
 
-| Joint          | Range      | At 0                       | Positive turns it |
-|----------------|------------|----------------------------|-------------------|
-| 1, the column  | -90 to 90  | facing forward             | left              |
-| 2, the shoulder| -80 to 110 | level                      | up                |
-| 3, the elbow   | -90 to 90  | in line with the upper arm | up                |
+| Joint           | At 0                       | Positive turns it |
+|-----------------|----------------------------|-------------------|
+| 1, the column   | facing forward             | left              |
+| 2, the shoulder | level                      | up                |
+| 3, the elbow    | in line with the upper arm | up                |
 
 With all three at 0, the arm points straight out in front. Both methods
-return straight away, with the arm still moving. Switched on, the arm
-stays where it was left.
+return straight away, in about 0.02 s, with the arm still moving. Sent
+again partway, they turn the arm from where it is, straight away.
+Switched on, the arm stays where it was left.
+
+`stop_all_servos`, sent 1 s into a 3 s rise, stopped the arm where it
+was, and was answered after 0.53 s. The SDK sends the same request when
+a program ends. What it does to the clamp wasn't tested.
+
+### Clamp
 
 `mechanical_clamp_close` and `mechanical_clamp_release` return straight
-away too. The clamp takes about 0.5 s from fully open to closed, and is
-closed when the robot is switched on. Fully open, on one robot, its
-jaws are about 8 cm apart and the ends of its fingers about 10 cm.
+away too, in about 0.02 s. The clamp takes about 0.5 s from fully open
+to closed (on another robot, under 0.5 s), and is closed when the robot
+is switched on. Fully open, on one robot, its jaws are about 8 cm apart
+and the ends of its fingers about 10 cm; a 4 cm and a 5 cm prop both fit
+between them.
+
+`mechanical_get_clamp_status` reads 1 closed, closed on a cube
+included, and 0 open.
+
+### Arm lengths
+
+Where the jaws were, by a ruler, in centimetres ahead of the front
+wheels' tips, which are 14.5 ahead of the robot's centre, and above the
+surface it stood on, with the joints at each of these angles; and where
+the lengths below put them:
+
+| Joints 1, 2, 3 | Ahead, measured | Up, measured | Ahead, worked out | Up, worked out |
+|----------------|-----------------|--------------|-------------------|----------------|
+| 0, 90, 0       | -9.5            | 37           | -7.9              | 38.4           |
+| 0, 0, 0        | 14.5            | 19           | 13.3              | 17.2           |
+| 0, 45, -45     | 10              | 24           | 10.5              | 23.9           |
+| 0, 30, -90     | 7               | 11.5         | 6.2               | 11.8           |
+
+The lengths that fit them best: the shoulder's axis 6.6 ahead of the
+robot's centre and 17.2 above the floor, 9.5 from it to the elbow's, and
+11.7 from there to where the jaws meet. They put the jaws within 2 cm of
+each reading, about as close as the ruler was read.
+
+### Arm devices
+
+It lists ten devices: the mecanum's six ([Devices](#devices)), three
+servos (IDs 51, 52 and 53, firmware `V2.1.9_T_20231110`), and the clamp
+(type `Clamp`, ID 51, firmware `V1.2.7`).
 
 ## Controller
 

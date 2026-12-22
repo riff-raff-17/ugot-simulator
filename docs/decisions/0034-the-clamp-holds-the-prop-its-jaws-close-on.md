@@ -4,12 +4,13 @@ Status: Proposed
 
 ## Context
 
-The engineer vehicle's arm ([0033](0033-the-engineer-vehicle-is-the-mecanum-with-an-arm.md))
+The Engineer's arm ([0033](0033-the-engineer-is-the-mecanum-with-an-arm.md))
 ends in a clamp, which students pick balls and cubes up with. What is
 known of it is in [Robot behaviour](../robot-behaviour.md): its requests
-return straight away, how far it opens and how fast it closes, and that
-it's closed when the robot is switched on. What its status reads with
-something in it, and how well it grips, aren't known.
+return straight away, how far it opens and how fast it closes, that
+it's closed when the robot is switched on, and that its status reads 1
+closed, with a cube in it too, and 0 open. How well it grips isn't
+known.
 
 The simulation has no physics engine
 ([0003](0003-ideal-motion-no-physics-engine.md)), and until now an
@@ -28,19 +29,21 @@ the robot all read them from the arena.
   wherever the arm and the robot go, until the clamp opens, a program
   starts (unless Keep position
   ([0021](0021-keep-position-box-in-the-view.md)) is ticked), or the
-  model changes. It never slips.
+  model changes, which leaves the clamp closed, as it starts. It never
+  slips.
 - Let go of, it stands on the floor straight under the jaws, square to
   the walls, from any height. With no room there, because of a wall, a
   box, another prop, a card or the robot, it stands at the nearest place
-  with room.
-- The simulation keeps `arena`, as it was read, and `arena_now`, with
-  each prop where it was put down and without the one in the clamp.
-  Vision, the camera's pictures, the distance sensor and blocking read
-  `arena_now`, so a prop put down counts for them all, and one in the
-  clamp for none. The view is sent what has moved with each state, not a
-  new arena.
-- `mechanical_get_clamp_status` answers what the clamp was last told: 1
-  for closed, as it starts, and with a prop in it, and 0 for open.
+  with room. With no room anywhere, the clamp stays closed on it.
+- The simulation keeps `arena`, as it was read, and the arena as it is
+  now, with each prop where it was put down and without the one in the
+  clamp. Vision, the camera's pictures, the distance sensor and blocking
+  read the second, so a prop put down counts for them all, and one in
+  the clamp for none. Vision and the camera take it together with the
+  robot's pose, from one moment (`Simulation.arena_and_pose`). The view
+  is sent what has moved with each state, not a new arena.
+- `mechanical_get_clamp_status` answers 1 for a clamp closed or closing,
+  as it starts, and with a prop in it, and 0 for one open or opening.
 
 ## Alternatives rejected
 
@@ -68,5 +71,4 @@ the robot all read them from the arena.
 
 ## Revisit if
 
-- The robot's status with something in the clamp isn't 1.
 - Students want to stack cubes.

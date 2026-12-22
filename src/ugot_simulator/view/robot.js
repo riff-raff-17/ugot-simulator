@@ -2,7 +2,7 @@
 // size, not a copy of UBTECH's design (ADR-0005): the parts it's built
 // from (the controller, four motors on arms, the wheels, the camera and
 // the distance sensor) where they sit on the robot, in flat colours,
-// without its logos, styling or detail. Built as the engineer vehicle,
+// without its logos, styling or detail. Built as the Engineer,
 // it has an arm on top (ADR-0033).
 //
 // In the robot's own frame, as in the scene (arena.js): forward is -z,
@@ -61,10 +61,10 @@ const LIGHT_STRIP = {
 // The halos' pictures, in pixels per cm.
 const GLOW_PX_PER_CM = 24;
 
-// The engineer vehicle's arm (ADR-0033), in cm, standing up as in the
-// photos its sizes are read off, against the wheels' measured size, until
-// docs/robot-behaviour.md has them measured. Where its joints and its
-// jaws are is the `robot`'s `arm`, `ArmShape` in simulation.py.
+// The Engineer's arm (ADR-0033), in cm, standing up as in the
+// photos its parts' sizes are read off, against the wheels' measured size.
+// Where its joints and its jaws are is the `robot`'s `arm`, `ArmShape` in
+// simulation.py.
 // `Robot.setArmAngles` turns its joints from there.
 const ARM = {
   // The column the arm turns on, on the controller's dark top: its
@@ -91,11 +91,12 @@ const ARM = {
   // along z, its corners seen from the front rounded to `radius`.
   wrist: { width: 3.4, height: 6, depth: 4.4, above: 1.6, radius: 1.6 },
   // The clamp's two fingers, up from the wrist's top: how far apart they
-  // are at the wrist and, closed, at their tips, and how far their tips
-  // are past the jaws' middles.
-  clamp: { apartBase: 2.4, apartTip: 1.65, past: 0.7 },
-  // Each jaw, inside a finger's tip.
-  jaw: { width: 0.45, height: 2.2, depth: 1.3 },
+  // are at the wrist and, closed, at their tips; how far their tips are
+  // past the jaws' middles; and how far their feet go down into the wrist,
+  // whose rounded top is lower there than in its middle.
+  clamp: { apartBase: 2.4, apartTip: 1.65, past: 0.7, root: 0.8 },
+  // Each jaw, inside a finger's tip, and wide enough to reach it.
+  jaw: { width: 0.7, height: 2.2, depth: 1.3 },
 };
 
 // Rollers on each wheel, as on the robot.
@@ -327,7 +328,7 @@ export class Robot {
 
     // An arrow on the top, pointing forward, to show the heading from
     // above. The robot has none. Its back edge is `arrowBack` behind
-    // the panel's centre. The engineer vehicle's arm stands where
+    // the panel's centre. The Engineer's arm stands where
     // its point would be, and shows the heading itself.
     const arrowBack = 1.5;
     if (shape.model !== 'engineer') {
@@ -472,7 +473,7 @@ export class Robot {
     this.object.add(this._beam);
   }
 
-  // The engineer vehicle's arm, as `ARM` gives it: a column on the
+  // The Engineer's arm, as `ARM` gives it: a column on the
   // controller's top, a bracket out to the shoulder, the upper arm up to
   // the elbow, the wrist, and the clamp's fingers at the top. Each part
   // is in the group of the last joint that moves it.
@@ -599,7 +600,8 @@ export class Robot {
       const finger = new THREE.Group();
       finger.position.set(clampX + (side * clamp.apartBase) / 2, wristTop, shoulderZ);
       finger.add(this._mesh(
-        new THREE.BoxGeometry(0.35, length, 1.1), 'dark', 0, length / 2, 0,
+        new THREE.BoxGeometry(0.35, length + clamp.root, 1.1),
+        'dark', 0, (length - clamp.root) / 2, 0,
       ));
       onEnd.add(finger);
       const jawMesh = this._mesh(

@@ -1,10 +1,10 @@
-# 0033: The engineer vehicle is the mecanum with an arm, chosen in the view
+# 0033: The Engineer is the mecanum with an arm, chosen in the view
 
 Status: Proposed
 
 ## Context
 
-The engineer vehicle is the mecanum chassis with an arm on top of
+The Engineer is the mecanum chassis with an arm on top of
 the controller: three joints and a clamp (seen on one robot; see
 [Robot behaviour](../robot-behaviour.md)). The SDK names it `engineer`
 (`E_Model.ChassisMode`), and it checks what `getDeviceModel` answers
@@ -14,18 +14,19 @@ methods send them for any model: the SDK drives it as a mecanum. The
 arm and clamp have methods of their own, `mechanical_...`, sent to the
 servo service.
 
-Which way each joint turns, that its requests don't wait for the move,
-and that the arm stays where it was left when switched on are in
-[Robot behaviour](../robot-behaviour.md). Not known yet: which devices
-the arm lists, what a reset does, where `mechanical_move_axis` measures
-from, and whether a program ending, or a second
-request, stops a joint partway. Nothing is built on a guess
+Which way each joint turns, how long the arm is, that its requests
+don't wait for the move, that a second one turns a joint from where it
+is, that `stop_all_servos` stops the arm where it is, that the arm stays
+where it was left when switched on, and which devices it lists are in
+[Robot behaviour](../robot-behaviour.md). Not known yet: what a reset
+does, where `mechanical_move_axis` measures from, and what
+`stop_all_servos` does to the clamp. Nothing is built on a guess
 (CONTRIBUTING.md › Robot tests).
 
 ## Decision
 
 - The simulator starts as the mecanum. The view's Model list, under
-  Robot, makes it the engineer vehicle, or the mecanum again, while
+  Robot, makes it the Engineer, or the mecanum again, while
   the simulator runs, from a page on this computer only, as Keep position
   ([0021](0021-keep-position-box-in-the-view.md)) is (invariant:
   edits-from-this-computer). The robot stays where it is, and every
@@ -33,11 +34,14 @@ request, stops a joint partway. Nothing is built on a guess
   arena again would draw it all again, and put back an arena file a
   student was choosing or deleting.
 - It drives, senses and sees as the mecanum does, with the mecanum's
-  outline, sensors, camera and list of devices, and answers
-  `getDeviceModel` with `engineer`, the name the SDK checks for.
-- The view draws the arm from simple shapes (ADR-0005), standing up as
-  in the photos its sizes are read off, scaled by the wheels' measured
-  size, until the sizes are measured.
+  outline, sensors and camera, and answers `getDeviceModel` with
+  `engineer`, as the robot does. It lists the mecanum's devices, then the
+  arm's three servos and its clamp.
+- The view draws the arm from simple shapes (ADR-0005), its joints and
+  jaws where the measured lengths put them: the shoulder 6.6 cm ahead of
+  the robot's centre and 17.2 cm above the floor, 9.5 cm from it to the
+  elbow, and 11.7 cm on to the jaws. The sizes of its parts are read off
+  photos, scaled by the wheels' measured size, until they're measured.
 - `mechanical_joint_control` and `mechanical_single_joint_control` turn
   the arm's joints, each steadily from where it is to its angle over the
   request's time, ideally
@@ -47,19 +51,19 @@ request, stops a joint partway. Nothing is built on a guess
   program starts, unless Keep position
   ([0021](0021-keep-position-box-in-the-view.md)) is ticked: the robot's
   stays where it was left, so it has no start of its own.
-- Until a robot test shows otherwise, a joint turned again partway goes
-  on from where it is, and `stop_all_servos`, which the SDK also sends
-  when a program ends, leaves the joints turning.
+- A joint turned again partway goes on from where it is.
+  `stop_all_servos`, which the SDK also sends when a program ends, stops
+  the joints where they are, as the robot's does. It leaves the clamp
+  moving until a robot test shows what the robot's does.
 - The arm is only drawn: it passes through walls, things, the floor and
   the robot, and the robot is blocked where the mecanum is.
-- On the mecanum, the joints' requests are skipped, with a warning that
-  says how to choose the engineer vehicle.
+- On the mecanum, the arm's requests are skipped, with a warning that
+  says how to choose the Engineer.
 - The clamp picks props up: see
   [0034](0034-the-clamp-holds-the-prop-its-jaws-close-on.md).
 - The arm's other requests get default answers and skipped-call
   warnings (invariant: every-request-answered) until a robot test shows
-  what they do, and the arm's devices join the list of devices once a
-  robot lists them.
+  what they do.
 
 ## Alternatives rejected
 
@@ -74,22 +78,24 @@ request, stops a joint partway. Nothing is built on a guess
   ([0026](0026-other-computers-can-watch-the-view-alone-within-limits.md)).
 - Choosing it by what a program calls, such as `mechanical_...`: the
   SDK asks the robot its model, so a program can't say which it is, and
-  a mecanum program would turn into an engineer vehicle mid-run.
+  a mecanum program would turn into an Engineer mid-run.
 - An arm on every mecanum: the mecanum has none, and would answer
   `getDeviceModel` with the wrong name.
-- A module of its own for the engineer vehicle's chassis: it would
+- A module of its own for the Engineer's chassis: it would
   copy the mecanum's, which the SDK drives it as.
 - Guessing at the arm's reset or `mechanical_move_axis`:
   students would tune programs to a guess.
-- Ending the joints' turns at `stop_all_servos`: a program that ends with
-  an arm movement, which returns straight away, would hardly move it.
+- Leaving the joints turning at `stop_all_servos`, so a program that ends
+  with an arm movement, which returns straight away, finishes it: on the
+  robot it barely moves the arm, and students would find that out only
+  there.
 - Blocking the robot by the arm: the arena blocks a flat outline the
   same at every height, so an arm held above a box would be stopped by
   it.
 
 ## Consequences
 
-- A student with an engineer vehicle chooses it in the view, sees
+- A student with an Engineer chooses it in the view, sees
   its shape, drives it as on the robot and turns its arm's joints.
   Programs that use the rest of the arm run, and the view says which
   calls were skipped.
@@ -98,20 +104,19 @@ request, stops a joint partway. Nothing is built on a guess
   isn't in the robot's camera picture, even lowered in front of the
   camera, where the robot's would be.
 - Lowered all the way, the arm is drawn through the floor, and level, it
-  reaches about 16 cm past the robot's front.
-- `getDeviceModel`'s `engineer` rests on the SDK's code until a robot's
-  answer is recorded.
+  reaches about 14 cm past the robot's front.
+- A program must wait for its last arm movement, as with `time.sleep()`,
+  or it ends with the arm stopped partway, as on the robot.
 - The simulator always starts as the mecanum: a student with an
-  engineer vehicle chooses it again after each start.
+  Engineer chooses it again after each start.
 - A program running when the model changes keeps the model the SDK
   read, which it reads once; it drives the same either way, as the SDK
   sends the mecanum's requests for both.
 
 ## Revisit if
 
-- A robot test shows what the arm's other requests do, or that a joint
-  turned again or a program ending does something else.
-- An engineer vehicle answers `getDeviceModel` with another name.
+- A robot test shows what the arm's other requests do, or what
+  `stop_all_servos` does to the clamp.
 - Students miss the arm being blocked, or showing in the camera's view.
-- Students with an engineer vehicle find choosing it after each start
+- Students with an Engineer find choosing it after each start
   a chore.

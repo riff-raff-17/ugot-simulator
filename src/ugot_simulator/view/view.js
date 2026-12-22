@@ -30,8 +30,8 @@ const FOLLOW_ABOVE_CM = 75;
 const FOLLOW_AHEAD_CM = 20;
 const FOLLOW_RATE = 4;
 
-// What the Model list calls each of the `arena` event's `models`; any
-// other goes by its own name.
+// What the Model list calls each of the `arena` event's `models`, as
+// `FakeRobot._warn_once` does; any other goes by its own name.
 const MODEL_NAMES = { mecanum: 'Mecanum', engineer: 'Engineer' };
 
 const elements = Object.fromEntries(
@@ -970,16 +970,18 @@ class View {
   // Places the arena's props as `Snapshot` in simulation.py has them:
   // the one at index `held` in the clamp, square to its jaws, unless it's
   // `null`, and each of `moved` where the robot put it down. Requires the
-  // robot to be placed.
+  // robot to be placed. For `DRAW_DELAY_S` after a model change, the
+  // robot is drawn without its clamp from states that still have `held`
+  // in it: it stays where it was last drawn, until they have it put down.
   _placeProps(held, moved) {
     const arena = this._arena;
     const meshes = this._arenaGroup.userData.props;
     const places = new Map(moved.map(([index, x, y]) => [index, [x, y]]));
     meshes.forEach((mesh, i) => {
       const prop = arena.props[i];
-      if (i === held && this._robot.jaws) {
-        this._robot.jaws.getWorldPosition(mesh.position);
-        this._robot.jaws.getWorldQuaternion(mesh.quaternion);
+      if (i === held) {
+        this._robot.jaws?.getWorldPosition(mesh.position);
+        this._robot.jaws?.getWorldQuaternion(mesh.quaternion);
       } else {
         standProp(arena, prop, mesh, ...(places.get(i) ?? [prop.x_cm, prop.y_cm]));
       }

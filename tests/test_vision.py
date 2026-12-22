@@ -9,6 +9,8 @@ import json
 import math
 import time
 from dataclasses import replace
+from functools import partial
+from types import SimpleNamespace
 
 import pytest
 import requests
@@ -64,6 +66,50 @@ def test_model_not_loaded_answers_as_the_robots(got, caplog):
         assert not response.data.inference
     assert got.get_color_total_info() == ["", "", -1, -1, -1, -1, -1]
     assert not caplog.records
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        vision.apriltag_answer,
+        vision.colour_answer,
+        vision.face_attribute_answer,
+        partial(vision.face_answer, faces=RegisteredFaces()),
+        vision.gesture_answer,
+        vision.line_answer,
+        vision.pose_answer,
+        vision.text_answer,
+    ],
+)
+def test_every_model_sees_the_arena_and_pose_of_one_moment(answer):
+    """From `Simulation.arena_and_pose` alone: `Simulation.arena` leaves
+    out what the clamp has moved.
+    """
+    arena = default_arena()
+    simulation = SimpleNamespace(arena_and_pose=lambda: (arena, arena.start))
+    json.loads(answer(simulation, mecanum.CAMERA))
+
+
+def test_prop_just_taken_or_put_down_is_seen_so_at_once():
+    """With no ticker to bring the simulation up to date first."""
+    now_s = 0.0
+    right_cm, ahead_cm, _ = mecanum.ARM.jaws_cm((0, -20, -50))
+    ball = Prop("ball", "red", 100 + right_cm, 50 + ahead_cm, 4)
+    arena = Arena(200, 200, 15, (), Pose(100, 50, 0), props=(ball,))
+    simulation = mecanum.simulation(arena, lambda: now_s, mecanum.ARM_MODEL)
+
+    def seen() -> list | None:
+        return json.loads(vision.colour_answer(simulation, mecanum.CAMERA))
+
+    simulation.move_clamp(close=False)
+    simulation.turn_joints_to({1: -20, 2: -50}, 1)
+    now_s += 1
+    simulation.move_clamp(close=True)
+    assert seen()
+    now_s += mecanum.ARM.clamp_s
+    assert seen() is None
+    simulation.move_clamp(close=False)
+    assert seen()
 
 
 def test_colour_recognition_reports_each_prop_seen_largest_first(got, caplog):
