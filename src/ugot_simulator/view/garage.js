@@ -184,6 +184,10 @@ export class Garage {
     // is pointed at or has the focus; or `null`.
     this._tryingOn = null;
     this._pictureCamera = new THREE.PerspectiveCamera(20, PICTURE_ASPECT, 1, 500);
+    // The picture being prepared, or `null`: as `_pictureToDraw` returns
+    // it, with its `robot`, and whether that's `ready` to draw without
+    // waiting for a shader program.
+    this._nextPicture = null;
 
     this._scene = new THREE.Scene();
     this._scene.background = new THREE.Color(0xdde3ea);
@@ -285,6 +289,7 @@ export class Garage {
     this._elements.garage.hidden = true;
     this._controls.enabled = false;
     this._view.setControlsOn(true);
+    this._dropNextPicture();
     this._dropRobot();
     this._onStop();
   }
@@ -315,8 +320,11 @@ export class Garage {
     this._view.keepPrograms();
   }
 
-  // Draws each picture of `_part` whose look has changed since it was
-  // drawn: the robot in the kept look with that choice, and no name.
+  // Brings the pictures up to date, at most one a frame: each builds a
+  // robot, and many at once would hold the page up. A picture's robot is
+  // built in one frame and drawn in a later one, once the shader programs
+  // it needs are compiled, which the browser does meanwhile. Until then
+  // the picture shows what it did.
   // Drawn here, not shipped as image files: those would need making
   // again whenever a part changes, which nothing checks, and would show
   // one look, not the student's.
@@ -324,62 +332,96 @@ export class Garage {
   // before the garage is drawn over it, as `View._drawRobotCamera` draws
   // its picture (the file's header says why there's one WebGL context).
   _drawPictures(nowS) {
-    const renderer = this._view.renderer;
-    const source = renderer.domElement;
-    const shown = [this._robot, this._road].filter(Boolean).map(({ object }) => object);
-    let drawing = false;
-    for (const tile of this._tiles[this._part]) {
-      const look = { ...this.look, [this._part]: tile.value, name: '' };
-      // Only the custom scheme shows a look's own colours: left out of
-      // the others, dragging a colour picker draws only its picture again.
-      if (look.scheme !== 'custom') {
-        Object.assign(look, { body: DEFAULT_LOOK.body, accent: DEFAULT_LOOK.accent });
-      }
-      // Likewise a trail, which only its own pictures show.
-      if (this._part !== 'trail') look.trail = DEFAULT_LOOK.trail;
-      const key = JSON.stringify(look);
-      if (tile.drawn === key) continue;
-      const width = Math.min(Math.round(tile.canvas.clientWidth * window.devicePixelRatio), source.width);
-      const height = Math.min(Math.round(width / PICTURE_ASPECT), source.height);
-      // Hidden, with the panel: drawn once it's shown.
-      if (width <= 0 || height <= 0) continue;
-      if (!drawing) {
-        drawing = true;
-        for (const object of shown) object.visible = false;
-        renderer.setScissorTest(true);
-      }
-      this._drawPicture(look, tile.canvas, width, height, nowS);
-      tile.drawn = key;
+    const next = this._nextPicture;
+    if (next?.ready) {
+      // Even if the look has changed since, and it's drawn again later:
+      // dragging a colour picker may change it on every frame.
+      this._drawPicture(next, nowS);
+      next.tile.drawn = next.key;
+      this._dropNextPicture();
     }
-    if (!drawing) return;
-    renderer.setScissorTest(false);
-    const size = renderer.getSize(new THREE.Vector2());
-    renderer.setViewport(0, 0, size.x, size.y);
-    for (const object of shown) object.visible = true;
+    if (!this._nextPicture) this._prepareNextPicture();
   }
 
-  // Draws the robot in `look` from `_part`'s view into `canvas`, `width`
-  // by `height` pixels, with its trail, as it is at the page's time
-  // `nowS`, if that's what `_part`'s pictures show. Requires the scissor
-  // test on, and what's on the turntable hidden.
-  _drawPicture(look, canvas, width, height, nowS) {
+  // Returns the next picture whose look has changed since it was drawn, as
+  // `{ part, tile, look, key, width, height }`: its part, one of `PARTS`;
+  // its look, the robot in the kept one with that choice, and no name;
+  // that as JSON; and its size, in pixels. Returns `null` for none.
+  // `_part`'s come first, then the hidden parts', so that those are up to
+  // date before they're shown.
+  _pictureToDraw() {
+    const source = this._view.renderer.domElement;
+    // Every picture's size: a hidden one's canvas has none.
+    const shownWidth = this._tiles[this._part][0].canvas.clientWidth;
+    const width = Math.min(Math.round(shownWidth * window.devicePixelRatio), source.width);
+    const height = Math.min(Math.round(width / PICTURE_ASPECT), source.height);
+    // Hidden, with the panel: drawn once it's shown.
+    if (width <= 0 || height <= 0) return null;
+    const hidden = Object.keys(PARTS).filter((part) => part !== this._part);
+    for (const part of [this._part, ...hidden]) {
+      for (const tile of this._tiles[part]) {
+        const look = this._pictureLook(part, tile.value);
+        const key = JSON.stringify(look);
+        if (tile.drawn !== key) return { part, tile, look, key, width, height };
+      }
+    }
+    return null;
+  }
+
+  // Returns the look that the picture of `value` for `part` shows.
+  _pictureLook(part, value) {
+    const look = { ...this.look, [part]: value, name: '' };
+    // Only the custom scheme shows a look's own colours: left out of the
+    // others, dragging a colour picker draws only its picture again.
+    if (look.scheme !== 'custom') {
+      Object.assign(look, { body: DEFAULT_LOOK.body, accent: DEFAULT_LOOK.accent });
+    }
+    // Likewise a trail, which only its own pictures show.
+    if (part !== 'trail') look.trail = DEFAULT_LOOK.trail;
+    return look;
+  }
+
+  // Builds the robot for the next picture to draw, if there is one, and
+  // starts compiling the shader programs it needs.
+  _prepareNextPicture() {
+    const wanted = this._pictureToDraw();
+    if (!wanted) return;
     let robot;
     try {
-      robot = dressedRobot(this._shape, look);
+      robot = dressedRobot(this._shape, wanted.look);
     } catch (error) {
       console.warn('A picture\'s look could not be built, so it shows the robot without one.', error);
       robot = new Robot(this._shape);
     }
-    const [position, target, fov] = PICTURE_VIEWS[PARTS[this._part].view](this._shape);
+    const next = { ...wanted, robot, ready: false };
+    this._nextPicture = next;
+    const ready = () => { next.ready = true; };
+    // On failing, drawn all the same, which compiles what's left.
+    this._view.renderer.compileAsync(robot.object, this._pictureCamera, this._scene).then(ready, ready);
+  }
+
+  _dropNextPicture() {
+    this._nextPicture?.robot.dispose();
+    this._nextPicture = null;
+  }
+
+  // Draws a `_nextPicture`: its robot from its part's view, with its
+  // trail, as it is at the page's time `nowS`, if that's what the part's
+  // pictures show.
+  _drawPicture({ part, tile: { canvas }, look, width, height, robot }, nowS) {
+    const [position, target, fov] = PICTURE_VIEWS[PARTS[part].view](this._shape);
     const camera = this._pictureCamera;
     camera.fov = fov;
     camera.updateProjectionMatrix();
     camera.position.set(...position);
     camera.lookAt(...target);
-    const road = this._part === 'trail' ? new RollingRoad(this._shape, look.trail, nowS, camera) : null;
+    const road = part === 'trail' ? new RollingRoad(this._shape, look.trail, nowS, camera) : null;
 
+    const shown = [this._robot, this._road].filter(Boolean).map(({ object }) => object);
+    for (const object of shown) object.visible = false;
     const renderer = this._view.renderer;
     const ratio = renderer.getPixelRatio();
+    renderer.setScissorTest(true);
     this._scene.add(robot.object);
     if (road) this._scene.add(road.object);
     renderer.setViewport(0, 0, width / ratio, height / ratio);
@@ -389,11 +431,14 @@ export class Garage {
     // Before the robot is freed, so trying the picture on compiles none.
     this._view.keepPrograms();
     this._scene.remove(robot.object);
-    robot.dispose();
     if (road) {
       this._scene.remove(road.object);
       road.dispose();
     }
+    renderer.setScissorTest(false);
+    const size = renderer.getSize(new THREE.Vector2());
+    renderer.setViewport(0, 0, size.x, size.y);
+    for (const object of shown) object.visible = true;
 
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;

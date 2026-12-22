@@ -2035,6 +2035,29 @@ def choose(page: Page, part: str, value: str) -> None:
     tile(page, part, value).click()
 
 
+# Returns, for each of the garage's pictures of `part`, whether it's
+# drawn: more than one colour.
+_PICTURES_DRAWN = """(part) => [...document.querySelectorAll(
+  `#garage-tiles [data-part="${part}"] canvas`)].map((canvas) => {
+  const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+  for (let i = 4; i < data.length; i += 4) {
+    if (data[i] !== data[0] || data[i + 1] !== data[1] || data[i + 2] !== data[2]) return true;
+  }
+  return false;
+})"""
+
+
+def wait_for_pictures(page: Page, part: str) -> None:
+    """Waits until each of the garage's pictures of `part` has been drawn,
+    if only in an earlier look: it draws one a frame at most.
+    """
+    page.wait_for_function(
+        f"(part) => ({_PICTURES_DRAWN})(part).every(Boolean)",
+        arg=part,
+        timeout=TIMEOUT_S * 1000,
+    )
+
+
 def expect_look_shown(page: Page, look: dict[str, str]) -> None:
     """Expects the garage's panel to show `look`, as `CLASSIC_LOOK` gives
     one: one chosen picture of each part, and the name.
@@ -2328,8 +2351,8 @@ _COUNT_PROGRAMS = """(() => {
 
 def test_garage_compiles_no_shader_program_again(page: Page):
     """Compiling one stops the view for a while on Windows
-    (`View.keepPrograms`). Once a part's pictures are drawn, pointing at
-    them compiles none, nor does typing a name or closing the garage a
+    (`View.keepPrograms`). Once every part's pictures are drawn, pointing
+    at them compiles none, nor does typing a name or closing the garage a
     second time.
     """
     page.add_init_script(_COUNT_PROGRAMS)
@@ -2348,9 +2371,11 @@ def test_garage_compiles_no_shader_program_again(page: Page):
 
     open_garage(page)
     for part in PARTS:
+        wait_for_pictures(page, part)
+    drawn = linked()
+    assert drawn > 0
+    for part in PARTS:
         show_part(page, part)
-        drawn = linked()
-        assert drawn > 0
         for picture in page.locator(
             f'#garage-tiles [data-part="{part}"] [data-value]'
         ).all():
@@ -2412,18 +2437,6 @@ def test_kept_look_is_shown_as_near_as_it_can_be(
     expect_look_shown(page, shown)
 
 
-# Returns, for each of the garage's pictures of `part`, whether it's
-# drawn: more than one colour.
-_PICTURES_DRAWN = """(part) => [...document.querySelectorAll(
-  `#garage-tiles [data-part="${part}"] canvas`)].map((canvas) => {
-  const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
-  for (let i = 4; i < data.length; i += 4) {
-    if (data[i] !== data[0] || data[i + 1] !== data[1] || data[i + 2] !== data[2]) return true;
-  }
-  return false;
-})"""
-
-
 def test_garage_draws_a_picture_of_each_choice_of_the_part_shown(page: Page):
     """Each picture is drawn into a corner of the view's canvas and copied
     out (`Garage._drawPictures`): copied from anywhere else, it would be
@@ -2432,9 +2445,85 @@ def test_garage_draws_a_picture_of_each_choice_of_the_part_shown(page: Page):
     open_garage(page)
     for part in PARTS:
         show_part(page, part)
+        wait_for_pictures(page, part)
+        assert page.evaluate(_PICTURES_DRAWN, part), part
+
+
+# Run in the page before its own scripts: lists, in
+# `window.picturesDrawn`, each of the garage's pictures as it's drawn, as
+# the animation frame, counted from the page's first, and its part.
+_LOG_PICTURES = """(() => {
+  window.picturesDrawn = [];
+  let frame = 0;
+  const request = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = (callback) => request((time) => {
+    frame += 1;
+    callback(time);
+  });
+  const draw = CanvasRenderingContext2D.prototype.drawImage;
+  CanvasRenderingContext2D.prototype.drawImage = function (...args) {
+    const set = this.canvas.closest('#garage-tiles .tiles');
+    if (set) window.picturesDrawn.push([frame, set.dataset.part]);
+    return draw.apply(this, args);
+  };
+})();"""
+
+
+def test_every_tabs_pictures_change_with_the_look_one_a_frame(page: Page):
+    """A tab opened after a change shows it from the start, rather than
+    picture by picture. Each picture builds a robot, so two in a frame
+    would hold the page up.
+    """
+    page.add_init_script(_LOG_PICTURES)
+    page.reload()
+    open_garage(page)
+    for part in PARTS:
+        wait_for_pictures(page, part)
+    # A colour scheme changes no picture of a scheme.
+    changed = page.locator(
+        '#garage-tiles .tiles:not([data-part="scheme"]) canvas'
+    ).count()
+    page.evaluate("window.picturesDrawn = []")
+    choose(page, "scheme", "lava")
+    page.wait_for_function(
+        f"window.picturesDrawn.length >= {changed}", timeout=TIMEOUT_S * 1000
+    )
+    for part in PARTS:
+        show_part(page, part)
         page.evaluate(_TWO_FRAMES)
-        drawn = page.evaluate(_PICTURES_DRAWN, part)
-        assert drawn and all(drawn), f"{part}: {drawn}"
+    frames = [frame for frame, _ in page.evaluate("window.picturesDrawn")]
+    # Each once, none of them as its tab opened, and no two in one frame.
+    assert len(frames) == len(set(frames)) == changed
+
+
+def test_custom_picture_follows_a_colour_as_it_is_dragged(page: Page):
+    """Dragging a colour picker can change the look on every frame, before
+    a picture begun in the last one is drawn.
+    """
+    page.add_init_script(_LOG_PICTURES)
+    page.reload()
+    open_garage(page)
+    choose(page, "scheme", "custom")
+    for part in PARTS:
+        wait_for_pictures(page, part)
+    page.evaluate(
+        """() => {
+          window.picturesDrawn = [];
+          const body = document.getElementById('garage-body');
+          let shade = 0;
+          const drag = () => {
+            shade = (shade + 1) % 256;
+            body.value = `#0000${shade.toString(16).padStart(2, '0')}`;
+            body.dispatchEvent(new Event('input'));
+            requestAnimationFrame(drag);
+          };
+          requestAnimationFrame(drag);
+        }"""
+    )
+    page.wait_for_function(
+        "window.picturesDrawn.filter(([, part]) => part === 'scheme').length >= 3",
+        timeout=TIMEOUT_S * 1000,
+    )
 
 
 # The farthest any point of a topper may reach from the middle of its
