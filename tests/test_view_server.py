@@ -928,7 +928,7 @@ def test_what_plays_is_sent_and_again_when_it_changes(served):
     assert (playing["kind"], playing["name"], playing["heard_after_s"]) == (
         "speech",
         "Hello",
-        1.5,
+        pytest.approx(1.5),
     )
     assert playing["length_s"] == pytest.approx(3.5)
 
