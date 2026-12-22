@@ -2350,13 +2350,13 @@ def test_engineer_is_drawn_in_the_view_and_the_garage(page: Page):
 
 
 # Keeps the view's marks for what plays, once a frame has drawn them, as
-# `marks`, with speech heard.
-_KEEP_SOUND_MARKS = """async () => {
+# `marks`, with speech saying `text` heard.
+_KEEP_SOUND_MARKS = """async (text) => {
   const { SoundMarks } = await import('./sound.js');
   const { update } = SoundMarks.prototype;
   SoundMarks.prototype.update = function () {
     window.marks = this;
-    return update.call(this, { kind: 'speech', name: 'Hello', heard: true, ageS: 0 });
+    return update.call(this, { kind: 'speech', name: text, heard: true, ageS: 0 });
   };
 }"""
 
@@ -2366,7 +2366,7 @@ def test_sounds_bubble_is_above_the_whole_robot(page: Page, served):
     """Above the Engineer's arm, not over it: it's in the name tag's place
     (ADR-0037).
     """
-    page.evaluate(_KEEP_SOUND_MARKS)
+    page.evaluate(_KEEP_SOUND_MARKS, "Hello")
     page.wait_for_function(
         "() => window.marks?.object.parent?.visible", timeout=TIMEOUT_S * 1000
     )
@@ -2383,6 +2383,43 @@ def test_sounds_bubble_is_above_the_whole_robot(page: Page, served):
         }"""
     )
     assert bubble_cm > robot_cm
+
+
+# Resolves to how far up the view the next frame draws the bubble's top,
+# 0 at the view's bottom and 1 at its top, and how far it's lowered from
+# its place, as a share of its height. Requires `marks`, and a camera
+# with perspective.
+_BUBBLE_TOP = """async () => {
+  const THREE = await import('three');
+  const bubble = marks._bubble;
+  const { onBeforeRender } = bubble;
+  return new Promise((resolve) => {
+    bubble.onBeforeRender = (renderer, scene, camera) => {
+      onBeforeRender(renderer, scene, camera);
+      bubble.onBeforeRender = onBeforeRender;
+      const { y } = bubble.getWorldPosition(new THREE.Vector3()).project(camera);
+      const height = bubble.scale.y / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+      resolve([(y + 1) / 2 + (1 - bubble.center.y) * height, bubble.center.y]);
+    };
+  });
+}"""
+
+
+@pytest.mark.parametrize("served", mecanum.MODELS, indirect=True)
+def test_sounds_bubble_shows_whole_when_following_the_robot(page: Page, served):
+    """The Engineer's stands near the view's top, where a long one would run
+    off it.
+    """
+    page.evaluate(_KEEP_SOUND_MARKS, "I pick up balls and cubes. " * 6)
+    page.locator("[data-camera=follow]").click()
+    page.wait_for_function(
+        "() => window.marks?.object.parent?.visible", timeout=TIMEOUT_S * 1000
+    )
+    page.evaluate(_TWO_FRAMES)
+    top, lowered = page.evaluate(_BUBBLE_TOP)
+    assert top <= 1 + 1e-6
+    # No lower than that takes.
+    assert lowered == 0 or top == pytest.approx(1)
 
 
 # Resolves to how far the robot of `shape`, the `arena` event's `robot`,

@@ -184,9 +184,13 @@ export class SoundMarks {
           ? (share * canvas.height * (camera.top - camera.bottom)) / camera.zoom
           : 2 * share * canvas.height * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
         bubble.scale.set((scale * canvas.width) / canvas.height, scale, 1);
-        // Its tail's tip at its position; seen from straight above, up
-        // the screen from the robot's centre, clear of the robot.
-        bubble.center.set(0.5, camera.isOrthographicCamera ? -reach / scale : 0);
+        // Its tail's tip at its position, or lower where its top would
+        // be cut off by the view's; seen from straight above, up the
+        // screen from the robot's centre, clear of the robot.
+        const below = camera.isOrthographicCamera
+          ? -reach / scale
+          : shareAbove(bubble, camera, share * canvas.height);
+        bubble.center.set(0.5, below);
         bubble.updateMatrixWorld();
       } catch (error) {
         bubble.visible = false;
@@ -208,6 +212,16 @@ export class SoundMarks {
     this._bubble = null;
     this._text = null;
   }
+}
+
+// Returns how much of `bubble` would be above the top of what `camera`, a
+// perspective one, shows, with its bottom at its position, as a share of
+// its height. That height is `height`, a share of the view's.
+function shareAbove(bubble, camera, height) {
+  const { y } = new THREE.Vector3().setFromMatrixPosition(bubble.matrixWorld).project(camera);
+  // From -1 to 1 up the view, as a share of its height.
+  const bottom = (y + 1) / 2;
+  return Math.max(0, (bottom + height - 1) / height);
 }
 
 // Returns a canvas with a bubble showing `text`, with its tail
