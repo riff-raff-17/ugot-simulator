@@ -1,6 +1,6 @@
 # 0034: The clamp holds the prop its jaws close on
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
