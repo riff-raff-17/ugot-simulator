@@ -95,18 +95,21 @@ function textLines(typed, rules) {
     .slice(0, rules.most_text_lines);
 }
 
-// What a tool does that trying it wouldn't show; a tool left out has
-// no hint.
+// What a tool does that trying it wouldn't show, or how to use one that
+// has nothing to set (`_showMiddle`); a tool left out has no hint.
 const HINTS = {
   select: 'Click to choose, drag to move. Shift-click or drag across the floor '
     + 'to choose more.',
+  box: 'Click to add a box, or drag to draw one.',
+  wall: 'Drag to draw a wall.',
   card: 'R turns a card.',
   track: 'Enter ends the track. Click the first point to close a loop.',
 };
 
 const ids = ['editor', 'editor-overlay', 'editor-file', 'editor-prop-options',
   'editor-prop-shape', 'editor-prop-colour', 'editor-track-options', 'editor-curve',
-  'editor-hint', 'editor-selected-title', 'editor-selected', 'editor-width',
+  'editor-hint', 'editor-middle', 'editor-arena', 'editor-chosen',
+  'editor-selected-title', 'editor-selected', 'editor-width',
   'editor-depth', 'editor-wall-height', 'editor-undo', 'editor-redo', 'editor-empty',
   'editor-problems', 'editor-save-as-row', 'editor-name', 'editor-save', 'editor-save-as',
   'editor-save-new', 'editor-done',
@@ -323,7 +326,7 @@ export class Editor {
         return;
       }
       e['editor-leave-check'].hidden = false;
-      // Below the Save row, which can be the last thing scrolled into view.
+      // In a window too short for the panel, it can be out of sight.
       e['editor-leave-check'].scrollIntoView({ block: 'nearest' });
     });
     e['editor-leave'].addEventListener('click', () => this._stop());
@@ -360,24 +363,39 @@ export class Editor {
     fill(this._elements['editor-prop-colour'], this._rules.prop_colours);
   }
 
+  // Takes up `tool`. One that adds things leaves nothing chosen, so the
+  // panel shows what it would add.
   _setTool(tool) {
     if (this._drawing) this._endDrawing();
     this._tool = tool;
     for (const button of document.querySelectorAll('[data-tool]')) {
       button.setAttribute('aria-pressed', String(button.dataset.tool === tool));
     }
-    this._elements['editor-prop-options'].hidden = tool !== 'prop';
-    this._elements['editor-track-options'].hidden = tool !== 'track';
     this._elements['editor-hint'].textContent = HINTS[tool] ?? '';
     this._elements['editor-hint'].hidden = !(tool in HINTS);
     this._view.canvas.style.cursor = tool === 'select' ? '' : 'crosshair';
+    if (tool === 'select') this._showSelected();
+    else this._select(null);
+  }
+
+  // Shows the parts of the panel's middle that apply: what's chosen, or
+  // else what the tool has to set, which for Select is the arena's size.
+  // A track's is shown while it's drawn too, though it's then chosen.
+  _showMiddle() {
+    const e = this._elements;
+    const tool = this._tool;
+    const chosen = Boolean(this._selected) || this._group.length > 0;
+    e['editor-chosen'].hidden = !chosen;
+    e['editor-prop-options'].hidden = chosen || tool !== 'prop';
+    e['editor-track-options'].hidden = tool !== 'track';
+    e['editor-arena'].hidden = chosen || tool !== 'select';
   }
 
   _showFile() {
     const e = this._elements;
     e['editor-file'].textContent = this._fileName
       ? `Saves to ${this._fileName}.`
-      : 'The default arena: save it as a new file to keep your changes.';
+      : 'The default arena: save it as a new file.';
     e['editor-save'].hidden = !this._fileName;
     e['editor-save-as'].hidden = !this._fileName;
     e['editor-save-as-row'].hidden = Boolean(this._fileName) && !this._savingAs;
@@ -406,6 +424,12 @@ export class Editor {
   _showSelected() {
     const selected = this._selected;
     const item = selected ? this._item(selected) : null;
+    this._showMiddle();
+    if (this._tool === 'prop' && selected?.kind === 'props') {
+      // The next prop is as the one just added is now, changed or undone.
+      this._elements['editor-prop-shape'].value = item.shape;
+      this._elements['editor-prop-colour'].value = item.colour;
+    }
     const layout = JSON.stringify([
       this._group,
       selected,
@@ -420,6 +444,7 @@ export class Editor {
     this._selectedLayout = layout;
     this._selectedUpdates = [];
     this._buildSelected();
+    this._elements['editor-middle'].scrollTop = 0;
   }
 
   // Builds the fields of what's chosen. Requires `_selectedUpdates`
@@ -444,10 +469,6 @@ export class Editor {
     }
     if (!selected) {
       title.textContent = 'Chosen';
-      const none = document.createElement('p');
-      none.className = 'note';
-      none.textContent = 'Nothing. Click a thing with Select to choose it.';
-      container.append(none);
       return;
     }
     const item = () => this._item(selected);
@@ -654,7 +675,7 @@ export class Editor {
     const status = this._elements['editor-save-status'];
     status.textContent = text;
     status.classList.toggle('failed', failed);
-    // Below the Save row, which can be the last thing scrolled into view.
+    // In a window too short for the panel, it can be out of sight.
     if (text) status.scrollIntoView({ block: 'nearest' });
   }
 

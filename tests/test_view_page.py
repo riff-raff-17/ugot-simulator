@@ -1452,6 +1452,58 @@ def test_size_field_emptied_shows_the_size_kept(page: Page, served):
     expect(box_width).to_have_value(f"{simulation.arena.obstacles[0].width_cm:g}")
 
 
+def test_editors_tools_and_save_row_stay_put_whatever_is_chosen(page: Page, served):
+    _, simulation, *_ = served
+    start_editing(page)
+
+    def places() -> list[dict[str, float]]:
+        return [
+            page.locator(selector).bounding_box()
+            for selector in ("[data-tool=track]", "#editor-undo", "#editor-done")
+        ]
+
+    at_first = places()
+    for tool in ("box", "wall", "prop", "card", "track", "select"):
+        page.locator(f"[data-tool={tool}]").click()
+        assert places() == at_first, tool
+
+    # The most fields: a face card's.
+    page.locator("[data-tool=card]").click()
+    page.mouse.click(*on_page(page, simulation.arena, 60, 120))
+    chosen_field(page, "Shows").select_option("face")
+    expect(chosen_field(page, "Mask")).to_have_count(1)
+    assert places() == at_first
+    expect(page.locator("#editor-done")).to_be_in_viewport(ratio=1)
+    # Even in a page as short as `PAGE_SIZE`, only the middle scrolls.
+    scrolls = "(element) => element.scrollHeight > element.clientHeight"
+    assert page.locator("#editor-middle").evaluate(scrolls)
+    assert not page.locator("#panel").evaluate(scrolls)
+
+
+def test_next_prop_is_as_the_last_one_added_is_now(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    page.locator("[data-tool=prop]").click()
+    page.locator("#editor-prop-colour").select_option("blue")
+    page.mouse.click(*on_page(page, arena, 60, 120))
+    expect(chosen_field(page, "Colour")).to_have_value("blue")
+    expect(page.locator("#editor-prop-colour")).to_be_hidden()
+
+    chosen_field(page, "Shape").select_option("cube")
+    chosen_field(page, "Colour").select_option("green")
+    page.mouse.click(*on_page(page, arena, 80, 120))
+    expect(chosen_field(page, "Shape")).to_have_value("cube")
+    expect(chosen_field(page, "Colour")).to_have_value("green")
+
+    # Changed, then the change undone: the next is as its fields say.
+    chosen_field(page, "Colour").select_option("red")
+    page.locator("#editor-undo").click()
+    expect(chosen_field(page, "Colour")).to_have_value("green")
+    page.mouse.click(*on_page(page, arena, 100, 120))
+    expect(chosen_field(page, "Colour")).to_have_value("green")
+
+
 def test_arena_files_are_used_saved_as_and_deleted_from_the_page(
     page: Page, served, tmp_path
 ):
