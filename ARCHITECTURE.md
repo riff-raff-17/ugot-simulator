@@ -150,10 +150,10 @@ so it can change without changing the rest of the simulation.
 - **Move**: a movement that ends on its own, after a time, a distance
   or an angle. One that keeps going is a continuous move.
 - **Model**: the robot's build as the SDK names it (`mecanum`,
-  `balance`, ...), which the `getDeviceModel` request reports, and
-  the view's Model list chooses among those simulated.
-- **Engineer**: the model `engineer`, the mecanum with an
-  arm and a clamp on top
+  `balance`, ...), which the `getDeviceModel` request reports. The
+  view's Model list chooses among those simulated.
+- **Engineer**: the model `engineer`, the mecanum with an arm and a
+  clamp on top
   ([0033](docs/decisions/0033-the-engineer-is-the-mecanum-with-an-arm.md)).
 - **Arena**: the simulated floor with its walls, obstacles, props,
   tracks and cards.

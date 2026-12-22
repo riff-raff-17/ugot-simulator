@@ -69,11 +69,11 @@ export function sceneZ(arena, yCm) {
 // Returns a group holding `arena`, as the `arena` event sends one, with
 // the cards' ID labels in a group of their own, its
 // `userData.cardLabels`, and each prop's mesh, in the order of the
-// arena's, in its `userData.props`. `maxAnisotropy` is the renderer's, for a mat
-// that stays sharp seen at a low angle. `shown`, a group this returned
-// that the new one replaces, if any, lends it its mat's picture when
-// the arena's size and tracks are the same, as drawing and uploading a
-// new one is slow for some computers' GPUs. Pass the new group to
+// arena's, in its `userData.props`. `maxAnisotropy` is the renderer's,
+// for a mat that stays sharp seen at a low angle. `shown`, a group this
+// returned that the new one replaces, if any, lends it its mat's picture
+// when the arena's size and tracks are the same, as drawing and uploading
+// a new one is slow for some computers' GPUs. Pass the new group to
 // `disposeArena` with `shown`.
 export function buildArena(arena, maxAnisotropy, shown = null) {
   const group = new THREE.Group();
@@ -141,7 +141,6 @@ export function buildArena(arena, maxAnisotropy, shown = null) {
     group.add(box);
   }
 
-  // Each prop's mesh, in the order of `arena.props`.
   group.userData.props = arena.props.map((prop) => {
     const size = prop.size_cm;
     const geometry =

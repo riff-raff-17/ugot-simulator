@@ -2251,9 +2251,10 @@ function textMaterial(canvas) {
 
 // Returns a label showing `name` above the robot of `shape`, which
 // reaches `robotHeight` cm high, the same size on screen however far
-// away, and never hidden, as arena.js's `buildCardLabel`'s are. Seen from straight above, it's drawn up the screen from
-// the robot's centre, clear of the robot. A label that can't be sized
-// hides rather than stop the view drawing.
+// away, and never hidden, as arena.js's `buildCardLabel`'s are. Seen
+// from straight above, it's drawn up the screen from the robot's centre,
+// clear of the robot. A label that can't be sized hides rather than stop
+// the view drawing.
 function nameTag(name, shape, robotHeight) {
   const height = TAG_PX;
   const measure = document.createElement('canvas').getContext('2d');

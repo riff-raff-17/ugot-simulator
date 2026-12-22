@@ -233,10 +233,7 @@ robot's centre and 17.2 above the floor, 9.5 from it to the elbow's, and
 each reading, about as close as the ruler was read.
 
 Not measured: where the column stands. With joint 1 at 0, as in every
-reading above, the jaws are in the same place wherever it is. The
-simulator's is read off photos (`column_ahead_cm` in `mecanum.ARM`), so
-with the arm turned to one side, its jaws can be a few centimetres from
-the robot's.
+reading above, the jaws are in the same place wherever it is.
 
 ### Arm devices
 

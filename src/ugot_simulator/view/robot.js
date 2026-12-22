@@ -66,11 +66,12 @@ const LIGHT_STRIP = { halfDepth: 0.2, unlit: 0x2a2d32, glow: 1.6 };
 // The halos' pictures, in pixels per cm.
 const GLOW_PX_PER_CM = 24;
 
-// The Engineer's arm (ADR-0033), in cm, standing up as in the
-// photos its parts' sizes are read off, against the wheels' measured size.
-// Where its joints and its jaws are is the `robot`'s `arm`, `ArmShape` in
-// simulation.py.
-// `Robot.setArmAngles` turns its joints from there.
+// The `robot`'s `model` that has an arm: `ARM_MODEL` in mecanum.py.
+const ARM_MODEL = 'engineer';
+// The Engineer's arm (ADR-0033), in cm, standing up as in the photos its
+// parts' sizes are read off, against the wheels' measured size. Where its
+// joints and its jaws are is the `robot`'s `arm`, `ArmShape` in
+// simulation.py; `Robot.setArmAngles` turns its joints from there.
 const ARM = {
   // The column the arm turns on, on the controller's top: its radius, the
   // height of the narrower collar at its foot, and how far the collar goes
@@ -93,8 +94,9 @@ const ARM = {
   // round ends, as wide as the joints.
   upperArm: { width: 2.3, depth: 4 },
   // The wrist, a block on top of the elbow's servo, centred on the
-  // clamp, `above` the elbow's axis at its bottom: its width along x, height and depth
-  // along z, its corners seen from the front rounded to `radius`.
+  // clamp, `above` the elbow's axis at its bottom: its width along x,
+  // height, and depth along z, its corners seen from the front rounded
+  // to `radius`.
   wrist: { width: 3.4, height: 6, depth: 4.4, above: 1.6, radius: 1.6 },
   // The clamp's two fingers, up from the wrist's top: how far apart they
   // are at the wrist and, closed, at their tips; how far their tips are
@@ -259,7 +261,7 @@ export class Robot {
     this._buildBody(shape);
     this._buildLights();
     this._buildFront(shape);
-    if (shape.model === 'engineer') this._buildArm(shape);
+    if (shape.model === ARM_MODEL) this._buildArm(shape);
     // In the order of `Wheels` in simulation.py.
     const corners = [
       [-1, -1],
@@ -569,7 +571,8 @@ export class Robot {
   }
 
   // What's in the lid's opening, up to the robot's height: the dark panel
-  // with the screen in it, in a frame with a tab in front, and the arrow.
+  // with the screen in it, in a frame with a tab in front, and, without
+  // an arm, the arrow.
   _buildTop(shape) {
     const top = shape.height_cm;
     const panelZ = 0.88;
@@ -601,10 +604,9 @@ export class Robot {
     }
 
     // An arrow on the top, pointing forward, to show the heading from
-    // above. The robot has none.
-    // The Engineer's arm stands where its point would be, and shows the
-    // heading itself.
-    if (shape.model !== 'engineer') {
+    // above. The robot has none. The Engineer's arm stands where its
+    // point would be, and shows the heading itself.
+    if (shape.model !== ARM_MODEL) {
       const arrow = new THREE.Shape();
       arrow.moveTo(0, 2.4);
       arrow.lineTo(1.85, -0.8);
@@ -628,7 +630,7 @@ export class Robot {
       width: panel.width,
       length: panel.length,
     };
-    this.places.name = shape.model === 'engineer'
+    this.places.name = shape.model === ARM_MODEL
       ? { y: top - 0.06, z: 2.6, width: 4.9, length: 1.9, on: 'panel' }
       : { y: top - 0.1, z: -4, width: 4.9, length: 1.9, on: 'body' };
   }
@@ -830,10 +832,10 @@ export class Robot {
     this.object.add(this._beam);
   }
 
-  // The Engineer's arm, as `ARM` gives it: a column on the
-  // controller's top, a bracket out to the shoulder, the upper arm up to
-  // the elbow, the wrist, and the clamp's fingers at the top. Each part
-  // is in the group of the last joint that moves it.
+  // The Engineer's arm, as `ARM` gives it: a column on the controller's
+  // top, a bracket out to the shoulder, the upper arm up to the elbow,
+  // the wrist, and the clamp's fingers at the top. Each part is in the
+  // group of the last joint that moves it.
   _buildArm(shape) {
     const { base, bracket, joint, shoulder, elbow, upperArm, wrist, clamp, jaw } = ARM;
     const baseZ = -shape.arm.column_ahead_cm;

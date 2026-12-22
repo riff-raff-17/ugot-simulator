@@ -33,9 +33,9 @@ const TURNTABLE = { radius: 24, height: 1.2 };
 // The camera: where it starts, and where it looks, in cm from the
 // turntable's centre on the floor, for a robot `CAMERA_FOR_HEIGHT` high;
 // and how near and far it may go. For each cm a robot is taller, such as
-// the Engineer with its arm up, the camera looks
-// `CAMERA_FOR_TALLER.up` cm higher and stands `CAMERA_FOR_TALLER.away` cm
-// further off, so it all shows.
+// the Engineer with its arm up, the camera looks `CAMERA_FOR_TALLER.up`
+// cm higher and stands `CAMERA_FOR_TALLER.away` cm further off, so it all
+// shows.
 const CAMERA_START = [42, 30, 42];
 const CAMERA_LOOK = [0, 9, 0];
 const CAMERA_FOR_HEIGHT = 12;
@@ -366,8 +366,7 @@ export class Garage {
   // `{ part, tile, look, key, width, height }`: its part, one of `PARTS`;
   // its look, the robot in the kept one with that choice, and no name;
   // that and the robot's model, as JSON; and its size, in pixels. Returns
-  // `null` for none.
-  // `_part`'s come first, then `_nextPart`'s.
+  // `null` for none. `_part`'s come first, then `_nextPart`'s.
   _pictureToDraw() {
     const source = this._view.renderer.domElement;
     // Every picture's size: a hidden one's canvas has none.

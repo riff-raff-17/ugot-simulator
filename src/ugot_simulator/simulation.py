@@ -73,9 +73,9 @@ WHEELS_STILL = Wheels(0.0, 0.0, 0.0, 0.0)
 
 
 class Arm(NamedTuple):
-    """One value for each joint of the Engineer's arm, in the
-    order of `mechanical_joint_control`'s arguments. Which way each
-    turns: docs/robot-behaviour.md › Engineer.
+    """One value for each joint of the Engineer's arm, in the order of
+    `mechanical_joint_control`'s arguments. Which way each turns:
+    docs/robot-behaviour.md › Joints.
     """
 
     joint1: float

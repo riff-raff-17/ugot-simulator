@@ -35,15 +35,15 @@ the robot all read them from the arena.
   the walls, from any height. With no room there, because of a wall, a
   box, another prop, a card or the robot, it stands at the nearest place
   with room. With no room anywhere, the clamp stays closed on it, even
-  as the model changes: the mecanum then keeps it until a program starts,
-  or until it's the Engineer again and opens the clamp.
-- The simulation keeps `arena`, as it was read, and the arena as it is
+  as the model changes: the mecanum then keeps it until a program
+  starts, or until it's the Engineer again and opens the clamp.
+- The simulation keeps the arena as it was read, and the arena as it is
   now, with each prop where it was put down and without the one in the
   clamp. Vision, the camera's pictures, the distance sensor and blocking
   read the second, so a prop put down counts for them all, and one in
   the clamp for none. Vision and the camera take it together with the
-  robot's pose, from one moment (`Simulation.arena_and_pose`). The view
-  is sent what has moved with each state, not a new arena.
+  robot's pose, from one moment. The view is sent what has moved with
+  each state, not a new arena.
 - `mechanical_get_clamp_status` answers 1 for a clamp closed or closing,
   as it starts, and with a prop in it, and 0 for one open or opening.
 

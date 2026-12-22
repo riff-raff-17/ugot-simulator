@@ -4,15 +4,15 @@ Status: Accepted
 
 ## Context
 
-The Engineer is the mecanum chassis with an arm on top of
-the controller: three joints and a clamp (seen on one robot; see
+The Engineer is the mecanum chassis with an arm on top of the
+controller: three joints and a clamp (seen on one robot; see
 [Robot behaviour](../robot-behaviour.md)). The SDK names it `engineer`
 (`E_Model.ChassisMode`), and it checks what `getDeviceModel` answers
 against that name. For an `engineer`, `model_common_move` and
-`perform_action` send the mecanum's requests, and the `mecanum_`
-methods send them for any model: the SDK drives it as a mecanum. The
-arm and clamp have methods of their own, `mechanical_...`, sent to the
-servo service.
+`perform_action` send the mecanum's requests, and the `mecanum_` methods
+send them for any model: the SDK drives it as a mecanum. The arm and
+clamp have methods of their own, `mechanical_...`, sent to the servo
+service.
 
 Which way each joint turns, how long the arm is, that its requests
 don't wait for the move, that a second one turns a joint from where it
@@ -27,24 +27,23 @@ for the last.
 ## Decision
 
 - The simulator starts as the mecanum. The view's Model list, under
-  Robot, makes it the Engineer, or the mecanum again, while
-  the simulator runs, from a page on this computer only, as Keep position
+  Robot, makes it the Engineer, or the mecanum again, while the
+  simulator runs, from a page on this computer only, as Keep position
   ([0021](0021-keep-position-box-in-the-view.md)) is (invariant:
-  edits-from-this-computer). The robot stays where it is, and every
-  page draws it again, with a `model` event of its own: sending the
-  arena again would draw it all again, and put back an arena file a
-  student was choosing or deleting.
+  edits-from-this-computer). The robot stays where it is, and every page
+  draws it again, with a `model` event of its own: sending the arena
+  again would draw it all again, and put back an arena file a student
+  was choosing or deleting.
 - It drives, senses and sees as the mecanum does, with the mecanum's
   outline, sensors and camera, and answers `getDeviceModel` with
-  `engineer`, as the robot does. It lists the mecanum's devices, then the
-  arm's three servos and its clamp.
+  `engineer`, as the robot does. It lists the mecanum's devices, then
+  the arm's three servos and its clamp.
 - The view draws the arm on the mecanum
   ([0040](0040-a-detailed-3d-robot.md)), from simple shapes, its joints
-  and jaws where the measured lengths put them: the shoulder 6.6 cm
-  ahead of the robot's centre and 17.2 cm above the floor, 9.5 cm from
-  it to the elbow, and 11.7 cm on to the jaws. The sizes of its parts are
-  read off photos, scaled by the wheels' measured size, until they're
-  measured.
+  and jaws where the measured lengths put them (see
+  [Arm lengths](../robot-behaviour.md#arm-lengths)). The sizes of its
+  parts are read off photos, scaled by the wheels' measured size, until
+  they're measured.
 - Where the column stands is read off photos too, until it's measured,
   though the simulation uses it: it places the jaws when joint 1 is
   turned. With the arm facing forward it makes no difference.
@@ -87,26 +86,26 @@ for the last.
   a mecanum program would turn into an Engineer mid-run.
 - An arm on every mecanum: the mecanum has none, and would answer
   `getDeviceModel` with the wrong name.
-- A module of its own for the Engineer's chassis: it would
-  copy the mecanum's, which the SDK drives it as.
-- Guessing at the arm's reset or `mechanical_move_axis`:
-  students would tune programs to a guess.
+- A module of its own for the Engineer's chassis: it would copy the
+  mecanum's, which the SDK drives it as.
+- Guessing at the arm's reset or `mechanical_move_axis`: students would
+  tune programs to a guess.
 - Leaving joint 1 out until the column is measured: the arm would only
   face forward, for the sake of one number, which is easy to correct.
-- Leaving the joints turning at `stop_all_servos`, so a program that ends
-  with an arm movement, which returns straight away, finishes it: on the
-  robot it barely moves the arm, and students would find that out only
-  there.
+- Leaving the joints turning at `stop_all_servos`, so a program that
+  ends with an arm movement, which returns straight away, finishes it:
+  on the robot it barely moves the arm, and students would find that out
+  only there.
 - Blocking the robot by the arm: the arena blocks a flat outline the
   same at every height, so an arm held above a box would be stopped by
   it.
 
 ## Consequences
 
-- A student with an Engineer chooses it in the view, sees
-  its shape, drives it as on the robot and turns its arm's joints.
-  Programs that use the rest of the arm run, and the view says which
-  calls were skipped.
+- A student with an Engineer chooses it in the view, sees its shape,
+  drives it as on the robot and turns its arm's joints. Programs that
+  use the rest of the arm run, and the view says which calls were
+  skipped.
 - The arm is drawn in the 3D view and the garage, whose camera stands
   further off for a taller robot, and a look's name floats above it. It
   isn't in the robot's camera picture, even lowered in front of the
@@ -132,5 +131,4 @@ for the last.
 - A robot test shows what the arm's other requests do, what
   `stop_all_servos` does to the clamp, or where the column stands.
 - Students miss the arm being blocked, or showing in the camera's view.
-- Students with an Engineer find choosing it after each start
-  a chore.
+- Students with an Engineer find choosing it after each start a chore.

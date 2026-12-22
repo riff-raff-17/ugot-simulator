@@ -37,15 +37,14 @@ if TYPE_CHECKING:
     from ugot_simulator.registered_faces import RegisteredFaces
 
 # The builds on this chassis, as `getDeviceModel` names them: the
-# mecanum, and the Engineer, a mecanum with an arm on top,
-# which drives as the mecanum does (ADR-0033). The simulator starts as
-# the first; the view chooses another.
+# mecanum, and the Engineer, which drives as the mecanum does (ADR-0033).
+# The first is `simulation`'s default.
 MODELS = ("mecanum", "engineer")
 # The one of `MODELS` with an arm.
 ARM_MODEL = "engineer"
 
-# The robot's length and width overall, without the Engineer's
-# arm, which can reach past it (ADR-0033).
+# The robot's length and width overall, without the Engineer's arm,
+# which can reach past it (ADR-0033).
 OUTLINE_CM = (29.0, 21.0)
 HEIGHT_CM = 12.0
 # The Engineer's arm: docs/robot-behaviour.md › Engineer.
@@ -393,8 +392,11 @@ class _Handlers:
             ]
         )
 
-    # Answered straight away, with the joints still turning
-    # (docs/robot-behaviour.md › Engineer).
+    # The arm's requests: each returns `None` unless the model is
+    # `ARM_MODEL`. Those that move it are answered straight away, with it
+    # still moving (docs/robot-behaviour.md › Joints and
+    # docs/robot-behaviour.md › Clamp).
+
     def turn_joints(self, request: Message, context) -> Message | None:
         if self._simulation.model != ARM_MODEL or not request.params:
             return None
@@ -407,8 +409,6 @@ class _Handlers:
             self._simulation.turn_joints_to(joint_deg, steps * _ANGLE_DURATION_STEP_S)
         return servo_pb2.ServoCommonResponse()
 
-    # Answered straight away, with the clamp still moving
-    # (docs/robot-behaviour.md › Engineer).
     def move_clamp(self, request: Message, context) -> Message | None:
         if self._simulation.model != ARM_MODEL:
             return None

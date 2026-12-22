@@ -1,9 +1,14 @@
-"""Picks things up with the Engineer's clamp: moves a cube to
-the left, then carries a ball forward.
+"""Picks things up with the Engineer's clamp: moves a cube to the left,
+then carries a ball forward.
 
 Start the simulator from this file's folder with
 `ugot-sim --arena arenas/pick-and-place.json`, choose Engineer in the
-view's Model list, under Robot, then run this file.
+view's Model list, under Robot, then run this file. To run it on your
+robot instead, put your robot's address in `initialize()`, keep the
+space around the arm clear, and stand a 5 cm cube straight ahead,
+2.5 cm from its front wheels, and a 4 cm ball beside its front right
+wheel, 2 cm from it. If the clamp misses one, move it a little: the
+robot's arm can reach a few centimetres from where the simulator's does.
 
 The clamp takes hold of a cube or a ball when it closes with its jaws
 around it, and lets go when it opens. Like the arm's commands, the
@@ -60,5 +65,5 @@ put_down(60)
 print("Carrying the ball forward")
 pick_up(-60)
 move_arm(0, 45, -45, 1)
-got.mecanum_move_speed_times(0, 20, 40, 1)
+got.mecanum_move_speed_times(0, 20, 40, 1)  # Forward, 20 cm/s, for 40 cm.
 put_down(0)
