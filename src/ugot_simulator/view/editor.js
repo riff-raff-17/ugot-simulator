@@ -11,10 +11,13 @@
 // module docstring has both).
 //
 // The 3D view shows the arena; a canvas over it shows the editor's
-// handles, outlines and problems, in arena centimetres turned into
-// pixels by `View.screenPoint`.
+// handles, outlines, cards' pictures and problems, in arena centimetres
+// turned into pixels by `View.screenPoint`.
 
-import { MAT_LINE_STEP_CM, WALL_THICKNESS_CM, gestureName, textName } from './arena.js';
+import {
+  MAT_LINE_STEP_CM, WALL_THICKNESS_CM, gestureName, pictureImage, textName,
+} from './arena.js';
+import { CardChooser, cardPictureUrl, setPicture } from './card-chooser.js';
 
 // The mat's grid that positions snap to, in cm: half its finest lines.
 const GRID_CM = MAT_LINE_STEP_CM / 2;
@@ -24,6 +27,13 @@ const SNAP_PX = 8;
 const HIT_PX = 8;
 // The size, in pixels, of a handle and of a track's point.
 const HANDLE_PX = 5;
+// A card's picture on the floor plan, in pixels: its side, how far it is
+// behind the card, how far from another, and the room kept free round the
+// arena, where one behind a card on a wall fits.
+const PICTURE_PX = 44;
+const PICTURE_GAP_PX = 5;
+const PICTURE_APART_PX = 4;
+const PICTURE_ROOM_PX = 54;
 // A box clicked rather than dragged: its sides and height, in cm.
 const NEW_BOX_CM = 20;
 // How far from a wall, in cm, a new card stands against it.
@@ -52,6 +62,8 @@ const COLOURS = {
   start: '#14b8a6',
   preview: 'rgba(47, 128, 237, 0.8)',
   label: 'rgba(31, 41, 51, 0.85)',
+  picture: '#ffffff',
+  pictureEdge: '#8a94a0',
 };
 
 // Which way a card faces, `facing_deg`, in a student's words.
@@ -67,6 +79,8 @@ const CARD_PICTURE_KEYS = [
   'tag_id', 'tag_cm', 'face', 'emotion', 'mask', 'face_cm', 'hand', 'body', 'body_cm',
   'text', 'text_cm',
 ];
+// Of what a card can show, what's chosen by picture too, in `CardChooser`.
+const CHOSEN_BY_PICTURE = ['face', 'hand', 'body'];
 // What a new text card says.
 const NEW_TEXT = ['Start'];
 
@@ -118,7 +132,8 @@ const ids = ['editor', 'editor-overlay', 'editor-file', 'editor-prop-options',
   'editor-depth', 'editor-wall-height', 'editor-undo', 'editor-redo', 'editor-empty',
   'editor-problems', 'editor-save-as-row', 'editor-name', 'editor-save', 'editor-save-as',
   'editor-save-new', 'editor-done',
-  'editor-save-status', 'editor-leave-check', 'editor-leave', 'editor-stay'];
+  'editor-save-status', 'editor-leave-check', 'editor-leave', 'editor-stay',
+  'editor-pictures-shown'];
 
 // Returns `value` rounded to `places` decimal places.
 function rounded(value, places = 2) {
@@ -203,6 +218,78 @@ function trackEnds(points, rules) {
   return ends;
 }
 
+// Returns `wanted`, numbers in ascending order, moved so that each is at
+// least `side` from the next, by the least (its squares' sum).
+function spreadLine(wanted, side) {
+  // Less `side` for each before it, they need only never fall: where they
+  // would, those in a run that does all take its mean.
+  const runs = [];
+  wanted.forEach((value, i) => {
+    let run = { mean: value - i * side, count: 1 };
+    while (runs.length && runs.at(-1).mean > run.mean) {
+      const { mean, count } = runs.pop();
+      const total = count + run.count;
+      run = { mean: (mean * count + run.mean * run.count) / total, count: total };
+    }
+    runs.push(run);
+  });
+  return runs.flatMap(({ mean, count }) => Array(count).fill(mean))
+    .map((value, i) => value + i * side);
+}
+
+// Returns the middles, `[x, y]`, of squares of `side`, each near its own
+// in `wanted`, `{ x, y, across }`, so that none covers another: moved
+// along x if `across`, or else along y, among those beside it; and the
+// few that still would, to the nearest free place.
+export function spreadSquares(wanted, side) {
+  const middles = wanted.map(({ x, y }) => [x, y]);
+  for (const axis of [0, 1]) {
+    // Rows along `axis`, of squares under `side` apart the other way.
+    const rows = [];
+    [...middles.keys()]
+      .filter((i) => wanted[i].across === (axis === 0))
+      .sort((a, b) => middles[a][1 - axis] - middles[b][1 - axis])
+      .forEach((i) => {
+        const first = rows.at(-1)?.[0];
+        if (first === undefined || middles[i][1 - axis] - middles[first][1 - axis] >= side) {
+          rows.push([]);
+        }
+        rows.at(-1).push(i);
+      });
+    for (const row of rows) {
+      row.sort((a, b) => middles[a][axis] - middles[b][axis]);
+      const spread = spreadLine(row.map((i) => middles[i][axis]), side);
+      row.forEach((i, at) => {
+        middles[i][axis] = spread[at];
+      });
+    }
+  }
+  const settled = [];
+  // Under `side`, but for rounding.
+  const isFree = ([x, y]) => settled.every(
+    ([ox, oy]) => Math.max(Math.abs(x - ox), Math.abs(y - oy)) > side - 1e-6,
+  );
+  for (const middle of middles) {
+    // The nearest free place is level with it, or touches a square, each
+    // way. Tries those near first, as there can be many.
+    for (let reach = 2 * side; !isFree(middle); reach *= 2) {
+      const near = settled.filter(
+        ([x, y]) => Math.max(Math.abs(x - middle[0]), Math.abs(y - middle[1])) < reach,
+      );
+      const [xs, ys] = [0, 1].map(
+        (axis) => [middle[axis], ...near.flatMap((o) => [o[axis] - side, o[axis] + side])],
+      );
+      const distance = ([x, y]) => Math.hypot(x - middle[0], y - middle[1]);
+      const place = xs.flatMap((x) => ys.map((y) => [x, y]))
+        .sort((a, b) => distance(a) - distance(b))
+        .find(isFree);
+      if (place) [middle[0], middle[1]] = place;
+    }
+    settled.push(middle);
+  }
+  return middles;
+}
+
 // The editing mode. Calls `onStop` once it has stopped.
 export class Editor {
   constructor(view, onStop) {
@@ -210,6 +297,7 @@ export class Editor {
     this._onStop = onStop;
     this._elements = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)]));
     this._overlay = this._elements['editor-overlay'];
+    this._chooser = new CardChooser(document.getElementById('card-chooser'));
     this.editing = false;
     this._tool = 'select';
     this._listen();
@@ -243,6 +331,11 @@ export class Editor {
     // What `_showSelected` last built, and how to update it in place.
     this._selectedLayout = null;
     this._selectedUpdates = [];
+    // Each card's picture, in the order of the draft's cards.
+    this._cardImages = [];
+    // What `_pictureMiddles` last returned, and what for, as JSON.
+    this._spread = null;
+    this._spreadFor = null;
     this._drawing = null;
     this._gesture = null;
     this._pointer = null;
@@ -263,7 +356,7 @@ export class Editor {
     this._elements['editor-leave-check'].hidden = true;
     this._showStatus('');
     this._overlay.hidden = false;
-    this._view.setEditing(true);
+    this._view.setEditing(true, PICTURE_ROOM_PX);
     // From above, a card's label would cover it: `_drawCards` labels it.
     this._view.setCardLabelsShown(false);
     this._view.onFrame = () => this._drawOverlay();
@@ -281,6 +374,7 @@ export class Editor {
     this.editing = false;
     this._elements.editor.hidden = true;
     this._overlay.hidden = true;
+    this._chooser.close();
     this._view.setEditing(false);
     this._view.canvas.style.cursor = '';
     this._onStop();
@@ -459,6 +553,7 @@ export class Editor {
     const container = this._elements['editor-selected'];
     const title = this._elements['editor-selected-title'];
     const selected = this._selected;
+    this._chooser.close();
     container.replaceChildren();
     if (this._group.length) {
       title.textContent = `${this._group.length} things chosen`;
@@ -474,6 +569,8 @@ export class Editor {
     }
     if (!selected) return;
     const item = () => this._item(selected);
+    // Where the next field goes.
+    let fields = container;
     // Shows `element`'s value from `read`, now and at each
     // `_showSelected`, unless it's being typed into.
     const shown = (element, read) => {
@@ -505,7 +602,7 @@ export class Editor {
         // What's kept, though the field may still have the focus.
         input.value = target()[key] ?? '';
       });
-      container.append(field(label, input));
+      fields.append(field(label, input));
     };
     const choice = (
       label, key, options, parse = (value) => value, fallback = undefined,
@@ -517,7 +614,7 @@ export class Editor {
       select.addEventListener('change', () => this._change(() => {
         item()[key] = parse(select.value);
       }));
-      container.append(field(label, select));
+      fields.append(field(label, select));
     };
     const field = (label, input) => {
       const wrapper = document.createElement('label');
@@ -561,17 +658,21 @@ export class Editor {
         else if (shows.value === 'text') card.text = [...NEW_TEXT];
         else card.tag_id = this._nextTagId();
       }));
-      container.append(field('Shows', shows));
-      const named = (values) => values.map((value) => [value, value]);
-      if (cardPicture(item()) === 'face') {
-        choice('Person', 'face', named(this._rules.people));
-        choice('Emotion', 'emotion', named(this._rules.emotions), undefined, defaults.emotion);
-        choice('Mask', 'mask', named(this._rules.masks), undefined, defaults.mask);
-      } else if (cardPicture(item()) === 'hand') {
-        choice('Gesture', 'hand', this._rules.gestures.map((g) => [g, gestureName(g)]));
-      } else if (cardPicture(item()) === 'body') {
-        choice('Pose', 'body', named(this._rules.postures));
-      } else if (cardPicture(item()) === 'text') {
+      // Its picture, with the first two menus beside it.
+      const beside = document.createElement('div');
+      beside.className = 'beside';
+      const top = document.createElement('div');
+      top.className = 'card-top';
+      top.append(this._cardPreview(selected), beside);
+      container.append(top);
+      beside.append(field('Shows', shows));
+      fields = beside;
+      for (const { label, key, options, parse, fallback } of this._cardMenus(item())) {
+        choice(label, key, options, parse, fallback);
+        fields = container;
+      }
+      fields = container;
+      if (cardPicture(item()) === 'text') {
         const text = document.createElement('textarea');
         text.rows = this._rules.most_text_lines;
         shown(text, () => item().text.join('\n'));
@@ -584,9 +685,6 @@ export class Editor {
           text.value = item().text.join('\n');
         });
         container.append(field('Lines', text));
-      } else {
-        const tags = Array.from({ length: this._rules.tag_ids }, (_, id) => [id, String(id)]);
-        choice('Tag ID', 'tag_id', tags, Number);
       }
       number('x, cm', 'x_cm');
       number('y, cm', 'y_cm');
@@ -634,6 +732,87 @@ export class Editor {
       buttons.append(remove);
       container.append(buttons);
     }
+  }
+
+  // Returns the menus of what `card` shows: each one's label, its key in
+  // an arena file, its options, `[value, text]`, the value of a key left
+  // out, and how to read a value back from its text, if it's not text.
+  _cardMenus(card) {
+    const rules = this._rules;
+    const named = (values) => values.map((value) => [value, value]);
+    const menus = {
+      tag: [{
+        label: 'Tag ID',
+        key: 'tag_id',
+        options: Array.from({ length: rules.tag_ids }, (_, id) => [id, String(id)]),
+        parse: Number,
+      }],
+      face: [
+        { label: 'Person', key: 'face', options: named(rules.people) },
+        {
+          label: 'Emotion', key: 'emotion', options: named(rules.emotions),
+          fallback: rules.defaults.emotion,
+        },
+        {
+          label: 'Mask', key: 'mask', options: named(rules.masks),
+          fallback: rules.defaults.mask,
+        },
+      ],
+      hand: [{
+        label: 'Gesture', key: 'hand', options: rules.gestures.map((g) => [g, gestureName(g)]),
+      }],
+      body: [{ label: 'Pose', key: 'body', options: named(rules.postures) }],
+      text: [],
+    };
+    return menus[cardPicture(card)];
+  }
+
+  // Returns the picture of the chosen card, `selected`, which
+  // `_showSelected` updates; for a face, hand or body, a button that
+  // opens the chooser, or closes it. Requires `_selectedUpdates` to be
+  // for `selected`, showing the kind of picture it does now.
+  _cardPreview(selected) {
+    const card = () => this._item(selected);
+    const defaults = this._rules.defaults;
+    const image = document.createElement('img');
+    const chooses = CHOSEN_BY_PICTURE.includes(cardPicture(card()));
+    const preview = document.createElement(chooses ? 'button' : 'div');
+    preview.className = 'preview';
+    preview.append(image);
+    const update = () => {
+      setPicture(image, cardPictureUrl(card(), defaults));
+      image.alt = cardLabel(card());
+      this._chooser.update(card());
+    };
+    update();
+    this._selectedUpdates.push(update);
+    if (!chooses) return preview;
+    const all = document.createElement('span');
+    all.textContent = 'See all…';
+    preview.append(all);
+    preview.type = 'button';
+    preview.setAttribute('aria-expanded', 'false');
+    preview.addEventListener('click', () => {
+      if (this._chooser.isOpen) {
+        this._chooser.close();
+        return;
+      }
+      preview.setAttribute('aria-expanded', 'true');
+      this._chooser.open({
+        title: `Card ${selected.index + 1} shows`,
+        menus: this._cardMenus(card()),
+        card: card(),
+        defaults,
+        choose: (key, value) => this._change(() => {
+          card()[key] = value;
+        }),
+        onClose: (focused) => {
+          preview.setAttribute('aria-expanded', 'false');
+          if (focused) preview.focus();
+        },
+      });
+    });
+    return preview;
   }
 
   _showProblems() {
@@ -724,6 +903,8 @@ export class Editor {
       && this._selected.point >= this._item(this._selected).points.length) {
       this._selected = { kind: 'tracks', index: this._selected.index };
     }
+    this._cardImages = this._draft.cards
+      .map((card) => pictureImage(cardPictureUrl(card, this._rules.defaults)));
     this._showFile();
     this._showArenaFields();
     this._showSelected();
@@ -1105,7 +1286,12 @@ export class Editor {
       }
     }
     if (this._insideStart(p)) return { kind: 'start', index: 0 };
-    for (const kind of ['cards', 'props', 'obstacles']) {
+    for (const kind of ['cards', 'pictures', 'props', 'obstacles']) {
+      if (kind === 'pictures') {
+        const index = this._pictureAt(p);
+        if (index !== null) return { kind: 'cards', index };
+        continue;
+      }
       const items = this._draft[kind];
       for (let index = items.length - 1; index >= 0; index--) {
         const box = this._footprint(kind, items[index]);
@@ -1126,6 +1312,45 @@ export class Editor {
       }
     }
     return null;
+  }
+
+  // Returns whether the floor plan shows the cards' pictures.
+  _picturesShown() {
+    return this._elements['editor-pictures-shown'].checked;
+  }
+
+  // Returns the middle of each card's picture on the floor plan, in
+  // pixels as `View.screenPoint` gives them: behind the card, so one on a
+  // wall has its picture outside the arena, unless `moved` to clear
+  // another's.
+  _pictureMiddles() {
+    const away = PICTURE_GAP_PX + PICTURE_PX / 2;
+    const wanted = this._draft.cards.map((card) => {
+      const [x, y] = this._view.screenPoint(card.x_cm, card.y_cm);
+      const [fx, fy] = forward(card.facing_deg);
+      // Screen y grows down, where the arena's y grows up.
+      return { x: x - fx * away, y: y + fy * away, across: Math.abs(fy) > 0.5 };
+    });
+    // Kept until they move: `spreadSquares` is slow for a crowd of hundreds.
+    const spreadFor = JSON.stringify(wanted);
+    if (spreadFor !== this._spreadFor) {
+      this._spreadFor = spreadFor;
+      this._spread = spreadSquares(wanted, PICTURE_PX + PICTURE_APART_PX).map(([x, y], i) => ({
+        x, y, moved: Math.hypot(x - wanted[i].x, y - wanted[i].y) > 1,
+      }));
+    }
+    return this._spread;
+  }
+
+  // Returns the index of the card whose picture is at the arena point
+  // `p`, or `null`.
+  _pictureAt(p) {
+    if (!this._picturesShown()) return null;
+    const [px, py] = this._view.screenPoint(...p);
+    const index = this._pictureMiddles().findIndex(
+      ({ x, y }) => Math.max(Math.abs(px - x), Math.abs(py - y)) <= PICTURE_PX / 2,
+    );
+    return index < 0 ? null : index;
   }
 
   _insideStart(p) {
@@ -1293,6 +1518,11 @@ export class Editor {
     // browser blurs it only after this handler, by when choosing another
     // thing has removed it, and Safari then drops what was typed.
     document.activeElement?.blur?.();
+    if (this._chooser.isOpen) {
+      // Only that: not choosing something else, or adding something.
+      this._chooser.close();
+      return;
+    }
     const p = this._at(event);
     this._pointer = p;
     this._gesture = {
@@ -1796,7 +2026,13 @@ export class Editor {
 
   _onKey(event) {
     if (!this.editing) return;
-    const typing = ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName);
+    if (event.key === 'Escape' && this._chooser.isOpen) {
+      this._chooser.close();
+      return;
+    }
+    const focused = document.activeElement;
+    const typing = ['INPUT', 'SELECT', 'TEXTAREA'].includes(focused?.tagName)
+      && focused.type !== 'checkbox';
     const command = event.ctrlKey || event.metaKey;
     if (command && event.key.toLowerCase() === 'z' && !typing) {
       event.preventDefault();
@@ -1847,6 +2083,9 @@ export class Editor {
         if (problem.at) problemPoints.push(problem.at);
       }
     }
+
+    // First, so what can be taken hold of is over them.
+    if (this._picturesShown()) this._drawPictures(context, problemThings);
 
     // The robot's start.
     const corners = this._startCorners().map(([x, y]) => at(x, y));
@@ -1962,6 +2201,41 @@ export class Editor {
       const [x1, y1] = at(obstacle.x_cm + obstacle.width_cm / 2, obstacle.y_cm - obstacle.depth_cm / 2);
       context.strokeRect(x0, y0, x1 - x0, y1 - y0);
     }
+  }
+
+  // Draws each card's picture behind it, with an outline in the colour of
+  // what's in `problemThings`, `kind index`, or chosen, and a line of it
+  // to the card from one moved aside.
+  _drawPictures(context, problemThings) {
+    context.imageSmoothingQuality = 'high';
+    const middles = this._pictureMiddles();
+    this._draft.cards.forEach((card, index) => {
+      const { x, y, moved } = middles[index];
+      const chosen = this._inGroup('cards', index)
+        || (this._selected?.kind === 'cards' && this._selected.index === index);
+      const problem = problemThings.has(`cards ${index}`);
+      context.lineWidth = chosen || problem ? 2 : 1;
+      context.strokeStyle = problem ? COLOURS.problem
+        : chosen ? COLOURS.selected : COLOURS.pictureEdge;
+      if (moved) {
+        context.beginPath();
+        context.moveTo(...this._view.screenPoint(card.x_cm, card.y_cm));
+        context.lineTo(x, y);
+        context.stroke();
+      }
+      context.beginPath();
+      context.roundRect(x - PICTURE_PX / 2, y - PICTURE_PX / 2, PICTURE_PX, PICTURE_PX, 4);
+      context.fillStyle = COLOURS.picture;
+      context.fill();
+      const image = this._cardImages[index];
+      // Not one that hasn't loaded, or failed to.
+      if (image.naturalWidth) {
+        const scale = (PICTURE_PX - 4) / Math.max(image.naturalWidth, image.naturalHeight);
+        const [width, height] = [image.naturalWidth * scale, image.naturalHeight * scale];
+        context.drawImage(image, x - width / 2, y - height / 2, width, height);
+      }
+      context.stroke();
+    });
   }
 
   // Outlines each card, which is thin from above, with an arrow the way
