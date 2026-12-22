@@ -127,6 +127,12 @@ export class Robot {
     // `{ object, ratio }`: `setWheelAngles` turns `object` about its own
     // z axis to the wheels' mean angle times `ratio`.
     this.spinners = [];
+    // Share the printed detail across the four wheels and follow garage tint changes.
+    this._wheelInk = this._materials.trim.clone();
+    this._wheelInk.color = this._materials.trim.color;
+    this._wheelInk.map = wheelStripeTexture();
+    this._wheelInk.transparent = true;
+    this._wheelInk.depthWrite = false;
     this.wheels = corners.map(([side, end]) => this._buildWheel(shape, side, end));
   }
 
@@ -216,10 +222,10 @@ export class Robot {
 
   // A flat ring of radii `inner` to `outer` at `x`, facing out to
   // `side` (-1 for left, 1 for right).
-  _ring(inner, outer, material, side, x) {
+  _ring(inner, outer, material, side, x, segments = outer < 1.3 && inner !== 0 ? 20 : 24) {
     const geometry = inner === 0
-      ? new THREE.CircleGeometry(outer, 24)
-      : new THREE.RingGeometry(inner, outer, outer < 1.3 ? 20 : 24);
+      ? new THREE.CircleGeometry(outer, segments)
+      : new THREE.RingGeometry(inner, outer, segments);
     const ring = this._mesh(geometry, material, x, 0, 0);
     // The ring faces +z; turned to face out.
     ring.rotation.y = (side * Math.PI) / 2;
@@ -699,18 +705,26 @@ export class Robot {
       'dark', 0, 0, 0,
     ));
     for (const plateSide of [-1, 1]) {
-      axial(this._mesh(
-        wheelPlate(radius, plateWidth, plateSide !== side, offset),
-        'body', plateSide * (edge - plateWidth / 2), 0, 0,
+      wheel.add(this._mesh(
+        wheelPlate(radius, edge, seatX, plateSide, offset, side), 'body', 0, 0, 0,
       ));
     }
+    const bore = new THREE.CylinderGeometry(2, 2, plateWidth, 16, 1, true);
+    bore.scale(-1, 1, 1);
+    bore.computeVertexNormals();
+    axial(this._mesh(bore, 'body', -side * (edge - plateWidth / 2), 0, 0));
     const faceGroup = new THREE.Group();
-    faceGroup.add(this._ring(0, radius * 0.715, 'panel', side, faceX + side * 0.01));
-    faceGroup.add(this._ring(radius * 0.41, radius * 0.61, 'dark', side, faceX + side * 0.03));
-    const stripe = wheelStripe(radius).rotateY(side * Math.PI / 2);
-    faceGroup.add(this._mesh(stripe, 'trim', faceX + side * 0.04, 0, 0));
+    const rim = hubScale(radius) * RIM_SCALE;
+    faceGroup.add(this._ring(0, rim * 31.578, 'panel', side, faceX + side * 0.01, 72));
+    faceGroup.add(this._ring(hubScale(radius) * 18.311, rim * 27.304, 'dark', side, faceX + side * 0.03, 72));
+    const size = rim * 29.441 * 2 * PRINT_MARGIN;
+    const stripe = new THREE.Mesh(new THREE.PlaneGeometry(size, size), this._wheelInk);
+    stripe.rotation.y = side * Math.PI / 2;
+    stripe.position.x = faceX + side * 0.04;
+    stripe.receiveShadow = true;
+    faceGroup.add(stripe);
     faceGroup.add(this._mesh(
-      roundedBlock(0.46, 0.12, radius * 1.21, 0.16).rotateX(Math.PI / 2).rotateY(Math.PI / 2),
+      roundedBlock(0.46, 0.12, radius * 1.21 * RIM_SCALE, 0.16).rotateX(Math.PI / 2).rotateY(Math.PI / 2),
       'body', faceX + side * 0.07, 0, 0,
     ));
     faceGroup.add(this._mesh(
@@ -722,15 +736,19 @@ export class Robot {
 
     // Sample the STL's straight middle and rounded shoulders. Scale its
     // 13 mm half-length to the space between the inserts, keeping the
-    // 6 mm radius. The flat ends stop at the pin rather than the axis.
+    // 6 mm radius. The collars meet the full width of the flat ends.
     const half = (seatX - 0.13) / Math.cos(tilt);
-    const profile = [[-13, 1.5], [-13, 3.5], [-10, 5.1], [-5, 6],
-      [5, 6], [10, 5.1], [13, 3.5], [13, 1.5]];
+    // Keep matching angular samples at the rubber, collar and socket seams.
+    const segments = 10;
+    const profile = [[-13, 3.5], [-10, 5.1], [-5, 6], [5, 6], [10, 5.1], [13, 3.5]];
     const rollerGeometry = new THREE.LatheGeometry(
-      profile.map(([along, r]) => new THREE.Vector2(r / 10, along * half / 13)), 7,
+      profile.map(([along, r]) => new THREE.Vector2(r / 10, along * half / 13)), segments,
     ).rotateZ(Math.PI / 2);
-    const pinLength = 2 * (seatX + 0.08) / Math.cos(tilt);
-    const insert = new THREE.CylinderGeometry(0.15, 0.15, pinLength, 6, 1, true)
+    const collar = 0.065;
+    const depth = 0.36;
+    const insert = new THREE.CylinderGeometry(0.35, 0.35, 2 * (half + collar), segments, 1, true)
+      .rotateZ(Math.PI / 2);
+    const socket = new THREE.CylinderGeometry(0.18, 0.35, depth, segments, 1, true)
       .rotateZ(Math.PI / 2);
     for (let i = 0; i < ROLLERS; i++) {
       const pivot = new THREE.Group();
@@ -738,6 +756,11 @@ export class Robot {
       const roller = this._mesh(rollerGeometry, 'roller', 0, rollerAxis, 0);
       roller.rotation.y = tilt;
       roller.add(this._mesh(insert, 'mark', 0, 0, 0));
+      for (const sign of [-1, 1]) {
+        const cap = this._mesh(socket, 'body', sign * (half + collar + depth / 2), 0, 0);
+        cap.scale.x = -sign;
+        roller.add(cap);
+      }
       pivot.add(roller);
       wheel.add(pivot);
     }
@@ -844,49 +867,96 @@ function closedLathe(profile, segments) {
   return geometry;
 }
 
-// Two short marker blocks interrupt the narrow and wide blue arcs.
-function wheelStripe(radius) {
-  const arcs = [];
+// Leave space for the marker blocks around the outer stripe.
+const PRINT_MARGIN = 1.05;
+
+// Draw the three linked tracks and outer stripe in the same coordinates
+// as the wheel face, with the outer stripe at unit radius.
+function wheelStripeTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  const scale = canvas.width / (2 * PRINT_MARGIN);
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.scale(scale, -scale);
+  ctx.strokeStyle = '#fff';
+  const band = (inner, outer, start, stop) => {
+    ctx.beginPath();
+    ctx.lineWidth = outer - inner;
+    ctx.arc(0, 0, (inner + outer) / 2, start, stop);
+    ctx.stroke();
+  };
   for (const offset of [0, Math.PI]) {
-    for (const [start, stop, width] of [[0, 0.69, 0.005], [0.84, 1.4, 0.012],
-      [1.45, 1.52, 0.025], [1.57, 3.04, 0.012]]) {
-      const arc = new THREE.Shape();
-      const a = offset + start + 0.88;
-      const b = offset + stop + 0.88;
-      arc.absarc(0, 0, radius * (0.665 + width), a, b, false);
-      arc.absarc(0, 0, radius * (0.665 - width), b, a, true);
-      arcs.push(arc);
+    for (const [start, stop, width] of [[0, 0.69, 0.008], [0.84, 1.4, 0.016],
+      [1.45, 1.52, 0.039], [1.57, 3.04, 0.016]]) {
+      band(1 - width, 1 + width, offset + start + 0.88, offset + stop + 0.88);
     }
   }
-  return new THREE.ShapeGeometry(arcs, 4);
+  for (let i = 0; i < 3; i++) {
+    const start = (i + 0.5) * 2 * Math.PI / 3;
+    const end = start + 2 * Math.PI / 3;
+    band(0.374, 0.402, start, end);
+    band(0.423, 0.449, start, end);
+    band(0.476, 0.507, start, end);
+    band(0.400, 0.425, start - 0.10, start + 0.32);
+    band(0.447, 0.478, start - 0.31, start + 0.11);
+  }
+  return new THREE.CanvasTexture(canvas);
 }
 
-// Scallops cradle the ends of the diagonal rollers. The plate is built
-// along y so it can share the hub's rotation onto the axle.
-function wheelPlate(radius, thickness, inner, offset) {
-  const outline = new THREE.Shape();
-  // A long leading edge and a short return follow each roller.
-  const profile = [[0, 0.87], [0.06, 0.865], [0.61, 0.978], [0.75, 0.991],
-    [0.87, 0.977], [0.94, 0.939]];
+// Keep the black ring and its stripe concentric with the plate opening.
+const RIM_SCALE = 0.95;
+
+// Fit the outline to the existing wheel, keeping the tread clearance.
+function hubScale(radius) {
+  return radius * 0.991 / 45.490;
+}
+
+// Sweep a folded rim around the axle. Each high point bends inward
+// toward the socket, leaving a deeper cutout between adjacent rollers.
+function wheelPlate(radius, edge, seatX, side, offset, outside) {
+  const vertices = [];
+  const indices = [];
+  // One repeat of hubcap_outline.svg, sampled more densely at the
+  // rounded return. Each pair is a fraction of a pitch and a radius in mm.
+  const profile = [
+    [-0.47798, 41.364], [-0.20163, 44.329], [-0.10274, 45.159],
+    [0, 45.490], [0.08053, 45.318], [0.14199, 44.558],
+    [0.17291, 43.420], [0.21466, 40.009], [0.23131, 39.641], [0.26678, 39.414],
+    [0.34420, 39.702],
+  ];
   for (let i = 0; i < ROLLERS; i++) {
     for (const [phase, reach] of profile) {
-      const angle = offset + Math.sign(offset) * 2 * Math.PI * (i + phase - 0.75) / ROLLERS;
-      const r = radius * reach;
-      const x = r * Math.cos(angle);
-      const y = r * Math.sin(angle);
-      if (i === 0 && phase === 0) outline.moveTo(x, y);
-      else outline.lineTo(x, y);
+      const angle = offset + Math.sign(offset) * 2 * Math.PI * (i + phase) / ROLLERS;
+      const r = hubScale(radius) * reach;
+      const curl = (reach - 39.414) / (45.490 - 39.414);
+      // Follow the angled end face across the width of the scallop.
+      const lip = seatX + 0.02 + side * outside * Math.sin(phase * 2 * Math.PI) * curl / (2 * Math.PI);
+      const rows = [
+        [edge, side === outside ? hubScale(radius) * RIM_SCALE * 31.3 : 2],
+        // Only the outward-facing cap needs the extra rounded shoulder.
+        ...(side === outside ? [[edge - 0.055 * curl - 0.015, r - 0.19]] : []),
+        [edge - 0.20 * curl - 0.105, r],
+        [Math.min(lip, edge - 0.27 * curl - 0.20), r - 0.14],
+        [seatX, 2],
+      ];
+      const start = vertices.length / 3;
+      const next = (start + rows.length) % (ROLLERS * profile.length * rows.length);
+      for (const [x, radial] of rows) {
+        vertices.push(side * x, radial * Math.cos(angle), radial * Math.sin(angle));
+      }
+      for (let j = 0; j < rows.length - 1; j++) {
+        const k = j + 1;
+        indices.push(start + j, start + k, next + j, start + k, next + k, next + j);
+      }
     }
   }
-  outline.closePath();
-  if (inner) {
-    const bore = new THREE.Path();
-    bore.absarc(0, 0, 2, 0, 2 * Math.PI, true);
-    outline.holes.push(bore);
-  }
-  return new THREE.ExtrudeGeometry(outline, {
-    depth: thickness, bevelEnabled: false, curveSegments: 8,
-  }).translate(0, 0, -thickness / 2).rotateX(Math.PI / 2);
+  if (side * offset < 0) indices.reverse();
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
 }
 
 // Returns a halo's picture for a strip `length` by `height` cm: white,
