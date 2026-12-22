@@ -172,8 +172,10 @@ so it can change without changing the rest of the simulation.
 - **Card**: an upright card in the arena with a picture on it: an
   AprilTag, which AprilTag recognition sees
   ([0018](docs/decisions/0018-apriltag-recognition-reports-tags-that-show-whole.md)),
-  or a drawn face, a drawn hand or text
-  ([0032](docs/decisions/0032-hands-make-the-robots-gestures-with-limits-by-gesture.md)).
+  a drawn face, a drawn hand or text
+  ([0032](docs/decisions/0032-hands-make-the-robots-gestures-with-limits-by-gesture.md)),
+  or a body, a drawn person head to feet, which pose recognition sees
+  ([0039](docs/decisions/0039-bodies-are-cards-with-joints-reported-where-they-show.md)).
   It blocks the robot as an obstacle does.
 - **Simulation**: the arena, the simulated robot in it and the clock
   that moves it.
@@ -237,3 +239,4 @@ so it can change without changing the rest of the simulation.
 - [0036: The view answers at a name other than `localhost` only when it's on the network](docs/decisions/0036-the-view-answers-names-only-when-on-the-network.md)
 - [0037: Sounds and speech play as long as the robot's, and the view shows what plays](docs/decisions/0037-sounds-and-speech-play-as-long-as-the-robots.md)
 - [0038: Robot looks have a trail too, are only for show, and stay in each browser](docs/decisions/0038-robot-looks-have-a-trail-and-stay-in-each-browser.md)
+- [0039: Whole bodies are cards, reported joint by joint](docs/decisions/0039-bodies-are-cards-with-joints-reported-where-they-show.md)

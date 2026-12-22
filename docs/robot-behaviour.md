@@ -355,7 +355,8 @@ nothing is seen:
   the SDK returns its empty result; so does one just loaded, whichever
   model it is. A program's first load did for 0.58 to 1.62 s in 9 runs
   of 13, and for 0.11 to 0.19 s in the others; every later load, for
-  0.09 to 0.25 s. The line model answers code 1, `failed`, with data
+  0.09 to 0.25 s, but for two of the pose model's, 1.46 and 1.54 s. The
+  line model answers code 1, `failed`, with data
   `null`, until `set_track_recognition_line` sets its line type, and
   again once it's released, by name or with every model, and loaded
   again. Set with the line model not loaded, the line type answered
@@ -378,6 +379,7 @@ nothing is seen:
   | Face attributes   | 91           | 132         | 177 |
   | Gestures          | 93           | 134         | 202 |
   | Text              | 176          | 185         | 241 |
+  | Pose              | 70           | 94          | 147 |
 
 - Two requests for one model at once both answered code 103 after
   166 ms. After that, every inference and every model load answered
@@ -587,3 +589,41 @@ nothing is seen:
   side, and turned 45°; not turned 60°, upside down or on its side.
   With its last two letters hidden, it read `Sta`; with their lower
   half hidden, nothing.
+
+### Pose
+
+- Pose recognition (`human_pose`) reports each person with a `score`, 1
+  in every read, and 18 points as `keypoint`, in the order of the SDK's
+  `E_Vision.Pose`, `{"x": -1, "y": -1}` for one it doesn't give. With
+  nobody, `null`. The SDK leaves out the neck, and makes -1 a 0. Right
+  and left are the person's own, with their back turned too. Points
+  moved by up to about 10 pixels between reads of someone standing
+  still.
+- Several people came largest first, by the box round their points, in
+  56 reads of 56, whichever side the nearer one was on.
+- The camera 83 cm up, a person 178 cm tall was found every read from 50
+  cm to 4 m, the farthest tried: facing it, side on, with their back
+  turned, squatting, and with one arm or both up or out, each arm where
+  it was.
+- Joints hidden behind something mostly came all the same, about where
+  they were: legs or one shin behind furniture, a hand behind the back,
+  a face behind paper. A body hidden from the chest down came whole, as
+  if standing. Ankles behind the edge of the robot's own table came as
+  -1 in 35 reads of 35 in one run, and in 3 of 5, one or both, in
+  another. Turned away, eyes came as -1, and the far eye and ear side
+  on.
+- Joints outside the picture mostly came as -1: at 50 cm, only elbows,
+  wrists, hips and knees were given. Not always: at 1 and 1.25 m the
+  shoulders, above the picture, came just inside its top; at 75 cm, and
+  in one run at 1 m, a face came as low as the shoulders or lower. What
+  looked like someone half past the picture's right side came with as
+  few as 6 points, some up to 11 pixels past it.
+- One person sometimes came twice, whole and again with fewer points:
+  with their legs hidden, in 5 reads of 10.
+- A drawn person was found too. 11.5 cm tall on a phone, it was found
+  every read from 23 to 51 cm, about 100 pixels tall, its nose and
+  ankles as far apart as the drawing's within 10 pixels; and not at 55,
+  60 or 67 cm. Turned 30° it was found in 3 reads of 5; turned 45° or
+  60°, never. Its raised arm came as lowered in 18 reads of 18.
+- A photo of a face alone came as a person: face, neck and shoulders,
+  the rest -1.

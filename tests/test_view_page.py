@@ -36,6 +36,7 @@ from ugot_simulator.arena import (
     POINT_DECIMALS,
     QUARTER_PIECES,
     Arena,
+    Body,
     Face,
     Hand,
     Junction,
@@ -1340,6 +1341,25 @@ def test_hand_card_shows_a_gesture_chosen_by_its_students_name(page: Page, serve
     page.locator("#editor-save-new").click()
     expect(page.locator("#editor-save-status")).to_contain_text("Saved")
     assert simulation.arena.cards[4].picture == Hand("heart_two")
+
+
+def test_body_card_shows_a_pose_chosen_and_its_height(page: Page, served):
+    _, simulation, *_ = served
+    start_editing(page)
+    page.locator("[data-tool=card]").click()
+    page.mouse.click(*on_page(page, simulation.arena, 60, 120))
+    chosen_field(page, "Shows").select_option("body")
+    chosen_field(page, "Pose").select_option("left arm up")
+    chosen_field(page, "Facing").select_option("90")
+    height = chosen_field(page, "Height")
+    expect(height).to_have_attribute("placeholder", "30")
+    height.fill("24")
+    height.dispatch_event("change")
+
+    page.locator("#editor-name").fill("bodies")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    assert simulation.arena.cards[4].picture == Body("left arm up", 24)
 
 
 def test_text_card_keeps_the_lines_a_text_card_can_have(page: Page, served):

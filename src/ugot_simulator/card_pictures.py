@@ -16,6 +16,12 @@ points are where the drawing puts them.
 
 A text card shows its lines, centred, in Pillow's own font, measured in
 its capitals' heights.
+
+A body card shows a drawn person, head to feet, in flat shapes, in units
+where they're 100 tall standing. It's drawn round the 18 points pose
+recognition reports, in the robot's order
+(docs/robot-behaviour.md › Pose), so the points are where the drawing
+puts them (ADR-0039).
 """
 
 import io
@@ -29,10 +35,12 @@ from typing import NamedTuple
 from PIL import Image, ImageDraw, ImageFont
 
 from ugot_simulator.arena import (
+    BODY_CARD_PER_BODY,
     DEFAULT_FACE_CM,
     FACE_CARD_PER_FACE,
     HAND_CARD_CM,
     TEXT_CHARACTERS,
+    Body,
     Face,
     Hand,
     Text,
@@ -75,11 +83,14 @@ _HEAD = (80, 88, 42, 52)
 _FACE_BOX_CM = (3.8, 4.7)
 
 
-def picture(printed: Face | Hand | Text) -> Image.Image:
+def picture(printed: Face | Hand | Text | Body) -> Image.Image:
     """Returns the picture of `printed` on its card, as seen from in
-    front, covering the card's face: `PICTURE_PX` square, or for text
-    `_PX_PER_CAPITAL` pixels to its capitals' height.
+    front, covering the card's face: `PICTURE_PX` square, for a body
+    `BODY_PICTURE_PX`, or for text `_PX_PER_CAPITAL` pixels to its
+    capitals' height.
     """
+    if isinstance(printed, Body):
+        return _body(printed.posture)
     if isinstance(printed, Text):
         return _text(printed.lines)
     if isinstance(printed, Hand):
@@ -87,8 +98,10 @@ def picture(printed: Face | Hand | Text) -> Image.Image:
     return _face(printed.person, printed.emotion, printed.mask)
 
 
-def png(printed: Face | Hand | Text) -> bytes:
+def png(printed: Face | Hand | Text | Body) -> bytes:
     """Returns `picture` of `printed` as a PNG file."""
+    if isinstance(printed, Body):
+        return _body_png(printed.posture)
     if isinstance(printed, Text):
         return _text_png(printed.lines)
     if isinstance(printed, Hand):
@@ -131,6 +144,17 @@ def hand_keypoints(gesture: str) -> list[list[tuple[float, float]]]:
     mostly were (docs/robot-behaviour.md › Gestures).
     """
     return [list(hand) for hand in _hand_card(gesture).keypoints]
+
+
+def body_joints(posture: str) -> list[tuple[float, float]]:
+    """Returns the 18 points of the person on a body card's picture in
+    `posture`, one of `arena.POSTURES`, in the robot's order, as shares
+    of the picture's side from its top left corner.
+    """
+    return [
+        ((_BODY_CARD / 2 + x) / _BODY_CARD, (_BODY_CARD - _SOLES - y) / _BODY_CARD)
+        for x, y in _joints(posture)
+    ]
 
 
 @cache
@@ -1077,3 +1101,167 @@ def _text(lines: tuple[str, ...]) -> Image.Image:
             draw.text((x, baseline), character, fill=_TEXT_INK, font=drawn, anchor="ls")
             x += font.advances[character] * _PX_PER_CAPITAL
     return image
+
+
+# Body cards, in units where the person is 100 tall standing: x to the
+# picture's right from the card's middle, y up from the person's soles.
+# The person faces the camera, so their own right is on the left.
+
+# How many pixels a side of a body card's picture has: more than
+# `PICTURE_PX`, as the person on it is small beside the card.
+BODY_PICTURE_PX = 512
+_BODY_CARD = 100 * BODY_CARD_PER_BODY
+# How far the soles are above the card's bottom edge.
+_SOLES = 5.0
+_TROUSERS = (52, 60, 84)
+_SHOES = (45, 40, 40)
+# How far a squatting person's hips and all above them come down.
+_SQUAT = 22.0
+# From a wrist to the middle of its hand, as a share of the forearm.
+_HAND_PAST_WRIST = 0.22
+
+# The left side's joints, standing, and its elbow and wrist with the arm
+# down, up and out, and squatting, its hand on its knee. The right side's
+# mirror them.
+_SHOULDER, _HIP, _KNEE, _ANKLE = (10.7, 79.5), (5.8, 53.1), (6.2, 28.1), (6.2, 4.5)
+_ARMS = {
+    "down": ((13.8, 62.1), (15.2, 47.3)),
+    "up": ((13.8, 96.9), (14.3, 111.6)),
+    "out": ((28.1, 80.0), (42.9, 80.5)),
+}
+_SQUAT_KNEE, _SQUAT_ANKLE = (12.0, 22.0), (8.0, 4.5)
+_SQUAT_ARM = ((17.0, 41.0), (13.5, 27.0))
+_NOSE, _NECK, _EYE, _EAR = (0.0, 90.6), (0.0, 80.8), (1.85, 92.4), (5.4, 92.0)
+# The person's own right and left arm, in `_ARMS`, for each of
+# `arena.POSTURES` but squatting.
+_POSTURE_ARMS = {
+    "standing": ("down", "down"),
+    "arms up": ("up", "up"),
+    "arms out": ("out", "out"),
+    "left arm up": ("down", "up"),
+    "right arm up": ("up", "down"),
+    "left arm out": ("down", "out"),
+    "right arm out": ("out", "down"),
+}
+
+
+def _joints(posture: str) -> list[_XY]:
+    """Returns the person's 18 points in `posture`, in the robot's order:
+    nose and neck; the right shoulder, elbow and wrist, then the left;
+    the right hip, knee and ankle, then the left; and the right and left
+    eye, then ear.
+    """
+    if posture == "squatting":
+        down = _SQUAT
+        knee, ankle = _SQUAT_KNEE, _SQUAT_ANKLE
+        arms = [_SQUAT_ARM, _SQUAT_ARM]
+    else:
+        down = 0.0
+        knee, ankle = _KNEE, _ANKLE
+        arms = [_ARMS[arm] for arm in _POSTURE_ARMS[posture]]
+
+    def lower(point: _XY) -> _XY:
+        return point[0], point[1] - down
+
+    def right(point: _XY) -> _XY:
+        return -point[0], point[1]
+
+    shoulder, hip, eye, ear = (lower(p) for p in (_SHOULDER, _HIP, _EYE, _EAR))
+    right_arm, left_arm = arms
+    return [
+        lower(_NOSE), lower(_NECK),
+        right(shoulder), right(right_arm[0]), right(right_arm[1]),
+        shoulder, *left_arm,
+        right(hip), right(knee), right(ankle),
+        hip, knee, ankle,
+        right(eye), eye, right(ear), ear,
+    ]  # fmt: skip
+
+
+@cache
+def _body_png(posture: str) -> bytes:
+    output = io.BytesIO()
+    _body(posture).save(output, "PNG")
+    return output.getvalue()
+
+
+@cache
+def _body(posture: str) -> Image.Image:
+    side_px = BODY_PICTURE_PX * _SUPERSAMPLE
+    scale = side_px / _BODY_CARD
+    image = Image.new("RGB", (side_px, side_px), _CARD)
+    draw = ImageDraw.Draw(image)
+
+    def to_px(point: _XY) -> _XY:
+        x, y = point
+        return (_BODY_CARD / 2 + x) * scale, (_BODY_CARD - _SOLES - y) * scale
+
+    def limb(
+        start: _XY, end: _XY, start_width: float, end_width: float, colour
+    ) -> None:
+        """Draws a limb with round ends, tapering between two widths."""
+        (x0, y0), (x1, y1) = to_px(start), to_px(end)
+        length = math.dist((x0, y0), (x1, y1))
+        across_x, across_y = (y0 - y1) / length, (x1 - x0) / length
+        r0, r1 = start_width / 2 * scale, end_width / 2 * scale
+        draw.polygon(
+            [
+                (x0 + across_x * r0, y0 + across_y * r0),
+                (x1 + across_x * r1, y1 + across_y * r1),
+                (x1 - across_x * r1, y1 - across_y * r1),
+                (x0 - across_x * r0, y0 - across_y * r0),
+            ],
+            fill=colour,
+        )
+        for x, y, r in ((x0, y0, r0), (x1, y1, r1)):
+            draw.ellipse((x - r, y - r, x + r, y + r), fill=colour)
+
+    skin, shirt = _SKIN["A"], _SHIRT["A"]
+    joints = _joints(posture)
+    neck_y = joints[1][1]
+    limb((0, neck_y - 2), (0, neck_y + 6), 4.8, 4.8, _darker(skin, 0.92))
+    legs = [joints[8:11], joints[11:14]]
+    for outwards, (hip, knee, ankle) in zip((-1, 1), legs, strict=True):
+        x, _ = ankle
+        limb((x, 2.0), (x + outwards * 1.6, 1.4), 3.4, 2.8, _SHOES)
+        limb(knee, ankle, 6.0, 3.8, _TROUSERS)
+        limb(hip, knee, 9.4, 6.2, _TROUSERS)
+    hips_y = legs[0][0][1]
+    draw.polygon(
+        [
+            to_px(point)
+            for point in (
+                (-11.2, neck_y - 0.4), (-3.6, neck_y + 1.4), (3.6, neck_y + 1.4),
+                (11.2, neck_y - 0.4), (9.4, neck_y - 16.5), (10.2, hips_y),
+                (-10.2, hips_y), (-9.4, neck_y - 16.5),
+            )
+        ],
+        fill=shirt,
+    )  # fmt: skip
+    # Darker than the shirt's body, so an arm in front of it shows.
+    sleeve = _darker(shirt, 0.88)
+    for shoulder, elbow, wrist in (joints[2:5], joints[5:8]):
+        hand = tuple(
+            w + (w - e) * _HAND_PAST_WRIST for w, e in zip(wrist, elbow, strict=True)
+        )
+        limb(elbow, wrist, 3.8, 2.7, skin)
+        limb(wrist, hand, 3.2, 3.8, skin)
+        limb(shoulder, elbow, 6.0, 4.5, sleeve)
+
+    # The head, as a face card's drawing has it, down to where its shirt
+    # starts, its eyes at the person's eyes.
+    face = _face("A", "calm", "none")
+    per_unit = PICTURE_PX / _CARD_UNITS
+    left, top, right, bottom = 28, 14, 132, 143
+    head = face.crop(tuple(round(v * per_unit) for v in (left, top, right, bottom)))
+    # The drawn eyes' distance from the middle of the face, and height.
+    eye_across, eye_down = 16, 84
+    eye_x, eye_y = joints[15]
+    size = eye_x / eye_across
+    x, y = to_px(((left - _HEAD[0]) * size, eye_y + (eye_down - top) * size))
+    head = head.resize(
+        (round((right - left) * size * scale), round((bottom - top) * size * scale)),
+        Image.Resampling.LANCZOS,
+    )
+    image.paste(head, (round(x), round(y)))
+    return image.reduce(_SUPERSAMPLE)

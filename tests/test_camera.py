@@ -1,5 +1,5 @@
 """The robot's camera: the pictures it takes of the arena, where props,
-tracks, tags, faces, hands and text show in them, and its requests
+tracks, tags, faces, hands, text and bodies show in them, and its requests
 through the SDK.
 """
 
@@ -12,7 +12,9 @@ from PIL import Image, ImageChops, JpegImagePlugin
 from ugot_simulator import camera, card_pictures, mecanum
 from ugot_simulator.arena import (
     GESTURES,
+    POSTURES,
     Arena,
+    Body,
     Card,
     Face,
     Hand,
@@ -396,6 +398,32 @@ def test_hands_key_points_are_on_the_drawn_hands_in_their_box(gesture):
                 )
             )
             assert pixel != (255, 255, 255)
+
+
+@pytest.mark.parametrize("posture", POSTURES)
+def test_bodys_joints_are_on_the_drawn_person(posture):
+    """ADR-0039: the points are where the drawing puts them."""
+    picture = card_pictures.picture(Body(posture, 30))
+    joints = card_pictures.body_joints(posture)
+    assert len(joints) == 18
+    for across, down in joints:
+        pixel = picture.getpixel(
+            (int(across * picture.width), int(down * picture.height))
+        )
+        assert pixel != (255, 255, 255)
+
+
+def test_body_card_counts_the_joints_that_show():
+    pose = Pose(100, 50, 0)
+    lens_y_cm = 50 + mecanum.CAMERA.ahead_cm
+    card = Card(100, lens_y_cm + 80, 180, Body("standing", 30))
+    alone = replace(default_arena(), obstacles=(), props=(), tracks=(), cards=(card,))
+    assert camera.seen_bodies(alone, pose, mecanum.CAMERA) == [(card, 18)]
+    # A box in front of its knees and ankles.
+    hidden = replace(alone, obstacles=(Obstacle(100, lens_y_cm + 60, 30, 2, 9.5),))
+    assert camera.seen_bodies(hidden, pose, mecanum.CAMERA) == [(card, 14)]
+    away = replace(alone, cards=(replace(card, facing_deg=0),))
+    assert camera.seen_bodies(away, pose, mecanum.CAMERA) == []
 
 
 def test_text_card_shows_its_text_where_it_stands():

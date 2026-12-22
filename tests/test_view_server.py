@@ -15,7 +15,7 @@ from dataclasses import replace
 import pytest
 
 from ugot_simulator import card_pictures, mecanum, view_server
-from ugot_simulator.arena import MAX_SIDE_CM, Card, Face, Hand, Text
+from ugot_simulator.arena import MAX_SIDE_CM, Body, Card, Face, Hand, Text
 from ugot_simulator.arena_file import (
     arena_from_json,
     default_arena,
@@ -226,6 +226,17 @@ def test_hand_cards_picture_is_served_at_the_url_the_arena_gives(served):
     assert answer.status == 200
     assert answer.read() == card_pictures.png(hand)
     assert get(server, "/card-picture?hand=wave").status == 404
+
+
+def test_body_cards_picture_is_served_at_the_url_the_arena_gives(served):
+    server, *_ = served
+    body = Body("left arm out", 30)
+    arena = replace(default_arena(), cards=(Card(50, 2, 0, body),))
+    [sent] = view_server.arena_json(arena)["cards"]
+    answer = get(server, f"/{sent['picture_url']}")
+    assert answer.status == 200
+    assert answer.read() == card_pictures.png(body)
+    assert get(server, "/card-picture?body=waving").status == 404
 
 
 def test_text_cards_picture_is_served_at_the_url_the_arena_gives(served):
