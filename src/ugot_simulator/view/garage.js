@@ -168,6 +168,8 @@ export class Garage {
     this.look = loadLook();
     this._shape = null;
     this._robot = null;
+    // What `_build` last built, as JSON.
+    this._built = null;
     // The rolling road under it, or `null` while its trails aren't shown.
     this._road = null;
     this._lastFrameS = null;
@@ -176,6 +178,9 @@ export class Garage {
     this._autoTurnTimer = null;
     // The part whose pictures are shown: one of `PARTS`.
     this._part = 'scheme';
+    // The part whose tab is pointed at or has the focus, so may be shown
+    // next, or `null`.
+    this._nextPart = null;
     // The pictures, by part, each as `_fillChoices` makes it.
     this._tiles = {};
     // The custom colours' swatches, on their picture: body, then accent.
@@ -315,8 +320,11 @@ export class Garage {
     this._view.keepPrograms();
   }
 
-  // Draws each picture of `_part` whose look has changed since it was
-  // drawn: the robot in the kept look with that choice, and no name.
+  // Brings the pictures shown up to date, and those of the tab about to
+  // be, so that they are by the time it opens: one a frame, as each draws
+  // a robot, and many at once would hold the page up. Until its turn, a
+  // picture shows what it did. The other tabs' wait: drawn after each
+  // change to the look, they'd make the robot turn in jerks.
   // Drawn here, not shipped as image files: those would need making
   // again whenever a part changes, which nothing checks, and would show
   // one look, not the student's.
@@ -324,45 +332,52 @@ export class Garage {
   // before the garage is drawn over it, as `View._drawRobotCamera` draws
   // its picture (the file's header says why there's one WebGL context).
   _drawPictures(nowS) {
-    const renderer = this._view.renderer;
-    const source = renderer.domElement;
-    const shown = [this._robot, this._road].filter(Boolean).map(({ object }) => object);
-    let drawing = false;
-    for (const tile of this._tiles[this._part]) {
-      const look = { ...this.look, [this._part]: tile.value, name: '' };
-      // Only the custom scheme shows a look's own colours: left out of
-      // the others, dragging a colour picker draws only its picture again.
-      if (look.scheme !== 'custom') {
-        Object.assign(look, { body: DEFAULT_LOOK.body, accent: DEFAULT_LOOK.accent });
-      }
-      // Likewise a trail, which only its own pictures show.
-      if (this._part !== 'trail') look.trail = DEFAULT_LOOK.trail;
-      const key = JSON.stringify(look);
-      if (tile.drawn === key) continue;
-      const width = Math.min(Math.round(tile.canvas.clientWidth * window.devicePixelRatio), source.width);
-      const height = Math.min(Math.round(width / PICTURE_ASPECT), source.height);
-      // Hidden, with the panel: drawn once it's shown.
-      if (width <= 0 || height <= 0) continue;
-      if (!drawing) {
-        drawing = true;
-        for (const object of shown) object.visible = false;
-        renderer.setScissorTest(true);
-      }
-      this._drawPicture(look, tile.canvas, width, height, nowS);
-      tile.drawn = key;
-    }
-    if (!drawing) return;
-    renderer.setScissorTest(false);
-    const size = renderer.getSize(new THREE.Vector2());
-    renderer.setViewport(0, 0, size.x, size.y);
-    for (const object of shown) object.visible = true;
+    const picture = this._pictureToDraw();
+    if (!picture) return;
+    this._drawPicture(picture, nowS);
+    picture.tile.drawn = picture.key;
   }
 
-  // Draws the robot in `look` from `_part`'s view into `canvas`, `width`
-  // by `height` pixels, with its trail, as it is at the page's time
-  // `nowS`, if that's what `_part`'s pictures show. Requires the scissor
-  // test on, and what's on the turntable hidden.
-  _drawPicture(look, canvas, width, height, nowS) {
+  // Returns the next picture whose look has changed since it was drawn, as
+  // `{ part, tile, look, key, width, height }`: its part, one of `PARTS`;
+  // its look, the robot in the kept one with that choice, and no name;
+  // that as JSON; and its size, in pixels. Returns `null` for none.
+  // `_part`'s come first, then `_nextPart`'s.
+  _pictureToDraw() {
+    const source = this._view.renderer.domElement;
+    // Every picture's size: a hidden one's canvas has none.
+    const shownWidth = this._tiles[this._part][0].canvas.clientWidth;
+    const width = Math.min(Math.round(shownWidth * window.devicePixelRatio), source.width);
+    const height = Math.min(Math.round(width / PICTURE_ASPECT), source.height);
+    // Hidden, with the panel: drawn once it's shown.
+    if (width <= 0 || height <= 0) return null;
+    for (const part of [this._part, this._nextPart]) {
+      for (const tile of this._tiles[part] ?? []) {
+        const look = this._pictureLook(part, tile.value);
+        const key = JSON.stringify(look);
+        if (tile.drawn !== key) return { part, tile, look, key, width, height };
+      }
+    }
+    return null;
+  }
+
+  // Returns the look that the picture of `value` for `part` shows.
+  _pictureLook(part, value) {
+    const look = { ...this.look, [part]: value, name: '' };
+    // Only the custom scheme shows a look's own colours: left out of the
+    // others, dragging a colour picker draws only its picture again.
+    if (look.scheme !== 'custom') {
+      Object.assign(look, { body: DEFAULT_LOOK.body, accent: DEFAULT_LOOK.accent });
+    }
+    // Likewise a trail, which only its own pictures show.
+    if (part !== 'trail') look.trail = DEFAULT_LOOK.trail;
+    return look;
+  }
+
+  // Draws a picture, as `_pictureToDraw` returns it: its robot from its
+  // part's view, with its trail, as it is at the page's time `nowS`, if
+  // that's what the part's pictures show.
+  _drawPicture({ part, tile: { canvas }, look, width, height }, nowS) {
     let robot;
     try {
       robot = dressedRobot(this._shape, look);
@@ -370,16 +385,19 @@ export class Garage {
       console.warn('A picture\'s look could not be built, so it shows the robot without one.', error);
       robot = new Robot(this._shape);
     }
-    const [position, target, fov] = PICTURE_VIEWS[PARTS[this._part].view](this._shape);
+    const [position, target, fov] = PICTURE_VIEWS[PARTS[part].view](this._shape);
     const camera = this._pictureCamera;
     camera.fov = fov;
     camera.updateProjectionMatrix();
     camera.position.set(...position);
     camera.lookAt(...target);
-    const road = this._part === 'trail' ? new RollingRoad(this._shape, look.trail, nowS, camera) : null;
+    const road = part === 'trail' ? new RollingRoad(this._shape, look.trail, nowS, camera) : null;
 
+    const shown = [this._robot, this._road].filter(Boolean).map(({ object }) => object);
+    for (const object of shown) object.visible = false;
     const renderer = this._view.renderer;
     const ratio = renderer.getPixelRatio();
+    renderer.setScissorTest(true);
     this._scene.add(robot.object);
     if (road) this._scene.add(road.object);
     renderer.setViewport(0, 0, width / ratio, height / ratio);
@@ -394,6 +412,10 @@ export class Garage {
       this._scene.remove(road.object);
       road.dispose();
     }
+    renderer.setScissorTest(false);
+    const size = renderer.getSize(new THREE.Vector2());
+    renderer.setViewport(0, 0, size.x, size.y);
+    for (const object of shown) object.visible = true;
 
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
@@ -413,9 +435,14 @@ export class Garage {
   }
 
   // Builds the robot in `_shownLook`, or a plain `Robot` if that fails,
-  // and its trail on a rolling road while its trails are shown.
+  // and its trail on a rolling road while its trails are shown. Does
+  // nothing where they're there already, as when what it's trying on is
+  // kept.
   _build() {
+    const built = JSON.stringify([this._shownLook(), this._part === 'trail']);
+    if (this._robot && this._built === built) return;
     this._dropRobot();
+    this._built = built;
     try {
       this._robot = dressedRobot(this._shape, this._shownLook());
     } catch (error) {
@@ -577,6 +604,15 @@ export class Garage {
         this._aimCamera();
         this._build();
       });
+      const { part } = tab.dataset;
+      for (const type of ['pointerenter', 'focus']) {
+        tab.addEventListener(type, () => { this._nextPart = part; });
+      }
+      for (const type of ['pointerleave', 'blur']) {
+        tab.addEventListener(type, () => {
+          if (this._nextPart === part) this._nextPart = null;
+        });
+      }
     }
     // Pointing at a picture, or tabbing to it, tries its choice on; a
     // click, or a tap, keeps it.
