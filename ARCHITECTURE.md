@@ -88,8 +88,10 @@ It changes nothing but the arena, which its editor and arena list
 change through the view server
 ([0026](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)),
 the Keep position box
-([0021](docs/decisions/0021-keep-position-box-in-the-view.md)), and
-the robot's screen, which a click on the panel's touches
+([0021](docs/decisions/0021-keep-position-box-in-the-view.md)), the
+robot's model
+([0033](docs/decisions/0033-the-engineer-is-the-mecanum-with-an-arm.md)),
+and the robot's screen, which a click on the panel's touches
 ([0035](docs/decisions/0035-the-view-shows-the-robots-screen-and-lights.md)),
 so it can change without changing the rest of the simulation.
 
@@ -124,10 +126,10 @@ so it can change without changing the rest of the simulation.
   answered only when the move has ended, as on the real robot (see
   [Robot behaviour](docs/robot-behaviour.md)).
 - **edits-from-this-computer**: The view server lists, checks, saves,
-  uses or deletes arena files, changes Keep position, or touches the
-  screen, only for a request from a page it served, on the computer it
-  runs on. From another computer or another web
-  page, the view only watches.
+  uses or deletes arena files, changes Keep position or the robot's
+  model, or touches the screen, only for a request from a page it
+  served, on the computer it runs on. From another computer or another
+  web page, the view only watches.
 - **only-addresses-at-loopback**: While the view server listens at
   this computer's loopback alone, it answers a request only when its
   `Host` is an address or `localhost`, not another name, which a web
@@ -148,7 +150,11 @@ so it can change without changing the rest of the simulation.
 - **Move**: a movement that ends on its own, after a time, a distance
   or an angle. One that keeps going is a continuous move.
 - **Model**: the robot's build as the SDK names it (`mecanum`,
-  `balance`, ...), which the `getDeviceModel` request reports.
+  `balance`, ...), which the `getDeviceModel` request reports. The
+  view's Model list chooses among those simulated.
+- **Engineer**: the model `engineer`, the mecanum with an arm and a
+  clamp on top
+  ([0033](docs/decisions/0033-the-engineer-is-the-mecanum-with-an-arm.md)).
 - **Arena**: the simulated floor with its walls, obstacles, props,
   tracks and cards.
 - **Arena file**: an arena written as JSON, which `ugot-sim --arena`
@@ -162,7 +168,9 @@ so it can change without changing the rest of the simulation.
 - **Prop**: a ball or cube in the arena, in one of the colours colour
   recognition names, which vision sees
   ([0016](docs/decisions/0016-colour-recognition-measures-props-from-a-picture.md)),
-  and which blocks the robot as an obstacle does.
+  which blocks the robot as an obstacle does, and which the Engineer's
+  clamp picks up
+  ([0034](docs/decisions/0034-the-clamp-holds-the-prop-its-jaws-close-on.md)).
 - **Track**: black tape on the arena's floor, as straight pieces
   between points, which line following follows
   ([0031](docs/decisions/0031-line-following-sees-tracks-from-the-near-row.md)).
@@ -235,6 +243,8 @@ so it can change without changing the rest of the simulation.
 - [0030: A model just loaded is ready as late as the robot's](docs/decisions/0030-a-model-just-loaded-is-ready-as-late-as-the-robots.md)
 - [0031: Line following measures tracks from a picture of their own, from the near row](docs/decisions/0031-line-following-sees-tracks-from-the-near-row.md)
 - [0032: Faces, hands and text are cards reported whole; hands make the robot's thirteen gestures, with limits by gesture](docs/decisions/0032-hands-make-the-robots-gestures-with-limits-by-gesture.md)
+- [0033: The Engineer is the mecanum with an arm, chosen in the view](docs/decisions/0033-the-engineer-is-the-mecanum-with-an-arm.md)
+- [0034: The clamp holds the prop its jaws close on](docs/decisions/0034-the-clamp-holds-the-prop-its-jaws-close-on.md)
 - [0035: The simulator keeps the robot's screen and lights, and the view shows them](docs/decisions/0035-the-view-shows-the-robots-screen-and-lights.md)
 - [0036: The view answers at a name other than `localhost` only when it's on the network](docs/decisions/0036-the-view-answers-names-only-when-on-the-network.md)
 - [0037: Sounds and speech play as long as the robot's, and the view shows what plays](docs/decisions/0037-sounds-and-speech-play-as-long-as-the-robots.md)

@@ -89,6 +89,22 @@ class Prop:
         """
         return Obstacle(self.x_cm, self.y_cm, self.size_cm, self.size_cm, self.size_cm)
 
+    def distance_if_inside_cm(
+        self, x_cm: float, y_cm: float, height_cm: float
+    ) -> float | None:
+        """Returns how far the point `height_cm` above the floor at
+        (`x_cm`, `y_cm`) is from its middle, or `None` when the point is
+        outside it.
+        """
+        reach = self.size_cm / 2
+        offset = (x_cm - self.x_cm, y_cm - self.y_cm, height_cm - reach)
+        distance_cm = math.hypot(*offset)
+        if self.shape == "ball":
+            inside = distance_cm <= reach
+        else:
+            inside = max(map(abs, offset)) <= reach
+        return distance_cm if inside else None
+
 
 # How wide a track's tape is: the robot was tested on 2 cm tape
 # (docs/robot-behaviour.md › Line following).
@@ -536,26 +552,20 @@ class Arena:
                 ):
                     return True
 
-        # Separating axis test: the robot and a box overlap unless their
-        # projections onto one of the four axes along their sides don't.
-        axes = ((1.0, 0.0), (0.0, 1.0), (forward_x, forward_y), (right_x, right_y))
-        for obstacle in self._boxes(balls=True):
-            for axis_x, axis_y in axes:
-                robot_reach = half_length * abs(
-                    forward_x * axis_x + forward_y * axis_y
-                ) + half_width * abs(right_x * axis_x + right_y * axis_y)
-                obstacle_reach = (
-                    obstacle.width_cm * abs(axis_x) + obstacle.depth_cm * abs(axis_y)
-                ) / 2
-                gap = abs(
-                    (pose.x_cm - obstacle.x_cm) * axis_x
-                    + (pose.y_cm - obstacle.y_cm) * axis_y
-                )
-                if gap >= robot_reach + obstacle_reach - _SAME_CM:
-                    break
-            else:
-                return True
-        return False
+        return any(
+            robot_overlaps(pose, length_cm, width_cm, box)
+            for box in self._boxes(balls=True)
+        )
+
+    def has_room_for(self, prop: Prop) -> bool:
+        """Returns whether `prop` could stand where it says: inside the
+        walls, and overlapping no obstacle, nor another prop's or a
+        card's footprint. Requires a `prop` that isn't in `props`.
+        """
+        box = prop.footprint()
+        return _inside(
+            self, box.x_cm, box.width_cm, box.y_cm, box.depth_cm
+        ) and not any(_overlap(box, other) for other in self._boxes(balls=True))
 
     def distance_ahead_cm(self, pose: Pose, height_cm: float) -> float:
         """Returns how far it is from `pose`'s point, `height_cm` above the
@@ -762,6 +772,29 @@ class Arena:
             + [prop.footprint() for prop in self.props if balls or prop.shape != "ball"]
             + [card.footprint() for card in self.cards]
         )
+
+
+def robot_overlaps(
+    pose: Pose, length_cm: float, width_cm: float, box: Obstacle
+) -> bool:
+    """Returns whether a robot outlined as `Arena.blocks` takes it overlaps
+    `box`; touching doesn't count.
+    """
+    forward_x, forward_y = pose.forward()
+    right_x, right_y = pose.right()
+    # Separating axis test: the two overlap unless their projections onto
+    # one of the four axes along their sides don't.
+    axes = ((1.0, 0.0), (0.0, 1.0), (forward_x, forward_y), (right_x, right_y))
+    for axis_x, axis_y in axes:
+        robot_reach = (
+            length_cm * abs(forward_x * axis_x + forward_y * axis_y)
+            + width_cm * abs(right_x * axis_x + right_y * axis_y)
+        ) / 2
+        box_reach = (box.width_cm * abs(axis_x) + box.depth_cm * abs(axis_y)) / 2
+        gap = abs((pose.x_cm - box.x_cm) * axis_x + (pose.y_cm - box.y_cm) * axis_y)
+        if gap >= robot_reach + box_reach - _SAME_CM:
+            return False
+    return True
 
 
 def _one_of(values: tuple[str, ...]) -> str:

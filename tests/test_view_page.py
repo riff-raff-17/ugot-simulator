@@ -40,6 +40,8 @@ from ugot_simulator.arena import (
     Face,
     Hand,
     Junction,
+    Pose,
+    Prop,
     Text,
     arc_points,
 )
@@ -134,6 +136,21 @@ def browser():
         browser.close()
 
 
+# Keeps the name of the file of the last arena the page was sent, as
+# `arenaFileSent`: `null` for the default arena.
+_KEEP_ARENA_FILE = """(() => {
+  const Source = window.EventSource;
+  window.EventSource = class extends Source {
+    constructor(...args) {
+      super(...args);
+      this.addEventListener('arena', (event) => {
+        window.arenaFileSent = JSON.parse(event.data).file.name;
+      });
+    }
+  };
+})()"""
+
+
 @pytest.fixture
 def page(browser: Browser, served):
     """Returns the view's page, opened on `served`'s server. After the
@@ -144,6 +161,7 @@ def page(browser: Browser, served):
     server, *_ = served
     page = browser.new_page(viewport=PAGE_SIZE)
     page.add_init_script(_MISSING_FIELDS_LOGGED)
+    page.add_init_script(_KEEP_ARENA_FILE)
     errors: list[str] = []
     page.on(
         "console",
@@ -192,6 +210,46 @@ def test_keep_position_box_sets_and_shows_the_simulators_setting(page: Page, ser
     # As another page unticking it, at once.
     server.set_keep_position(False)
     expect(box).not_to_be_checked()
+
+
+def test_model_list_changes_and_shows_the_simulators_model(page: Page, served):
+    server, simulation, *_ = served
+    models = page.locator("#robot-model")
+    expect(models).to_be_enabled()
+    expect(models).to_have_value("mecanum")
+    # As the no-arm warning and the arm's examples call them.
+    expect(models.locator("option")).to_have_text(["Mecanum", "Engineer"])
+
+    models.select_option("engineer")
+    deadline = time.monotonic() + TIMEOUT_S
+    while simulation.model != "engineer":
+        assert time.monotonic() < deadline, "the list's change never arrived"
+        time.sleep(0.05)
+
+    # As another page choosing the mecanum.
+    server.set_model("mecanum")
+    expect(models).to_have_value("mecanum")
+
+
+def test_model_changed_elsewhere_leaves_what_the_student_is_choosing(
+    page: Page, served, tmp_path
+):
+    server, *_ = served
+    for name in ("chosen.json", "other.json"):
+        (tmp_path / name).write_text(json.dumps(default_arena_json()), encoding="utf-8")
+    choice = page.locator("#arena-file")
+    choice.focus()
+    expect(choice.locator("option")).to_have_count(3)
+    choice.select_option("chosen.json")
+    page.locator("#delete-arena").click()
+    question = page.locator("#delete-arena-question")
+    expect(question).to_be_visible()
+
+    server.set_model("engineer")
+    expect(page.locator("#robot-model")).to_have_value("engineer")
+    page.evaluate(_TWO_FRAMES)
+    expect(choice).to_have_value("chosen.json")
+    expect(question).to_be_visible()
 
 
 # Returns whether anything is drawn in the panel's camera picture.
@@ -542,7 +600,8 @@ def change_trails(page: Page, old: str, new: str) -> None:
     """Has `page` load trails.js with `old`, which it has once, as `new`."""
 
     def changed(route):
-        body = route.fetch().text()
+        # With Windows' line endings, where Git checks files out with them.
+        body = route.fetch().text().replace("\r\n", "\n")
         assert body.count(old) == 1
         route.fulfill(body=body.replace(old, new), content_type="text/javascript")
 
@@ -960,6 +1019,18 @@ def on_page(page: Page, arena: Arena, x_cm: float, y_cm: float) -> tuple[float, 
     return (
         box["x"] + box["width"] / 2 + (x_cm - arena.width_cm / 2) * px_per_cm,
         box["y"] + box["height"] / 2 - (y_cm - arena.depth_cm / 2) * px_per_cm,
+    )
+
+
+def use_arena_file(page: Page, name: str) -> None:
+    """Uses the arena file `name` from the page's list, and waits until
+    the page has its arena, which can be after it says it's in use.
+    """
+    page.locator("#arena-file").select_option(name)
+    page.locator("#use-arena").click()
+    expect(page.locator("#arena-status")).to_contain_text(f"Using {name}")
+    page.wait_for_function(
+        "(name) => window.arenaFileSent === name", arg=name, timeout=TIMEOUT_S * 1000
     )
 
 
@@ -1577,11 +1648,8 @@ def test_card_facing_a_whole_turn_from_the_menus_is_shown_in_it(
     # The 4th card, against the left wall: -90 for the menu's 270.
     value["cards"][3]["facing_deg"] = -90
     (tmp_path / "turned.json").write_text(json.dumps(value), encoding="utf-8")
-    choice = page.locator("#arena-file")
-    choice.focus()
-    choice.select_option("turned.json")
-    page.locator("#use-arena").click()
-    expect(page.locator("#arena-status")).to_contain_text("Using turned.json")
+    page.locator("#arena-file").focus()
+    use_arena_file(page, "turned.json")
 
     start_editing(page)
     page.mouse.click(*on_page(page, simulation.arena, 2, 120))
@@ -1617,11 +1685,8 @@ def test_arena_file_that_leaves_out_its_lists_is_edited(page: Page, served, tmp_
     _, simulation, *_ = served
     least = {"width_cm": 200, "depth_cm": 150, "start": {"x_cm": 30, "y_cm": 25}}
     (tmp_path / "least.json").write_text(json.dumps(least), encoding="utf-8")
-    choice = page.locator("#arena-file")
-    choice.focus()
-    choice.select_option("least.json")
-    page.locator("#use-arena").click()
-    expect(page.locator("#arena-status")).to_contain_text("Using least.json")
+    page.locator("#arena-file").focus()
+    use_arena_file(page, "least.json")
     least_arena = simulation.arena
 
     start_editing(page)
@@ -1965,9 +2030,7 @@ def test_arena_files_are_used_saved_as_and_deleted_from_the_page(
     )
     expect(page.locator("#arena-folder")).to_have_text(f"Saved in {tmp_path}")
 
-    choice.select_option("small.json")
-    page.locator("#use-arena").click()
-    expect(status).to_contain_text("Using small.json")
+    use_arena_file(page, "small.json")
     assert simulation.arena.width_cm == 310
 
     start_editing(page)
@@ -2090,6 +2153,364 @@ def test_garage_opens_on_the_robot_and_closes_back_to_the_view(page: Page):
     expect(page.locator("#watching")).to_be_visible()
     expect(page.locator("#open-garage")).to_be_visible()
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+
+
+# Keeps the garage, once it's drawn, as `garage`.
+_KEEP_GARAGE = """async () => {
+  const { Garage } = await import('./garage.js');
+  const { render } = Garage.prototype;
+  Garage.prototype.render = function (...args) {
+    window.garage = this;
+    render.apply(this, args);
+  };
+}"""
+
+
+def test_model_changed_elsewhere_keeps_the_garages_camera(page: Page, served):
+    server, *_ = served
+    page.evaluate(_KEEP_GARAGE)
+    open_garage(page)
+    page.wait_for_function("() => window.garage", timeout=TIMEOUT_S * 1000)
+    distance = "() => garage._camera.position.distanceTo(garage._controls.target)"
+    height = "() => garage._robot.height"
+    short_cm = page.evaluate(height)
+    start_cm = page.evaluate(distance)
+    canvas = page.locator("#scene canvas:not(#editor-overlay)").bounding_box()
+    page.mouse.move(canvas["x"] + canvas["width"] / 3, canvas["y"] + 200)
+    page.mouse.wheel(0, -300)
+    page.wait_for_function(
+        f"(start) => ({distance})() < start - 1",
+        arg=start_cm,
+        timeout=TIMEOUT_S * 1000,
+    )
+    page.evaluate(_TWO_FRAMES)
+    moved_cm = page.evaluate(distance)
+
+    server.set_model("engineer")
+    page.wait_for_function(
+        f"(short) => ({height})() > short + 5", arg=short_cm, timeout=TIMEOUT_S * 1000
+    )
+    page.evaluate(_TWO_FRAMES)
+    assert page.evaluate(distance) == pytest.approx(moved_cm, abs=0.5)
+
+
+# Resolves to how far from the middle of the garage's view the robot on
+# its turntable reaches, or, given a robot's `shape`, the robot of that
+# shape in its Colours picture: 1 at the edges, more beyond them.
+_ROBOT_REACH_IN_GARAGE = """async (shape) => {
+  const THREE = await import('three');
+  let { _robot: robot, _camera: camera } = shape ? {} : window.garage;
+  if (shape) {
+    const { Robot } = await import('./robot.js');
+    const { PICTURE_ASPECT, PICTURE_VIEWS } = await import('./garage.js');
+    robot = new Robot(shape);
+    const [position, target, fov] = PICTURE_VIEWS.whole(shape, robot.height);
+    camera = new THREE.PerspectiveCamera(fov, PICTURE_ASPECT, 1, 500);
+    camera.position.set(...position);
+    camera.lookAt(...target);
+  }
+  camera.updateMatrixWorld();
+  robot.object.updateMatrixWorld(true);
+  let reach = 0;
+  const point = new THREE.Vector3();
+  robot.object.traverseVisible((object) => {
+    if (!object.isMesh) return;
+    const corners = object.geometry.getAttribute('position');
+    for (let i = 0; i < corners.count; i++) {
+      point.fromBufferAttribute(corners, i).applyMatrix4(object.matrixWorld).project(camera);
+      reach = Math.max(reach, Math.abs(point.x), Math.abs(point.y));
+    }
+  });
+  if (shape) robot.dispose();
+  return reach;
+}"""
+
+
+@pytest.mark.parametrize("served", mecanum.MODELS, indirect=True)
+def test_garage_shows_the_whole_robot_on_every_tab(page: Page, served):
+    """The Trail tab moves the camera, and leaving it moves it back."""
+    _, simulation, *_ = served
+    page.evaluate(_KEEP_GARAGE)
+    open_garage(page)
+    page.wait_for_function("() => window.garage", timeout=TIMEOUT_S * 1000)
+    distance = "() => garage._camera.position.distanceTo(garage._controls.target)"
+    height = "() => garage._controls.target.y"
+
+    def aimed() -> tuple[float, float]:
+        page.evaluate(_TWO_FRAMES)
+        assert page.evaluate(_ROBOT_REACH_IN_GARAGE, None) < 1
+        return page.evaluate(distance), page.evaluate(height)
+
+    at_start = aimed()
+    show_part(page, "trail")
+    assert aimed()[0] > at_start[0] + 5
+    show_part(page, "scheme")
+    assert aimed() == pytest.approx(at_start, abs=0.5)
+    shape = view_server.arena_message(simulation)["robot"]
+    # A wheel's edge may just run off its picture.
+    assert page.evaluate(_ROBOT_REACH_IN_GARAGE, shape) < 1.05
+
+
+# Keeps the view's robot as `robot`, and, in `propsDrawn`, where each
+# frame drew the arena's props. A prop is `[x, y, height, turned]`: its
+# middle in the arena, in cm, and how far, in radians, it's turned from
+# the clamp's jaws, or from the arena without any.
+_KEEP_PROPS_DRAWN = """async ([widthCm, depthCm]) => {
+  const THREE = await import('three');
+  const { Robot } = await import('./robot.js');
+  const { setClamp } = Robot.prototype;
+  window.propsDrawn = [];
+  Robot.prototype.setClamp = function (...args) {
+    window.robot = this;
+    setClamp.apply(this, args);
+    const props = this.object.parent?.children.find((group) => group.userData.props);
+    if (!props) return;
+    const jaws = new THREE.Quaternion();
+    this.jaws?.getWorldQuaternion(jaws);
+    window.propsDrawn.push(props.userData.props.map(({ position, quaternion }) => [
+      position.x + widthCm / 2, depthCm / 2 - position.z, position.y,
+      quaternion.angleTo(jaws),
+    ]));
+  };
+}"""
+
+# Returns whether the last frame drew each prop in `places`, by its index,
+# within 0.1 cm of `[x, y, height]`.
+_PROPS_ARE_AT = """(places) => {
+  const drawn = window.propsDrawn.at(-1);
+  return drawn !== undefined && Object.entries(places).every(([index, place]) =>
+    place.every((cm, i) => Math.abs(drawn[index][i] - cm) < 0.1));
+}"""
+
+
+@pytest.mark.parametrize("served", ["engineer"], indirect=True)
+def test_props_are_drawn_in_the_jaws_and_where_theyre_put_down(page: Page, served):
+    server, simulation, clock, _ = served
+    reaching = (0, -20, -50)
+    lifted = (90, 45, -45)
+    _, ahead_cm, _ = mecanum.ARM.jaws_cm(reaching)
+    arena = Arena(
+        width_cm=200,
+        depth_cm=200,
+        wall_height_cm=15,
+        obstacles=(),
+        start=Pose(100, 100, 0),
+        props=(
+            Prop("cube", "blue", 100, 100 + ahead_cm, 5),
+            Prop("ball", "red", 40, 40, 4),
+        ),
+    )
+    left_alone = {1: [40, 40, 2]}
+
+    def expect_props_at(places: dict[int, list[float]]) -> None:
+        page.wait_for_function(
+            _PROPS_ARE_AT, arg=places | left_alone, timeout=TIMEOUT_S * 1000
+        )
+
+    page.evaluate(_KEEP_PROPS_DRAWN, [arena.width_cm, arena.depth_cm])
+    simulation.use_arena(arena)
+    expect_props_at({0: [100, 100 + ahead_cm, 2.5]})
+
+    simulation.move_clamp(close=False)
+    simulation.turn_joints_to(dict(enumerate(reaching)), 1)
+    clock.now_s += 1
+    simulation.move_clamp(close=True)
+    clock.now_s += mecanum.ARM.clamp_s
+    assert simulation.snapshot().held_prop == 0
+    simulation.turn_joints_to(dict(enumerate(lifted)), 1)
+    simulation.drive(mecanum.motion(0, 10, 0))
+    clock.now_s += 1
+    simulation.stop()
+    right_cm, ahead_cm, height_cm = mecanum.ARM.jaws_cm(lifted)
+    in_jaws = [100 + right_cm, 110 + ahead_cm, height_cm]
+    expect_props_at({0: in_jaws})
+    page.evaluate(_TWO_FRAMES)
+    held_turned = page.evaluate("() => propsDrawn.at(-1)[0][3]")
+    assert held_turned == pytest.approx(0, abs=1e-3)
+
+    # Its model changed, the robot has no jaws to draw it in, and lets go
+    # of it: it's never drawn back where the arena has it.
+    page.evaluate("() => { propsDrawn.length = 0; }")
+    clock.now_s += 0.5
+    server.set_model("mecanum")
+    expect_props_at({0: [*in_jaws[:2], 2.5]})
+    drawn = page.evaluate("() => propsDrawn.map((props) => props[0])")
+    assert all(
+        (x, y) == pytest.approx(tuple(in_jaws[:2]), abs=0.1) for x, y, *_ in drawn
+    )
+
+
+@pytest.mark.parametrize("served", ["engineer"], indirect=True)
+def test_engineer_is_drawn_in_the_view_and_the_garage(page: Page):
+    """Its arm (ADR-0033) is drawn without errors, which `page` fails on."""
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+    open_garage(page)
+    page.locator("#garage-done").click()
+    expect(page.locator("#open-garage")).to_be_visible()
+
+
+# Keeps the view's marks for what plays, once a frame has drawn them, as
+# `marks`, with speech saying `text` heard.
+_KEEP_SOUND_MARKS = """async (text) => {
+  const { SoundMarks } = await import('./sound.js');
+  const { update } = SoundMarks.prototype;
+  SoundMarks.prototype.update = function () {
+    window.marks = this;
+    return update.call(this, { kind: 'speech', name: text, heard: true, ageS: 0 });
+  };
+}"""
+
+
+@pytest.mark.parametrize("served", mecanum.MODELS, indirect=True)
+def test_sounds_bubble_is_above_the_whole_robot(page: Page, served):
+    """Above the Engineer's arm, not over it: it's in the name tag's place
+    (ADR-0037).
+    """
+    page.evaluate(_KEEP_SOUND_MARKS, "Hello")
+    page.wait_for_function(
+        "() => window.marks?.object.parent?.visible", timeout=TIMEOUT_S * 1000
+    )
+    bubble_cm, robot_cm = page.evaluate(
+        """async () => {
+          const THREE = await import('three');
+          const robot = marks.object.parent;
+          robot.updateMatrixWorld(true);
+          let top = 0;
+          robot.traverse((part) => {
+            if (part.isMesh) top = Math.max(top, new THREE.Box3().setFromObject(part).max.y);
+          });
+          return [marks._bubble.position.y, top];
+        }"""
+    )
+    assert bubble_cm > robot_cm
+
+
+# Resolves to how far up the view the next frame draws the bubble's top,
+# 0 at the view's bottom and 1 at its top, and how far it's lowered from
+# its place, as a share of its height. Requires `marks`, and a camera
+# with perspective.
+_BUBBLE_TOP = """async () => {
+  const THREE = await import('three');
+  const bubble = marks._bubble;
+  const { onBeforeRender } = bubble;
+  return new Promise((resolve) => {
+    bubble.onBeforeRender = (renderer, scene, camera) => {
+      onBeforeRender(renderer, scene, camera);
+      bubble.onBeforeRender = onBeforeRender;
+      const { y } = bubble.getWorldPosition(new THREE.Vector3()).project(camera);
+      const height = bubble.scale.y / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+      resolve([(y + 1) / 2 + (1 - bubble.center.y) * height, bubble.center.y]);
+    };
+  });
+}"""
+
+
+@pytest.mark.parametrize("served", mecanum.MODELS, indirect=True)
+def test_sounds_bubble_shows_whole_when_following_the_robot(page: Page, served):
+    """The Engineer's stands near the view's top, where a long one would run
+    off it.
+    """
+    page.evaluate(_KEEP_SOUND_MARKS, "I pick up balls and cubes. " * 6)
+    page.locator("[data-camera=follow]").click()
+    page.wait_for_function(
+        "() => window.marks?.object.parent?.visible", timeout=TIMEOUT_S * 1000
+    )
+    page.evaluate(_TWO_FRAMES)
+    top, lowered = page.evaluate(_BUBBLE_TOP)
+    assert top <= 1 + 1e-6
+    # No lower than that takes.
+    assert lowered == 0 or top == pytest.approx(1)
+
+
+# Resolves to how far the robot of `shape`, the `arena` event's `robot`,
+# reaches each way with its arm's joints at `armDeg`, in cm: ahead of its
+# centre, to its left and right, and above and below the floor.
+_ARM_REACH = """async ([shape, armDeg]) => {
+  const THREE = await import('three');
+  const { Robot } = await import('./robot.js');
+  const robot = new Robot(shape);
+  robot.setArmAngles(armDeg);
+  const { min, max } = new THREE.Box3().setFromObject(robot.object, true);
+  robot.dispose();
+  return { ahead: -min.z, left: -min.x, right: max.x, up: max.y, down: -min.y };
+}"""
+
+
+@pytest.mark.parametrize("served", ["engineer"], indirect=True)
+def test_arm_is_drawn_with_each_joint_turned_the_robots_way(page: Page, served):
+    """docs/robot-behaviour.md › Engineer."""
+    _, simulation, *_ = served
+    shape = view_server.arena_message(simulation)["robot"]
+
+    def reach(*arm_deg: float) -> dict[str, float]:
+        return page.evaluate(_ARM_REACH, [shape, arm_deg])
+
+    length_cm, width_cm = mecanum.OUTLINE_CM
+    level, upright = reach(0, 0, 0), reach(0, 90, 0)
+    # At 0, level and pointing forward; at 90, joint 2 stands it up.
+    assert level["ahead"] > mecanum.ARM.jaws_cm((0, 0, 0))[1] > length_cm / 2
+    assert upright["ahead"] == pytest.approx(length_cm / 2, abs=0.1)
+    assert upright["up"] > level["up"] + 10
+    # Joint 1 turns it left, and at negative angles right.
+    assert reach(90, 0, 0)["left"] > width_cm
+    assert reach(-90, 0, 0)["right"] > width_cm
+    # Joints 2 and 3 raise it, and at negative angles lower it.
+    assert reach(0, 45, 0)["up"] > level["up"] + 5
+    assert reach(0, -80, 0)["down"] > level["down"] + 1
+    raised, lowered = reach(0, 0, 90), reach(0, 0, -90)
+    assert level["up"] + 5 < raised["up"] < upright["up"]
+    assert lowered["up"] == pytest.approx(level["up"], abs=1)
+    assert lowered["ahead"] < level["ahead"] - 5
+
+
+# Resolves to where the jaws of the robot of `shape`, the `arena` event's
+# `robot`, meet with its arm's joints at `armDeg`, as `ArmShape.jaws_cm`
+# returns it, and how far apart they are drawn with its clamp at `openCm`.
+_JAWS = """async ([shape, armDeg, openCm]) => {
+  const THREE = await import('three');
+  const { Robot } = await import('./robot.js');
+  const robot = new Robot(shape);
+  robot.setClamp(openCm);
+  robot.jaws.updateMatrixWorld(true);
+  const [left, right] = robot.jaws.children.map(
+    (jaw) => new THREE.Box3().setFromObject(jaw));
+  const apart = right.min.x - left.max.x;
+  robot.setArmAngles(armDeg);
+  const at = robot.jaws.getWorldPosition(new THREE.Vector3());
+  robot.dispose();
+  return { at: [at.x, -at.z, at.y], apart };
+}"""
+
+
+@pytest.mark.parametrize("served", ["engineer"], indirect=True)
+@pytest.mark.parametrize("arm_deg", [(0, 90, 0), (30, -20, -50), (-60, 45, -45)])
+def test_jaws_are_drawn_where_the_simulation_has_them(page: Page, served, arm_deg):
+    _, simulation, *_ = served
+    shape = view_server.arena_message(simulation)["robot"]
+    jaws = page.evaluate(_JAWS, [shape, arm_deg, 5])
+    assert jaws["at"] == pytest.approx(mecanum.ARM.jaws_cm(arm_deg), abs=1e-3)
+    assert jaws["apart"] == pytest.approx(5, abs=1e-3)
+
+
+# Resolves to whether, with the clamp closed, each jaw of the robot of
+# `shape`, the `arena` event's `robot`, reaches its finger.
+_JAWS_REACH_FINGERS = """async (shape) => {
+  const THREE = await import('three');
+  const { Robot } = await import('./robot.js');
+  const robot = new Robot(shape);
+  robot.object.updateMatrixWorld(true);
+  const box = (object) => new THREE.Box3().setFromObject(object, true);
+  const reach = robot._fingers.map(({ finger, jaw }) => box(finger).intersectsBox(box(jaw)));
+  robot.dispose();
+  return reach;
+}"""
+
+
+@pytest.mark.parametrize("served", ["engineer"], indirect=True)
+def test_closed_jaws_are_drawn_on_the_fingers(page: Page, served):
+    _, simulation, *_ = served
+    shape = view_server.arena_message(simulation)["robot"]
+    assert page.evaluate(_JAWS_REACH_FINGERS, shape) == [True, True]
 
 
 def test_panel_hides_and_shows_with_the_view_taking_its_place(page: Page):
@@ -2255,6 +2676,44 @@ def test_every_look_is_built_without_giving_way(page: Page):
     assert warnings == []
 
 
+@pytest.mark.parametrize("model", mecanum.MODELS)
+def test_name_on_the_robot_shows_from_behind(page: Page, served, model: str):
+    """The Engineer's arm doesn't stand on it."""
+    _, simulation, *_ = served
+    simulation.use_model(model)
+    shape = view_server.arena_message(simulation)["robot"]
+    shown = page.evaluate(
+        """async (shape) => {
+          const THREE = await import('three');
+          const looks = await import('./looks.js');
+          const robot = looks.dressedRobot(shape, { ...looks.DEFAULT_LOOK, name: 'Zippy' });
+          robot.nameTag.removeFromParent();
+          robot.object.updateMatrixWorld(true);
+          const written = [];
+          robot.object.traverse((part) => {
+            const { material } = part;
+            // The other painting on this look is the wheels' print.
+            if (material?.isMeshStandardMaterial && material.map && material !== robot._wheelInk) {
+              written.push(part);
+            }
+          });
+          if (written.length !== 1) return `${written.length} names`;
+          const box = new THREE.Box3().setFromObject(written[0]);
+          const eye = new THREE.Vector3(0, 60, 60);
+          const at = (from, to, share) => from + (to - from) * share;
+          return [0.1, 0.5, 0.9].flatMap((x) => [0.1, 0.5, 0.9].map((z) => {
+            const point = new THREE.Vector3(
+              at(box.min.x, box.max.x, x), box.max.y, at(box.min.z, box.max.z, z),
+            );
+            const ray = new THREE.Raycaster(eye, point.sub(eye).normalize());
+            return ray.intersectObject(robot.object)[0]?.object === written[0];
+          }));
+        }""",
+        shape,
+    )
+    assert shown == [True] * 9
+
+
 def test_no_look_reaches_outside_the_robots_outline(page: Page, served):
     """Seen from above (ADR-0038): a part outside it would seem to go
     through walls. Measures what's drawn, with the wheels turned a few
@@ -2305,6 +2764,7 @@ def test_no_look_reaches_outside_the_robots_outline(page: Page, served):
     assert not_inside == {}
 
 
+@pytest.mark.parametrize("served", mecanum.MODELS, indirect=True)
 def test_robots_share_shapes_but_no_material(page: Page, served):
     """A robot is a copy of one built before (`Robot._copy`). A material
     left shared would colour or light every robot as the last one, as the
@@ -2659,10 +3119,10 @@ def test_look_that_fails_to_build_gives_way_to_the_robot_without_one(page: Page)
 
     def failing(route):
         body = route.fetch().text()
-        start = "export function dressedRobot(shape, look) {\n"
+        start = "export function dressedRobot(shape, look) {"
         assert start in body
         route.fulfill(
-            body=body.replace(start, f"{start}  throw new Error('a part failed');\n"),
+            body=body.replace(start, f"{start} throw new Error('a part failed');"),
             content_type="text/javascript",
         )
 

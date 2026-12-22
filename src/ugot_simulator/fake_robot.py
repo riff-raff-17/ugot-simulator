@@ -456,7 +456,7 @@ class FakeRobot(grpc.GenericRpcHandler):
         self._on_program_start = on_program_start
         self._pace = camera.Pace(paced)
         self._handlers: dict[str, Handler] = {
-            "/DevicePackage.DeviceServiceGrpc/getDeviceModel": _get_device_model,
+            "/DevicePackage.DeviceServiceGrpc/getDeviceModel": self._get_device_model,
             "/DevicePackage.DeviceServiceGrpc/getLanguage": self._get_language,
             **mecanum.handlers(
                 simulation, self._pace, RegisteredFaces() if faces is None else faces
@@ -530,6 +530,11 @@ class FakeRobot(grpc.GenericRpcHandler):
         # The robot's answer: docs/robot-behaviour.md › Devices and model.
         return device_pb2.GetLangResponse(code=0, lang="Global")
 
+    def _get_device_model(self, request: Message, context) -> Message:
+        # Each model's name in `mecanum.MODELS` is the robot's answer
+        # (docs/robot-behaviour.md › Devices and model).
+        return device_pb2.DeviceModelResponse(name=self._simulation.model)
+
     def warn_once(self, key: str, message: str) -> None:
         """Warns with `message` the first time `key` is given since a
         program started, as `view_server.WarningLog` shows a program's
@@ -549,13 +554,23 @@ class FakeRobot(grpc.GenericRpcHandler):
             first = not self._warned
             self._warned.add(name)
         fields = text_format.MessageToString(request, as_one_line=True)
-        log.warning(
-            "Not simulated yet, so skipped: %s%s.",
-            name,
-            f" ({fields})" if fields else "",
-            # `from_program`, as `view_server.WarningLog` reads it.
-            extra={"from_program": True},
-        )
+        # `from_program`, as `view_server.WarningLog` reads it.
+        extra = {"from_program": True}
+        if path in mecanum.ARM_PATHS and self._simulation.model != mecanum.ARM_MODEL:
+            log.warning(
+                "The simulated robot has no arm, so skipped: %s. To give it "
+                "one, choose Engineer in the Model list, under Robot in "
+                "the view.",
+                name,
+                extra=extra,
+            )
+        else:
+            log.warning(
+                "Not simulated yet, so skipped: %s%s.",
+                name,
+                f" ({fields})" if fields else "",
+                extra=extra,
+            )
         if first:
             # Information, which `view_server.WarningLog` doesn't keep: the
             # view's `skipped-note` says this instead.
@@ -775,8 +790,3 @@ def _device_kind(devices) -> str | None:
     if not devices:
         return None
     return "motor" if devices[0].dev == mecanum.MOTOR_DEV else "servo"
-
-
-def _get_device_model(request: Message, context) -> Message:
-    # The robot's answer: docs/robot-behaviour.md › Devices and model.
-    return device_pb2.DeviceModelResponse(name="mecanum")

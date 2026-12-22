@@ -9,7 +9,7 @@ An unofficial project, not made or supported by UBTECH.
 ## How it works
 
 Your program uses the real `ugot` SDK, unchanged. Where you'd give
-`initialize()` your robot's address, give it the simulator's:
+`initialize()` your robot's IP address, give it the simulator's:
 
 ```python
 from ugot import ugot
@@ -27,7 +27,7 @@ up, slips and slows down as its battery runs low, so tune distances and
 timings on the robot itself. Why:
 [decision 0003](https://github.com/riff-raff-17/ugot-simulator/blob/main/docs/decisions/0003-ideal-motion-no-physics-engine.md).
 
-## Install
+## Installation
 
 On macOS or Windows, with Python 3.11 or later:
 
@@ -35,23 +35,29 @@ On macOS or Windows, with Python 3.11 or later:
 pip install ugot-simulator
 ```
 
+Or, in a project that uses [uv](https://docs.astral.sh/uv/):
+
+```
+uv add ugot-simulator
+```
+
 This installs UBTECH's `ugot` SDK too, if you don't have it yet.
 
 ## Quickstart
 
-1. Start the simulator:
+1. Start the simulator by running this command in your terminal:
 
    ```
    ugot-sim
    ```
 
-   If your terminal can't find `ugot-sim`, run
-   `python -m ugot_simulator` instead. To design an arena of your own,
-   click Edit arena in the view; to start with one,
+   With uv, that's `uv run ugot-sim`. If your terminal can't find
+   `ugot-sim`, run `python -m ugot_simulator` instead. To design an
+   arena of your own, click Edit arena in the view; to start with one,
    `ugot-sim --arena my-arena.json`. How arena files work:
    [Arena files](https://github.com/riff-raff-17/ugot-simulator/blob/main/docs/arenas.md).
 
-2. Watch the robot: open the address the simulator prints,
+2. Watch the robot: open the address shown in the terminal,
    http://127.0.0.1:8050, in your browser.
 
    In VS Code, you can watch it beside your code: press Cmd+Option+/
@@ -73,9 +79,13 @@ This installs UBTECH's `ugot` SDK too, if you don't have it yet.
    start. To keep it where the last program left it, tick "Keep its
    position when a program starts", under Robot in the view's panel.
 
+   The simulated robot starts as the mecanum. If yours is an Engineer,
+   choose it in the Model list, also under Robot.
+
 ## What it simulates
 
-For now, the mecanum chassis:
+For now, two of the UGOT models: the mecanum, and the Engineer, which
+is the mecanum with an arm. Both have:
 
 - **Moving:** driving, turning and strafing, and its wheel motors.
 - **Sensing:** its distance sensor, and its controller's gyro and
@@ -91,6 +101,11 @@ For now, the mecanum chassis:
   over the robot, but can't play the robot's own sounds.
 - **Its list of devices.**
 
+The Engineer also has:
+
+- **Its arm:** its three joints, and its clamp, which picks up balls and
+  cubes, carries them and puts them down.
+
 It drives in an arena with walls, boxes, coloured balls and cubes, a
 track to follow, and cards with AprilTags, drawn faces, drawn hands,
 drawn people or text, shown in 3D in your browser.
@@ -102,7 +117,8 @@ There you can also:
   your browser.
 
 Planned: the other models (balance, transform, wheel-legged, spider,
-dog, engineer), and the robot's volume.
+dog), the arm's reset and `mechanical_move_axis`, and the robot's
+volume.
 
 Not planned: from vision, QR codes, double-track line following,
 recognising traffic signs, licence plates and toys, and models you train

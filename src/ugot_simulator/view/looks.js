@@ -242,7 +242,7 @@ export function dressedRobot(shape, look) {
     const name = shownName(look);
     if (name && look.nameOnRobot) writeName(parts, name);
     if (name) {
-      robot.nameTag = nameTag(name, shape);
+      robot.nameTag = nameTag(name, shape, robot.height);
       robot.object.add(robot.nameTag);
     }
   } catch (error) {
@@ -2200,13 +2200,13 @@ const WINGS = {
 };
 
 // Writes `name` flat on the robot's top, reading from behind: on the
-// topper's `nameBoard` where it has one, otherwise on the plain space
-// ahead of the dark top.
+// topper's `nameBoard` where it has one, otherwise at `Robot`'s
+// `places.name`.
 function writeName(parts, name) {
   const { robot, colours } = parts;
-  const { ahead } = robot.places;
+  const { name: place } = robot.places;
   const board = parts.nameBoard ?? {
-    y: ahead.y, z: ahead.z, width: ahead.width, depth: ahead.length, colour: colours.body,
+    y: place.y, z: place.z, width: place.width, depth: place.length, colour: colours[place.on],
   };
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(board.width * TEXT_PX_PER_CM);
@@ -2249,12 +2249,13 @@ function textMaterial(canvas) {
   });
 }
 
-// Returns a label showing `name` above the robot of `shape`, the same
-// size on screen however far away, and never hidden, as arena.js's
-// `buildCardLabel`'s are. Seen from straight above, it's drawn up the screen from
-// the robot's centre, clear of the robot. A label that can't be sized
-// hides rather than stop the view drawing.
-function nameTag(name, shape) {
+// Returns a label showing `name` above the robot of `shape`, which
+// reaches `robotHeight` cm high, the same size on screen however far
+// away, and never hidden, as arena.js's `buildCardLabel`'s are. Seen
+// from straight above, it's drawn up the screen from the robot's centre,
+// clear of the robot. A label that can't be sized hides rather than stop
+// the view drawing.
+function nameTag(name, shape, robotHeight) {
   const height = TAG_PX;
   const measure = document.createElement('canvas').getContext('2d');
   const font = `600 ${Math.round(height * 0.6)}px system-ui, sans-serif`;
@@ -2302,7 +2303,7 @@ function nameTag(name, shape) {
       console.warn('The name tag could not be drawn, so it is hidden.', error);
     }
   };
-  tag.position.y = shape.height_cm + TAG_ABOVE_CM;
+  tag.position.y = robotHeight + TAG_ABOVE_CM;
   // Drawn after the scene, so nothing drawn later covers it.
   tag.renderOrder = 1;
   return tag;

@@ -234,8 +234,8 @@ def registered_faces() -> RegisteredFaces:
 @pytest.fixture
 def start_simulation(simulator_ports, simulator_address, registered_faces):
     """Returns a function that starts a simulation in `arena`, default
-    `default_arena()`, with a fake robot serving it on
-    `simulator_address`, and returns the
+    `default_arena()`, of the robot built as `model`, with a fake robot
+    serving it on `simulator_address`, and returns the
     simulation. `keep_position`, `paced`, `controller` and `audio` are
     `fake_robot.serve`'s; unpaced by default, so tests don't wait out
     the robot's answer times. Faces are registered in `registered_faces`. Each is stopped
@@ -248,10 +248,11 @@ def start_simulation(simulator_ports, simulator_address, registered_faces):
         arena: Arena | None = None,
         keep_position: threading.Event | None = None,
         paced: bool = False,
+        model: str = mecanum.MODELS[0],
         controller: Controller | None = None,
         audio: Audio | None = None,
     ) -> Simulation:
-        simulation = mecanum.simulation(arena or default_arena())
+        simulation = mecanum.simulation(arena or default_arena(), model=model)
         simulation.start()
         server = fake_robot.serve(
             simulator_address,
@@ -333,14 +334,16 @@ class Clock:
 
 
 @pytest.fixture
-def served(tmp_path):
+def served(request: pytest.FixtureRequest, tmp_path):
     """Returns a view server on a free port, the simulation it serves,
     the clock that simulation is on, which the test sets, and the
     server's `WarningLog`. The server is closed after the test. It has
-    no arena file, and saves a new one in `tmp_path`.
+    no arena file, and saves a new one in `tmp_path`. The robot is a
+    mecanum, or the model a test parametrizes `served` with, indirectly.
     """
     clock = Clock()
-    simulation = mecanum.simulation(default_arena(), clock)
+    model = getattr(request, "param", mecanum.MODELS[0])
+    simulation = mecanum.simulation(default_arena(), clock, model)
     warning_log = view_server.WarningLog()
     server = view_server.ViewServer(
         "127.0.0.1",

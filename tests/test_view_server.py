@@ -82,19 +82,28 @@ def default_value() -> dict:
 
 def next_event(stream: http.client.HTTPResponse, name: str) -> dict:
     """Returns the data of the next event called `name` in `stream`."""
+    return next_event_of(stream, {name})[1]
+
+
+def next_event_of(
+    stream: http.client.HTTPResponse, names: set[str]
+) -> tuple[str, dict]:
+    """Returns the name and data of the next event in `stream` called one
+    of `names`.
+    """
     event = data = None
     while True:
         line = stream.readline().decode()
         if not line:
-            raise EOFError(f"the stream ended before a {name} event")
+            raise EOFError(f"the stream ended before any of {names}")
         field, _, value = line.rstrip("\n").partition(": ")
         if field == "event":
             event = value
         elif field == "data":
             data = value
         elif field == "":
-            if event == name:
-                return json.loads(data)
+            if event in names:
+                return event, json.loads(data)
             event = data = None
 
 
@@ -216,6 +225,12 @@ def test_only_the_views_pages_and_modules_are_served(served, path):
     assert get(server, path).status == 404
 
 
+@pytest.mark.parametrize("model", mecanum.MODELS)
+def test_arena_message_names_the_robots_model(model):
+    simulation = mecanum.simulation(default_arena(), model=model)
+    assert view_server.arena_message(simulation)["robot"]["model"] == model
+
+
 def test_face_cards_picture_is_served_at_the_url_the_arena_gives(served):
     server, *_ = served
     face = Face("D", "happy", "under the nose", 5)
@@ -295,6 +310,7 @@ def test_editor_works_out_a_text_cards_width_as_the_simulator_does(served):
 def test_stream_sends_the_arena_then_the_state(served):
     server, simulation, clock, _ = served
     simulation.drive(mecanum.motion(0, 10, 0))
+    simulation.turn_joints_to({0: 40}, 4)
     clock.now_s += 2
     stream = get(server, "/state")
     assert stream.getheader("Content-Type") == "text/event-stream"
@@ -325,6 +341,7 @@ def test_stream_sends_the_arena_then_the_state(served):
     assert state["blocked"] is False
     assert state["wheel_deg"] == pytest.approx(list(simulation.snapshot().wheel_deg))
     assert state["distance_cm"] == pytest.approx(simulation.snapshot().distance_cm)
+    assert state["arm_deg"] == pytest.approx([20, 90, 0])
 
 
 def test_stream_sends_warnings_from_before_and_after_it_opened(served):
@@ -893,6 +910,55 @@ def test_keep_position_is_set_and_cleared_and_every_page_told(served):
     status, _ = edit(server, "POST", "/keep-position", {"keep": "yes"})
     assert status == 400
     assert not server.keep_position.is_set()
+
+
+def test_model_is_changed_where_the_robot_is_and_every_page_told(served):
+    server, simulation, clock, _ = served
+    simulation.drive(mecanum.motion(0, 10, 0))
+    clock.now_s += 1
+    simulation.stop()
+    pose = simulation.snapshot().pose
+    stream = get(server, "/state")
+    arena = next_event(stream, "arena")
+    assert (arena["models"], arena["robot"]["model"]) == (
+        ["mecanum", "engineer"],
+        "mecanum",
+    )
+    assert next_event(stream, "model") == {"model": "mecanum"}
+
+    status, answer = edit(server, "POST", "/model", {"model": "engineer"})
+    assert (status, answer) == (200, {"model": "engineer"})
+    assert simulation.model == "engineer"
+    # The arena isn't sent again with it.
+    assert next_event_of(stream, {"arena", "model"}) == (
+        "model",
+        {"model": "engineer"},
+    )
+    assert simulation.snapshot().pose == pose
+
+    status, _ = edit(server, "POST", "/model", {"model": "balance"})
+    assert status == 400
+    assert simulation.model == "engineer"
+
+
+def test_model_changed_and_changed_back_is_still_sent(served):
+    server, *_ = served
+    stream = get(server, "/state")
+    next_event(stream, "model")
+    # Sooner than the stream looks again.
+    server.set_model("engineer")
+    server.set_model("mecanum")
+    assert next_event(stream, "model") == {"model": "mecanum"}
+
+
+# invariant: edits-from-this-computer
+def test_model_from_another_web_page_is_refused(served):
+    server, simulation, *_ = served
+    status, _ = edit(
+        server, "POST", "/model", {"model": "engineer"}, origin="http://example.com"
+    )
+    assert status == 403
+    assert simulation.model == "mecanum"
 
 
 # invariant: edits-from-this-computer

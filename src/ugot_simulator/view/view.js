@@ -5,7 +5,7 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { buildArena, disposeArena, sceneX, sceneZ } from './arena.js';
+import { buildArena, disposeArena, sceneX, sceneZ, standProp } from './arena.js';
 import { Editor } from './editor.js';
 import { Robot } from './robot.js';
 import { ScreenAndLights } from './screen.js';
@@ -30,6 +30,10 @@ const FOLLOW_ABOVE_CM = 75;
 const FOLLOW_AHEAD_CM = 20;
 const FOLLOW_RATE = 4;
 
+// What the Model list calls each of the `arena` event's `models`, as
+// `FakeRobot._warn_once` does; any other goes by its own name.
+const MODEL_NAMES = { mecanum: 'Mecanum', engineer: 'Engineer' };
+
 const elements = Object.fromEntries(
   ['connection', 'doing', 'move-left', 'blocked', 'time', 'position', 'heading',
     'wheels', 'distance', 'skipped-note', 'warnings', 'trail', 'clear-trail', 'beam',
@@ -37,7 +41,7 @@ const elements = Object.fromEntries(
     'edit-arena', 'edit-arena-note', 'arena-files', 'arena-file', 'use-arena',
     'delete-arena', 'delete-arena-check', 'delete-arena-question', 'delete-arena-yes',
     'delete-arena-no', 'arena-status', 'arena-folder', 'keep-position', 'open-garage', 'toggle-panel', 'panel',
-    'name-tag', 'screen', 'sound', 'sound-name', 'sound-left']
+    'name-tag', 'robot-model', 'screen', 'sound', 'sound-name', 'sound-left']
     .map((id) => [id, document.getElementById(id)]),
 );
 const cameraButtons = document.querySelectorAll('[data-camera]');
@@ -52,7 +56,8 @@ let states = [];
 let arrivalOffsetS = null;
 // The 3D scene, or `null` in a browser without WebGL2.
 let view = null;
-// The last `arena` event's message.
+// The last `arena` event's message, its robot's model the last `model`
+// event's.
 let arenaMessage = null;
 // The arena's editor, or `null` in a browser without WebGL2.
 let editor = null;
@@ -108,6 +113,7 @@ function start() {
   // Without the 3D view, the panel is all the page shows.
   elements['toggle-panel'].hidden = !view;
   elements['keep-position'].addEventListener('change', changeKeepPosition);
+  elements['robot-model'].addEventListener('change', changeModel);
   elements.screen.addEventListener('click', touchScreen);
   listenToArenaFiles();
   connect();
@@ -293,6 +299,37 @@ async function changeKeepPosition() {
   }
 }
 
+// Has the simulator build the robot as the model the Model list now
+// says, where it is (ADR-0033). Every page's list follows the `model`
+// event; this one's goes back if the change fails.
+async function changeModel() {
+  const list = elements['robot-model'];
+  try {
+    const response = await fetch('model', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: list.value }),
+    });
+    if (response.ok) return;
+  } catch {
+    // Put back below.
+  }
+  if (arenaMessage) list.value = arenaMessage.robot.model;
+}
+
+// Lists the `arena` event's `models` in the Model list, choosing the
+// robot's.
+function showModels(message) {
+  const list = elements['robot-model'];
+  const listed = [...list.options].map((option) => option.value);
+  if (listed.join() !== message.models.join()) {
+    list.replaceChildren(...message.models.map((model) => new Option(MODEL_NAMES[model] ?? model, model)));
+  }
+  list.value = message.robot.model;
+  // invariant: edits-from-this-computer
+  list.disabled = !message.editing.allowed;
+}
+
 // Has the simulator touch the screen, as a finger on the robot's does:
 // its menu comes back. Every page sees it in the `controller` event.
 function touchScreen() {
@@ -340,6 +377,7 @@ function connect() {
     elements.connection.classList.remove('connected');
   });
   source.addEventListener('arena', (event) => onArena(JSON.parse(event.data)));
+  source.addEventListener('model', (event) => onModel(JSON.parse(event.data)));
   source.addEventListener('keep-position', (event) => {
     elements['keep-position'].checked = JSON.parse(event.data).keep;
   });
@@ -358,6 +396,7 @@ function onArena(message) {
   arena = message.arena;
   arenaMessage = message;
   showEditable(message);
+  showModels(message);
   // invariant: edits-from-this-computer
   elements['keep-position'].disabled = !message.editing.allowed;
   touchAllowed = message.editing.allowed;
@@ -369,6 +408,19 @@ function onArena(message) {
   // is back.
   editor?.checkAgainIfFailed();
   refreshArenaFiles();
+}
+
+// The stream sends an `arena` event before any `model` event.
+function onModel({ model }) {
+  // Also after a change undone before the stream sent it, which leaves
+  // this page's list on the model it chose.
+  elements['robot-model'].value = model;
+  const robot = { ...arenaMessage.robot, model };
+  arenaMessage = { ...arenaMessage, robot };
+  // Another page may change the model while this one's garage is open.
+  if (garage?.open) garage.changeShape(robot);
+  // While editing, drawn when the editor stops.
+  if (!editor?.editing) view?.setRobot(robot);
 }
 
 function onProgram() {
@@ -473,6 +525,10 @@ function drawnAt(nowS) {
       time_s: before.time_s,
       ...before.pose,
       wheel_deg: before.wheel_deg,
+      arm_deg: before.arm_deg,
+      clamp_cm: before.clamp_cm,
+      held_prop: before.held_prop,
+      moved_props: before.moved_props,
       distance_cm: before.distance_cm,
     };
   }
@@ -486,6 +542,10 @@ function drawnAt(nowS) {
     // simulation.py's `Snapshot`), so neither turns the long way round.
     heading_deg: between(before.pose.heading_deg, after.pose.heading_deg),
     wheel_deg: before.wheel_deg.map((deg, i) => between(deg, after.wheel_deg[i])),
+    arm_deg: before.arm_deg.map((deg, i) => between(deg, after.arm_deg[i])),
+    clamp_cm: between(before.clamp_cm, after.clamp_cm),
+    held_prop: before.held_prop,
+    moved_props: before.moved_props,
     distance_cm: before.distance_cm === null || after.distance_cm === null
       ? before.distance_cm
       : between(before.distance_cm, after.distance_cm),
@@ -650,6 +710,8 @@ class View {
     this.trail = new Trail();
     this._scene.add(this.trail.object);
     this._arenaGroup = null;
+    // The mesh of the prop in the clamp, or `null`.
+    this._heldMesh = null;
     this._arenaJson = null;
     this._robot = null;
     this._lastFrameS = null;
@@ -687,6 +749,15 @@ class View {
     this._topControls.update();
 
     this._resize();
+  }
+
+  // Builds the robot again as `shape`, the `arena` event's `robot`,
+  // unless it's that model already. Leaves the arena, the cameras and
+  // the trail as they are.
+  setRobot(shape) {
+    const built = this._robotShape;
+    this._robotShape = shape;
+    if (shape.model !== built?.model) this.dressRobot();
   }
 
   // Draws `arena`, as the `arena` event's message has it, in place of
@@ -737,7 +808,7 @@ class View {
     this._robot = this._newRobot(this._robotShape);
     this._robot.object.visible = false;
     if (this._robot.nameTag) this._robot.nameTag.visible = this._nameTagShown;
-    this._soundMarks.setShape(this._robotShape);
+    this._soundMarks.setShape(this._robotShape, this._robot.height);
     this._robot.object.add(this._soundMarks.object);
     this._scene.add(this._robot.object);
     this.trail.setLook(this.trailName, this._robotShape);
@@ -875,6 +946,9 @@ class View {
       this._robot.object.visible = true;
       this._robot.setPose(pose.x, pose.z, pose.heading);
       this._robot.setWheelAngles(drawn.wheel_deg);
+      this._robot.setArmAngles(drawn.arm_deg);
+      this._robot.setClamp(drawn.clamp_cm);
+      this._placeProps(drawn.held_prop, drawn.moved_props);
       this._robot.setDistance(this.beamShown ? drawn.distance_cm : null);
       if (picture) this._drawRobotCamera(picture);
     }
@@ -898,6 +972,28 @@ class View {
     this.onFrame?.();
   }
 
+  // Places the arena's props as `Snapshot` in simulation.py has them:
+  // the one at index `held` in the clamp, square to its jaws, unless it's
+  // `null`, and each of `moved` where the robot put it down. Requires the
+  // robot to be placed. For `DRAW_DELAY_S` after a model change, the
+  // robot is drawn without its clamp from states that still have `held`
+  // in it: it stays where it was last drawn, until they have it put down.
+  _placeProps(held, moved) {
+    const arena = this._arena;
+    const meshes = this._arenaGroup.userData.props;
+    const places = new Map(moved.map(([index, x, y]) => [index, [x, y]]));
+    meshes.forEach((mesh, i) => {
+      const prop = arena.props[i];
+      if (i === held) {
+        this._robot.jaws?.getWorldPosition(mesh.position);
+        this._robot.jaws?.getWorldQuaternion(mesh.quaternion);
+      } else {
+        standProp(arena, prop, mesh, ...(places.get(i) ?? [prop.x_cm, prop.y_cm]));
+      }
+    });
+    this._heldMesh = meshes[held] ?? null;
+  }
+
   // Keeps the shader programs compiled so far for as long as the page is
   // open. three.js deletes a program once no material uses it, as when
   // the garage's robot is built again without a decal, and compiling it
@@ -918,8 +1014,8 @@ class View {
   // the picture is drawn into the corner of the view's canvas, the one
   // WebGL context, and copied out, and the main view draws over it. A
   // second context would compile every shader again, which is slow on
-  // Windows (`showArena` says why). The robot, its trail and the cards'
-  // labels aren't in the picture.
+  // Windows (`showArena` says why). The robot, what its clamp holds, its
+  // trail and the cards' labels aren't in the picture.
   _drawRobotCamera(picture) {
     const renderer = this._renderer;
     const ratio = renderer.getPixelRatio();
@@ -949,7 +1045,9 @@ class View {
     lens.rotation.set(-THREE.MathUtils.degToRad(cameraShape.tilt_down_deg), heading, 0);
 
     const labels = this._arenaGroup.userData.cardLabels;
-    const hidden = [robot, this.trail.object, labels].map((object) => [object, object.visible]);
+    const hidden = [robot, this.trail.object, labels, this._heldMesh]
+      .filter((object) => object !== null)
+      .map((object) => [object, object.visible]);
     for (const [object] of hidden) object.visible = false;
     renderer.setViewport(0, 0, width / ratio, height / ratio);
     renderer.setScissor(0, 0, width / ratio, height / ratio);

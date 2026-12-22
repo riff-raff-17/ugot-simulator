@@ -31,9 +31,15 @@ import { TRAILS, Trail } from './trails.js';
 // outline, corner to corner.
 const TURNTABLE = { radius: 24, height: 1.2 };
 // The camera: where it starts, and where it looks, in cm from the
-// turntable's centre on the floor; and how near and far it may go.
+// turntable's centre on the floor, for a robot `CAMERA_FOR_HEIGHT` high;
+// and how near and far it may go. For each cm a robot is taller, such as
+// the Engineer with its arm up, the camera looks `CAMERA_FOR_TALLER.up`
+// cm higher and stands `CAMERA_FOR_TALLER.away` cm further off, so it all
+// shows.
 const CAMERA_START = [42, 30, 42];
 const CAMERA_LOOK = [0, 9, 0];
+const CAMERA_FOR_HEIGHT = 12;
+const CAMERA_FOR_TALLER = { up: 0.5, away: 1.5 };
 const CAMERA_DISTANCE = { min: 22, max: 140 };
 // How fast the robot turns on its own, in turns a minute:
 // OrbitControls' `autoRotateSpeed`, given each frame's time.
@@ -58,7 +64,7 @@ export const ROAD = {
   mostQuads: 1000,
 };
 // Where the camera looks while the road is there, and how far off it is,
-// in cm, for it all to show.
+// in cm, for it all to show, for a robot `CAMERA_FOR_HEIGHT` high.
 const ROAD_CAMERA = { look: [0, 5, 14], distance: 92 };
 
 // The parts the garage has pictures of, by a look's field, as
@@ -78,16 +84,22 @@ const PARTS = {
 };
 // A picture's width over its height.
 export const PICTURE_ASPECT = 4 / 3;
-// Where pictures are taken from, for a robot of `shape`, in cm in the
-// robot's frame (robot.js's header), on the turntable: the camera's
-// position, the point it looks at, and its vertical field of view in
-// degrees. All but `behind` look from the front left; `wheel` looks at
+// Where pictures are taken from, for a robot of `shape`, `height` cm high,
+// in cm in the robot's frame (robot.js's header), on the turntable: the
+// camera's position, the point it looks at, and its vertical field of view
+// in degrees. All but `behind` look from the front left; `whole` from
+// further off the taller the robot, so its arm shows; `wheel` looks at
 // the front left wheel's outer face, square on. `above` looks at the
 // robot's top and back, where toppers go, taking in each topper whole
 // (`test_each_topper_is_whole_in_its_picture`) and letting the wheels
 // run off its edges. `behind` looks at the trail on the rolling road.
 export const PICTURE_VIEWS = {
-  whole: () => [[-45, 40, -45], [0, 4, 0], 20],
+  whole: (shape, height) => {
+    const taller = Math.max(0, height - CAMERA_FOR_HEIGHT);
+    const look = 4 + 0.45 * taller;
+    const off = 1 + taller / 35;
+    return [[-45 * off, look + 36 * off, -45 * off], [0, look, 0], 20];
+  },
   above: () => [[-45, 55, -40], [0, 14, 5], 17],
   block: () => [[-30, 26, -30], [0, 8, 0], 18],
   behind: () => [[-34, 46, 62], [0, 2, 15], 36],
@@ -255,29 +267,41 @@ export class Garage {
     this._lastFrameS = null;
     this._camera.position.set(...CAMERA_START);
     this._controls.target.set(...CAMERA_LOOK);
-    this._aimCamera();
     this._controls.autoRotate = true;
     this._controls.autoRotateSpeed = AUTO_TURN;
     this._controls.enabled = true;
-    this._controls.update();
     this._view.setControlsOn(false);
     this._showLook();
     this._elements.garage.hidden = false;
     this._build();
+    this._aimCamera();
+  }
+
+  // Builds the robot again as `shape`, the `arena` event's `robot`,
+  // unless it's that model already, keeping the camera where the student
+  // has it. Requires the garage open.
+  changeShape(shape) {
+    const changed = shape.model !== this._shape.model;
+    this._shape = shape;
+    if (changed) this._build();
   }
 
   // Looks at the robot, or at the rolling road too while its trails are
-  // shown, from the side the student looks from.
+  // shown, from the side the student looks from. Requires the robot built.
   _aimCamera() {
     const { target } = this._controls;
     const away = this._camera.position.clone().sub(target);
+    const taller = Math.max(0, this._robot.height - CAMERA_FOR_HEIGHT);
+    let distance;
     if (this._part === 'trail') {
       target.set(...ROAD_CAMERA.look);
-      away.setLength(ROAD_CAMERA.distance);
+      distance = ROAD_CAMERA.distance;
     } else {
       target.set(...CAMERA_LOOK);
-      away.setLength(new THREE.Vector3(...CAMERA_START).distanceTo(target));
+      distance = new THREE.Vector3(...CAMERA_START).distanceTo(target);
     }
+    target.y += taller * CAMERA_FOR_TALLER.up;
+    away.setLength(distance + taller * CAMERA_FOR_TALLER.away);
     this._camera.position.copy(target).add(away);
   }
 
@@ -341,8 +365,8 @@ export class Garage {
   // Returns the next picture whose look has changed since it was drawn, as
   // `{ part, tile, look, key, width, height }`: its part, one of `PARTS`;
   // its look, the robot in the kept one with that choice, and no name;
-  // that as JSON; and its size, in pixels. Returns `null` for none.
-  // `_part`'s come first, then `_nextPart`'s.
+  // that and the robot's model, as JSON; and its size, in pixels. Returns
+  // `null` for none. `_part`'s come first, then `_nextPart`'s.
   _pictureToDraw() {
     const source = this._view.renderer.domElement;
     // Every picture's size: a hidden one's canvas has none.
@@ -354,7 +378,7 @@ export class Garage {
     for (const part of [this._part, this._nextPart]) {
       for (const tile of this._tiles[part] ?? []) {
         const look = this._pictureLook(part, tile.value);
-        const key = JSON.stringify(look);
+        const key = JSON.stringify([this._shape.model, look]);
         if (tile.drawn !== key) return { part, tile, look, key, width, height };
       }
     }
@@ -385,7 +409,7 @@ export class Garage {
       console.warn('A picture\'s look could not be built, so it shows the robot without one.', error);
       robot = new Robot(this._shape);
     }
-    const [position, target, fov] = PICTURE_VIEWS[PARTS[part].view](this._shape);
+    const [position, target, fov] = PICTURE_VIEWS[PARTS[part].view](this._shape, robot.height);
     const camera = this._pictureCamera;
     camera.fov = fov;
     camera.updateProjectionMatrix();
@@ -439,7 +463,7 @@ export class Garage {
   // nothing where they're there already, as when what it's trying on is
   // kept.
   _build() {
-    const built = JSON.stringify([this._shownLook(), this._part === 'trail']);
+    const built = JSON.stringify([this._shape.model, this._shownLook(), this._part === 'trail']);
     if (this._robot && this._built === built) return;
     this._dropRobot();
     this._built = built;

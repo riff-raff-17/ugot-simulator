@@ -4,13 +4,16 @@ simulation's state to the page as server-sent events (ADR-0026).
 `ViewServer` reads the simulation, through `Simulation.snapshot` and
 `Simulation.arena`, and changes only its arena, when a page saves one,
 or uses or deletes an arena file (ADR-0026), whether a program
-starting leaves the robot where it is (`keep_position`, ADR-0021), and
-the screen, when a page touches it (`Controller.touch`, ADR-0035).
+starting leaves the robot where it is (`keep_position`, ADR-0021), the
+robot's model (ADR-0033), and the screen, when a page touches it
+(`Controller.touch`, ADR-0035).
 Each page holds one `/state` stream, which sends, in this order:
 
 - `arena`: the arena and the robot's shape, as `arena_message` returns
   them, with the arena file's JSON and name (`file`) and what the
   editor needs (`editing`); then again each time the arena changes.
+- `model`: the robot's model, `{"model": "mecanum"}`, then again each
+  time `ViewServer.set_model` is called with one of `mecanum.MODELS`.
 - `keep-position`: whether `keep_position` is set, `{"keep": true}`,
   then again each time `ViewServer.set_keep_position` is called.
 - `controller`: the screen and lights, as `Controller.message` gives
@@ -26,12 +29,12 @@ Each page holds one `/state` stream, which sends, in this order:
   `SEND_INTERVAL_S`.
 
 A browser reconnects a stream that ends, such as when the simulator
-restarts, and is sent the arena, `keep-position`, `controller`,
-`audio`, the warnings and the state again.
+restarts, and is sent the arena, `model`, `keep-position`,
+`controller`, `audio`, the warnings and the state again.
 
-The requests that read or change arena files, `keep_position` or the
-screen are taken only from a page this server served, on this computer
-(invariant: edits-from-this-computer):
+The requests that read or change arena files, `keep_position`, the
+robot's model or the screen are taken only from a page this server
+served, on this computer (invariant: edits-from-this-computer):
 
 - `GET /arenas`: the arena folder, the arena files in it
   (`ViewServer.arena_files`), and the one in use, `null` for the
@@ -46,6 +49,8 @@ screen are taken only from a page this server served, on this computer
 - `POST /arena/delete`, with `{"file": "..."}`: `ViewServer.delete`.
 - `POST /keep-position`, with `{"keep": true}` or `false`:
   `ViewServer.set_keep_position`, answered with it.
+- `POST /model`, with `{"model": "engineer"}`, one of `mecanum.MODELS`:
+  `ViewServer.set_model`.
 - `POST /touch-screen`, with `{}`: `Controller.touch`, answered with
   `{}`.
 
@@ -223,13 +228,16 @@ class WarningLog(logging.Handler):
 def arena_message(simulation: Simulation) -> dict:
     """Returns the arena, as `arena_json` does, and the robot's shape, for
     the `arena` event, with its camera's picture size and focal length,
-    which the view draws its picture with (ADR-0022).
+    which the view draws its picture with (ADR-0022). The shape's `model`
+    is the robot's build, one of `models`, `mecanum.MODELS`, which a page
+    on this computer can choose.
     """
     length_cm, width_cm = mecanum.OUTLINE_CM
     return {
+        "models": list(mecanum.MODELS),
         "arena": arena_json(simulation.arena),
         "robot": {
-            "model": "mecanum",
+            "model": simulation.model,
             "length_cm": length_cm,
             "width_cm": width_cm,
             "height_cm": mecanum.HEIGHT_CM,
@@ -238,6 +246,8 @@ def arena_message(simulation: Simulation) -> dict:
             "track_cm": mecanum.TRACK_CM,
             "wheelbase_cm": mecanum.WHEELBASE_CM,
             "distance_sensor": asdict(mecanum.DISTANCE_SENSOR),
+            # Of `mecanum.ARM_MODEL`, which the others are built without.
+            "arm": asdict(mecanum.ARM),
             "camera": {
                 **asdict(mecanum.CAMERA),
                 "width_px": camera.WIDTH_PX,
@@ -323,7 +333,8 @@ _EDITING = {
 
 def state_message(snapshot: Snapshot) -> dict:
     """Returns `snapshot`, for the `state` event. Its wheels are a list in
-    the order of `Wheels`.
+    the order of `Wheels`, and its arm's joints in the order of `Arm`; each
+    prop it has moved is a list in the order of `MovedProp`.
     """
     return asdict(snapshot)
 
@@ -390,10 +401,12 @@ class ViewServer(ThreadingHTTPServer):
         # How many times `set_keep_position` has been called, so each
         # stream sends a change undone before it looked.
         self.keep_position_changes = 0
+        # How many times `set_model` has been called, for the same reason.
+        self.model_changes = 0
         self._keep_position_lock = threading.Lock()
         self.controller = Controller() if controller is None else controller
         self.audio = Audio() if audio is None else audio
-        # Held while the arena, or a file, changes.
+        # Held while the arena, a file or the robot's model changes.
         self._changing = threading.Lock()
         # The connections from other computers open now: no more than
         # `_MOST_FROM_OTHER_COMPUTERS`.
@@ -491,6 +504,18 @@ class ViewServer(ThreadingHTTPServer):
             else:
                 self.keep_position.clear()
             self.keep_position_changes += 1
+
+    def set_model(self, model: Any) -> tuple[int, dict]:
+        """Builds the robot as `model`, one of `mecanum.MODELS`, where it
+        is, and tells every page, with the `model` event. Returns the
+        status and JSON to answer with: the model, or an error.
+        """
+        if not isinstance(model, str) or model not in mecanum.MODELS:
+            return 400, {"error": f"There's no robot model called {model!r}."}
+        with self._changing:
+            self.simulation.use_model(model)
+            self.model_changes += 1
+        return 200, {"model": model}
 
     def arena_files(self) -> list[str]:
         """Returns the names of the arena files in the arena folder, in
@@ -796,6 +821,7 @@ class _Handler(BaseHTTPRequestHandler):
             "/arena/use",
             "/arena/delete",
             "/keep-position",
+            "/model",
             "/touch-screen",
         ):
             self.send_error(404)
@@ -812,6 +838,9 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self.server.set_keep_position(keep)
             self._send_json(200, {"keep": keep})
+        elif path == "/model":
+            model = request.get("model") if isinstance(request, dict) else None
+            self._send_json(*self.server.set_model(model))
         elif path == "/touch-screen":
             self.server.controller.touch()
             self._send_json(200, {})
@@ -954,6 +983,7 @@ class _Handler(BaseHTTPRequestHandler):
         warnings_sent = 0
         editing = {"allowed": self._from_this_computer(), **_EDITING}
         arena_sent = None
+        model_changes_sent = None
         keep_changes_sent = None
         controller_changes_sent = None
         audio_changes_sent = None
@@ -975,6 +1005,10 @@ class _Handler(BaseHTTPRequestHandler):
                             "editing": editing,
                         },
                     )
+                if server.model_changes != model_changes_sent:
+                    # Read first: a newer change than this is sent again.
+                    model_changes_sent = server.model_changes
+                    self._send("model", {"model": server.simulation.model})
                 if server.keep_position_changes != keep_changes_sent:
                     # Read first: a newer change than this is sent again.
                     keep_changes_sent = server.keep_position_changes

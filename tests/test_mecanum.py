@@ -12,8 +12,8 @@ from ugot import ugot
 from ugot.grpc_pb import model_pb2, model_pb2_grpc
 
 from ugot_simulator import fake_robot, mecanum
-from ugot_simulator.arena import Arena, Obstacle, Pose
-from ugot_simulator.simulation import WHEELS_STILL, Simulation, Wheels
+from ugot_simulator.arena import Arena, Obstacle, Pose, Prop
+from ugot_simulator.simulation import ARM_UPRIGHT, WHEELS_STILL, Simulation, Wheels
 
 START = Pose(200, 200, 0)
 OPEN_ARENA = Arena(
@@ -381,20 +381,38 @@ def test_motor_request_naming_another_device_is_skipped_with_a_warning(
     )
 
 
-def test_devices_are_listed_with_the_robots_types_and_ids(simulator):
-    """docs/robot-behaviour.md › Devices."""
-    _, got = simulator()
-    devices = got.get_peripheral_devices_list()
+# Each model's devices: docs/robot-behaviour.md › Devices and
+# docs/robot-behaviour.md › Engineer.
+MECANUM_DEVICES = [
+    ("Infrared", "21", "V1.1.8"),
+    ("motor", "11", "V2.1.7_S_20230529"),
+    ("motor", "31", "V2.1.7_S_20230529"),
+    ("motor", "41", "V2.1.7_S_20230529"),
+    ("motor", "61", "V2.1.7_S_20230529"),
+    ("power", "71", "1.0.17"),
+]
+ARM_DEVICES = [
+    ("Clamp", "51", "V1.2.7"),
+    ("servo", "51", "V2.1.9_T_20231110"),
+    ("servo", "52", "V2.1.9_T_20231110"),
+    ("servo", "53", "V2.1.9_T_20231110"),
+]
 
-    assert sorted((device["type"], device["deviceId"]) for device in devices) == [
-        ("Infrared", "21"),
-        ("motor", "11"),
-        ("motor", "31"),
-        ("motor", "41"),
-        ("motor", "61"),
-        ("power", "71"),
-    ]
-    assert all(device["firmware"] and not device["serial"] for device in devices)
+
+def test_devices_are_listed_as_each_models_robot_does(start_simulation, connect_sdk):
+    simulation = start_simulation(OPEN_ARENA)
+    got = connect_sdk()
+
+    def listed() -> list[tuple[str, str, str]]:
+        devices = got.get_peripheral_devices_list()
+        assert not any(device["serial"] for device in devices)
+        return sorted((d["type"], d["deviceId"], d["firmware"]) for d in devices)
+
+    assert listed() == MECANUM_DEVICES
+    simulation.use_model("engineer")
+    assert listed() == sorted(MECANUM_DEVICES + ARM_DEVICES)
+    simulation.use_model("mecanum")
+    assert listed() == MECANUM_DEVICES
 
 
 # The distance sensor through the SDK:
@@ -491,3 +509,126 @@ def test_flat_and_still_it_reads_gravity_and_screen_up(simulator):
     _, got = simulator()
     assert got.read_gyro_data() == [0, 0, 0, 0, 0, 0, 0, 0, 9.81]
     assert got.get_attitude() == [False, False, False, False, True, False, False]
+
+
+# The Engineer's arm: docs/robot-behaviour.md › Engineer.
+
+
+def wait_for_arm(simulation: Simulation, arm_deg: tuple[float, ...]) -> None:
+    """Waits until the arm's joints are at `arm_deg`."""
+    deadline = time.monotonic() + MOVE_TIMEOUT_S
+    while simulation.snapshot().arm_deg != arm_deg:
+        assert time.monotonic() < deadline, simulation.snapshot().arm_deg
+        time.sleep(0.005)
+
+
+def test_joints_turn_over_their_time_while_the_program_goes_on(
+    start_simulation, connect_sdk
+):
+    simulation = start_simulation(OPEN_ARENA, model="engineer")
+    got = connect_sdk()
+    # The simulation's clock, as `Simulation` says.
+    started = time.perf_counter()
+    got.mechanical_joint_control(-90, 0, 45, 1000)
+    turning = simulation.snapshot().arm_deg
+    assert time.perf_counter() - started < 1
+    assert turning.joint1 > -90
+
+    wait_for_arm(simulation, (-90, 0, 45))
+    assert time.perf_counter() - started >= 1
+
+
+def test_single_joint_turns_alone_within_its_range(
+    start_simulation, connect_sdk, caplog
+):
+    simulation = start_simulation(OPEN_ARENA, model="engineer")
+    got = connect_sdk()
+    got.mechanical_single_joint_control(2, 200, 20)
+    wait_for_arm(simulation, (0, 110, 0))
+    got.mechanical_single_joint_control(2, -200, 20)
+    wait_for_arm(simulation, (0, -80, 0))
+
+    assert not [r for r in caplog.records if r.levelno == logging.WARNING]
+
+
+def test_a_program_ending_stops_the_arm_where_it_is(start_simulation, connect_sdk):
+    """Its cleanup sends what `stop_all_servos` does. The clamp carries on."""
+    simulation = start_simulation(OPEN_ARENA, model="engineer")
+    got = connect_sdk()
+    # The longest the SDK sends, so it's still turning when it's stopped.
+    got.mechanical_joint_control(90, 0, 0, 5000)
+    got.mechanical_clamp_release()
+    got.stop_all_servos()
+    stopped = simulation.snapshot().arm_deg
+    assert 0 < stopped.joint1 < 90
+    time.sleep(mecanum.ARM.clamp_s)
+    snapshot = simulation.snapshot()
+    assert snapshot.arm_deg == stopped
+    assert snapshot.clamp_cm == mecanum.ARM.clamp_open_cm
+
+
+def test_stopping_one_motor_leaves_the_arm_turning(start_simulation, connect_sdk):
+    simulation = start_simulation(OPEN_ARENA, model="engineer")
+    got = connect_sdk()
+    got.mechanical_joint_control(30, 0, 0, 200)
+    got.stop_motor(11)
+    wait_for_arm(simulation, (30, 0, 0))
+
+
+@pytest.mark.parametrize(
+    "method, arguments",
+    [
+        ("mechanical_joint_control", (0, 0, 0, 20)),
+        ("mechanical_arms_restory", ()),
+        ("mechanical_move_axis", (0, 0, 0, 20)),
+    ],
+)
+def test_arm_of_a_robot_with_none_says_how_to_give_it_one(
+    simulator, caplog, method, arguments
+):
+    simulation, got = simulator()
+    getattr(got, method)(*arguments)
+
+    [warning] = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert method in warning.getMessage()
+    assert "choose Engineer in the Model list" in warning.getMessage()
+    assert warning.from_program
+    assert simulation.snapshot().arm_deg == ARM_UPRIGHT
+
+
+def test_clamp_picks_a_prop_up_while_the_program_goes_on(start_simulation, connect_sdk):
+    right_cm, ahead_cm, _ = mecanum.ARM.jaws_cm((0, -20, -50))
+    ball = Prop("ball", "red", START.x_cm + right_cm, START.y_cm + ahead_cm, 4)
+    simulation = start_simulation(replace(OPEN_ARENA, props=(ball,)), model="engineer")
+    got = connect_sdk()
+    assert got.mechanical_get_clamp_status() == 1
+    # The simulation's clock, as `Simulation` says.
+    started = time.perf_counter()
+    got.mechanical_clamp_release()
+    assert got.mechanical_get_clamp_status() == 0
+    opening_cm = simulation.snapshot().clamp_cm
+    if time.perf_counter() - started < mecanum.ARM.clamp_s:
+        assert opening_cm < mecanum.ARM.clamp_open_cm
+
+    got.mechanical_joint_control(0, -20, -50, 200)
+    wait_for_arm(simulation, (0, -20, -50))
+    got.load_models(["color_recognition"])
+    time.sleep(mecanum.ARM.clamp_s)
+    assert got.get_color_total_info()[0] == "Red"
+    got.mechanical_clamp_close()
+    time.sleep(mecanum.ARM.clamp_s)
+    assert simulation.snapshot().held_prop == 0
+    assert got.mechanical_get_clamp_status() == 1
+    # In the clamp, the camera doesn't show it.
+    assert got.get_color_total_info()[0] == ""
+
+
+def test_clamp_of_a_robot_with_no_arm_says_how_to_give_it_one(simulator, caplog):
+    simulation, got = simulator()
+    got.mechanical_clamp_release()
+    got.mechanical_get_clamp_status()
+
+    warned = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warned) == 2
+    assert all("choose Engineer in the Model list" in warning for warning in warned)
+    assert simulation.clamp_closes()

@@ -13,10 +13,10 @@ const BEATS = { '1-8': '⅛', '1-4': '¼', '1-2': '½', 2: '2' };
 // speech.
 const NOTE = '♪';
 
-// The rings, flat at the robot's top: how many spread at once, how long
-// each takes to spread, in seconds, and how far, in cm, out from the
-// robot's outline turned any way; their width, as a share of their
-// radius, and their colour.
+// The rings, flat at the top of the robot's body: how many spread at
+// once, how long each takes to spread, in seconds, and how far, in cm,
+// out from the robot's outline turned any way; their width, as a share
+// of their radius, and their colour.
 const RINGS = 3;
 const RING_S = 1.2;
 const RING_SPREAD_CM = 20;
@@ -120,17 +120,20 @@ export class SoundMarks {
     this._bubble = null;
     // The text `_bubble` shows.
     this._text = null;
-    this._topCm = 0;
+    // How high the bubble's bottom is, in cm.
+    this._bubbleCm = 0;
     this._reachCm = 0;
   }
 
-  // Places the marks on a robot of `shape`, the `arena` event's `robot`.
-  setShape(shape) {
-    this._topCm = shape.height_cm;
+  // Places the marks on a robot of `shape`, the `arena` event's `robot`,
+  // which reaches `robotHeight` cm high: the rings round its body, and the
+  // bubble above all of it, its arm too.
+  setShape(shape, robotHeight) {
+    this._bubbleCm = robotHeight + BUBBLE_ABOVE_CM;
     // How far the robot reaches from its centre, in cm, turned any way.
     this._reachCm = Math.hypot(shape.length_cm, shape.width_cm) / 2;
-    for (const ring of this._rings) ring.position.y = this._topCm;
-    if (this._bubble) this._bubble.position.y = this._topCm + BUBBLE_ABOVE_CM;
+    for (const ring of this._rings) ring.position.y = shape.height_cm;
+    if (this._bubble) this._bubble.position.y = this._bubbleCm;
   }
 
   // Shows `playing`, as `Sound.at` returns it; returns whether the
@@ -181,16 +184,20 @@ export class SoundMarks {
           ? (share * canvas.height * (camera.top - camera.bottom)) / camera.zoom
           : 2 * share * canvas.height * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
         bubble.scale.set((scale * canvas.width) / canvas.height, scale, 1);
-        // Its tail's tip at its position; seen from straight above, up
-        // the screen from the robot's centre, clear of the robot.
-        bubble.center.set(0.5, camera.isOrthographicCamera ? -reach / scale : 0);
+        // Its tail's tip at its position, or lower where its top would
+        // be cut off by the view's; seen from straight above, up the
+        // screen from the robot's centre, clear of the robot.
+        const below = camera.isOrthographicCamera
+          ? -reach / scale
+          : shareAbove(bubble, camera, share * canvas.height);
+        bubble.center.set(0.5, below);
         bubble.updateMatrixWorld();
       } catch (error) {
         bubble.visible = false;
         console.warn('The sound\'s bubble could not be drawn, so it is hidden.', error);
       }
     };
-    bubble.position.y = this._topCm + BUBBLE_ABOVE_CM;
+    bubble.position.y = this._bubbleCm;
     // Drawn after the scene, so nothing drawn later covers it.
     bubble.renderOrder = 2;
     this._bubble = bubble;
@@ -205,6 +212,16 @@ export class SoundMarks {
     this._bubble = null;
     this._text = null;
   }
+}
+
+// Returns how much of `bubble` would be above the top of what `camera`, a
+// perspective one, shows, with its bottom at its position, as a share of
+// its height. That height is `height`, a share of the view's.
+function shareAbove(bubble, camera, height) {
+  const { y } = new THREE.Vector3().setFromMatrixPosition(bubble.matrixWorld).project(camera);
+  // From -1 to 1 up the view, as a share of its height.
+  const bottom = (y + 1) / 2;
+  return Math.max(0, (bottom + height - 1) / height);
 }
 
 // Returns a canvas with a bubble showing `text`, with its tail
