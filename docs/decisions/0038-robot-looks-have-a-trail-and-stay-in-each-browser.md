@@ -46,8 +46,7 @@ camera's pictures are drawn without it
     beam, the rollers' angle and something on each wheel that shows it
     turning stay. No part looks like a light, a screen or a sensor. The
     default look is the robot
-    [0005](0005-low-poly-3d-view-with-three-js.md) describes,
-    unchanged: 0005 stands.
+    [0040](0040-a-detailed-3d-robot.md) describes, unchanged.
   - Looks and the garage are files of their own, loaded apart from the
     rest of the view. Where they fail to load, or a look fails to build
     or draw, the view draws the robot without a look, or with the

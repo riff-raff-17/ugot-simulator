@@ -2232,6 +2232,56 @@ def test_every_look_is_built_without_giving_way(page: Page):
     assert warnings == []
 
 
+def test_no_look_reaches_outside_the_robots_outline(page: Page, served):
+    """Seen from above (ADR-0038): a part outside it would seem to go
+    through walls. Measures what's drawn, with the wheels turned a few
+    ways, but not the distance sensor's beam or the lights' halos.
+    """
+    _, simulation, *_ = served
+    shape = view_server.arena_message(simulation)["robot"]
+    reaches = page.evaluate(
+        """async (shape) => {
+          const THREE = await import('three');
+          const looks = await import('./looks.js');
+          const reach = (look) => {
+            const robot = looks.dressedRobot(shape, { ...looks.DEFAULT_LOOK, ...look });
+            const box = new THREE.Box3();
+            for (const deg of [0, 10, 20, 45]) {
+              robot.setWheelAngles([deg, deg, deg, deg]);
+              robot.object.updateMatrixWorld(true);
+              robot.object.traverseVisible((part) => {
+                if (part.isMesh && part.material.blending === THREE.NormalBlending) {
+                  box.expandByObject(part, true);
+                }
+              });
+            }
+            return [
+              Math.max(-box.min.x, box.max.x), Math.max(-box.min.z, box.max.z),
+            ];
+          };
+          const choices = {
+            rim: looks.RIMS, decal: looks.DECALS, topper: looks.TOPPERS,
+          };
+          return Object.fromEntries(
+            Object.entries(choices).flatMap(([part, values]) => Object.keys(values).map(
+              (value) => [`${part} ${value}`, reach({ [part]: value })],
+            )),
+          );
+        }""",
+        shape,
+    )
+    assert {"rim clockwork", "decal number", "topper wings"} <= reaches.keys()
+    # Not "outside it", which a part whose place isn't a number never is.
+    not_inside = {
+        look: reach
+        for look, reach in reaches.items()
+        if not (
+            reach[0] <= shape["width_cm"] / 2 and reach[1] <= shape["length_cm"] / 2
+        )
+    }
+    assert not_inside == {}
+
+
 def test_no_trail_needs_a_shader_program_the_robot_has_not_got(page: Page, served):
     """Compiling one stops the view for a while on Windows
     (`View.showArena`): in the garage as a trail is chosen, or in the
