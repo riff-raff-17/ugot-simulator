@@ -19,9 +19,10 @@ don't wait for the move, that a second one turns a joint from where it
 is, that `stop_all_servos` stops the arm where it is, that the arm stays
 where it was left when switched on, and which devices it lists are in
 [Robot behaviour](../robot-behaviour.md). Not known yet: what a reset
-does, where `mechanical_move_axis` measures from, and what
-`stop_all_servos` does to the clamp. Nothing is built on a guess
-(CONTRIBUTING.md › Robot tests).
+does, where `mechanical_move_axis` measures from, what
+`stop_all_servos` does to the clamp, and where the column joint 1 turns
+stands. Nothing is built on a guess (CONTRIBUTING.md › Robot tests), but
+for the last.
 
 ## Decision
 
@@ -44,6 +45,9 @@ does, where `mechanical_move_axis` measures from, and what
   it to the elbow, and 11.7 cm on to the jaws. The sizes of its parts are
   read off photos, scaled by the wheels' measured size, until they're
   measured.
+- Where the column stands is read off photos too, until it's measured,
+  though the simulation uses it: it places the jaws when joint 1 is
+  turned. With the arm facing forward it makes no difference.
 - `mechanical_joint_control` and `mechanical_single_joint_control` turn
   the arm's joints, each steadily from where it is to its angle over the
   request's time, ideally
@@ -87,6 +91,8 @@ does, where `mechanical_move_axis` measures from, and what
   copy the mecanum's, which the SDK drives it as.
 - Guessing at the arm's reset or `mechanical_move_axis`:
   students would tune programs to a guess.
+- Leaving joint 1 out until the column is measured: the arm would only
+  face forward, for the sake of one number, which is easy to correct.
 - Leaving the joints turning at `stop_all_servos`, so a program that ends
   with an arm movement, which returns straight away, finishes it: on the
   robot it barely moves the arm, and students would find that out only
@@ -105,6 +111,12 @@ does, where `mechanical_move_axis` measures from, and what
   further off for a taller robot, and a look's name floats above it. It
   isn't in the robot's camera picture, even lowered in front of the
   camera, where the robot's would be.
+- The arm stands where the heading arrow would be, so the Engineer has
+  none, and the screen's background colour
+  ([0035](0035-the-view-shows-the-robots-screen-and-lights.md)) shows in
+  the panel alone.
+- A program that picks something up with the arm turned to one side can
+  need its angles or its place tuned on the robot, by a few centimetres.
 - Lowered all the way, the arm is drawn through the floor, and level, it
   reaches about 14 cm past the robot's front.
 - A program must wait for its last arm movement, as with `time.sleep()`,
@@ -117,8 +129,8 @@ does, where `mechanical_move_axis` measures from, and what
 
 ## Revisit if
 
-- A robot test shows what the arm's other requests do, or what
-  `stop_all_servos` does to the clamp.
+- A robot test shows what the arm's other requests do, what
+  `stop_all_servos` does to the clamp, or where the column stands.
 - Students miss the arm being blocked, or showing in the camera's view.
 - Students with an Engineer find choosing it after each start
   a chore.

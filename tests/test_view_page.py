@@ -2349,6 +2349,42 @@ def test_engineer_is_drawn_in_the_view_and_the_garage(page: Page):
     expect(page.locator("#open-garage")).to_be_visible()
 
 
+# Keeps the view's marks for what plays, once a frame has drawn them, as
+# `marks`, with speech heard.
+_KEEP_SOUND_MARKS = """async () => {
+  const { SoundMarks } = await import('./sound.js');
+  const { update } = SoundMarks.prototype;
+  SoundMarks.prototype.update = function () {
+    window.marks = this;
+    return update.call(this, { kind: 'speech', name: 'Hello', heard: true, ageS: 0 });
+  };
+}"""
+
+
+@pytest.mark.parametrize("served", mecanum.MODELS, indirect=True)
+def test_sounds_bubble_is_above_the_whole_robot(page: Page, served):
+    """Above the Engineer's arm, not over it: it's in the name tag's place
+    (ADR-0037).
+    """
+    page.evaluate(_KEEP_SOUND_MARKS)
+    page.wait_for_function(
+        "() => window.marks?.object.parent?.visible", timeout=TIMEOUT_S * 1000
+    )
+    bubble_cm, robot_cm = page.evaluate(
+        """async () => {
+          const THREE = await import('three');
+          const robot = marks.object.parent;
+          robot.updateMatrixWorld(true);
+          let top = 0;
+          robot.traverse((part) => {
+            if (part.isMesh) top = Math.max(top, new THREE.Box3().setFromObject(part).max.y);
+          });
+          return [marks._bubble.position.y, top];
+        }"""
+    )
+    assert bubble_cm > robot_cm
+
+
 # Resolves to how far the robot of `shape`, the `arena` event's `robot`,
 # reaches each way with its arm's joints at `armDeg`, in cm: ahead of its
 # centre, to its left and right, and above and below the floor.

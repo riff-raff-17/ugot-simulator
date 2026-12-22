@@ -178,7 +178,8 @@ raise it, a wrist, and a clamp whose two fingers meet at the tip. In
 photos of one robot, it stands straight up above the camera, the clamp
 in line with the robot's middle. The readings on stopping, the clamp's
 status, the arm's lengths and the devices are from one robot, on robot
-software 1.15.2.1C with `ugot` 0.2.13.
+software 1.15.2.1C with `ugot` 0.2.13. Those said to be from another
+robot are without its software's version.
 
 ### Joints
 
@@ -194,7 +195,7 @@ The arm's joints, by `mechanical_joint_control` and
 With all three at 0, the arm points straight out in front. Both methods
 return straight away, in about 0.02 s, with the arm still moving. Sent
 again partway, they turn the arm from where it is, straight away.
-Switched on, the arm stays where it was left.
+Switched on, another robot's arm stayed where it was left.
 
 `stop_all_servos`, sent 1 s into a 3 s rise, stopped the arm where it
 was, and was answered after 0.53 s. The SDK sends the same request when
@@ -203,11 +204,11 @@ a program ends. What it does to the clamp wasn't tested.
 ### Clamp
 
 `mechanical_clamp_close` and `mechanical_clamp_release` return straight
-away too, in about 0.02 s. The clamp takes about 0.5 s from fully open
-to closed (on another robot, under 0.5 s), and is closed when the robot
-is switched on. Fully open, on one robot, its jaws are about 8 cm apart
-and the ends of its fingers about 10 cm; a 4 cm and a 5 cm prop both fit
-between them.
+away too, in about 0.02 s. The clamp takes under 0.5 s from fully open
+to closed (on another robot, about 0.5 s, and it was closed when that
+robot was switched on). Fully open, its jaws are 7.5 cm apart (on
+another robot, about 8) and the ends of its fingers about 10 cm; a 4 cm
+and a 5 cm prop both fit between them.
 
 `mechanical_get_clamp_status` reads 1 closed, closed on a cube
 included, and 0 open.
@@ -230,6 +231,12 @@ The lengths that fit them best: the shoulder's axis 6.6 ahead of the
 robot's centre and 17.2 above the floor, 9.5 from it to the elbow's, and
 11.7 from there to where the jaws meet. They put the jaws within 2 cm of
 each reading, about as close as the ruler was read.
+
+Not measured: where the column stands. With joint 1 at 0, as in every
+reading above, the jaws are in the same place wherever it is. The
+simulator's is read off photos (`column_ahead_cm` in `mecanum.ARM`), so
+with the arm turned to one side, its jaws can be a few centimetres from
+the robot's.
 
 ### Arm devices
 

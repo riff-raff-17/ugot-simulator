@@ -808,7 +808,7 @@ class View {
     this._robot = this._newRobot(this._robotShape);
     this._robot.object.visible = false;
     if (this._robot.nameTag) this._robot.nameTag.visible = this._nameTagShown;
-    this._soundMarks.setShape(this._robotShape);
+    this._soundMarks.setShape(this._robotShape, this._robot.height);
     this._robot.object.add(this._soundMarks.object);
     this._scene.add(this._robot.object);
     this.trail.setLook(this.trailName, this._robotShape);

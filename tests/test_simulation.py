@@ -533,7 +533,7 @@ def test_clamp_starts_closed_and_opens_and_closes_over_its_time():
     assert simulation.snapshot().clamp_cm == 0
 
 
-@pytest.mark.parametrize("shape, size_cm", [("ball", 4), ("cube", 5), ("cube", 8)])
+@pytest.mark.parametrize("shape, size_cm", [("ball", 4), ("cube", 5), ("cube", 7.5)])
 def test_clamp_closing_around_a_prop_holds_it_by_its_sides(shape, size_cm):
     prop = prop_at_jaws(shape, size_cm=size_cm)
     simulation, clock = reaching_in(with_props(prop))

@@ -13,10 +13,10 @@ const BEATS = { '1-8': '⅛', '1-4': '¼', '1-2': '½', 2: '2' };
 // speech.
 const NOTE = '♪';
 
-// The rings, flat at the robot's top: how many spread at once, how long
-// each takes to spread, in seconds, and how far, in cm, out from the
-// robot's outline turned any way; their width, as a share of their
-// radius, and their colour.
+// The rings, flat at the top of the robot's body: how many spread at
+// once, how long each takes to spread, in seconds, and how far, in cm,
+// out from the robot's outline turned any way; their width, as a share
+// of their radius, and their colour.
 const RINGS = 3;
 const RING_S = 1.2;
 const RING_SPREAD_CM = 20;
@@ -120,17 +120,20 @@ export class SoundMarks {
     this._bubble = null;
     // The text `_bubble` shows.
     this._text = null;
-    this._topCm = 0;
+    // How high the bubble's bottom is, in cm.
+    this._bubbleCm = 0;
     this._reachCm = 0;
   }
 
-  // Places the marks on a robot of `shape`, the `arena` event's `robot`.
-  setShape(shape) {
-    this._topCm = shape.height_cm;
+  // Places the marks on a robot of `shape`, the `arena` event's `robot`,
+  // which reaches `robotHeight` cm high: the rings round its body, and the
+  // bubble above all of it, its arm too.
+  setShape(shape, robotHeight) {
+    this._bubbleCm = robotHeight + BUBBLE_ABOVE_CM;
     // How far the robot reaches from its centre, in cm, turned any way.
     this._reachCm = Math.hypot(shape.length_cm, shape.width_cm) / 2;
-    for (const ring of this._rings) ring.position.y = this._topCm;
-    if (this._bubble) this._bubble.position.y = this._topCm + BUBBLE_ABOVE_CM;
+    for (const ring of this._rings) ring.position.y = shape.height_cm;
+    if (this._bubble) this._bubble.position.y = this._bubbleCm;
   }
 
   // Shows `playing`, as `Sound.at` returns it; returns whether the
@@ -190,7 +193,7 @@ export class SoundMarks {
         console.warn('The sound\'s bubble could not be drawn, so it is hidden.', error);
       }
     };
-    bubble.position.y = this._topCm + BUBBLE_ABOVE_CM;
+    bubble.position.y = this._bubbleCm;
     // Drawn after the scene, so nothing drawn later covers it.
     bubble.renderOrder = 2;
     this._bubble = bubble;

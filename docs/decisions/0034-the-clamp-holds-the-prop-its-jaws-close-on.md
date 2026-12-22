@@ -34,7 +34,9 @@ the robot all read them from the arena.
 - Let go of, it stands on the floor straight under the jaws, square to
   the walls, from any height. With no room there, because of a wall, a
   box, another prop, a card or the robot, it stands at the nearest place
-  with room. With no room anywhere, the clamp stays closed on it.
+  with room. With no room anywhere, the clamp stays closed on it, even
+  as the model changes: the mecanum then keeps it until a program starts,
+  or until it's the Engineer again and opens the clamp.
 - The simulation keeps `arena`, as it was read, and the arena as it is
   now, with each prop where it was put down and without the one in the
   clamp. Vision, the camera's pictures, the distance sensor and blocking

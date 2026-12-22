@@ -555,8 +555,8 @@ def test_a_program_ending_stops_the_arm_where_it_is(start_simulation, connect_sd
     """Its cleanup sends what `stop_all_servos` does. The clamp carries on."""
     simulation = start_simulation(OPEN_ARENA, model="engineer")
     got = connect_sdk()
-    # Long enough that it's still turning however slowly the test runs.
-    got.mechanical_joint_control(90, 0, 0, 60_000)
+    # The longest the SDK sends, so it's still turning when it's stopped.
+    got.mechanical_joint_control(90, 0, 0, 5000)
     got.mechanical_clamp_release()
     got.stop_all_servos()
     stopped = simulation.snapshot().arm_deg
