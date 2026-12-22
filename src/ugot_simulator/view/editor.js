@@ -395,7 +395,7 @@ export class Editor {
     const e = this._elements;
     e['editor-file'].textContent = this._fileName
       ? `Saves to ${this._fileName}.`
-      : 'The default arena: save it as a new file to keep your changes.';
+      : 'The default arena: save it as a new file.';
     e['editor-save'].hidden = !this._fileName;
     e['editor-save-as'].hidden = !this._fileName;
     e['editor-save-as-row'].hidden = Boolean(this._fileName) && !this._savingAs;

@@ -168,18 +168,28 @@
      scrolls, so neither moves whatever is chosen; in a window too short
      for that, the whole panel scrolls, under `#editor-foot`. */
   #editor { flex: 1 0 auto; display: flex; flex-direction: column; }
+  /* Room for the editor in a short window, as on a laptop at 150%: the
+     connection shows only once it's lost. */
+  #panel:has(> #editor:not([hidden])) > :is(h1, #connection.connected) { display: none; }
+  #editor-title { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  #editor-title h2, #editor-title .buttons { margin: 0; }
+  #editor-title .buttons { flex-wrap: nowrap; }
   #editor-tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-top: 8px; }
   /* Its sides reach out so as not to cut off a field's focus ring, and
      its scrollbar's width is kept free, so fields don't change width. */
   #editor-middle {
     flex: 1 1 0; min-height: 120px; overflow-y: auto; scrollbar-gutter: stable;
-    margin: 0 -4px; padding: 0 4px 8px; border-top: 1px solid #e4e7eb;
+    margin: 8px -4px 0; padding: 0 4px 8px; border-top: 1px solid #e4e7eb;
   }
   #editor-middle h2 { margin-top: 12px; }
   #editor-foot h2 { margin-top: 0; }
   /* Room for "Saved", so the buttons beside it don't move. */
   #editor-save { min-width: 5em; }
   #editor-foot > .buttons:last-child { margin-bottom: 0; }
+  #editor-save-as-row { display: flex; gap: 6px; margin-top: 8px; }
+  #editor-save-as-row[hidden] { display: none; }
+  #editor-name { flex: 1; }
+  #editor-save-new { flex: none; }
   #editor label.field, #garage label.field {
     display: grid; grid-template-columns: 7em 1fr; align-items: center;
     gap: 6px; margin: 3px 0;
@@ -242,7 +252,7 @@
   .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
   .note.failed { color: #a12622; }
   #arena-file { font: inherit; width: 100%; padding: 3px 5px; }
-  #editor-problems { padding: 0; margin: 0; list-style: none; max-height: 120px; overflow-y: auto; }
+  #editor-problems { padding: 0; margin: 0; list-style: none; max-height: min(120px, 16vh); overflow-y: auto; }
   #editor-problems li {
     background: #fdecea; color: #a12622; padding: 6px 8px;
     border-radius: 6px; margin-bottom: 6px; overflow-wrap: anywhere;
@@ -393,7 +403,13 @@
 
   <!-- editor.js fills in what's chosen, and the problems. -->
   <section id="editor" hidden>
-    <h2>Editing the arena</h2>
+    <div id="editor-title">
+      <h2>Editing the arena</h2>
+      <div class="buttons">
+        <button type="button" id="editor-undo">Undo</button>
+        <button type="button" id="editor-redo">Redo</button>
+      </div>
+    </div>
     <p id="editor-file" class="note"></p>
     <div id="editor-tools" role="group" aria-label="Tool">
       <button type="button" data-tool="select" aria-pressed="true">Select</button>
@@ -402,10 +418,6 @@
       <button type="button" data-tool="prop" aria-pressed="false">Prop</button>
       <button type="button" data-tool="card" aria-pressed="false">Card</button>
       <button type="button" data-tool="track" aria-pressed="false">Track</button>
-    </div>
-    <div class="buttons">
-      <button type="button" id="editor-undo">Undo</button>
-      <button type="button" id="editor-redo">Redo</button>
     </div>
 
     <!-- editor.js's `_showMiddle` shows the parts that apply. -->
@@ -452,11 +464,9 @@
       <h2>Problems</h2>
       <ul id="editor-problems"></ul>
       <div id="editor-save-as-row" hidden>
-        <label class="field">New file
-          <input type="text" id="editor-name" autocomplete="off" placeholder="my-arena"></label>
-        <div class="buttons">
-          <button type="button" id="editor-save-new" class="primary">Save as a new file</button>
-        </div>
+        <input type="text" id="editor-name" autocomplete="off" placeholder="my-arena"
+               aria-label="New file's name">
+        <button type="button" id="editor-save-new" class="primary">Save as a new file</button>
       </div>
       <p id="editor-save-status"></p>
       <div id="editor-leave-check" class="confirm" hidden>

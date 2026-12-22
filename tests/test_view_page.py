@@ -1474,6 +1474,10 @@ def test_editors_tools_and_save_row_stay_put_whatever_is_chosen(page: Page, serv
     expect(chosen_field(page, "Mask")).to_have_count(1)
     assert places() == at_first
     expect(page.locator("#editor-done")).to_be_in_viewport(ratio=1)
+    # Even in a page as short as `PAGE_SIZE`, only the middle scrolls.
+    scrolls = "(element) => element.scrollHeight > element.clientHeight"
+    assert page.locator("#editor-middle").evaluate(scrolls)
+    assert not page.locator("#panel").evaluate(scrolls)
 
 
 def test_next_prop_is_as_the_last_one_added_is_now(page: Page, served):
