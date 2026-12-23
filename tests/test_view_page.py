@@ -72,15 +72,15 @@ TIMEOUT_S = 10
 
 # The size of every page a test opens, in CSS pixels: smaller than
 # Playwright's own, and the size of the notebook frame in
-# README.md › Quickstart, which students watch the view in. `frame`, in
-# view/view.js, draws every animation frame, which in software costs
-# time with each pixel drawn.
+# README.md › Quickstart, which students watch the view in. While
+# anything in it changes, the view draws every animation frame, which in
+# software costs time with each pixel drawn.
 PAGE_SIZE = {"width": 800, "height": 500}
 # `PICTURE_ROOM_PX` in view/editor.js.
 EDITOR_ROOM_PX = 54
 
-# Resolves once the page has drawn two more frames, so with every state
-# it had received.
+# Resolves once the page has had two more frames, and so shows every
+# state it had received.
 _TWO_FRAMES = """() => new Promise((resolve) => {
   requestAnimationFrame(() => requestAnimationFrame(resolve));
 })"""
@@ -279,16 +279,26 @@ _CLEAR_PICTURE = """() => {
 }"""
 
 
+def keep_drawing(served) -> None:
+    """Has the view draw every frame, by the lights breathing, as it draws
+    only what changes.
+    """
+    server, *_ = served
+    server.controller.set_effect(0x00FF00, "breathing")
+
+
 def picture_stays_blank(page: Page) -> bool:
     """Returns whether the panel's camera picture, cleared, is still blank
-    once the page has drawn two more frames.
+    once the page has drawn two more frames. Requires the view to be
+    drawing meanwhile, as `keep_drawing` or the editor has it.
     """
     page.evaluate(_CLEAR_PICTURE)
     page.evaluate(_TWO_FRAMES)
     return not page.evaluate(_PICTURE_DRAWN)
 
 
-def test_panel_shows_the_robots_camera_until_folded(page: Page):
+def test_panel_shows_the_robots_camera_until_folded(page: Page, served):
+    keep_drawing(served)
     picture = page.locator("#camera-picture")
     expect(picture).to_be_visible()
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
@@ -297,7 +307,8 @@ def test_panel_shows_the_robots_camera_until_folded(page: Page):
     assert picture_stays_blank(page)
 
 
-def test_camera_picture_isnt_drawn_with_the_panel_closed(page: Page):
+def test_camera_picture_isnt_drawn_with_the_panel_closed(page: Page, served):
+    keep_drawing(served)
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
     toggle = page.locator("#toggle-panel")
     toggle.click()
@@ -305,6 +316,182 @@ def test_camera_picture_isnt_drawn_with_the_panel_closed(page: Page):
     assert picture_stays_blank(page)
     toggle.click()
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+
+
+# Run in the page before its own scripts: counts what WebGL draws, in
+# `window.draws`.
+_COUNT_DRAWS = """(() => {
+  window.draws = 0;
+  for (const name of ['drawArrays', 'drawElements']) {
+    const draw = WebGL2RenderingContext.prototype[name];
+    WebGL2RenderingContext.prototype[name] = function (...args) {
+      window.draws += 1;
+      return draw.apply(this, args);
+    };
+  }
+})();"""
+
+# Resolves to whether the page goes 5 frames without WebGL drawing, within
+# the time given, in ms, and sets `window.draws` to 0.
+_STOPS_DRAWING = """async (timeoutMs) => {
+  const deadline = performance.now() + timeoutMs;
+  let still = 0;
+  while (still < 5 && performance.now() < deadline) {
+    window.draws = 0;
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    still = window.draws === 0 ? still + 1 : 0;
+  }
+  return still === 5;
+}"""
+
+
+def open_counting_draws(page: Page) -> None:
+    """Opens the page again with `window.draws`, once it has drawn the
+    robot.
+    """
+    page.add_init_script(_COUNT_DRAWS)
+    page.reload()
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+
+
+def expect_drawn(page: Page) -> None:
+    """Waits until the view has drawn since `window.draws` was last 0."""
+    page.wait_for_function("window.draws > 0", timeout=TIMEOUT_S * 1000)
+
+
+def expect_drawing_stops(page: Page) -> None:
+    assert page.evaluate(_STOPS_DRAWING, TIMEOUT_S * 1000)
+
+
+def test_view_is_drawn_when_what_it_shows_changes_and_only_then(page: Page, served):
+    server, simulation, clock, _ = served
+    open_counting_draws(page)
+    canvas = page.locator("#scene canvas:not(#editor-overlay)")
+
+    def move() -> None:
+        simulation.start_move(mecanum.motion(0, 10, 0), 1)
+        clock.now_s += 1
+
+    changes = {
+        "the robot moves": move,
+        "the beam is hidden": page.locator("#beam").uncheck,
+        "the cards' labels are hidden": page.locator("#card-labels").uncheck,
+        "the trail is hidden": page.locator("#trail").uncheck,
+        "the trail is shown": page.locator("#trail").check,
+        "the trail is cleared": page.locator("#clear-trail").click,
+        "the camera's picture is folded": page.locator("#camera-section summary").click,
+        "the camera's picture is unfolded": page.locator(
+            "#camera-section summary"
+        ).click,
+        "the lights are lit": lambda: server.controller.set_lights({"front": 0x0000FF}),
+        "the screen is filled": lambda: server.controller.show_background("#ff0000"),
+        "the view is from above": page.locator("[data-camera=top]").click,
+        "the view follows the robot": page.locator("[data-camera=follow]").click,
+        "the robot moves, followed": move,
+        "the robot goes back to its start": simulation.reset,
+        "the arena changes": lambda: simulation.use_arena(replace(simulation.arena)),
+        "the model changes": lambda: server.set_model("engineer"),
+        "the window's size changes": lambda: page.set_viewport_size(
+            {**PAGE_SIZE, "height": PAGE_SIZE["height"] - 20}
+        ),
+        "the browser gives the graphics back": lambda: canvas.evaluate(
+            """async (canvas) => {
+              const context = canvas.getContext('webgl2').getExtension('WEBGL_lose_context');
+              const lost = new Promise((resolve) => {
+                canvas.addEventListener('webglcontextlost', resolve, { once: true });
+              });
+              context.loseContext();
+              await lost;
+              // Restoring it has to wait for that event's handlers to end.
+              setTimeout(() => context.restoreContext(), 0);
+            }"""
+        ),
+    }
+    for name, change in changes.items():
+        assert page.evaluate(_STOPS_DRAWING, TIMEOUT_S * 1000), f"before {name}"
+        change()
+        try:
+            expect_drawn(page)
+        except PlaywrightError as error:
+            raise AssertionError(f"not drawn when {name}") from error
+    expect_drawing_stops(page)
+
+
+def test_view_goes_on_drawing_while_lights_breathe_and_a_sound_plays(
+    page: Page, served
+):
+    server, *_ = served
+    open_counting_draws(page)
+    for start, stop in (
+        (
+            lambda: server.controller.set_effect(0x00FF00, "breathing"),
+            lambda: server.controller.set_effect(0x00FF00, "steady"),
+        ),
+        (lambda: server.audio.play("tone", "C5-1-4", 60), server.audio.stop),
+    ):
+        expect_drawing_stops(page)
+        start()
+        expect_drawn(page)
+        for _ in range(3):
+            page.evaluate("window.draws = 0")
+            expect_drawn(page)
+        stop()
+    expect_drawing_stops(page)
+
+
+def test_view_is_drawn_when_a_cards_picture_loads_late(page: Page, served):
+    _, simulation, *_ = served
+    held = []
+    page.route("**/card-picture*", held.append)
+    open_counting_draws(page)
+    # Those of the default arena's cards, and this one's, which isn't
+    # among them.
+    simulation.use_arena(
+        arena_from_json(
+            {
+                "width_cm": 100,
+                "depth_cm": 80,
+                "start": {"x_cm": 50, "y_cm": 30},
+                "cards": [{"hand": "7", "x_cm": 50, "y_cm": 79.85, "facing_deg": 180}],
+            }
+        )
+    )
+    deadline = time.monotonic() + TIMEOUT_S
+    while not any("hand=7" in route.request.url for route in held):
+        assert time.monotonic() < deadline, "the card's picture was never asked for"
+        page.evaluate(_TWO_FRAMES)
+    expect_drawing_stops(page)
+    for route in held:
+        route.continue_()
+    expect_drawn(page)
+
+
+def test_camera_picture_left_showing_has_the_shadows_of_the_last_change(
+    page: Page, served
+):
+    """The robot camera's pass draws with the shadows of the view's last
+    frame, so once more after a change. The robot's own shadow shows in
+    its picture, and jumps with it back to its start.
+    """
+    _, simulation, clock, _ = served
+    open_counting_draws(page)
+    simulation.start_move(mecanum.motion(0, 10, 0), 1)
+    clock.now_s += 1
+    expect_drawn(page)
+    expect_drawing_stops(page)
+    simulation.reset()
+    expect_drawn(page)
+    expect_drawing_stops(page)
+    picture = "() => document.getElementById('camera-picture').toDataURL()"
+    left = page.evaluate(picture)
+    # Drawn afresh: hidden and shown again.
+    page.evaluate(_CLEAR_PICTURE)
+    for _ in range(2):
+        page.locator("#camera-section summary").click()
+        page.evaluate(_TWO_FRAMES)
+    expect_drawing_stops(page)
+    assert page.evaluate(picture) == left
 
 
 # Run in the page before its own scripts: holds back every animation

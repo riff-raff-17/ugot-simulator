@@ -84,6 +84,8 @@ copied into the package
 and the robot's camera picture in its panel the same way; programs get
 the simulator's own picture
 ([0022](docs/decisions/0022-the-view-draws-the-robots-camera-picture.md)).
+It draws only when what it shows has changed, so code that changes the
+scene has to say so, as `View` in `view.js` explains.
 It changes nothing but the arena, which its editor and arena list
 change through the view server
 ([0026](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)),

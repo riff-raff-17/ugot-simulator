@@ -44,6 +44,9 @@ export class Trail {
   constructor(most = MOST_QUADS) {
     this._most = most;
     this.object = new THREE.Group();
+    // Whether it looks different since this was last set to false, which
+    // is for whoever draws it to do.
+    this.changed = true;
     // The poses `add` was given, oldest first, and the last one the marks
     // have been drawn to.
     this._poses = [];
@@ -68,12 +71,14 @@ export class Trail {
   // Draws the trail or hides it; hidden, it still grows.
   setShown(shown) {
     this.object.visible = shown;
+    this.changed = true;
   }
 
   clear() {
     this._poses = [];
     this._last = null;
     this._marks.clear();
+    this.changed = true;
   }
 
   // Adds a pose the robot has reached, before `follow` is given any past
@@ -91,7 +96,7 @@ export class Trail {
     this._nowS = nowS;
     this._guard(() => {
       if (!samePose(pose, this._last)) this._moveTo(pose);
-      if (this.object.visible) this._marks.animate?.(nowS, camera);
+      if (this.object.visible && this._marks.animate?.(nowS, camera)) this.changed = true;
     });
   }
 
@@ -106,6 +111,7 @@ export class Trail {
   }
 
   _moveTo(pose) {
+    if (!samePose(pose, this._last)) this.changed = true;
     if (this._last) this._marks.move(this._last, pose, this._nowS);
     else if (this._poses.length === 0) this._poses.push(pose);
     this._marks.reach?.(pose);
@@ -125,6 +131,7 @@ export class Trail {
     this._name = name;
     this._marks = marks;
     this.object.add(...marks.meshes);
+    this.changed = true;
   }
 
   // Runs `draw`; if it throws, warns and goes on with the classic trail.
@@ -145,7 +152,8 @@ export class Trail {
 // - `move(from, to, nowS)`: marks the robot's way from one pose to the
 //   next, at the page's time `nowS`.
 // - `reach(pose)`, if any: draws on to `pose`, until the next `move`.
-// - `animate(nowS, camera)`, if any: draws what changes with time.
+// - `animate(nowS, camera)`, if any: draws what changes with time, and
+//   returns whether anything may have since the last call.
 // - `clear()` and `dispose()`.
 //
 // None is near black and as wide as a track's tape, which it could be
@@ -606,10 +614,12 @@ class Fire {
   }
 
   animate(nowS, camera) {
+    // The last flame going out is a change too.
+    const burning = this._alight.length > 0;
     this._alight = this._alight.filter(({ litS }) => nowS - litS < BURN_S);
     this._lying.cut(0);
     this._standing.cut(0);
-    if (this._alight.length === 0) return;
+    if (this._alight.length === 0) return burning;
     const flicker = this._still.matches ? 0 : Math.floor(nowS * FLICKERS_PER_S);
     camera.updateMatrixWorld();
     const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
@@ -619,6 +629,7 @@ class Fire {
     for (const flame of [...this._alight].sort((a, b) => nearness(a) - nearness(b))) {
       this._drawFlame(flame, nowS - flame.litS, flicker, right);
     }
+    return true;
   }
 
   clear() {

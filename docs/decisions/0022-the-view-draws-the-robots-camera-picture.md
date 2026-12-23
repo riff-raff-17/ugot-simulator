@@ -29,10 +29,10 @@ Integrated Browser) and a weaker Windows machine (Edge).
 
 ## Decision
 
-- The view draws the panel's picture with three.js, each frame, from
-  the robot's camera's place, tilt, picture size and focal length,
-  which the view server sends with the arena, with the robot where the
-  3D view draws it. The robot, its trail and the cards' labels aren't
+- The view draws the panel's picture with three.js, each time it draws
+  the 3D view, from the robot's camera's place, tilt, picture size and
+  focal length, which the view server sends with the arena, with the
+  robot where the 3D view draws it. The robot, its trail and the cards' labels aren't
   in it.
 - It's drawn first, into a corner of the 3D view's canvas, in its one
   WebGL context, and copied into the panel's canvas; then the 3D view
@@ -77,7 +77,7 @@ Integrated Browser) and a weaker Windows machine (Edge).
   things show in it is the same, which a test checks; vision's results
   don't change.
 - The simulator draws pictures only for programs.
-- The browser's GPU draws the scene a second time each frame.
+- The browser's GPU draws the scene a second time for each frame drawn.
 - There's no picture without WebGL2, as there's no 3D view.
 - What stands of 0015's:
   - Programs' pictures look flatter than the view: no shadows, and the

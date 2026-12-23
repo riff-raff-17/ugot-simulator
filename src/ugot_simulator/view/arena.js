@@ -75,8 +75,9 @@ export function sceneZ(arena, yCm) {
 // group this returned that the new one replaces, if any, lends it its
 // mat's picture when the arena's size and tracks are the same, as
 // drawing and uploading a new one is slow for some computers' GPUs. Pass
-// the new group to `disposeArena` with `shown`.
-export function buildArena(arena, maxAnisotropy, shown = null) {
+// the new group to `disposeArena` with `shown`. Calls `onPicture` each
+// time a card's picture that hadn't loaded yet shows on its card.
+export function buildArena(arena, maxAnisotropy, shown = null, onPicture = () => {}) {
   const group = new THREE.Group();
 
   const matKey = JSON.stringify([arena.width_cm, arena.depth_cm, arena.tracks]);
@@ -158,7 +159,7 @@ export function buildArena(arena, maxAnisotropy, shown = null) {
 
   const labels = new THREE.Group();
   group.userData.cards = arena.cards.map((card) => {
-    const mesh = buildCard(arena, card);
+    const mesh = buildCard(arena, card, onPicture);
     group.add(mesh);
     labels.add(buildCardLabel(arena, card));
     return mesh;
@@ -226,11 +227,11 @@ export function textName(lines) {
 
 // Returns a mesh for one of the `arena` event's cards, as camera.py's
 // `_draw_things` draws it: white, with its tag or picture on its face.
-function buildCard(arena, card) {
+function buildCard(arena, card, onPicture) {
   const plain = new THREE.MeshLambertMaterial({ color: COLOURS.card });
   const tag = 'cells' in card;
   const face = new THREE.MeshLambertMaterial({ map: tag ? tagTexture(card) : blankTexture() });
-  if (!tag) showPicture(face, card);
+  if (!tag) showPicture(face, card, onPicture);
   // BoxGeometry's sides, in order: +x, -x, +y, -y, +z and -z; +z, the
   // face, is turned to where the card faces.
   const mesh = new THREE.Mesh(
@@ -368,8 +369,8 @@ export function pictureImage(url) {
 // `picture_url`, as camera.py's `_paste` does, once it has loaded: a texture
 // of its own, as one keeps the size it was first drawn at. The
 // material keeps a map meanwhile, so the picture compiles no shader
-// again.
-function showPicture(material, card) {
+// again. Calls `onPicture` once it shows, if it hadn't loaded yet.
+function showPicture(material, card, onPicture) {
   const image = pictureImage(card.picture_url);
   const show = () => {
     const texture = new THREE.Texture(image);
@@ -378,8 +379,14 @@ function showPicture(material, card) {
     material.map.dispose();
     material.map = texture;
   };
-  if (image.complete && image.naturalWidth) show();
-  else image.addEventListener('load', show, { once: true });
+  if (image.complete && image.naturalWidth) {
+    show();
+    return;
+  }
+  image.addEventListener('load', () => {
+    show();
+    onPicture();
+  }, { once: true });
 }
 
 // Frees the GPU memory of a group `buildArena` returned, except its
