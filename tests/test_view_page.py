@@ -1147,6 +1147,81 @@ def test_mat_is_drawn_again_only_when_its_size_or_tracks_change(page: Page):
     )
 
 
+# Run in the page before editing: keeps the arena drawn last, a group
+# `buildArena` in view/arena.js returns, as `arenaGroup`, and counts them
+# in `arenasDrawn`.
+_KEEP_ARENA_GROUP = """async () => {
+  const { Object3D } = await import('three');
+  const add = Object3D.prototype.add;
+  window.arenasDrawn = 0;
+  Object3D.prototype.add = function (...objects) {
+    for (const object of objects) {
+      if (!object.userData.obstacles) continue;
+      window.arenaGroup = object;
+      window.arenasDrawn += 1;
+    }
+    return add.apply(this, objects);
+  };
+}"""
+
+# Has each answer to a check wait, from now on, until the function added
+# for it to `heldAnswers` is called.
+_HOLD_CHECK_ANSWERS = """() => {
+  const { fetch } = window;
+  window.heldAnswers = [];
+  window.fetch = async (url, options) => {
+    const response = await fetch(url, options);
+    if (url === 'arena/check') {
+      await new Promise((resolve) => window.heldAnswers.push(resolve));
+    }
+    return response;
+  };
+}"""
+
+# Resolves to where the 3D view has the left and right sides of the
+# arena's first box, in cm along x from the arena's middle.
+_FIRST_BOX_SIDES = """async () => {
+  const { Box3 } = await import('three');
+  const { min, max } = new Box3().setFromObject(window.arenaGroup.userData.obstacles[0]);
+  return [min.x, max.x];
+}"""
+
+
+def test_dragged_box_keeps_up_with_the_draft_while_checks_are_answered_late(
+    page: Page, served
+):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    page.evaluate(_KEEP_ARENA_GROUP)
+    start_editing(page)
+    # Its right side is taken hold of only once it's chosen.
+    page.mouse.click(*on_page(page, arena, 35, 210))
+    page.wait_for_function("window.arenasDrawn > 0", timeout=TIMEOUT_S * 1000)
+    page.evaluate(_HOLD_CHECK_ANSWERS)
+
+    def sides() -> list[float]:
+        middle = arena.width_cm / 2
+        return [x + middle for x in page.evaluate(_FIRST_BOX_SIDES)]
+
+    # From x = 50, which moves the box's middle and widens it.
+    page.mouse.move(*on_page(page, arena, 50, 210))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 60, 210))
+    page.wait_for_function("window.heldAnswers.length === 1", timeout=TIMEOUT_S * 1000)
+    assert sides() == pytest.approx([20, 60])
+    page.mouse.move(*on_page(page, arena, 70, 210))
+    assert sides() == pytest.approx([20, 70])
+
+    # The answer about the box as it was at 60.
+    drawn = page.evaluate("window.arenasDrawn")
+    page.evaluate("window.heldAnswers[0]()")
+    page.wait_for_function(
+        "(drawn) => window.arenasDrawn > drawn", arg=drawn, timeout=TIMEOUT_S * 1000
+    )
+    assert sides() == pytest.approx([20, 70])
+    page.mouse.up()
+
+
 def test_arena_over_the_size_limit_is_not_drawn(page: Page):
     page.add_init_script(_LIST_CANVAS_UPLOADS)
     page.reload()

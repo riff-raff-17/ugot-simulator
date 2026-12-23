@@ -68,13 +68,14 @@ export function sceneZ(arena, yCm) {
 
 // Returns a group holding `arena`, as the `arena` event sends one, with
 // the cards' ID labels in a group of their own, its
-// `userData.cardLabels`, and each prop's mesh, in the order of the
-// arena's, in its `userData.props`. `maxAnisotropy` is the renderer's,
-// for a mat that stays sharp seen at a low angle. `shown`, a group this
-// returned that the new one replaces, if any, lends it its mat's picture
-// when the arena's size and tracks are the same, as drawing and uploading
-// a new one is slow for some computers' GPUs. Pass the new group to
-// `disposeArena` with `shown`.
+// `userData.cardLabels`, and the meshes of its boxes, props and cards,
+// each in the order of the arena's, in its `userData.obstacles`,
+// `userData.props` and `userData.cards`. `maxAnisotropy` is the
+// renderer's, for a mat that stays sharp seen at a low angle. `shown`, a
+// group this returned that the new one replaces, if any, lends it its
+// mat's picture when the arena's size and tracks are the same, as
+// drawing and uploading a new one is slow for some computers' GPUs. Pass
+// the new group to `disposeArena` with `shown`.
 export function buildArena(arena, maxAnisotropy, shown = null) {
   const group = new THREE.Group();
 
@@ -126,20 +127,17 @@ export function buildArena(arena, maxAnisotropy, shown = null) {
   }
 
   const boxMaterial = new THREE.MeshLambertMaterial({ color: COLOURS.box });
-  for (const obstacle of arena.obstacles) {
+  group.userData.obstacles = arena.obstacles.map((obstacle) => {
     const box = new THREE.Mesh(
       new THREE.BoxGeometry(obstacle.width_cm, obstacle.height_cm, obstacle.depth_cm),
       boxMaterial,
     );
-    box.position.set(
-      sceneX(arena, obstacle.x_cm),
-      obstacle.height_cm / 2,
-      sceneZ(arena, obstacle.y_cm),
-    );
+    standObstacle(arena, obstacle, box, obstacle.x_cm, obstacle.y_cm);
     box.castShadow = true;
     box.receiveShadow = true;
     group.add(box);
-  }
+    return box;
+  });
 
   group.userData.props = arena.props.map((prop) => {
     const size = prop.size_cm;
@@ -159,13 +157,52 @@ export function buildArena(arena, maxAnisotropy, shown = null) {
   });
 
   const labels = new THREE.Group();
-  for (const card of arena.cards) {
-    group.add(buildCard(arena, card));
+  group.userData.cards = arena.cards.map((card) => {
+    const mesh = buildCard(arena, card);
+    group.add(mesh);
     labels.add(buildCardLabel(arena, card));
-  }
+    return mesh;
+  });
   group.add(labels);
   group.userData.cardLabels = labels;
   return group;
+}
+
+// Moves the boxes, props and cards of `group`, which `buildArena`
+// returned for `arena`, to where `draft`, the editor's, has them: a box
+// with the draft's width and depth, and a card facing as it does there.
+// Every other size is `arena`'s, as a draft can leave out a prop's and
+// has no card's. The cards' labels stay where they are, and so does a
+// kind the draft has more or fewer of, as which mesh is whose isn't
+// known.
+export function placeThings(group, arena, draft) {
+  const place = (kind, stand) => {
+    if (draft[kind].length !== arena[kind].length) return;
+    group.userData[kind].forEach((mesh, i) => stand(arena[kind][i], mesh, draft[kind][i]));
+  };
+  place('obstacles', (built, mesh, to) => {
+    // One built with no width or depth can't be scaled to have some.
+    if (!built.width_cm || !built.depth_cm) return;
+    standObstacle(arena, built, mesh, to.x_cm, to.y_cm);
+    mesh.scale.set(to.width_cm / built.width_cm, 1, to.depth_cm / built.depth_cm);
+  });
+  place('props', (built, mesh, to) => standProp(arena, built, mesh, to.x_cm, to.y_cm));
+  place('cards', (built, mesh, to) => {
+    standCard(arena, built, mesh, to.x_cm, to.y_cm, to.facing_deg);
+  });
+}
+
+// Stands `obstacle`'s `mesh` on the floor, its centre at `xCm`, `yCm` in
+// the arena.
+function standObstacle(arena, obstacle, mesh, xCm, yCm) {
+  mesh.position.set(sceneX(arena, xCm), obstacle.height_cm / 2, sceneZ(arena, yCm));
+}
+
+// Stands `card`'s `mesh` on the floor, its centre at `xCm`, `yCm` in the
+// arena, its face looking along `facingDeg`.
+function standCard(arena, card, mesh, xCm, yCm, facingDeg) {
+  mesh.position.set(sceneX(arena, xCm), card.height_cm / 2, sceneZ(arena, yCm));
+  mesh.rotation.y = (facingDeg * Math.PI) / 180 + Math.PI;
 }
 
 // Stands `prop`'s `mesh` on the floor, its centre at `xCm`, `yCm` in the
@@ -200,12 +237,7 @@ function buildCard(arena, card) {
     new THREE.BoxGeometry(card.width_cm, card.height_cm, card.thickness_cm),
     [plain, plain, plain, plain, face, plain],
   );
-  mesh.position.set(
-    sceneX(arena, card.x_cm),
-    card.height_cm / 2,
-    sceneZ(arena, card.y_cm),
-  );
-  mesh.rotation.y = (card.facing_deg * Math.PI) / 180 + Math.PI;
+  standCard(arena, card, mesh, card.x_cm, card.y_cm, card.facing_deg);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;

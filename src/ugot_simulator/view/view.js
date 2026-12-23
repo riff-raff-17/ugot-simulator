@@ -5,7 +5,9 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { buildArena, disposeArena, sceneX, sceneZ, standProp } from './arena.js';
+import {
+  buildArena, disposeArena, placeThings, sceneX, sceneZ, standProp,
+} from './arena.js';
 import { Editor } from './editor.js';
 import { Robot } from './robot.js';
 import { ScreenAndLights } from './screen.js';
@@ -795,6 +797,12 @@ class View {
     shadow.far = 3 * size;
     shadow.updateProjectionMatrix();
     this._resize();
+  }
+
+  // Moves the boxes, props and cards drawn to where the editor's `draft`
+  // has them, by arena.js's `placeThings`, until the next `showArena`.
+  placeThings(draft) {
+    placeThings(this._arenaGroup, this._arena, draft);
   }
 
   // Builds the robot again, by `makeRobot`, as after its look changes,
