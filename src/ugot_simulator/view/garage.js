@@ -348,10 +348,10 @@ export class Garage {
   // be, so that they are by the time it opens: one a frame, as each draws
   // a robot, and many at once would hold the page up. Until its turn, a
   // picture shows what it did. The other tabs' wait: drawn after each
-  // change to the look, they'd make the robot turn in jerks.
+  // change to the colours, they'd make the robot turn in jerks.
   // Drawn here, not shipped as image files: those would need making
   // again whenever a part changes, which nothing checks, and would show
-  // one look, not the student's.
+  // one scheme's colours, not the student's.
   // Each is drawn into the corner of the view's canvas and copied out,
   // before the garage is drawn over it, as `View._drawRobotCamera` draws
   // its picture (the file's header says why there's one WebGL context).
@@ -364,9 +364,9 @@ export class Garage {
 
   // Returns the next picture whose look has changed since it was drawn, as
   // `{ part, tile, look, key, width, height }`: its part, one of `PARTS`;
-  // its look, the robot in the kept one with that choice, and no name;
-  // that and the robot's model, as JSON; and its size, in pixels. Returns
-  // `null` for none. `_part`'s come first, then `_nextPart`'s.
+  // its look, `_pictureLook`'s; that and the robot's model, as JSON; and
+  // its size, in pixels. Returns `null` for none. `_part`'s come first,
+  // then `_nextPart`'s.
   _pictureToDraw() {
     const source = this._view.renderer.domElement;
     // Every picture's size: a hidden one's canvas has none.
@@ -385,16 +385,17 @@ export class Garage {
     return null;
   }
 
-  // Returns the look that the picture of `value` for `part` shows.
+  // Returns the look that the picture of `value` for `part` shows: that
+  // choice, in the kept look's colours, on a robot otherwise plain. With
+  // the kept look's other parts on it, changing one would mean drawing
+  // every other tab's pictures again.
   _pictureLook(part, value) {
-    const look = { ...this.look, [part]: value, name: '' };
-    // Only the custom scheme shows a look's own colours: left out of the
-    // others, dragging a colour picker draws only its picture again.
-    if (look.scheme !== 'custom') {
-      Object.assign(look, { body: DEFAULT_LOOK.body, accent: DEFAULT_LOOK.accent });
-    }
-    // Likewise a trail, which only its own pictures show.
-    if (part !== 'trail') look.trail = DEFAULT_LOOK.trail;
+    const { scheme, body, accent, number } = this.look;
+    const look = { ...DEFAULT_LOOK, scheme, [part]: value };
+    // Each only where it shows, so that changing it draws no other
+    // picture again.
+    if (look.scheme === 'custom') Object.assign(look, { body, accent });
+    if (look.decal === 'stripes') look.number = number;
     return look;
   }
 
