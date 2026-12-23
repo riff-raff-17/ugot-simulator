@@ -10,7 +10,9 @@ workers' tests share no ports. Tests marked `serial` are left out of
 such a run, for a second run without `-n`.
 """
 
+import argparse
 import os
+import re
 import socket
 import sys
 import tempfile
@@ -91,8 +93,37 @@ def pytest_runtestloop(session: pytest.Session):
         return (yield)
 
 
+def part_of_tests(text: str) -> tuple[int, int]:
+    """Returns `--part`'s `N/COUNT` as two numbers. Raises
+    `argparse.ArgumentTypeError`, which pytest reports, for a part there
+    isn't: it would run no tests, or leave some out, and pass.
+    """
+    found = re.fullmatch(r"(\d+)/(\d+)", text)
+    if found is None or not 1 <= int(found[1]) <= int(found[2]):
+        raise argparse.ArgumentTypeError(f"{text!r} isn't a part, such as 1/3")
+    return int(found[1]), int(found[2])
+
+
+def pytest_addoption(parser: pytest.Parser):
+    parser.addoption(
+        "--part",
+        type=part_of_tests,
+        metavar="N/COUNT",
+        help="run only the Nth of COUNT parts of the tests, which together "
+        "are all of them, for CI to run on a machine each",
+    )
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]):
-    """Under a worker, leaves out the tests marked `serial`."""
+    """Leaves out the tests that aren't in `--part`, dealt out in turn, so
+    that slow neighbours are shared between the parts; and under a
+    worker, those marked `serial`.
+    """
+    if part := config.getoption("--part"):
+        number, count = part
+        kept = items[number - 1 :: count]
+        config.hook.pytest_deselected(items=[i for i in items if i not in kept])
+        items[:] = kept
     if WORKER is None:
         return
     serial = [item for item in items if item.get_closest_marker("serial")]
