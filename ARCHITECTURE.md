@@ -251,3 +251,4 @@ so it can change without changing the rest of the simulation.
 - [0038: Robot looks have a trail too, are only for show, and stay in each browser](docs/decisions/0038-robot-looks-have-a-trail-and-stay-in-each-browser.md)
 - [0039: Whole bodies are cards, reported joint by joint](docs/decisions/0039-bodies-are-cards-with-joints-reported-where-they-show.md)
 - [0040: A detailed 3D robot, in a view drawn with three.js](docs/decisions/0040-a-detailed-3d-robot.md)
+- [0041: Block programs are made into Python, and run, by the simulator](docs/decisions/0041-block-programs-are-made-into-python-by-the-simulator.md)
