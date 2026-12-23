@@ -6,9 +6,12 @@
 // lists the problems, and has the arena as the `arena` event sends it,
 // curves made into points, which the 3D view draws, unless
 // `ViewServer.check` gives none: the 3D view then keeps the arena it
-// drew last. The rules are the simulator's alone: nothing here decides
-// what's a problem. Saving sends the draft to `/arena` (view_server.py's
-// module docstring has both).
+// drew last. Its boxes, props and cards are moved to where the draft has
+// them without waiting for the answer (`View.placeThings`), so a dragged
+// one keeps up with its outline; tracks wait, as drawing one again draws
+// the whole mat's picture. The rules are the simulator's alone: nothing
+// here decides what's a problem. Saving sends the draft to `/arena`
+// (view_server.py's module docstring has both).
 //
 // The 3D view shows the arena; a canvas over it shows the editor's
 // handles, outlines, cards' pictures and problems, in arena centimetres
@@ -1089,6 +1092,7 @@ export class Editor {
   // --- Checking and saving ---
 
   _check() {
+    this._view.placeThings(this._draft);
     this._checkWanted = true;
     if (!this._checking) this._sendCheck();
   }
@@ -1106,7 +1110,11 @@ export class Editor {
       const answer = await response.json();
       if (!response.ok) throw new Error(answer.error);
       this._answer = { sent, ...answer };
-      if (this.editing && answer.arena) this._view.showArena(answer.arena);
+      if (this.editing && answer.arena) {
+        this._view.showArena(answer.arena);
+        // The draft may have changed since it was sent.
+        this._view.placeThings(this._draft);
+      }
     } catch {
       this._answer = { sent, failed: true, problems: [] };
     }
