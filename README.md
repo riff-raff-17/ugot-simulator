@@ -98,7 +98,9 @@ is the mecanum with an arm. Both have:
   and emotions on its screen, and its four light strips.
 - **Its sounds:** built-in sounds, tones and speech, each lasting as
   long as on the robot. Your browser shows what plays, in a bubble
-  over the robot, but can't play the robot's own sounds.
+  over the robot, but can't play the robot's own sounds. Programs
+  can read and set its volume, which is 100 each time the simulator
+  starts.
 - **Its list of devices.**
 
 The Engineer also has:
@@ -117,8 +119,7 @@ There you can also:
   your browser.
 
 Planned: the other models (balance, transform, wheel-legged, spider,
-dog), the arm's reset and `mechanical_move_axis`, and the robot's
-volume.
+dog), and the arm's reset and `mechanical_move_axis`.
 
 Not planned: from vision, QR codes, double-track line following,
 recognising traffic signs, licence plates and toys, and models you train

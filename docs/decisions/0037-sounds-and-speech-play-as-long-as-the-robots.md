@@ -58,8 +58,7 @@ paces the robot's delays, which the test suite turns off.
   above it, in the name tag's place, shows speech's words while
   they're heard, or a note and a sound's or tone's name, so sounds are
   told apart and not taken for speech.
-- Volume, listening, speech recognition and sound direction stay
-  skipped.
+- Listening, speech recognition and sound direction stay skipped.
 
 ## Alternatives rejected
 

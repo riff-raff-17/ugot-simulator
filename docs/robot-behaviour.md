@@ -405,7 +405,13 @@ servos (IDs 51, 52 and 53, firmware `V2.1.9_T_20231110`), and the clamp
   killed, and when another program connects. The SDK's cleanup sends a
   stop only once a program's audio connection is let go, which the
   SDK's thread for a sound playing without `wait` keeps.
-- `get_volume` answered `success`, volume 100.
+- `set_volume` takes effect at once: `get_volume` then answered the
+  volume set, exactly, for 100, 75, 50, 40, 33, 30, 1 and 0. A sound was
+  quieter at 50 than at 100, and at 20 than at 50. At 0 it was silent,
+  though its request took as long, and `isMute` stayed false.
+  `setVolume` answers `success`, with volume 0 whatever it set. The
+  volume stays as set when the program that set it ends, when another
+  starts, and when the robot is switched off and on.
 
 ## Camera
 

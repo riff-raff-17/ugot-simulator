@@ -295,3 +295,22 @@ def test_empty_speech_answers_at_once_as_the_robot(got, audio):
 
     assert (response.code, response.msg) == (-1, "parameter is error!")
     assert not audio.is_playing()
+
+
+# Set and read on the robot: docs/robot-behaviour.md › Audio.
+@pytest.mark.parametrize("volume", [75, 33, 1, 0])
+def test_volume_set_is_read_back_and_never_muted(got, caplog, volume):
+    assert got.get_volume() == [100, False]
+    got.set_volume(volume)
+    assert got.get_volume() == [volume, False]
+    assert warnings(caplog) == []
+
+
+def test_setting_the_volume_answers_as_the_robot(got):
+    response = got.DEVICE.setVolume(50)
+    assert (response.code, response.msg, response.volume) == (0, "success", 0)
+
+
+def test_a_program_starting_leaves_the_volume(got, connect_sdk):
+    got.set_volume(40)
+    assert connect_sdk().get_volume() == [40, False]

@@ -434,8 +434,8 @@ class FakeRobot(grpc.GenericRpcHandler):
 
     Faces are registered in `faces`, which a `PictureServer` shares.
     The screen's and lights' requests change `controller`, and the
-    sounds' and speech's `audio`, which a program starting leaves as
-    they are (ADR-0035, ADR-0037).
+    sounds', speech's and volume's `audio`, which a program starting
+    leaves as they are (ADR-0035, ADR-0037).
     """
 
     def __init__(
