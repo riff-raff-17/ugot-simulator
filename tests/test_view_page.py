@@ -3018,6 +3018,41 @@ def test_a_tabs_pictures_change_with_the_look_as_it_is_pointed_at(page: Page):
     assert len({frame for frame, _ in drawn}) == count
 
 
+def test_a_part_changed_leaves_the_other_tabs_pictures_as_they_are(page: Page):
+    """A picture shows its own choice on a robot otherwise plain
+    (`Garage._pictureLook`): with the look's other parts on it, changing
+    one would draw every other tab's pictures again as they open.
+    """
+    page.add_init_script(_LOG_PICTURES)
+    page.reload()
+    open_garage(page)
+
+    def show_every_part() -> None:
+        for part in PARTS:
+            show_part(page, part)
+            wait_for_pictures(page, part)
+            # One picture a frame, were any to be drawn again.
+            for _ in range(5):
+                page.evaluate(_TWO_FRAMES)
+
+    show_every_part()
+    page.evaluate("window.picturesDrawn = []")
+    choose(page, "rim", "hypno")
+    choose(page, "topper", "wings")
+    choose(page, "trail", "paws")
+    choose(page, "decal", "stripes")
+    show_every_part()
+    assert page.evaluate("window.picturesDrawn") == []
+
+    show_part(page, "decal")
+    page.locator("#garage-number").fill("42")
+    page.locator("#garage-number").dispatch_event("change")
+    show_every_part()
+    # Racing stripes', which shows the number.
+    drawn = page.evaluate("window.picturesDrawn")
+    assert [part for _, part in drawn] == ["decal"]
+
+
 def test_custom_picture_follows_a_colour_as_it_is_dragged(page: Page):
     """Dragging a colour picker can change the look on every frame, before
     a picture begun in the last one is drawn.
