@@ -278,3 +278,4 @@ so it can change without changing the rest of the simulation.
 - [0047: Drive mode gives the keyboard the wheels, arm and clamp, and a program starting takes them back](docs/decisions/0047-drive-mode-gives-the-keyboard-the-arm-too.md)
 - [0048: The Engineer is the mecanum with an arm, which things in the arena block](docs/decisions/0048-things-block-the-engineers-arm.md)
 - [0049: The clamp takes hold of what it closes on](docs/decisions/0049-the-clamp-takes-what-it-closes-on.md)
+- [0050: Block programs are made into Python, and run, by the simulator](docs/decisions/0050-block-programs-are-made-into-python-by-the-simulator.md)
