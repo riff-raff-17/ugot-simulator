@@ -694,6 +694,12 @@ nothing is seen:
   in one run at 1 m, a face came as low as the shoulders or lower. What
   looked like someone half past the picture's right side came with as
   few as 6 points, some up to 11 pixels past it.
+- The robot on the floor, its camera 8 cm up, a person 172 cm tall came
+  with each arm where it was, down, out or up, sitting 3 m away (25 reads
+  of 25) and standing 4 m away (20 of 20). Standing 3 m away, their head
+  was above the picture and their shoulders at its top: right and left
+  came swapped in 5 reads of 25, and hands raised above the picture came
+  inside it, near the shoulders.
 - One person sometimes came twice, whole and again with fewer points:
   with their legs hidden, in 5 reads of 10.
 - A drawn person was found too. 11.5 cm tall on a phone, it was found
