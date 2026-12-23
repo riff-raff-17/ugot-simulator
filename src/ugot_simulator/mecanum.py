@@ -20,6 +20,7 @@ from google.protobuf.message import Message
 from ugot.grpc_pb import device_pb2, model_pb2, sensor_pb2, servo_pb2
 
 from ugot_simulator import camera, vision
+from ugot_simulator.arena import Beam
 from ugot_simulator.camera import Camera
 from ugot_simulator.simulation import (
     Arm,
@@ -76,7 +77,13 @@ WHEEL_IDS = Wheels(lf=11, rf=61, lb=31, rb=41)
 # The camera's tilt: docs/robot-behaviour.md › Calibration. It faces straight
 # ahead, though the robot's pictures showed it turned about 2.5° left:
 # seen on one robot, that may be how its camera was mounted.
-DISTANCE_SENSOR = DistanceSensor(ahead_cm=18 - 14 / 2, height_cm=3, range_cm=250)
+# The sensor's beam: docs/robot-behaviour.md › Distance sensor.
+DISTANCE_SENSOR = DistanceSensor(
+    ahead_cm=18 - 14 / 2,
+    height_cm=3,
+    range_cm=250,
+    beam=Beam(half_deg=4, clear_half_deg=8, clear_ratio=2.5),
+)
 CAMERA = Camera(ahead_cm=DISTANCE_SENSOR.ahead_cm, height_cm=7.5, tilt_down_deg=2)
 DISTANCE_SENSOR_ID = 21
 BATTERY_ID = 71

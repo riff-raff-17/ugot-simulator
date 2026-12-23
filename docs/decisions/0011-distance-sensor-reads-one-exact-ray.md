@@ -1,6 +1,6 @@
 # 0011: The distance sensor reads one exact ray
 
-Status: Accepted
+Status: Superseded by 0041
 
 ## Context
 
