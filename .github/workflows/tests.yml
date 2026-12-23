@@ -5,9 +5,9 @@
 # (ADR-0004). Start any of them by hand from the Actions tab.
 #
 # The `main` ruleset requires the jobs that run on pull requests by
-# name, with their matrix values: renaming a job or changing the matrix
-# needs the ruleset changed too, or pull requests wait for a check that
-# never runs.
+# name, with their matrix values, and `view` in place of `view-part`'s:
+# renaming a job or changing another's matrix needs the ruleset changed
+# too, or pull requests wait for a check that never runs.
 
 name: Tests
 
@@ -103,9 +103,15 @@ jobs:
   # The tests that open the view's page in a browser, which the other
   # jobs skip for want of one. On Linux alone: the page's JavaScript is
   # the same on every system, and each job would download the browser.
-  view:
+  # In parts, on a machine each, as they gain nothing side by side on one
+  # (`pytestmark` in the file).
+  view-part:
     if: github.event_name != 'schedule'
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     runs-on: ubuntu-latest
     env:
       # No browser fails the tests, rather than skipping them.
@@ -118,7 +124,18 @@ jobs:
       # The headless Chromium that the locked Playwright drives, and the
       # system's libraries it needs.
       - run: uv run --locked playwright install --with-deps --only-shell chromium
-      - run: uv run --locked pytest tests/test_view_page.py --durations=20
+      - run: uv run --locked pytest tests/test_view_page.py --part ${{ matrix.part }}/${{ strategy.job-total }} --durations=20
+
+  # Passes once every part has: the one check the `main` ruleset requires
+  # for them, however many there are. `always()`, as GitHub counts a
+  # required job that's skipped, as this would be after a part fails, as
+  # passed.
+  view:
+    if: always() && github.event_name != 'schedule'
+    needs: view-part
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.view-part.result }}" = success
 
   newest-dependencies:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

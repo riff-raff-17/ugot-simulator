@@ -112,6 +112,17 @@ _MISSING_FIELDS_LOGGED = """(() => {
   };
 })();"""
 
+# Run in the page before its own scripts: has WebGL draw without
+# antialiasing, which takes much of each frame's time in software, and
+# which no test looks at.
+_NO_ANTIALIASING = """(() => {
+  const { getContext } = HTMLCanvasElement.prototype;
+  HTMLCanvasElement.prototype.getContext = function (type, options) {
+    const drawn = type.startsWith('webgl') ? { ...options, antialias: false } : options;
+    return getContext.call(this, type, drawn);
+  };
+})();"""
+
 
 @pytest.fixture(scope="module")
 def browser():
@@ -160,6 +171,7 @@ def page(browser: Browser, served):
     """
     server, *_ = served
     page = browser.new_page(viewport=PAGE_SIZE)
+    page.add_init_script(_NO_ANTIALIASING)
     page.add_init_script(_MISSING_FIELDS_LOGGED)
     page.add_init_script(_KEEP_ARENA_FILE)
     errors: list[str] = []
@@ -2155,12 +2167,13 @@ def test_garage_opens_on_the_robot_and_closes_back_to_the_view(page: Page):
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
 
 
-# Keeps the garage, once it's drawn, as `garage`.
+# Keeps the garage, once it's drawn, as `keptGarage`: not `garage`, which
+# browsers give the page's element with that id, there from the start.
 _KEEP_GARAGE = """async () => {
   const { Garage } = await import('./garage.js');
   const { render } = Garage.prototype;
   Garage.prototype.render = function (...args) {
-    window.garage = this;
+    window.keptGarage = this;
     render.apply(this, args);
   };
 }"""
@@ -2170,9 +2183,11 @@ def test_model_changed_elsewhere_keeps_the_garages_camera(page: Page, served):
     server, *_ = served
     page.evaluate(_KEEP_GARAGE)
     open_garage(page)
-    page.wait_for_function("() => window.garage", timeout=TIMEOUT_S * 1000)
-    distance = "() => garage._camera.position.distanceTo(garage._controls.target)"
-    height = "() => garage._robot.height"
+    page.wait_for_function("() => window.keptGarage", timeout=TIMEOUT_S * 1000)
+    distance = (
+        "() => keptGarage._camera.position.distanceTo(keptGarage._controls.target)"
+    )
+    height = "() => keptGarage._robot.height"
     short_cm = page.evaluate(height)
     start_cm = page.evaluate(distance)
     canvas = page.locator("#scene canvas:not(#editor-overlay)").bounding_box()
@@ -2199,7 +2214,7 @@ def test_model_changed_elsewhere_keeps_the_garages_camera(page: Page, served):
 # shape in its Colours picture: 1 at the edges, more beyond them.
 _ROBOT_REACH_IN_GARAGE = """async (shape) => {
   const THREE = await import('three');
-  let { _robot: robot, _camera: camera } = shape ? {} : window.garage;
+  let { _robot: robot, _camera: camera } = shape ? {} : window.keptGarage;
   if (shape) {
     const { Robot } = await import('./robot.js');
     const { PICTURE_ASPECT, PICTURE_VIEWS } = await import('./garage.js');
@@ -2232,9 +2247,11 @@ def test_garage_shows_the_whole_robot_on_every_tab(page: Page, served):
     _, simulation, *_ = served
     page.evaluate(_KEEP_GARAGE)
     open_garage(page)
-    page.wait_for_function("() => window.garage", timeout=TIMEOUT_S * 1000)
-    distance = "() => garage._camera.position.distanceTo(garage._controls.target)"
-    height = "() => garage._controls.target.y"
+    page.wait_for_function("() => window.keptGarage", timeout=TIMEOUT_S * 1000)
+    distance = (
+        "() => keptGarage._camera.position.distanceTo(keptGarage._controls.target)"
+    )
+    height = "() => keptGarage._controls.target.y"
 
     def aimed() -> tuple[float, float]:
         page.evaluate(_TWO_FRAMES)
