@@ -46,6 +46,22 @@ here is tested on one before it's relied on.
   an angle reads the distance along that line, to 60° at least. A 7 cm
   bottle 50 cm ahead was seen with its centre 10 cm off that line, and
   not at 15.
+- Turned past an object, it read the object until its nearest edge was
+  this far off the line, whether the object was 2 or 7 cm wide:
+
+  | Object                          | Behind it                 | Off the line |
+  |---------------------------------|---------------------------|--------------|
+  | 20 cm ahead                     | nothing nearer than 1.3 m | 8 to 10°     |
+  | 50 cm ahead                     | nothing nearer than 1.3 m | 8 to 9°      |
+  | 100 cm ahead                    | nothing nearer than 1.3 m | about 4°     |
+  | 50 cm ahead                     | a wall 100 cm ahead       | about 4°     |
+  | Two boxes 10 cm apart, at 50 cm | a wall 100 cm ahead       | 2 to 3°      |
+  | Two boxes 20 cm apart, at 50 cm | nothing nearer than 1.5 m | 6 to 7°      |
+
+  Then it read what was behind, or 250.0, with no distances in between.
+  Aimed between the boxes, it read the wall, or 250.0 with none there.
+  This was with the sensor 3.5 cm above the floor, where an uneven floor
+  gave stray readings of 23 to 40 cm.
 
 ### Gyro and attitude
 

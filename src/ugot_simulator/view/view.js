@@ -530,6 +530,7 @@ function drawnAt(nowS) {
       held_prop: before.held_prop,
       moved_props: before.moved_props,
       distance_cm: before.distance_cm,
+      beam_half_deg: before.beam_half_deg,
     };
   }
   const f = (timeS - before.time_s) / (after.time_s - before.time_s);
@@ -549,6 +550,7 @@ function drawnAt(nowS) {
     distance_cm: before.distance_cm === null || after.distance_cm === null
       ? before.distance_cm
       : between(before.distance_cm, after.distance_cm),
+    beam_half_deg: before.beam_half_deg,
   };
 }
 
@@ -949,7 +951,7 @@ class View {
       this._robot.setArmAngles(drawn.arm_deg);
       this._robot.setClamp(drawn.clamp_cm);
       this._placeProps(drawn.held_prop, drawn.moved_props);
-      this._robot.setDistance(this.beamShown ? drawn.distance_cm : null);
+      this._robot.setDistance(this.beamShown ? drawn.distance_cm : null, drawn.beam_half_deg);
       if (picture) this._drawRobotCamera(picture);
     }
     // Shadows are drawn once a frame, here, for the main view; the robot

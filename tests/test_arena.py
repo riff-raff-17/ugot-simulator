@@ -1,6 +1,7 @@
 """The arena's geometry: what blocks a robot's outline, how far it is
-to a wall, obstacle, prop or card straight ahead, where tracks meet,
-curves of track, and what in an arena can't be simulated.
+to a wall, obstacle, prop or card straight ahead or in a sensor's beam,
+where tracks meet, curves of track, and what in an arena can't be
+simulated.
 """
 
 import itertools
@@ -12,6 +13,7 @@ from ugot_simulator import mecanum
 from ugot_simulator.arena import (
     CARD_THICKNESS_CM,
     Arena,
+    Beam,
     Card,
     Junction,
     Obstacle,
@@ -134,6 +136,90 @@ def test_ball_behind_the_point_isnt_met():
     ball = Prop("ball", "red", 100, 60, 4)
     distance = arena(props=(ball,)).distance_ahead_cm(Pose(100, 100, 0), 3)
     assert distance == pytest.approx(100)
+
+
+# What `distance_in_beam`'s tests see with, other than the mecanum's.
+BEAM = Beam(half_deg=5, clear_half_deg=10, clear_ratio=2)
+
+
+def board(edge_deg: float, near_cm: float) -> Obstacle:
+    """Returns a box in front of `Pose(100, 100, 0)`, too thin for its far
+    side to matter, `near_cm` ahead and its nearest edge `edge_deg` right
+    of the line, or left when negative.
+    """
+    edge_cm = near_cm * math.tan(math.radians(edge_deg))
+    middle_cm = edge_cm + math.copysign(5, edge_deg)
+    return Obstacle(100 + middle_cm, 100 + near_cm, 10, 1e-6, 5)
+
+
+def read(with_things: Arena, heading_deg: float = 0) -> tuple[float, float]:
+    return with_things.distance_in_beam(Pose(100, 100, heading_deg), 3, BEAM)
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+@pytest.mark.parametrize(
+    ("edge_deg", "near_cm", "seen_by_deg"),
+    [(4.9, 60, 5), (5.1, 60, None), (9.9, 40, 10), (10.1, 40, None)],
+    ids=["beam", "past the beam", "clear beam", "past the clear beam"],
+)
+def test_box_beside_the_line_is_read_within_the_beam(
+    edge_deg, near_cm, seen_by_deg, side
+):
+    # The far wall, 100 cm ahead, is less than twice as far as 60 cm and
+    # more than twice as far as 40.
+    reading = read(arena(board(side * edge_deg, near_cm)))
+    if seen_by_deg is None:
+        assert reading == pytest.approx((100, BEAM.half_deg))
+    else:
+        edge_cm = near_cm / math.cos(math.radians(edge_deg))
+        assert reading == pytest.approx((edge_cm, seen_by_deg))
+
+
+def test_ball_beside_the_line_is_read_to_its_nearest_part_in_the_beam():
+    # Met 3 cm above the floor, a 4 cm ball is a circle of radius √3 cm.
+    # Its middle is off the beam, so the beam's side meets it.
+    ball = Prop("ball", "red", 106, 160, 4)
+    distance, half_deg = read(arena(props=(ball,)))
+    middle_cm = math.hypot(6, 60)
+    off_side_cm = middle_cm * math.sin(math.atan2(6, 60) - math.radians(5))
+    along_side_cm = math.sqrt(middle_cm**2 - off_side_cm**2)
+    assert distance == pytest.approx(along_side_cm - math.sqrt(3 - off_side_cm**2))
+    assert half_deg == BEAM.half_deg
+
+
+def test_walls_and_a_box_the_line_meets_are_read_along_the_line():
+    # At an angle, their nearer parts are in the beam too.
+    pose = Pose(150, 150, 60)
+    assert arena().distance_in_beam(pose, 3, BEAM).distance_cm == pytest.approx(100)
+    big = arena(Obstacle(20, 100, 40, 200, 30))
+    assert read(big, 45).distance_cm == pytest.approx(60 * math.sqrt(2))
+
+
+def test_gap_shows_what_is_behind_only_when_the_beam_fits_through():
+    def gap(width_cm: float) -> Arena:
+        return arena(
+            *(
+                Obstacle(100 + side * (width_cm / 2 + 10), 160, 20, 1e-6, 30)
+                for side in (-1, 1)
+            )
+        )
+
+    # At the boxes, 60 cm ahead, the beam is 10.5 cm wide.
+    assert read(gap(11)).distance_cm == pytest.approx(100)
+    assert read(gap(10)).distance_cm == pytest.approx(math.hypot(60, 5))
+
+
+def test_nearer_thing_beside_the_line_hides_the_one_the_line_meets():
+    ahead = Obstacle(100, 180, 20, 20, 30)
+    reading = read(arena(ahead, board(4, 50)))
+    assert reading.distance_cm == pytest.approx(50 / math.cos(math.radians(4)))
+    # Farther than what the line meets, it isn't seen.
+    assert read(arena(ahead, board(4, 95))).distance_cm == pytest.approx(70)
+
+
+def test_things_lower_than_the_sensor_arent_in_its_beam():
+    low = Obstacle(106, 150, 6, 6, 2.9)
+    assert read(arena(low)).distance_cm == pytest.approx(100)
 
 
 def test_prop_blocks_the_robot():

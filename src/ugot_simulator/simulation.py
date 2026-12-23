@@ -30,7 +30,7 @@ from dataclasses import dataclass, replace
 from enum import Enum, auto
 from typing import NamedTuple
 
-from ugot_simulator.arena import Arena, Pose, robot_overlaps
+from ugot_simulator.arena import Arena, Beam, DistanceReading, Pose, robot_overlaps
 
 # How often the ticker brings the state up to date, in seconds.
 TICK_S = 0.02
@@ -154,8 +154,8 @@ class _Chassis(Enum):
 @dataclass(frozen=True)
 class DistanceSensor:
     """Where a distance sensor sits on the robot, facing straight ahead,
-    and the most it reads. It reads along the line straight ahead of its
-    face (docs/robot-behaviour.md › Distance sensor), and ideally (ADR-0011).
+    how far off the line ahead of its face it sees, and the most it reads
+    (ADR-0041).
     """
 
     # Its face's centre: how far ahead of the robot's centre, and how
@@ -164,6 +164,7 @@ class DistanceSensor:
     height_cm: float
     # What it reads with nothing nearer.
     range_cm: float
+    beam: Beam
 
 
 @dataclass(frozen=True)
@@ -246,6 +247,9 @@ class Snapshot:
     wheel_deg: Wheels
     # What the distance sensor reads, or `None` for a robot without one.
     distance_cm: float | None
+    # How far to either side it saw that, as `DistanceReading.half_deg`,
+    # or `None` for a robot without one.
+    beam_half_deg: float | None
     # How fast the robot is turning, in degrees per second, positive
     # left: `motion.left_turn_deg_s`, unless a wall, obstacle, prop or
     # card cut the turn short over the last stretch of time simulated at
@@ -593,6 +597,7 @@ class Simulation:
         """Returns the state at the clock's time now."""
         with self._changed:
             self._advance_to(self._clock())
+            reading = self._distance_reading()
             return Snapshot(
                 time_s=self._time_s - self._start_s,
                 start_id=self._start_id,
@@ -603,7 +608,8 @@ class Simulation:
                 ),
                 blocked=self._blocked,
                 wheel_deg=Wheels(*self._wheel_deg),
-                distance_cm=self._distance_cm(),
+                distance_cm=None if reading is None else reading.distance_cm,
+                beam_half_deg=None if reading is None else reading.half_deg,
                 turn_deg_s=self._turn_deg_s(),
                 arm_deg=self._arm_deg(),
                 clamp_cm=self._clamp_cm,
@@ -762,7 +768,7 @@ class Simulation:
             ),
         )
 
-    def _distance_cm(self) -> float | None:
+    def _distance_reading(self) -> DistanceReading | None:
         sensor = self._distance_sensor
         if sensor is None:
             return None
@@ -772,8 +778,8 @@ class Simulation:
             x_cm=self._pose.x_cm + sensor.ahead_cm * forward_x,
             y_cm=self._pose.y_cm + sensor.ahead_cm * forward_y,
         )
-        distance_cm = self._arena_now.distance_ahead_cm(face, sensor.height_cm)
-        return min(distance_cm, sensor.range_cm)
+        reading = self._arena_now.distance_in_beam(face, sensor.height_cm, sensor.beam)
+        return reading._replace(distance_cm=min(reading.distance_cm, sensor.range_cm))
 
     def _turn_deg_s(self) -> float:
         motion, turn_deg_s = self._turned

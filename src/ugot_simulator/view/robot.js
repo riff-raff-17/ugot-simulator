@@ -43,8 +43,9 @@ const MOTOR_OFFSET = 3.45;
 // `size` square across the front and `depth` deep, where the `robot`'s
 // `camera` and `distance_sensor` say.
 const FRONT_MODULE = { size: 3.4, depth: 2.4 };
-// The distance sensor's beam: its radius, its colour, and how opaque it is.
-const BEAM = { radius: 0.3, color: 0xe5484d, opacity: 0.6 };
+// The distance sensor's beam: its colour, its line's radius and how opaque
+// that is, and how opaque the wedge either side of it is.
+const BEAM = { color: 0xe5484d, radius: 0.3, opacity: 0.6, wedgeOpacity: 0.22 };
 // How far, in 0-255 steps of red, green and blue together, a screen's
 // colour must be from the drawn screen's for the arrow to take it.
 const ARROW_CONTRAST = 120;
@@ -329,6 +330,7 @@ export class Robot {
       ...finger, finger: copies.get(finger.finger), jaw: copies.get(finger.jaw),
     })) ?? null;
     this._beam = copies.get(robot._beam);
+    this._beamWedge = copies.get(robot._beamWedge);
     this._lights = copied(robot._lights, materialFor);
     this._halos = copied(robot._halos, materialFor);
     // In colours of the scheme's, but not among its materials.
@@ -407,11 +409,14 @@ export class Robot {
     }
   }
 
-  // Draws the distance sensor's beam `distanceCm` long, or none for
-  // `null`.
-  setDistance(distanceCm) {
+  // Draws the distance sensor's beam `distanceCm` long and `halfDeg`
+  // wide to either side, or none for a `distanceCm` of `null`.
+  setDistance(distanceCm, halfDeg) {
     this._beam.visible = distanceCm !== null;
-    if (distanceCm !== null) this._beam.scale.z = Math.max(distanceCm, 0.01);
+    if (distanceCm === null) return;
+    const length = Math.max(distanceCm, 0.01);
+    this._beam.scale.z = length;
+    this._beamWedge.scale.x = length * Math.tan(THREE.MathUtils.degToRad(halfDeg));
   }
 
   // Lights each strip in `colours`, by side ('front', 'back', 'left' or
@@ -819,14 +824,23 @@ export class Robot {
     ));
     this.object.add(this._mesh(block(1.17, 0.7, 0.08, 0.12), 'panel', 0, sensorY, -front - 0.06));
 
-    // The beam: 1 cm long, ahead of the sensor's face, until
-    // `setDistance` stretches it.
+    // The beam: 1 cm long, ahead of the sensor's face, its line and,
+    // level with it, a wedge 1 cm wide to either side at its end, until
+    // `setDistance` stretches them.
     const beamGeometry = new THREE.CylinderGeometry(BEAM.radius, BEAM.radius, 1, 8)
       .rotateX(Math.PI / 2)
       .translate(0, 0, -0.5);
-    this._beam = new THREE.Mesh(beamGeometry, new THREE.MeshBasicMaterial({
-      color: BEAM.color, transparent: true, opacity: BEAM.opacity,
+    const wedgeGeometry = new THREE.BufferGeometry().setAttribute(
+      'position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, -1, -1, 0, -1], 3),
+    );
+    this._beamWedge = new THREE.Mesh(wedgeGeometry, new THREE.MeshBasicMaterial({
+      color: BEAM.color, transparent: true, opacity: BEAM.wedgeOpacity,
+      side: THREE.DoubleSide, depthWrite: false,
     }));
+    this._beam = new THREE.Group();
+    this._beam.add(new THREE.Mesh(beamGeometry, new THREE.MeshBasicMaterial({
+      color: BEAM.color, transparent: true, opacity: BEAM.opacity,
+    })), this._beamWedge);
     this._beam.position.set(0, sensorY, -front - 0.1);
     this._beam.visible = false;
     this.object.add(this._beam);
