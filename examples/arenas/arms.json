@@ -1,0 +1,11 @@
+{
+  "width_cm": 180,
+  "depth_cm": 260,
+  "start": { "x_cm": 60, "y_cm": 40, "heading_deg": 0 },
+  "cards": [
+    { "body": "left arm out", "x_cm": 50, "y_cm": 140, "facing_deg": 180 },
+    { "body": "arms out", "x_cm": 140, "y_cm": 180, "facing_deg": 180 },
+    { "body": "right arm out", "x_cm": 110, "y_cm": 230, "facing_deg": 180 },
+    { "body": "arms up", "x_cm": 60, "y_cm": 230, "facing_deg": 180 }
+  ]
+}

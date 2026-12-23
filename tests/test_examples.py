@@ -48,6 +48,7 @@ def from_start(
 # it's the default arena.
 ARENAS = {
     "find_faces.py": EXAMPLES / "arenas" / "faces.json",
+    "follow_arms.py": EXAMPLES / "arenas" / "arms.json",
     "follow_signs.py": EXAMPLES / "arenas" / "signs.json",
     "pick_and_place.py": EXAMPLES / "arenas" / "pick-and-place.json",
     "rock_paper_scissors.py": EXAMPLES / "arenas" / "hands.json",
@@ -71,6 +72,7 @@ FINAL_POSES = {
     "find_faces.py": (60, 60, 360),
     "find_colour.py": (131.6, 173.3, 12.9),
     "find_tag.py": (264.0, 116.0, -83.3),
+    "follow_arms.py": (77.1, 87, 0),
     "follow_signs.py": (140, 190, 0),
     "follow_line.py": (117.5, 57.9, 249.8),
     "move_arm.py": from_start(0, 0, 0),
@@ -339,4 +341,21 @@ def test_follow_signs_turns_at_each_sign_and_stops(
         "Turning right.",
         "Turning left.",
         "Stop. Here I stay.",
+    ]
+
+
+@pytest.mark.slow
+def test_follow_arms_obeys_each_sign_and_finishes(
+    start_simulation, simulator_address, tmp_path
+):
+    start_simulation(load_arena(ARENAS["follow_arms.py"])[0])
+    result = run_example("follow_arms.py", simulator_address, tmp_path)
+    assert result.returncode == 0, result.stderr
+    # `examples/arenas/arms.json`'s people, in the order it obeys them,
+    # after what the SDK prints.
+    assert result.stdout.splitlines()[-4:] == [
+        "Sliding right.",
+        "Coming to you.",
+        "Sliding left.",
+        "Both arms up: here I stay.",
     ]
