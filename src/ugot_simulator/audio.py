@@ -1,9 +1,10 @@
-"""The robot's sounds, tones and speech: what plays, as the robot keeps
-it, and the handlers for the requests that play and stop it (ADR-0037).
+"""The robot's sounds, tones and speech: what plays and the volume, as the
+robot keeps them, and the handlers for the requests that play and stop it
+(ADR-0037), and that read and set the volume.
 
 What each request does is the robot's: docs/robot-behaviour.md › Audio.
-What plays outlives programs and the simulation's restarts, as the
-robot's does: nothing here is reset when a program starts.
+What plays, and the volume, outlive programs and the simulation's
+restarts, as the robot's do: nothing here is reset when a program starts.
 """
 
 from __future__ import annotations
@@ -16,13 +17,19 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from google.protobuf.message import Message
-from ugot.grpc_pb import audio_pb2
+from ugot.grpc_pb import audio_pb2, device_pb2
 
 if TYPE_CHECKING:
     from ugot_simulator.camera import Pace
     from ugot_simulator.fake_robot import Handler
 
 _SERVICE = "/AudioPackage.AudioServiceGrpc"
+_VOLUME_SERVICE = "/DevicePackage.DeviceServiceGrpc"
+
+# The volume each time the simulator starts, out of 100. The robot keeps
+# its volume when it's switched off; kept in a file here, one student's
+# program would set it for the next to use the computer.
+START_VOLUME = 100
 
 # How long each built-in sound plays, in seconds, by the name
 # `play_sound` sends: docs/robot-behaviour.md › Audio. The SDK lists
@@ -162,8 +169,8 @@ class Playing:
 
 
 class Audio:
-    """What the robot plays: one sound, tone or speech at a time.
-    Thread-safe.
+    """What the robot plays, one sound, tone or speech at a time, and its
+    volume. Thread-safe.
 
     `clock` returns seconds and never goes back; by default
     `time.perf_counter`.
@@ -177,6 +184,18 @@ class Audio:
         self._changes = 0
         # The last started, which may have ended.
         self._last: Playing | None = None
+        self._volume = START_VOLUME
+
+    @property
+    def volume(self) -> int:
+        """The volume, out of 100."""
+        with self._changed:
+            return self._volume
+
+    @volume.setter
+    def volume(self, volume: int) -> None:
+        with self._changed:
+            self._volume = volume
 
     @property
     def changes(self) -> int:
@@ -249,16 +268,18 @@ class Audio:
 
     def handlers(self, pace: Pace, warn: Warn) -> dict[str, Handler]:
         """Returns the handlers for the requests that play and stop
-        sounds, tones and speech, by gRPC path, which change this, with
-        the robot's delays at `pace`, and warnings for sounds the robot
-        hasn't got by `warn`. Each returns `None` for a request it
-        doesn't simulate.
+        sounds, tones and speech, and that read and set the volume, by
+        gRPC path, which change this, with the robot's delays at `pace`,
+        and warnings for sounds the robot hasn't got by `warn`. Each
+        returns `None` for a request it doesn't simulate.
         """
         handlers = _Handlers(self, pace, warn)
         return {
             f"{_SERVICE}/playAudioFile": handlers.play_file,
             f"{_SERVICE}/setAudioTts": handlers.speak,
             f"{_SERVICE}/stopPlayAudio": handlers.stop,
+            f"{_VOLUME_SERVICE}/getVolume": handlers.get_volume,
+            f"{_VOLUME_SERVICE}/setVolume": handlers.set_volume,
         }
 
     # The methods below require the lock.
@@ -326,6 +347,15 @@ class _Handlers:
             self._audio.stop()
         # The robot's answer: docs/robot-behaviour.md › Audio.
         return _answer(0, "success")
+
+    # The robot's answers: docs/robot-behaviour.md › Audio.
+
+    def get_volume(self, request: Message, context) -> Message:
+        return device_pb2.VolumeResponse(msg="success", volume=self._audio.volume)
+
+    def set_volume(self, request: Message, context) -> Message:
+        self._audio.volume = request.volume
+        return device_pb2.VolumeResponse(msg="success")
 
     def _play(
         self, context, kind: str, name: str, length_s: float, heard_after_s: float
