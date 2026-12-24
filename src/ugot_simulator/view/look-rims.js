@@ -6,8 +6,11 @@
 
 import * as THREE from 'three';
 import {
+  BLACK,
+  IVORY,
   PAPER,
   SEGMENTS,
+  STEEL,
   canvasColour,
   darker,
   fillCircle,
@@ -249,11 +252,6 @@ const WELL_DEPTH = 0.74;
 
 // The pixels across a painting of a wheel's face (`paintedFace`).
 const FACE_PX = 1024;
-
-// The rims' colours that are the same in every scheme.
-const BLACK = '#0b0d13';
-const STEEL = '#aab2bd';
-const IVORY = '#f3ead2';
 
 // The `turbine` rim, its sizes across the face in shares of the wheel's
 // radius: the well's edge; its spinner, `height` cm high from `out` cm

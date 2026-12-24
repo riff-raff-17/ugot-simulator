@@ -1253,8 +1253,9 @@ export class Robot {
 }
 
 // Returns `mesh`'s geometry in `root`'s frame, `root` being above it:
-// positions and normals alone, each triangle facing out as `mesh` draws
-// it. `mesh` keeps its own.
+// positions and normals, and where its points are in its material's texture
+// if it has one, each triangle facing out as `mesh` draws it. `mesh` keeps
+// its own.
 function bakedGeometry(mesh, root) {
   mesh.updateWorldMatrix(true, false);
   const matrix = root.matrixWorld.clone().invert().multiply(mesh.matrixWorld);
@@ -1262,6 +1263,7 @@ function bakedGeometry(mesh, root) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', attributes.position.clone());
   geometry.setAttribute('normal', attributes.normal.clone());
+  if (mesh.material.map) geometry.setAttribute('uv', attributes.uv.clone());
   const order = index ? Array.from(index.array)
     : Array.from({ length: attributes.position.count }, (_, i) => i);
   // A mirrored part's triangles, turned back to face out.
@@ -1270,9 +1272,9 @@ function bakedGeometry(mesh, root) {
   return geometry.applyMatrix4(matrix);
 }
 
-// Replaces the meshes under `root` whose material is one of `materials`,
-// none of which may have a texture, with one mesh for each pair of
-// material and `castShadow`; those under any of `except` stay.
+// Replaces the meshes under `root` whose material is one of `materials`
+// with one mesh for each pair of material and `castShadow`; those under
+// any of `except` stay.
 export function mergeMeshes(root, materials, except = []) {
   const batches = new Map();
   const visit = (object) => {
@@ -1291,20 +1293,23 @@ export function mergeMeshes(root, materials, except = []) {
   for (const { meshes, parts } of batches.values()) {
     const count = (of) => parts.reduce((sum, part) => sum + of(part), 0);
     const vertices = count((part) => part.attributes.position.count);
-    const positions = new Float32Array(3 * vertices);
-    const normals = new Float32Array(3 * vertices);
+    const geometry = new THREE.BufferGeometry();
+    for (const [name, { itemSize }] of Object.entries(parts[0].attributes)) {
+      const values = new Float32Array(itemSize * vertices);
+      let from = 0;
+      for (const { attributes } of parts) {
+        values.set(attributes[name].array, from);
+        from += attributes[name].array.length;
+      }
+      geometry.setAttribute(name, new THREE.BufferAttribute(values, itemSize));
+    }
     const order = new Uint32Array(count((part) => part.index.count));
     let vertex = 0;
     let corner = 0;
     for (const { index, attributes } of parts) {
-      positions.set(attributes.position.array, 3 * vertex);
-      normals.set(attributes.normal.array, 3 * vertex);
       for (const i of index.array) order[corner++] = vertex + i;
       vertex += attributes.position.count;
     }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
     geometry.setIndex(new THREE.BufferAttribute(order, 1));
     const merged = new THREE.Mesh(geometry, meshes[0].material);
     merged.castShadow = meshes[0].castShadow;

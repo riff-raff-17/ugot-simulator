@@ -124,6 +124,11 @@ export function canvasColour(colour) {
 export const INK = '#1f2933';
 export const PAPER = '#f5f7fa';
 
+// Parts' colours that are the same in every scheme.
+export const BLACK = '#0b0d13';
+export const STEEL = '#aab2bd';
+export const IVORY = '#f3ead2';
+
 // Returns a canvas `size.length` by `size.height` cm, or any other unit
 // `pxPerUnit` is for, painted by `paint(context)` in it: x from its left,
 // y up from its bottom.

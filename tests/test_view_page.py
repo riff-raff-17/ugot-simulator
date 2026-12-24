@@ -3007,7 +3007,7 @@ def test_every_look_is_built_without_giving_way(page: Page):
 
 @pytest.mark.parametrize("model", mecanum.MODELS)
 def test_name_on_the_robot_shows_from_behind(page: Page, served, model: str):
-    """The Engineer's arm doesn't stand on it."""
+    """The Engineer's arm doesn't stand on it, and no topper hides it."""
     _, simulation, *_ = served
     simulation.use_model(model)
     shape = view_server.arena_message(simulation)["robot"]
@@ -3015,32 +3015,39 @@ def test_name_on_the_robot_shows_from_behind(page: Page, served, model: str):
         """async (shape) => {
           const THREE = await import('three');
           const looks = await import('./looks.js');
-          const robot = looks.dressedRobot(shape, { ...looks.DEFAULT_LOOK, name: 'Zippy' });
-          robot.nameTag.removeFromParent();
-          robot.object.updateMatrixWorld(true);
-          const written = [];
-          robot.object.traverse((part) => {
-            const { material } = part;
-            // The other painting on this look is the wheels' print.
-            if (material?.isMeshStandardMaterial && material.map && material !== robot._wheelInk) {
-              written.push(part);
-            }
-          });
-          if (written.length !== 1) return `${written.length} names`;
-          const box = new THREE.Box3().setFromObject(written[0]);
-          const eye = new THREE.Vector3(0, 60, 60);
-          const at = (from, to, share) => from + (to - from) * share;
-          return [0.1, 0.5, 0.9].flatMap((x) => [0.1, 0.5, 0.9].map((z) => {
-            const point = new THREE.Vector3(
-              at(box.min.x, box.max.x, x), box.max.y, at(box.min.z, box.max.z, z),
+          const shows = (topper) => {
+            const robot = looks.dressedRobot(
+              shape, { ...looks.DEFAULT_LOOK, topper, name: 'Zippy' },
             );
-            const ray = new THREE.Raycaster(eye, point.sub(eye).normalize());
-            return ray.intersectObject(robot.object)[0]?.object === written[0];
-          }));
+            robot.nameTag.removeFromParent();
+            robot.object.updateMatrixWorld(true);
+            const written = [];
+            robot.object.traverse((part) => {
+              const { material } = part;
+              // The wheels' print is of this kind too; a topper's painting isn't.
+              if (material?.isMeshStandardMaterial && material.map && material !== robot._wheelInk) {
+                written.push(part);
+              }
+            });
+            if (written.length !== 1) return `${written.length} names`;
+            const box = new THREE.Box3().setFromObject(written[0]);
+            const eye = new THREE.Vector3(0, 45, 60);
+            const at = (from, to, share) => from + (to - from) * share;
+            return [0.1, 0.5, 0.9].flatMap((x) => [0.1, 0.5, 0.9].map((z) => {
+              const point = new THREE.Vector3(
+                at(box.min.x, box.max.x, x), box.max.y, at(box.min.z, box.max.z, z),
+              );
+              const ray = new THREE.Raycaster(eye, point.sub(eye).normalize());
+              return ray.intersectObject(robot.object)[0]?.object === written[0];
+            }));
+          };
+          return Object.fromEntries(
+            Object.keys(looks.TOPPERS).map((topper) => [topper, shows(topper)]),
+          );
         }""",
         shape,
     )
-    assert shown == [True] * 9
+    assert shown == dict.fromkeys(shown, [True] * 9)
 
 
 def test_no_look_reaches_outside_the_robots_outline(page: Page, served):
