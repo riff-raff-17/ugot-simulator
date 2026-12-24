@@ -275,90 +275,106 @@ export const TOPPER_BUILDERS = {
     addMerged(robot, group, robot.spinners.map(({ object }) => object));
   },
 
-  // A dragon's wings, raised either side of the dark top and swept back:
-  // veined skin billowing between its finger bones, which end in ivory
-  // claws, on arms in overlapping armour plates; and fins down its spine.
+  // A dragon's wings, raised either side of the dark top and opening out as
+  // they sweep back: veined skin billowing between its finger bones, which
+  // end in ivory claws, and joined to its arm, two bones in armour plates of
+  // the robot's own colours, with a cap on the elbow like its motors'; and
+  // fins down its spine.
   wings({ robot, shape, materials, colours }) {
     const { top } = robot.places;
-    const { black, pale } = schemeShades(colours);
+    const { black } = schemeShades(colours);
     const ivory = partMaterial('trim', IVORY);
-    const { joints, fingers, front, tall, plates } = WINGS;
-    const [rootX, rootY] = [top.width / 2 + 0.25, top.y - 0.4];
+    const { joints, tips, front, tall, upperArm, forearm } = WINGS;
+    const [rootX, rootY] = [top.width / 2 + 0.1, top.y - 0.5];
     const across = shape.width_cm / 2 - MARGIN - rootX;
     const back = shape.length_cm / 2 - MARGIN;
-    // `[s, h]`, as `WINGS` gives points, on the right wing, which flares
-    // out as it goes up.
-    const place = ([s, h]) => point(
-      rootX + across * h ** 1.35, rootY + tall * h, front + s * (back - front),
-    );
+    // `[x, h, s]`, as `WINGS` gives points, on the right wing.
+    const place = ([x, h, s]) => point(rootX + across * x, rootY + tall * h, front + s * (back - front));
     const wing = new THREE.Group();
+    const add = (geometry, material, at = point(0, 0, 0)) => wing.add(mesh(geometry, material, ...at.toArray()));
     const [shoulder, elbow, wrist, thumb] = [
       joints.shoulder, joints.elbow, joints.wrist, joints.thumb,
     ].map(place);
 
     const skin = paintedMaterial(WINGS.painting, (context) => paintWing(context, colours), 512);
-    const bones = fingers.map((finger) => new THREE.CatmullRomCurve3([
-      wrist,
-      place([(joints.wrist[0] + finger[0]) / 2 - 0.02, (joints.wrist[1] + finger[1]) / 2 + 0.05]),
-      place(finger),
-    ]));
-    const inward = point(-1, 0.45, 0).normalize();
-    const panels = bones.length - 1;
+    const bones = tips.map((tip, i) => {
+      const end = place(tip);
+      // Bowed up, the top one the most.
+      const middle = wrist.clone().lerp(end, 0.5).add(point(0.25, 0.75 - 0.25 * i, 0));
+      return new THREE.CatmullRomCurve3([wrist, middle, end]);
+    });
+    // The skin's last edge is down the middle of the arm, inside it.
+    const edges = [...bones, new THREE.CatmullRomCurve3([
+      wrist, wrist.clone().lerp(elbow, 0.6), elbow, elbow.clone().lerp(shoulder, 0.55),
+    ])];
+    const inward = point(-0.8, 0.2, 0.5).normalize();
+    const panels = edges.length - 1;
     for (let k = 0; k < panels; k++) {
-      // From one bone to the next, `v`, and out from the wrist, `t`: shorter
+      // From one edge to the next, `v`, and out from the wrist, `t`: shorter
       // midway between them, and sagging outwards.
-      const panel = new THREE.PlaneGeometry(1, 1, 8, 6);
+      const panel = new THREE.PlaneGeometry(1, 1, 8, 8);
       bend(panel, (v, t) => [(k + v) / panels, t], (u, t) => {
         const v = u * panels - k;
         const between = Math.max(0, Math.sin(Math.PI * v));
-        const reach = t * (1 - 0.3 * between ** 0.9);
-        return bones[k].getPoint(reach).lerp(bones[k + 1].getPoint(reach), v)
-          .addScaledVector(inward, -0.7 * between * Math.sin(0.8 * Math.PI * t));
+        const reach = t * (1 - 0.28 * between ** 0.9);
+        return edges[k].getPoint(reach).lerp(edges[k + 1].getPoint(reach), v)
+          .addScaledVector(inward, -0.75 * between * Math.sin(0.8 * Math.PI * t));
       });
-      wing.add(mesh(twoSided(panel), skin));
+      add(twoSided(panel), skin);
     }
-    // All but the last, which is only the skin's edge.
-    bones.slice(0, -1).forEach((bone, i) => {
-      const short = new THREE.CatmullRomCurve3([0, 0.3, 0.6, 0.9].map((t) => bone.getPoint(t)));
-      wing.add(
-        mesh(tube(short, (t) => 0.25 - 0.1 * t, 8, 6), materials.dark),
-        mesh(cone(bone.getPoint(0.88), bone.getPoint(1), 0.27), ivory),
-        mesh(
-          new THREE.OctahedronGeometry(0.26), i % 2 ? materials.trim : pale,
-          ...bone.getPoint(0.45).toArray(),
-        ),
-      );
+    bones.forEach((bone, i) => {
+      const short = new THREE.CatmullRomCurve3([0, 0.3, 0.6, 0.92].map((t) => bone.getPoint(t)));
+      add(tube(short, (t) => (i === 0 ? 0.34 : 0.26) - 0.15 * t, 10, 6), materials.dark);
+      add(cone(bone.getPoint(0.9), bone.getPoint(1), 0.2), ivory);
     });
 
-    const arm = new THREE.CatmullRomCurve3([shoulder, elbow, wrist]);
-    wing.add(mesh(tube(arm, (t) => 0.3 - 0.06 * t, 14, 6), black));
-    for (let i = 0; i < plates; i++) {
-      // Each plate's end is under the next one.
-      const from = arm.getPointAt(Math.min(1, (i + 1.45) / (plates + 0.4)));
-      const to = arm.getPointAt(i / (plates + 0.4));
-      const away = to.clone().sub(from);
-      const middle = from.add(to).multiplyScalar(0.5);
-      const size = 0.72 - 0.035 * i;
-      wing.add(mesh(
-        turnedTo(new THREE.CylinderGeometry(size, 0.62 * size, away.length(), 6), away.normalize()),
-        i % 4 === 3 ? materials.trim : i % 2 ? pale : materials.accent,
-        ...middle.toArray(),
-      ));
-      if (i % 2 === 0 && i > 0) {
-        const spike = middle.clone().add(point(0.35, 0.75, -1.25));
-        wing.add(mesh(cone(middle, spike, 0.26), ivory));
+    // A six-sided rod along `direction`, `long` cm, its middle at `at`,
+    // `from` cm in radius at its start and `to` at its end.
+    const rod = (at, direction, long, from, to, material) => add(
+      turnedTo(new THREE.CylinderGeometry(to, from, long, 6).rotateY(Math.PI / 6), direction), material, at,
+    );
+    // An arm's bone: a black core in plates, each narrowing into the wide
+    // start of the next, which the accent colour edges.
+    const armBone = (start, end, { plates, from, to }) => {
+      const along = end.clone().sub(start);
+      const long = along.length();
+      const direction = along.normalize();
+      const at = (t) => start.clone().lerp(end, t);
+      const thick = (t) => from + (to - from) * t;
+      rod(at(0.5), direction, long, 0.6 * from, 0.6 * to, black);
+      for (let i = 0; i < plates; i++) {
+        const [near, far] = [(i + 0.08) / plates, (i + 0.98) / plates];
+        rod(
+          at((near + far) / 2), direction, long * (far - near), thick(near), 0.74 * thick(far),
+          i % 2 ? materials.dark : materials.body,
+        );
+        rod(at(near), direction, 0.16, 1.06 * thick(near), thick(near), materials.accent);
+      }
+      return direction;
+    };
+    const raised = armBone(shoulder, elbow, upperArm);
+    armBone(elbow, wrist, forearm);
+
+    // The shoulder, sunk into the lid.
+    add(new THREE.CylinderGeometry(1, 1.45, 1.1, 8).scale(0.85, 1, 1.15), materials.dark, shoulder);
+    rod(shoulder.clone().addScaledVector(raised, 1), raised, 0.24, 1.3, 1.12, materials.trim);
+    // The elbow: a cap on each side, and a spur behind.
+    add(new THREE.IcosahedronGeometry(0.92, 1), materials.dark, elbow);
+    const outward = point(1, 0.15, -0.1).normalize();
+    for (const side of [1, -1]) {
+      for (const [size, out, material] of [[0.78, 0.72, black], [0.56, 0.78, materials.accent], [0.36, 0.82, black]]) {
+        add(
+          turnedTo(new THREE.CylinderGeometry(size, size, 0.3, 16), outward), material,
+          elbow.clone().addScaledVector(outward, side * out),
+        );
       }
     }
+    add(cone(elbow.clone().add(point(0, 0, 0.4)), elbow.clone().add(point(0.1, -0.5, 2.3)), 0.42), ivory);
     const claw = new THREE.QuadraticBezierCurve3(
-      wrist,
-      wrist.clone().lerp(thumb, 0.6).add(point(0, 0.8, -0.2)),
-      thumb.clone().add(point(0, 0.2, -0.6)),
+      wrist, wrist.clone().lerp(thumb, 0.6).add(point(0, 0.6, -0.2)), thumb,
     );
-    wing.add(
-      mesh(tube(claw, (t) => 0.42 - 0.4 * t, 8, 6), ivory),
-      mesh(new THREE.IcosahedronGeometry(0.62), materials.trim, ...wrist.toArray()),
-      mesh(new THREE.IcosahedronGeometry(0.95), materials.dark, ...shoulder.toArray()),
-    );
+    add(tube(claw, (t) => 0.36 - 0.34 * t, 8, 6), ivory);
+    add(new THREE.IcosahedronGeometry(0.56), materials.trim, wrist);
 
     const group = new THREE.Group();
     group.add(wing, mirrored(wing));
@@ -435,15 +451,20 @@ const JET = {
 };
 
 // The `wings` topper: where it starts along z, and how tall it is, in cm;
-// its points, `[s, h]`: `s` from the wing's front to its back, at the
-// robot's outline, and `h` from its root to its tip, in shares, its
-// fingers' from the top one down; and the plates on each arm. Its painting
+// its points, `[x, h, s]`, in shares: `x` out from the wing's root to the
+// robot's outline, `h` up from its root, and `s` from its front to the
+// robot's back, its fingers' tips from the top one down; and each bone of
+// its arm, how thick it is at each end, in cm, and its plates. Its painting
 // is `paintWing`'s size, in units of its own.
 const WINGS = {
-  front: -1.2, tall: 9.9,
-  joints: { shoulder: [0.2, 0], elbow: [0.42, 0.4], wrist: [0.13, 0.8], thumb: [0.02, 0.95] },
-  fingers: [[0.6, 1], [0.92, 0.84], [1, 0.52], [0.86, 0.22], [0.5, 0.02]],
-  plates: 9,
+  front: -1.2, tall: 10.6,
+  joints: {
+    shoulder: [0.02, 0.03, 0.2], elbow: [0.4, 0.37, 0.46],
+    wrist: [0.5, 0.8, 0.06], thumb: [0.54, 0.98, -0.09],
+  },
+  tips: [[0.86, 1, 0.5], [1, 0.8, 0.84], [1, 0.5, 1], [0.84, 0.2, 0.96]],
+  upperArm: { plates: 3, from: 1.12, to: 0.7 },
+  forearm: { plates: 4, from: 0.78, to: 0.38 },
   painting: { length: 1, height: 1 },
 };
 
