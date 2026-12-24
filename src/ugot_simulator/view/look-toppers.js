@@ -20,7 +20,7 @@ import {
   lighter,
   mesh,
   mixed,
-  paintedCanvas,
+  paintedMaterial,
   polar,
   ribbon,
   strokeLine,
@@ -462,16 +462,6 @@ function schemeShades({ accent }) {
     black: partMaterial('panel', BLACK),
     pale: partMaterial('accent', lighter(accent, 0.5)),
   };
-}
-
-// Returns a material showing the painting `paint(context)` makes, as
-// `paintedCanvas` takes its arguments. Of the kind arena.js's `buildCard`
-// gives a card's face, so that a look compiles no shader program for it.
-function paintedMaterial(size, paint, pxPerUnit) {
-  const texture = new THREE.CanvasTexture(paintedCanvas(size, paint, pxPerUnit));
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
-  return new THREE.MeshLambertMaterial({ map: texture });
 }
 
 // Adds `group` to `robot`, its parts that share a material drawn as one
