@@ -40,13 +40,20 @@ TIMEOUT_S = 5
 
 
 def get(
-    server: view_server.ViewServer, path: str, host: str | None = None
+    server: view_server.ViewServer,
+    path: str,
+    host: str | None = None,
+    etag: str | None = None,
 ) -> http.client.HTTPResponse:
     """Sends a GET to `server` at 127.0.0.1. `host` is the `Host` header,
-    by default that address and the port.
+    by default that address and the port, and `etag` the `ETag` of the
+    answer a browser has kept, if any.
     """
     connection = http.client.HTTPConnection("127.0.0.1", server.port, TIMEOUT_S)
-    connection.request("GET", path, headers={} if host is None else {"Host": host})
+    headers = {"Host": host, "If-None-Match": etag}
+    connection.request(
+        "GET", path, headers={k: v for k, v in headers.items() if v is not None}
+    )
     return connection.getresponse()
 
 
@@ -153,6 +160,38 @@ def test_every_module_the_page_loads_is_served(served):
         "/three/three.core.js",
         "/three/addons/controls/OrbitControls.js",
     } <= loaded
+
+
+def test_a_file_is_sent_again_only_once_it_has_changed(served, tmp_path):
+    server, *_ = served
+    file = tmp_path / "view.js"
+    file.write_bytes(b"old")
+    server.files["/view.js"] = file
+    first = get(server, "/view.js")
+    assert first.read() == b"old"
+    # Without both, a browser may not ask, or not say what it has kept.
+    assert first.version == 11
+    assert first.getheader("Cache-Control") == "no-cache"
+
+    kept = get(server, "/view.js", etag=first.getheader("ETag"))
+    assert (kept.status, kept.read()) == (304, b"")
+
+    file.write_bytes(b"new")
+    changed = get(server, "/view.js", etag=first.getheader("ETag"))
+    assert (changed.status, changed.read()) == (200, b"new")
+    assert changed.getheader("ETag") != first.getheader("ETag")
+
+
+@pytest.mark.parametrize("path", ["/", "/arenas", "/missing.js"])
+def test_a_connection_is_closed_once_answered(served, path):
+    server, *_ = served
+    with socket.create_connection(("127.0.0.1", server.port), TIMEOUT_S) as page:
+        page.sendall(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".encode())
+        answer = b""
+        # Times out if the server leaves the connection open.
+        while received := page.recv(65536):
+            answer += received
+    assert b"\r\nConnection: close\r\n" in answer
 
 
 def wait_for_connections_to_end() -> None:
