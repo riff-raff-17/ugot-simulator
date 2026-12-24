@@ -65,6 +65,7 @@ every request under a name other than `localhost`
 (invariant: only-addresses-at-loopback).
 """
 
+import hashlib
 import ipaddress
 import json
 import logging
@@ -761,6 +762,9 @@ def _is_loopback(client_address) -> bool:
 
 class _Handler(BaseHTTPRequestHandler):
     server: ViewServer
+    # Chromium ignores the `ETag` of an HTTP/1.0 answer, the standard
+    # library's default, and asks for the whole file again.
+    protocol_version = "HTTP/1.1"
 
     def setup(self) -> None:
         super().setup()
@@ -772,6 +776,10 @@ class _Handler(BaseHTTPRequestHandler):
     def send_response(self, code: int, message: str | None = None) -> None:
         self.connection.settimeout(_WRITE_TIMEOUT_S)
         super().send_response(code, message)
+        # HTTP/1.1 keeps a connection open for more requests unless told
+        # not to: an idle one from another computer would hold one of
+        # `_MOST_FROM_OTHER_COMPUTERS`.
+        self.send_header("Connection", "close")
 
     def do_GET(self) -> None:
         # invariant: only-addresses-at-loopback
@@ -962,13 +970,25 @@ class _Handler(BaseHTTPRequestHandler):
         self._send_body(card_pictures.png(printed), "image/png")
 
     def _send_body(self, body: bytes, content_type: str) -> None:
-        self.send_response(200)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        # An upgraded simulator's files replace the old ones at once.
+        """Answers with `body`, or with 304 and no body when the browser
+        says it has kept the same one.
+        """
+        # From the body, not a file's date, which an upgrade or a
+        # downgrade can leave the same or make older.
+        etag = f'"{hashlib.sha256(body).hexdigest()}"'
+        kept = self.headers.get("If-None-Match") == etag
+        self.send_response(304 if kept else 200)
+        self.send_header("ETag", etag)
+        # The browser keeps the body but asks each time whether it has
+        # changed, so an upgraded simulator's files replace the old ones
+        # at once.
         self.send_header("Cache-Control", "no-cache")
+        if not kept:
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if not kept:
+            self.wfile.write(body)
 
     def log_message(self, format: str, *args) -> None:
         pass  # The terminal is for what students need to see.
