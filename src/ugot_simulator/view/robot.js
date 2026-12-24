@@ -280,8 +280,9 @@ export class Robot {
     // A look's label above the robot, or `null` for none.
     this.nameTag = null;
     // A look's parts that turn as the robot drives, each
-    // `{ object, ratio }`: `setWheelAngles` turns `object` about its own
-    // z axis to the wheels' mean angle times `ratio`.
+    // `{ object, ratio, wheel }`: `setWheelAngles` turns `object` about its
+    // own z axis to the angle of `wheels[wheel]`, or without `wheel` the
+    // wheels' mean angle, times `ratio`.
     this.spinners = [];
     // The print on the wheels' faces, which the four share.
     this._wheelInk = this._materials.trim.clone();
@@ -374,8 +375,8 @@ export class Robot {
     });
     if (this.spinners.length === 0) return;
     const meanDeg = wheelDeg.reduce((sum, deg) => sum + deg, 0) / wheelDeg.length;
-    for (const { object, ratio } of this.spinners) {
-      object.rotation.z = THREE.MathUtils.degToRad(meanDeg) * ratio;
+    for (const { object, ratio, wheel } of this.spinners) {
+      object.rotation.z = THREE.MathUtils.degToRad(wheelDeg[wheel] ?? meanDeg) * ratio;
     }
   }
 
@@ -1272,7 +1273,7 @@ function bakedGeometry(mesh, root) {
 // Replaces the meshes under `root` whose material is one of `materials`,
 // none of which may have a texture, with one mesh for each pair of
 // material and `castShadow`; those under any of `except` stay.
-function mergeMeshes(root, materials, except = []) {
+export function mergeMeshes(root, materials, except = []) {
   const batches = new Map();
   const visit = (object) => {
     for (const child of object.children) {

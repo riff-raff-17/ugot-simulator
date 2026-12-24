@@ -3081,7 +3081,7 @@ def test_no_look_reaches_outside_the_robots_outline(page: Page, served):
         }""",
         shape,
     )
-    assert {"rim clockwork", "decal stripes", "topper wings"} <= reaches.keys()
+    assert {"rim orrery", "decal stripes", "topper wings"} <= reaches.keys()
     # Not "outside it", which a part whose place isn't a number never is.
     not_inside = {
         look: reach
@@ -3091,6 +3091,35 @@ def test_no_look_reaches_outside_the_robots_outline(page: Page, served):
         )
     }
     assert not_inside == {}
+
+
+def test_a_rims_moving_parts_turn_with_their_own_wheel(page: Page, served):
+    """Not with the wheels' mean angle, as a topper's do: that stays still
+    while the robot turns on the spot, its wheels turning both ways.
+    """
+    _, simulation, *_ = served
+    shape = view_server.arena_message(simulation)["robot"]
+    turned = page.evaluate(
+        """async (shape) => {
+          const looks = await import('./looks.js');
+          const look = { ...looks.DEFAULT_LOOK, rim: 'orrery', topper: 'afterburner' };
+          const robot = looks.dressedRobot(shape, look);
+          robot.setWheelAngles([30, -30, 30, -30]);
+          const under = (object, wheel) => {
+            for (let at = object; at; at = at.parent) if (at === wheel) return true;
+            return false;
+          };
+          return robot.spinners.map(({ object, ratio }) => [
+            robot.wheels.findIndex((wheel) => under(object, wheel)),
+            Math.round((object.rotation.z * 180) / Math.PI / ratio),
+          ]);
+        }""",
+        shape,
+    )
+    # -1 for the topper's, on no wheel.
+    assert {wheel for wheel, _ in turned} == {-1, 0, 1, 2, 3}
+    expected = {-1: 0, 0: 30, 1: -30, 2: 30, 3: -30}
+    assert all(deg == expected[wheel] for wheel, deg in turned), turned
 
 
 @pytest.mark.parametrize("served", mecanum.MODELS, indirect=True)
@@ -3250,8 +3279,14 @@ def test_robot_look_is_kept_after_a_reload(page: Page):
             json.dumps({"rim": "disc", "decal": "number"}),
             CLASSIC_LOOK | {"rim": "reactor", "decal": "stripes"},
         ),
+        (json.dumps({"rim": "clockwork"}), CLASSIC_LOOK | {"rim": "orrery"}),
     ],
-    ids=["unreadable", "some-fields-wrong", "choices-since-replaced"],
+    ids=[
+        "unreadable",
+        "some-fields-wrong",
+        "choices-since-replaced",
+        "rim-since-replaced",
+    ],
 )
 def test_kept_look_is_shown_as_near_as_it_can_be(
     page: Page, kept: str, shown: dict[str, str]

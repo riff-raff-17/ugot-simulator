@@ -72,7 +72,7 @@ export const RIMS = {
   reactor: 'Reactor',
   hypno: 'Hypno',
   ouroboros: 'Ouroboros',
-  clockwork: 'Clockwork',
+  orrery: 'Orrery',
 };
 
 // On the controller block, the arms and the motors' caps; all but `none`
@@ -88,7 +88,7 @@ export const DECALS = {
 
 // Choices a kept look may name that others have taken the place of, by
 // field: each one's old name, and its new one's.
-const REPLACED = { rim: { disc: 'reactor' }, decal: { number: 'stripes' } };
+const REPLACED = { rim: { disc: 'reactor', clockwork: 'orrery' }, decal: { number: 'stripes' } };
 
 // On top of the robot; all but `none` drawn by `TOPPER_BUILDERS`.
 export const TOPPERS = {
