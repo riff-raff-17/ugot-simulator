@@ -77,7 +77,7 @@ TIMEOUT_S = 10
 # software costs time with each pixel drawn.
 PAGE_SIZE = {"width": 800, "height": 500}
 # `TILE_ROOM_PX` in view/editor.js.
-EDITOR_ROOM_PX = 72
+EDITOR_ROOM_PX = 80
 
 # Resolves once the page has had two more frames, and so shows every
 # state it had received.

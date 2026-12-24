@@ -32,14 +32,16 @@ const HIT_PX = 8;
 const HANDLE_PX = 5;
 // A card's tile on the floor plan, its picture with its name under it, or
 // its name alone, in pixels: the picture's side; the name's height and
-// font, the room beside it, and the widest it can be; how far the tile is
-// behind a card on a wall, and from another tile; and the room kept free
-// round the arena, where the tile of a card on a wall fits.
+// font, the room beside it, and the widest it can be, which has to fit
+// "right arm out" in each system's font, as cut short it could be "right
+// arm up"; how far the tile is behind a card on a wall, and from another
+// tile; and the room kept free round the arena, where the tile of a card
+// on a wall fits.
 const PICTURE_PX = 44;
 const NAME_PX = 14;
 const NAME_FONT = '600 10px system-ui, sans-serif';
 const NAME_MARGIN_PX = 3;
-const NAME_MOST_PX = 60;
+const NAME_MOST_PX = 68;
 const TILE_GAP_PX = 5;
 const TILES_APART_PX = 4;
 const TILE_ROOM_PX = TILE_GAP_PX + NAME_MOST_PX + 2 * NAME_MARGIN_PX + 1;
