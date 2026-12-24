@@ -20,7 +20,7 @@ import {
   ribbon,
   strokeLine,
 } from './look-drawing.js';
-import { partMaterial } from './robot.js';
+import { mergeMeshes, partMaterial } from './robot.js';
 
 // Returns `geometry`, drawn in x, y facing +z, as a part on a wheel's
 // face, which faces out to `face.side`: its z = 0 `out` cm off the face,
@@ -213,66 +213,30 @@ export const RIM_BUILDERS = {
     wheel.add(onPaintedFace(disc, painting, shape, face, 0.03));
   },
 
-  // A planetary gearset, as in a watch, standing out from the face in
-  // layers: a sun gear in the trim, planets in the accent colour on a
-  // dark carrier, and a ring gear round them in the body's colour, with
-  // a clock's ticks on it, the one at twelve longer, in the trim.
-  clockwork({ shape, materials }, wheel, face) {
-    const radius = shape.wheel_diameter_cm / 2;
-    const disc = radius * FACE_SHARE;
-    const { planets } = CLOCKWORK;
-    const teeth = { sun: CLOCKWORK.sunTeeth, planet: CLOCKWORK.planetTeeth };
-    teeth.ring = teeth.sun + 2 * teeth.planet;
-    // Each tooth's size, in cm: a gear's pitch radius is half its teeth
-    // times this.
-    const size = (CLOCKWORK.sunShare * radius) / (teeth.sun / 2);
-    const pitch = (count) => (size * count) / 2;
-    // A gear's outline: `count` teeth, their roots `inward` tooth sizes
-    // in from `pitch(count)` and their tips `outward` out from it.
-    // `gearOutline` says what `phase` is.
-    const gear = (count, inward, outward, phase) =>
-      gearOutline(count, pitch(count) - inward * size, pitch(count) + outward * size, phase);
-    const solid = (outline, depth) =>
-      new THREE.ExtrudeGeometry(outline, { depth, bevelEnabled: false, curveSegments: 6 });
-
-    // Its layers, each a share of how far out from the face a part may
-    // stand: the gears, the ticks and the planets' carrier on them, and
-    // the hub and pins on that.
-    const [ground, gears, carrier, pins] = [0.1, 0.45, 0.7, 0.95].map((share) => share * face.depth);
-    wheel.add(onFace(new THREE.CircleGeometry(disc, 2 * SEGMENTS), materials.panel, face, ground));
-    // The ring's teeth point in, a gap at angle 0, where the first
-    // planet's tooth meets it.
-    const ring = new THREE.Shape();
-    ring.absarc(0, 0, disc, 0, 2 * Math.PI, false);
-    ring.holes.push(new THREE.Path(gear(teeth.ring, -1.25, -1, Math.PI / teeth.ring)));
-    wheel.add(onFace(solid(ring, gears - ground), materials.body, face, ground));
-    const sun = new THREE.Shape(gear(teeth.sun, 1.25, 1, 0));
-    wheel.add(onFace(solid(sun, gears - ground), materials.trim, face, ground));
-    // The first planet on +x, a gap facing the sun's tooth at angle 0;
-    // the others turned from it.
-    const arm = pitch(teeth.sun) + pitch(teeth.planet);
-    const planet = new THREE.Shape(gear(teeth.planet, 1.25, 1, Math.PI + Math.PI / teeth.planet));
-    for (let i = 0; i < planets; i++) {
-      const turn = (i / planets) * 2 * Math.PI;
-      const placed = (geometry) => geometry.translate(arm, 0, 0).rotateZ(turn);
-      wheel.add(onFace(placed(solid(planet, gears - ground)), materials.accent, face, ground));
-      const carrierArm = new THREE.PlaneGeometry(arm, 0.45 * pitch(teeth.planet)).translate(-arm / 2, 0, 0);
-      wheel.add(onFace(placed(carrierArm), materials.dark, face, carrier));
-      const pin = new THREE.CircleGeometry(0.4 * pitch(teeth.planet), SEGMENTS);
-      wheel.add(onFace(placed(pin), materials.trim, face, pins));
+  // A clockwork model of the planets, over a night sky: a sun with a gear
+  // round it, sunk into the wheel; planets that pass over them; and an edge
+  // of teeth pointing in, one of them in the trim, which shows it turning.
+  // The sun, the gear and the planets each turn at a speed of their own.
+  orrery(parts, wheel, face) {
+    const { robot } = parts;
+    // The four wheels share its shapes.
+    parts.orrery ??= orreryParts(parts);
+    const { still, ...turning } = parts.orrery;
+    const rim = new THREE.Group();
+    rim.position.x = face.x;
+    rim.rotation.y = (face.side * Math.PI) / 2;
+    // A left wheel's is a right wheel's mirrored, so its x is towards the
+    // robot's front on either side.
+    rim.scale.x = face.side;
+    rim.add(still.clone());
+    for (const [name, part] of Object.entries(turning)) {
+      const object = part.clone();
+      rim.add(object);
+      robot.spinners.push({
+        object, ratio: ORRERY.turns[name], wheel: robot.wheels.indexOf(wheel),
+      });
     }
-    const hub = new THREE.CircleGeometry(0.55 * pitch(teeth.sun), SEGMENTS);
-    wheel.add(onFace(hub, materials.body, face, pins));
-    const tickFrom = pitch(teeth.ring) + 1.25 * size + 0.15;
-    const tickTo = disc - 0.1;
-    for (let i = 0; i < 12; i++) {
-      const twelve = i === 0;
-      const length = (tickTo - tickFrom) * (twelve ? 1 : 0.5);
-      const tick = new THREE.PlaneGeometry(length, twelve ? 0.3 : 0.14)
-        .translate(tickTo - length / 2, 0, 0)
-        .rotateZ(Math.PI / 2 + (i / 12) * 2 * Math.PI);
-      wheel.add(onFace(tick, twelve ? materials.trim : materials.panel, face, carrier));
-    }
+    wheel.add(rim);
   },
 };
 
@@ -329,21 +293,36 @@ const HYPNO = {
 // in radians; and the share of its thickness it loses by the tail's tip.
 const DRAGON = { middle: 0.65, thickness: 0.37, length: 0.88 * 2 * Math.PI, taper: 0.78 };
 
-// The `clockwork` rim: its planets; the sun's and each planet's teeth;
-// and the sun's pitch radius, in shares of the wheel's radius. For each
-// planet to mesh as the first does, the sun's and the ring's teeth must
-// each be a multiple of `planets`.
-const CLOCKWORK = { planets: 3, sunTeeth: 12, planetTeeth: 9, sunShare: 0.225 };
+// The `orrery` rim, its sizes across the face in shares of the wheel's
+// radius: the well's edge; how far each part turns for each turn of the
+// wheel, against it where positive; the colours of its sky and of the
+// well's wall, the same in every scheme; its edge's teeth; its gear; its
+// sun; and its planets, each of radius `size` and `out` from the wheel's
+// centre at angle `at`: `ringed` and `pale` turn together, and `small`
+// with the gear.
+const ORRERY = {
+  wall: 0.648,
+  turns: { sun: 0.6, gear: -0.7, planets: 0.45 },
+  night: '#0e1526', wallColour: '#070b15',
+  edge: { teeth: 24, root: 0.82, tip: 0.765 },
+  gear: { teeth: 20, inner: 0.362, root: 0.41, tip: 0.497 },
+  sun: { size: 0.185, rays: 10, reach: 0.325 },
+  ringed: { size: 0.17, out: 0.555, at: 2.35 },
+  pale: { size: 0.148, out: 0.575, at: -0.75 },
+  small: { size: 0.11, out: 0.43, at: -2.2 },
+  // The black line round each part, which keeps them apart from afar.
+  ink: 0.018,
+};
 
 // Returns a gear's outline: `count` trapezoid teeth, roots at radius
-// `root` and tips at `tip`, in cm, a tooth's middle at angle `phase`. A
+// `root` and tips at `tip`, in cm, a tooth's middle at angle 0. A
 // `tip` inside `root` points the teeth in, as a ring gear's.
-function gearOutline(count, root, tip, phase) {
+function gearOutline(count, root, tip) {
   const pitch = (2 * Math.PI) / count;
   const polar = (angle, r) => new THREE.Vector2(r * Math.cos(angle), r * Math.sin(angle));
   const points = [];
   for (let i = 0; i < count; i++) {
-    const middle = phase + i * pitch;
+    const middle = i * pitch;
     points.push(
       polar(middle - 0.5 * pitch, root), polar(middle - 0.28 * pitch, root),
       polar(middle - 0.14 * pitch, tip), polar(middle + 0.14 * pitch, tip),
@@ -351,6 +330,111 @@ function gearOutline(count, root, tip, phase) {
     );
   }
   return points;
+}
+
+// Returns the `orrery` rim's groups, each in x, y facing +z from the
+// middle of the face of a wheel on the robot's right: `still`, which turns
+// with the wheel, and one for each of `ORRERY.turns`.
+function orreryParts(parts) {
+  const { shape, colours } = parts;
+  const radius = shape.wheel_diameter_cm / 2;
+  const { wall, edge, gear, sun, ringed, pale, small, ink } = ORRERY;
+  const groups = Object.fromEntries(
+    ['still', ...Object.keys(ORRERY.turns)].map((name) => [name, new THREE.Group()]),
+  );
+  const { accent, trim } = parts.materials;
+  const black = partMaterial('panel', BLACK);
+  const ivory = partMaterial('trim', IVORY);
+  const steel = partMaterial('accent', STEEL);
+  const bright = partMaterial('accent', lighter(colours.accent, 0.6));
+  const wallMaterial = partMaterial('panel', ORRERY.wallColour);
+
+  const add = (group, geometry, material) => {
+    const part = mesh(geometry, material);
+    part.castShadow = false;
+    group.add(part);
+  };
+  // `points`, `[x, y]`s in shares of the wheel's radius, in cm.
+  const inCm = (points) => points.map(([x, y]) => new THREE.Vector2(x * radius, y * radius));
+  const circle = (r) => new THREE.Path().absarc(0, 0, r * radius, 0, 2 * Math.PI).getPoints(SEGMENTS);
+  const teeth = ({ teeth: count, root, tip }, grow = 0) =>
+    gearOutline(count, (root + grow) * radius, (tip + grow) * radius);
+  // The outline `outer` less `hole`, from `from` to `to` cm out from the
+  // face, its front edge cut off by `bevel` cm.
+  const solid = (group, outer, hole, from, to, material, bevel = 0) => {
+    const outline = new THREE.Shape(outer);
+    if (hole) outline.holes.push(new THREE.Path(hole));
+    add(group, new THREE.ExtrudeGeometry(outline, {
+      depth: to - from - bevel, bevelEnabled: bevel > 0, bevelSegments: 1,
+      bevelSize: bevel, bevelOffset: -bevel, bevelThickness: bevel,
+    }).translate(0, 0, from), material);
+  };
+  // A planet or the sun, its middle at `[x, y]`: a dome `high` cm high from
+  // `from` cm out, lit as a whole ball.
+  const ball = (group, size, [x, y], from, high, material) => {
+    const [across, up] = [x * radius, y * radius];
+    add(group, new THREE.CircleGeometry((size + ink) * radius, SEGMENTS)
+      .translate(across, up, from - 0.01), black);
+    const dome = new THREE.SphereGeometry(size * radius, SEGMENTS, 8, 0, 2 * Math.PI, 0, Math.PI / 2)
+      .rotateX(Math.PI / 2);
+    const points = dome.getAttribute('position');
+    for (let i = 0; i < points.count; i++) points.setZ(i, (points.getZ(i) * high) / (size * radius));
+    add(group, dome.translate(across, up, from), material);
+  };
+
+  // The well, the sky on its floor and round it, and the edge.
+  const painting = paintedFace(parts, (context) => paintSky(context, colours));
+  add(groups.still, wellWall(wall * radius, 0.02), wallMaterial);
+  for (const [geometry, out] of [
+    [new THREE.CircleGeometry(wall * radius, 2 * SEGMENTS), -WELL_DEPTH],
+    [new THREE.RingGeometry(wall * radius, FACE_SHARE * radius, 2 * SEGMENTS), 0.025],
+  ]) {
+    add(groups.still, overPainting(geometry, shape, 1).translate(0, 0, out), painting);
+  }
+  const rim = new THREE.Path().absarc(0, 0, FACE_SHARE * radius, 0, 2 * Math.PI).getPoints(2 * SEGMENTS);
+  solid(groups.still, rim, teeth(edge), 0.03, 0.12, accent, 0.03);
+  solid(groups.still, inCm([
+    [-0.085, 0.872], [-0.034, 0.74], [0.034, 0.74], [0.085, 0.872],
+  ]), null, 0.03, 0.135, trim, 0.02);
+
+  solid(groups.gear, teeth(gear, ink), circle(gear.inner - ink), -0.42, -0.36, black);
+  solid(groups.gear, teeth(gear), circle(gear.inner), -0.4, -0.26, accent, 0.035);
+  solid(groups.gear, circle(gear.inner + 0.03), circle(gear.inner + 0.013), -0.26, -0.25, bright);
+  ball(groups.gear, small.size, polar(small.out, small.at), -0.24, 0.2, steel);
+
+  const rays = (grow) => inCm(Array.from({ length: sun.rays }, (_, i) => [
+    polar(sun.size + grow, ((2 * i - 1) / sun.rays) * Math.PI),
+    polar(sun.reach + 2 * grow, ((2 * i) / sun.rays) * Math.PI),
+  ]).flat());
+  solid(groups.sun, rays(ink), null, -0.24, -0.18, black);
+  solid(groups.sun, rays(0), null, -0.2, -0.08, bright, 0.03);
+  ball(groups.sun, sun.size, [0, 0], -0.06, 0.16, accent);
+
+  // The ringed planet's ring, as seen from a little above it: its far
+  // half behind the planet and its near half in front.
+  const [middle, tilt] = [polar(ringed.out, ringed.at), 0.45];
+  const halfRing = (from, grow) => {
+    const arc = (across, up) => Array.from({ length: SEGMENTS + 1 }, (_, i) => {
+      const angle = from + (i / SEGMENTS) * Math.PI;
+      return [across * Math.cos(angle), up * Math.sin(angle)];
+    });
+    return inCm([
+      ...arc(0.262 + grow, 0.088 + grow), ...arc(0.2 - grow, 0.05 - grow).reverse(),
+    ].map(([x, y]) => [
+      middle[0] + x * Math.cos(tilt) - y * Math.sin(tilt),
+      middle[1] + x * Math.sin(tilt) + y * Math.cos(tilt),
+    ]));
+  };
+  solid(groups.planets, halfRing(0, ink), null, 0.03, 0.035, black);
+  solid(groups.planets, halfRing(0, 0), null, 0.036, 0.042, ivory);
+  ball(groups.planets, ringed.size, middle, 0.055, 0.06, trim);
+  solid(groups.planets, halfRing(Math.PI, ink), null, 0.118, 0.123, black);
+  solid(groups.planets, halfRing(Math.PI, 0), null, 0.124, 0.134, ivory);
+  ball(groups.planets, pale.size, polar(pale.out, pale.at), 0.045, 0.09, ivory);
+
+  const plain = new Set([accent, trim, black, ivory, steel, bright, wallMaterial]);
+  for (const group of Object.values(groups)) mergeMeshes(group, plain);
+  return groups;
 }
 
 // Returns a material showing a wheel's face as `paint(context)` paints it,
@@ -374,14 +458,19 @@ function paintedFace(parts, paint) {
 // Returns `geometry` on a wheel's face, as `onFace` does, with the part of
 // `painting`, a `paintedFace`, that's straight over it.
 function onPaintedFace(geometry, painting, shape, face, out) {
+  return onFace(overPainting(geometry, shape, face.side), painting, face, out);
+}
+
+// Returns `geometry`, drawn as for `onFace` on a wheel on `side`, set to
+// show the part of a `paintedFace` that's straight over it.
+function overPainting(geometry, shape, side) {
   const across = FACE_SHARE * shape.wheel_diameter_cm;
   const points = geometry.getAttribute('position');
   const uv = new THREE.Float32BufferAttribute(2 * points.count, 2);
   for (let i = 0; i < points.count; i++) {
-    uv.setXY(i, 0.5 + (face.side * points.getX(i)) / across, 0.5 + points.getY(i) / across);
+    uv.setXY(i, 0.5 + (side * points.getX(i)) / across, 0.5 + points.getY(i) / across);
   }
-  geometry.setAttribute('uv', uv);
-  return onFace(geometry, painting, face, out);
+  return geometry.setAttribute('uv', uv);
 }
 
 // Returns flat facets for `onFace`, on the wheels on `side`: `quads`, each
@@ -637,6 +726,16 @@ function paintCore(context, { accent, trim }) {
   }
   fillEdged(context, hexagon(0.1, Math.PI / 6), trim, 0.01);
   fillShape(context, [-0.25, 1 / 12, 5 / 12].map((turns) => polar(0.05, turns * 2 * Math.PI)), BLACK);
+}
+
+// Paints the `orrery` rim's night sky, in `paintedFace`'s space.
+function paintSky(context, { trim }) {
+  fillCircle(context, 0, 0, 1, ORRERY.night);
+  // Not `Math.random`, so the stars are the same each time it's built.
+  for (let i = 0; i < 60; i++) {
+    const [x, y] = polar(0.36 + 0.54 * ((i * 0.618) % 1), i * 2.39996 + Math.sin(7 * i));
+    fillCircle(context, x, y, 0.009 + 0.014 * ((i * 0.37) % 1) ** 2, i % 3 ? IVORY : lighter(trim, 0.4));
+  }
 }
 
 // Strokes the closed loop through `points`, each `[x, y]`.
