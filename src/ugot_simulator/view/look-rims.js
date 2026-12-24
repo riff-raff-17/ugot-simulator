@@ -19,7 +19,7 @@ import {
   lighter,
   mesh,
   mixed,
-  paintedCanvas,
+  paintedMaterial,
   polar,
   ribbon,
   strokeLine,
@@ -379,9 +379,9 @@ function orreryParts(parts) {
   // The planet `name`: a dome `high` cm high from `from` cm out, lit as a
   // whole ball, showing its part of `paintPlanets`.
   const names = Object.keys(planets);
-  const painted = canvasMaterial(paintedCanvas(
+  const painted = paintedMaterial(
     { length: 2 * names.length, height: 2 }, (context) => paintPlanets(context, colours), PLANET_PX / 2,
-  ));
+  );
   const planet = (group, name, from, high) => {
     const { size, out, at } = planets[name];
     const [x, y] = polar(out * radius, at);
@@ -475,21 +475,12 @@ function orreryParts(parts) {
 // keeps it, so it's painted once for the four wheels.
 function paintedFace(parts, paint) {
   if (!parts.facePainting) {
-    const canvas = paintedCanvas({ length: 2, height: 2 }, (context) => {
+    parts.facePainting = paintedMaterial({ length: 2, height: 2 }, (context) => {
       context.translate(1, 1);
       paint(context);
     }, FACE_PX / 2);
-    parts.facePainting = canvasMaterial(canvas);
   }
   return parts.facePainting;
-}
-
-// Returns a material showing `canvas`.
-function canvasMaterial(canvas) {
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
-  return new THREE.MeshLambertMaterial({ map: texture });
 }
 
 // Returns `geometry` on a wheel's face, as `onFace` does, with the part of

@@ -144,6 +144,16 @@ export function paintedCanvas(size, paint, pxPerUnit = TEXT_PX_PER_CM) {
   return canvas;
 }
 
+// Returns a material showing the painting `paint(context)` makes, as
+// `paintedCanvas` takes its arguments. Of the kind arena.js's `buildCard`
+// gives a card's face, so that a look compiles no shader program for it.
+export function paintedMaterial(size, paint, pxPerUnit) {
+  const texture = new THREE.CanvasTexture(paintedCanvas(size, paint, pxPerUnit));
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return new THREE.MeshLambertMaterial({ map: texture });
+}
+
 // A see-through material showing `canvas`. It writes no depth, so that
 // where two paintings meet on one surface they don't flicker. Of the kind
 // `Robot._wheelInk` is, which every robot has, so that a look compiles no
