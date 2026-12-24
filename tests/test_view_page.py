@@ -76,8 +76,8 @@ TIMEOUT_S = 10
 # anything in it changes, the view draws every animation frame, which in
 # software costs time with each pixel drawn.
 PAGE_SIZE = {"width": 800, "height": 500}
-# `PICTURE_ROOM_PX` in view/editor.js.
-EDITOR_ROOM_PX = 54
+# `TILE_ROOM_PX` in view/editor.js.
+EDITOR_ROOM_PX = 72
 
 # Resolves once the page has had two more frames, and so shows every
 # state it had received.
@@ -1792,13 +1792,15 @@ def test_clicking_a_cards_picture_on_the_floor_plan_chooses_it(page: Page, serve
     expect(title).to_be_hidden()
 
 
-# Resolves to `spreadSquares`' answer for each of `cases`, as
-# `[wanted, side]`, with each of `wanted` as `[x, y, across]`.
+# Resolves to `spreadTiles`' answer for each of `cases`, as
+# `[wanted, bounds]`, with each of `wanted` as `[x, y, across, width, height]`.
 _SPREAD = """async (cases) => {
-  const { spreadSquares } = await import('./editor.js');
-  return cases.map(([wanted, side]) => spreadSquares(
-    wanted.map(([x, y, across]) => ({ x, y, across })), side));
+  const { spreadTiles } = await import('./editor.js');
+  return cases.map(([wanted, bounds]) => spreadTiles(
+    wanted.map(([x, y, across, ...size]) => ({ x, y, across, size })), bounds));
 }"""
+# Bounds, of x and of y, that keep nothing in.
+_NO_BOUNDS = [[-1e6, 1e6]] * 2
 
 
 def test_card_pictures_never_cover_each_other_and_move_no_more_than_they_must(
@@ -1819,8 +1821,11 @@ def test_card_pictures_never_cover_each_other_and_move_no_more_than_they_must(
     pair = [[100, 0, True], [130, 0, True]]
     three = [[0, 160, False], [0, 100, False], [0, 130, False]]
     heap = [[50, 50, i % 2 == 0] for i in range(30)]
-    wanted = [apart, pair, three, heap, *crowds]
-    spread = page.evaluate(_SPREAD, [[case, 48] for case in wanted])
+    wanted = [
+        [[*tile, 48, 48] for tile in case]
+        for case in (apart, pair, three, heap, *crowds)
+    ]
+    spread = page.evaluate(_SPREAD, [[case, _NO_BOUNDS] for case in wanted])
 
     assert spread[0] == [[0, 0], [48, 0], [0, 48]]
     assert spread[1] == [[91, 0], [139, 0]]
@@ -1829,6 +1834,51 @@ def test_card_pictures_never_cover_each_other_and_move_no_more_than_they_must(
         for i, (x, y) in enumerate(middles):
             for other_x, other_y in middles[:i]:
                 assert max(abs(x - other_x), abs(y - other_y)) > 48 - 0.001
+
+
+def test_cards_tiles_of_different_sizes_never_cover_each_other(page: Page):
+    rng = random.Random(16)
+    crowds = [
+        [
+            [
+                rng.uniform(0, 400),
+                rng.uniform(0, 300),
+                rng.random() < 0.5,
+                rng.uniform(30, 70),
+                rng.choice([18, 62]),
+            ]
+            for _ in range(count)
+        ]
+        for count in (5, 20, 60)
+        for _ in range(10)
+    ]
+    # 5 apart; they touch at 50, half of 40 and of 60.
+    pair = [[100, 0, True, 40, 62], [105, 0, True, 60, 62]]
+    wanted = [pair, *crowds]
+    spread = page.evaluate(_SPREAD, [[case, _NO_BOUNDS] for case in wanted])
+
+    assert spread[0] == [[77.5, 0], [127.5, 0]]
+    for case, middles in zip(wanted, spread, strict=True):
+        for i, (x, y) in enumerate(middles):
+            for j, (other_x, other_y) in enumerate(middles[:i]):
+                width, height = ((case[i][k] + case[j][k]) / 2 for k in (3, 4))
+                assert (
+                    abs(x - other_x) > width - 0.001
+                    or abs(y - other_y) > height - 0.001
+                )
+
+
+def test_a_row_of_cards_tiles_stays_in_bounds_where_it_fits(page: Page):
+    row = [[10 + 5 * i, 0, True, 50, 62] for i in range(4)]
+    down = [[0, 290 + i, False, 50, 62] for i in range(3)]
+    bounds = [[-20, 300], [-20, 300]]
+    # 200 wide, in 100: too long to keep in, so spread about its middle.
+    narrow = [[-20, 80], [-20, 300]]
+    spread = page.evaluate(_SPREAD, [[row, bounds], [down, bounds], [row, narrow]])
+
+    assert spread[0] == [[5, 0], [55, 0], [105, 0], [155, 0]]
+    assert spread[1] == [[0, 145], [0, 207], [0, 269]]
+    assert spread[2] == [[-57.5, 0], [-7.5, 0], [42.5, 0], [92.5, 0]]
 
 
 def test_hand_card_shows_a_gesture_chosen_by_its_students_name(page: Page, served):
