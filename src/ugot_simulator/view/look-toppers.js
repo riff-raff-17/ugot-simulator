@@ -6,14 +6,492 @@
 
 import * as THREE from 'three';
 import {
+  BLACK,
+  IVORY,
   LIGHT_CLEARANCE,
-  SEGMENTS,
+  PAPER,
+  STEEL,
   alongX,
   canvasColour,
+  darker,
+  fillCircle,
+  fillShape,
   hexagon,
+  lighter,
   mesh,
+  mixed,
   paintedCanvas,
+  polar,
+  ribbon,
+  strokeLine,
 } from './look-drawing.js';
+import { mergeMeshes, partMaterial } from './robot.js';
+
+// How far inside the robot's outline a topper keeps, in cm.
+const MARGIN = 0.35;
+
+// Each topper adds its parts to the robot; `parts` is `dressedRobot`'s.
+// Each leaves the light strips (`Robot`'s `places.lights`) in view, and
+// the name in view from behind, with or without an arm
+// (`test_name_on_the_robot_shows_from_behind`).
+// A topper with somewhere to write the name sets `parts.nameBoard` to
+// `{ y, z, width, depth, colour }`: a flat top at height `y`, centred at
+// `z`, of that colour.
+export const TOPPER_BUILDERS = {
+  // A racing wing, bent like a gull's, on two swan necks: flat in the
+  // middle, for the name, with slashes painted out to its tips, a smaller
+  // blade under it, and end plates like fangs.
+  spoiler(parts) {
+    const { robot, materials, colours } = parts;
+    const { tip, flat, rise, neck } = FANG_WING;
+    const wingY = robot.places.top.y + rise;
+    const { black, pale } = schemeShades(colours);
+    const group = new THREE.Group();
+
+    const painting = paintedMaterial(FANG_WING.painting, (context) => paintFangWing(context, colours), 48);
+    group.add(
+      mesh(wingBlade(7.4, 4.4, wingY, 0.55, 0.12), painting),
+      mesh(wingBlade(9.2, 2.2, wingY - 1.5, 0.3, 0.2), materials.dark),
+      mesh(wingBlade(11.3, 0.3, wingY - 1.42, 0.34, 0.2), materials.trim),
+    );
+
+    const footY = lidHeight(robot, [[neck.x, 6], [neck.x, 4.6]]) - 0.1;
+    const side = new THREE.Group();
+    side.add(
+      mesh(alongX(fang(0, wingY), 0.3, 0), black, tip + 0.12),
+      mesh(alongX(fang(0.28, wingY), 0.5, 0), materials.accent, tip + 0.12),
+      mesh(alongX(fang(0.62, wingY), 0.6, 0), black, tip + 0.12),
+      mesh(alongX(swanNeck(footY, wingY), neck.width, 0.06), materials.dark, neck.x),
+    );
+    for (let i = 0; i < 3; i++) {
+      const [z, y] = [10.2 + 0.85 * i, wingY - 0.8 + 0.55 * i];
+      const gill = outline([[z, y], [z + 0.4, y], [z + 1.1, y + 1.3], [z + 0.85, y + 1.3]]);
+      side.add(mesh(alongX(gill, 0.7, 0), i === 1 ? materials.trim : pale, tip + 0.12));
+    }
+    group.add(side, mirrored(side));
+    addMerged(robot, group);
+    parts.nameBoard = {
+      y: wingY, z: 9.55, width: 2 * flat - 0.4, depth: 2.6, colour: colours.accent,
+    };
+  },
+
+  // A dune buggy's whip at the back left, on a coiled spring, flying a
+  // circuit board as its flag: a processor with its traces running out to
+  // the end, where the board stops in steps and they go on as loose wires.
+  antenna({ robot, shape, materials, colours }) {
+    const { x, z, coil, height, sweep, wire } = WHIP;
+    const steel = partMaterial('accent', STEEL);
+    const { black } = schemeShades(colours);
+    const group = new THREE.Group();
+    const round = (top, bottom, high, material, y, sides = 6, at = [x, z]) => group.add(
+      mesh(new THREE.CylinderGeometry(top, bottom, high, sides), material, at[0], y, at[1]),
+    );
+
+    // On the lid's corner, behind the dark top.
+    const under = [[x - 0.6, z + 0.5], [x + 0.6, z - 0.6], [x - 0.6, z], [x, z + 0.7]];
+    const foot = lidHeight(robot, under) - 0.05;
+    round(0.75, 0.85, 0.7, materials.dark, foot + 0.35);
+    round(0.55, 0.62, 0.35, materials.trim, foot + 0.85);
+    const coilFrom = foot + 0.9;
+    const steps = 11 * coil.turns;
+    const spring = new THREE.CatmullRomCurve3(Array.from({ length: steps + 1 }, (_, i) => {
+      const [across, along] = polar(coil.radius, (i / 11) * 2 * Math.PI);
+      return point(x + across, coilFrom + (i / steps) * coil.height, z + along);
+    }));
+    group.add(mesh(tube(spring, () => coil.wire, 110, 5), steel));
+    const base = coilFrom + coil.height + 0.1;
+    round(0.14, 0.14, coil.height + 0.1, materials.dark, coilFrom + coil.height / 2);
+    round(0.5, 0.35, 0.35, materials.accent, base);
+
+    const whip = new THREE.QuadraticBezierCurve3(
+      point(x, base, z), point(x, base + 6, z - 0.3), point(x, base + height, z + sweep),
+    );
+    group.add(mesh(tube(whip, (t) => 0.17 - 0.06 * t, 20, 6), materials.dark));
+    // An aerial's discs on its tip.
+    const tip = whip.getPoint(1);
+    const onTip = [tip.x, tip.z];
+    round(0.28, 0.28, 0.25, materials.accent, tip.y - 0.1, 6, onTip);
+    round(0.07, 0.07, 1.1, steel, tip.y + 0.55, 6, onTip);
+    [0.5, 0.38, 0.26].forEach((radius, i) => {
+      round(radius, radius, 0.14, i === 1 ? materials.trim : steel, tip.y + 0.25 + 0.27 * i, 12, onTip);
+    });
+
+    // The point `u` of the way along the flag, from the whip, and `v` up it.
+    const backZ = shape.length_cm / 2 - MARGIN;
+    const length = backZ - whip.getPoint(0.7).z;
+    const onFlag = (u, v) => {
+      const at = whip.getPoint(FLAG.from + v * (FLAG.to - FLAG.from));
+      return point(
+        at.x + 0.75 * Math.sqrt(u) * Math.sin(7.2 * u + 0.8 * v) + 0.5 * u,
+        at.y - 0.8 * u * u + 0.18 * Math.sin(6 * u),
+        at.z + u * Math.min(length, backZ - at.z),
+      );
+    };
+    const board = paintedMaterial(FLAG.painting, (context) => paintBoard(context, colours), 96);
+    for (const { from, to, end } of FLAG.strips) {
+      const strip = new THREE.PlaneGeometry(1, 1, 22, 2);
+      bend(strip, (u, v) => [u * end, from + v * (to - from)], onFlag);
+      group.add(mesh(twoSided(strip), board));
+    }
+    for (const { v, from, to, lift, colour } of FLAG.wires) {
+      const loose = new THREE.CatmullRomCurve3(Array.from({ length: 6 }, (_, i) => {
+        const t = i / 5;
+        const at = onFlag(from + t * (to - from), v);
+        at.y += lift * t * t + 0.16 * Math.sin(9 * t + 7 * v) * t;
+        at.x += 0.35 * Math.sin(5 * t + 11 * v) * t;
+        return at;
+      }));
+      group.add(mesh(tube(loose, () => wire, 14, 5), materials[colour]));
+      const [end, along] = [loose.getPoint(1), loose.getTangentAt(1)];
+      const plug = (radius, long) =>
+        turnedTo(new THREE.CylinderGeometry(radius, radius, long, 6), along);
+      group.add(
+        mesh(plug(0.17, 0.34), black, ...end.toArray()),
+        mesh(plug(0.07, 0.36), steel, ...end.clone().addScaledVector(along, 0.24).toArray()),
+      );
+    }
+    addMerged(robot, group);
+  },
+
+  // A hypercar's tail behind the controller block: three hexagonal
+  // exhausts twisting inwards, between slatted vents and swept fins, over
+  // a diffuser's blades, with louvres down its cover.
+  exhausts({ robot, materials, colours }) {
+    const { black, pale } = schemeShades(colours);
+    const group = new THREE.Group();
+    // Heights here are from the highest the tail may reach under the back
+    // light strip; only the fins, clear of its ends, are higher.
+    group.position.y = robot.places.lights.bottom - LIGHT_CLEARANCE;
+
+    // The body, wider towards the back, and the dark panel on its back.
+    const section = (width, top, bottom, z) => {
+      const half = [
+        [0.55 * width, top], [width, top - 0.5], [0.98 * width, top - 1.7], [0.55 * width, bottom],
+      ];
+      return [...half, ...half.map(([x, y]) => [-x, y]).reverse()].map(([x, y]) => point(x, y, z));
+    };
+    group.add(
+      mesh(loft([
+        section(3.6, -0.2, -3.8, 5.8), section(4.3, -0.1, -4, 9.4), section(4.7, -0.3, -4.2, 12.3),
+      ]), materials.body),
+      mesh(loft([section(4.55, -0.45, -4.05, 12.25), section(4.3, -0.65, -3.9, 12.6)]), black),
+    );
+    for (let i = 0; i < 5; i++) {
+      const half = 1.9 - 0.12 * i;
+      const louvre = [[0, 0], [0.55, 0.16], [0.62, 0.05], [0.1, -0.12]];
+      const ends = [-half, half].map((x) => louvre.map(
+        ([z, y]) => point(x, y - 0.16 - 0.02 * i, 7.75 + 0.86 * i + z),
+      ));
+      group.add(mesh(loft(ends), i === 2 ? materials.trim : materials.accent));
+    }
+    const deep = partMaterial('accent', darker(colours.accent, 0.4));
+    const steps = [pale, black, materials.accent, black, deep, black, materials.trim];
+    for (const { x, y, turn } of TAIL.exhausts) group.add(twistingExhaust(x, y, turn, steps, black));
+
+    const blade = (x, material) => {
+      const lift = 0.16 * x;
+      return [
+        mesh(alongX(outline([
+          [8.5, -3.7], [12.4, -3.7], [13.9, lift - 6.1], [13.2, lift - 6.3], [11, -5.5],
+        ]), 0.2, 0), materials.dark, x),
+        mesh(alongX(outline([
+          [13.75, lift - 6.25], [14.05, lift - 6.2], [13.1, -4.6], [12.8, -4.6],
+        ]), 0.28, 0), material, x),
+      ];
+    };
+    group.add(...blade(0, materials.trim));
+
+    const side = new THREE.Group();
+    side.add(...blade(2.7, materials.accent), ...blade(3.3, materials.accent));
+    // The edge round the back, open in the middle.
+    side.add(mesh(new THREE.ExtrudeGeometry(outline([
+      [0.9, -0.24], [2.6, -0.24], [4.75, -0.8], [4.68, -2.1], [2.7, -4.25],
+      [2.45, -4], [4.35, -2], [4.4, -1], [2.5, -0.55], [0.9, -0.55],
+    ]), { depth: 0.45, bevelEnabled: false }), materials.accent, 0, 0, 12.25));
+    for (let i = 0; i < 4; i++) {
+      const vent = mesh(
+        new THREE.BoxGeometry(1.9 - 0.32 * i, 0.16, 0.4), i === 1 ? materials.trim : pale,
+        2.95 - 0.12 * i, -1.05 - 0.5 * i, 12.62,
+      );
+      vent.rotation.z = 0.12;
+      side.add(vent);
+    }
+    // The fin, each layer `inset` cm inside the last.
+    for (const [inset, thick, material] of [
+      [0, 0.22, black], [0.22, 0.34, materials.accent], [0.62, 0.42, materials.body],
+    ]) {
+      side.add(mesh(alongX(outline([
+        [6.4 + 2.4 * inset, 0.4 * inset - 0.6], [10.4 + 0.6 * inset, 2.1 - inset],
+        [14.2 - 0.8 * inset, 2.5 - inset], [13.5 - 0.9 * inset, 1], [12.7 - 0.8 * inset, 0.4 * inset - 0.8],
+      ]), thick, 0), material, TAIL.finX));
+    }
+    for (let i = 0; i < 3; i++) {
+      const z = 9.8 + 0.95 * i;
+      const slash = outline([[z, -0.05], [z + 0.42, -0.05], [z + 1.1, 1.35], [z + 0.8, 1.35]]);
+      side.add(mesh(alongX(slash, 0.5, 0), i === 1 ? materials.trim : pale, TAIL.finX));
+    }
+    group.add(side, mirrored(side));
+    addMerged(robot, group);
+  },
+
+  // Twin jet engines over the back, either side of the dark top, joined by
+  // a swept wing on a pylon: armour plates open in saw teeth on the bare
+  // engine, with a fan in the intake and a turbine in the nozzle, which
+  // spin as the robot drives.
+  afterburner({ robot, materials, colours }) {
+    const { top } = robot.places;
+    const { apart, rise, front } = JET;
+    const group = new THREE.Group();
+    const { still, ...turning } = jetEngine(materials, colours);
+    for (const side of [-1, 1]) {
+      const engine = new THREE.Group();
+      engine.position.set((side * apart) / 2, top.y + rise, front);
+      engine.scale.x = side;
+      engine.add(still.clone());
+      group.add(engine);
+      for (const [name, part] of Object.entries(turning)) {
+        const object = part.clone();
+        engine.add(object);
+        robot.spinners.push({ object, ratio: JET.turns[name] });
+      }
+    }
+
+    // The wing, clear of the name on the dark top, seen from behind: across
+    // it at `x`, from `from` to `to` along z.
+    const across = (x, from, to, y, thick) => [
+      [from, 0], [from + 0.5, thick], [to, 0.6 * thick], [to, 0], [from + 0.5, -thick],
+    ].map(([z, up]) => point(x, top.y + y + up, z));
+    const wing = (inner, outer, lift) => loft([
+      across(-4, ...outer, 2.3 + lift, 0.2), across(-1, ...inner, 1.5 + lift, 0.25),
+      across(1, ...inner, 1.5 + lift, 0.25), across(4, ...outer, 2.3 + lift, 0.2),
+    ]);
+    const foot = top.y - 0.4;
+    const pylon = outline([[4.9, foot], [6.6, foot], [10, top.y + 1.4], [8, top.y + 1.4]]);
+    group.add(
+      mesh(wing([7.6, 10.6], [8, 11.2], 0), materials.dark),
+      mesh(wing([10.3, 10.95], [10.9, 11.55], 0.05), materials.accent),
+      mesh(alongX(pylon, 0.9, 0.1), materials.dark),
+    );
+    addMerged(robot, group, robot.spinners.map(({ object }) => object));
+  },
+
+  // A dragon's wings, raised either side of the dark top and swept back:
+  // veined skin billowing between its finger bones, which end in ivory
+  // claws, on arms in overlapping armour plates; and fins down its spine.
+  wings({ robot, shape, materials, colours }) {
+    const { top } = robot.places;
+    const { black, pale } = schemeShades(colours);
+    const ivory = partMaterial('trim', IVORY);
+    const { joints, fingers, front, tall, plates } = WINGS;
+    const [rootX, rootY] = [top.width / 2 + 0.25, top.y - 0.4];
+    const across = shape.width_cm / 2 - MARGIN - rootX;
+    const back = shape.length_cm / 2 - MARGIN;
+    // `[s, h]`, as `WINGS` gives points, on the right wing, which flares
+    // out as it goes up.
+    const place = ([s, h]) => point(
+      rootX + across * h ** 1.35, rootY + tall * h, front + s * (back - front),
+    );
+    const wing = new THREE.Group();
+    const [shoulder, elbow, wrist, thumb] = [
+      joints.shoulder, joints.elbow, joints.wrist, joints.thumb,
+    ].map(place);
+
+    const skin = paintedMaterial(WINGS.painting, (context) => paintWing(context, colours), 512);
+    const bones = fingers.map((finger) => new THREE.CatmullRomCurve3([
+      wrist,
+      place([(joints.wrist[0] + finger[0]) / 2 - 0.02, (joints.wrist[1] + finger[1]) / 2 + 0.05]),
+      place(finger),
+    ]));
+    const inward = point(-1, 0.45, 0).normalize();
+    const panels = bones.length - 1;
+    for (let k = 0; k < panels; k++) {
+      // From one bone to the next, `v`, and out from the wrist, `t`: shorter
+      // midway between them, and sagging outwards.
+      const panel = new THREE.PlaneGeometry(1, 1, 8, 6);
+      bend(panel, (v, t) => [(k + v) / panels, t], (u, t) => {
+        const v = u * panels - k;
+        const between = Math.max(0, Math.sin(Math.PI * v));
+        const reach = t * (1 - 0.3 * between ** 0.9);
+        return bones[k].getPoint(reach).lerp(bones[k + 1].getPoint(reach), v)
+          .addScaledVector(inward, -0.7 * between * Math.sin(0.8 * Math.PI * t));
+      });
+      wing.add(mesh(twoSided(panel), skin));
+    }
+    // All but the last, which is only the skin's edge.
+    bones.slice(0, -1).forEach((bone, i) => {
+      const short = new THREE.CatmullRomCurve3([0, 0.3, 0.6, 0.9].map((t) => bone.getPoint(t)));
+      wing.add(
+        mesh(tube(short, (t) => 0.25 - 0.1 * t, 8, 6), materials.dark),
+        mesh(cone(bone.getPoint(0.88), bone.getPoint(1), 0.27), ivory),
+        mesh(
+          new THREE.OctahedronGeometry(0.26), i % 2 ? materials.trim : pale,
+          ...bone.getPoint(0.45).toArray(),
+        ),
+      );
+    });
+
+    const arm = new THREE.CatmullRomCurve3([shoulder, elbow, wrist]);
+    wing.add(mesh(tube(arm, (t) => 0.3 - 0.06 * t, 14, 6), black));
+    for (let i = 0; i < plates; i++) {
+      // Each plate's end is under the next one.
+      const from = arm.getPointAt(Math.min(1, (i + 1.45) / (plates + 0.4)));
+      const to = arm.getPointAt(i / (plates + 0.4));
+      const away = to.clone().sub(from);
+      const middle = from.add(to).multiplyScalar(0.5);
+      const size = 0.72 - 0.035 * i;
+      wing.add(mesh(
+        turnedTo(new THREE.CylinderGeometry(size, 0.62 * size, away.length(), 6), away.normalize()),
+        i % 4 === 3 ? materials.trim : i % 2 ? pale : materials.accent,
+        ...middle.toArray(),
+      ));
+      if (i % 2 === 0 && i > 0) {
+        const spike = middle.clone().add(point(0.35, 0.75, -1.25));
+        wing.add(mesh(cone(middle, spike, 0.26), ivory));
+      }
+    }
+    const claw = new THREE.QuadraticBezierCurve3(
+      wrist,
+      wrist.clone().lerp(thumb, 0.6).add(point(0, 0.8, -0.2)),
+      thumb.clone().add(point(0, 0.2, -0.6)),
+    );
+    wing.add(
+      mesh(tube(claw, (t) => 0.42 - 0.4 * t, 8, 6), ivory),
+      mesh(new THREE.IcosahedronGeometry(0.62), materials.trim, ...wrist.toArray()),
+      mesh(new THREE.IcosahedronGeometry(0.95), materials.dark, ...shoulder.toArray()),
+    );
+
+    const group = new THREE.Group();
+    group.add(wing, mirrored(wing));
+    const foot = top.y - 0.6;
+    for (const [z, high, material] of [[5, 1.5, materials.accent], [6, 1.1, materials.trim]]) {
+      const fin = outline([[z - 0.3, foot], [z + 0.6, foot], [z + 1.2, foot + high]]);
+      group.add(mesh(alongX(fin, 0.4, 0), material));
+    }
+    addMerged(robot, group);
+  },
+};
+
+// The `spoiler` topper: how far out its tips are, and its flat middle's
+// ends; how high the wing's top is above the robot's; its swan necks'
+// middles and width; all in cm; and its painting's size, in cm, which
+// `paintFangWing` and `wingBlade` lay over it from above, its back edge
+// at z = `back`.
+const FANG_WING = {
+  tip: 9.1, flat: 4.1, rise: 3.4, neck: { x: 2.75, width: 0.4 },
+  painting: { length: 20, height: 8.5, back: 14.5 },
+};
+
+// The `antenna` topper, in cm: where it stands; its spring's radius,
+// turns, height and wire's radius; how far its whip's tip is above the
+// spring and behind it; and the radius of the flag's loose wires.
+const WHIP = {
+  x: -3.1, z: 5.15,
+  coil: { radius: 0.42, turns: 6, height: 2.1, wire: 0.12 },
+  height: 9.8, sweep: 1.6, wire: 0.1,
+};
+
+// The flag it flies: how far up the whip it starts and ends, in shares of
+// the whip; and its strips, one above another, `from` and `to` up the flag,
+// each cut off at `end` along it; all in shares of the flag. Its loose
+// wires, at `v` up it, run from `from`, inside its end, to `to`, past it,
+// their ends `lift` cm up, each in one of `COLOURS`' colours. Its painting is `paintBoard`'s
+// size, in units of its own.
+const FLAG = {
+  from: 0.36, to: 0.97,
+  painting: { length: 8, height: 6 },
+  strips: [
+    { from: 0, to: 0.2, end: 0.7 }, { from: 0.2, to: 0.42, end: 0.86 },
+    { from: 0.42, to: 0.62, end: 0.74 }, { from: 0.62, to: 0.84, end: 0.9 },
+    { from: 0.84, to: 1, end: 0.76 },
+  ],
+  wires: [
+    { v: 0.1, from: 0.68, to: 0.94, lift: -0.8, colour: 'accent' },
+    { v: 0.16, from: 0.68, to: 0.86, lift: -0.75, colour: 'trim' },
+    { v: 0.508, from: 0.72, to: 0.95, lift: -0.35, colour: 'accent' },
+    { v: 0.57, from: 0.72, to: 0.88, lift: 0.2, colour: 'trim' },
+    { v: 0.9, from: 0.74, to: 0.94, lift: 0.15, colour: 'accent' },
+    { v: 0.955, from: 0.74, to: 0.87, lift: 0.5, colour: 'trim' },
+  ],
+};
+
+// The `exhausts` topper, in cm: its exhausts' middles, `y` as heights are
+// in it, and which way each twists; how far out their corners are; and how
+// far out its fins stand.
+const TAIL = {
+  exhausts: [{ x: 0, y: -1.52, turn: 1 }, { x: -1.12, y: -3.45, turn: 1 }, { x: 1.12, y: -3.45, turn: -1 }],
+  radius: 1.08, finX: 3.9,
+};
+
+// The `afterburner` topper, in cm: how far apart its engines' axes are, how
+// far above the robot's top, and where their fronts are along z; each
+// engine's length, and its cowls', which `paintCowl` paints; the sides on
+// its round parts, and on its cowls, an even number for their saw teeth;
+// its petals in each row; and how far each part turns for each turn of the
+// wheels.
+const JET = {
+  apart: 10.7, rise: 3.1, front: 1, length: 13.1, cowlLength: 10,
+  sides: 20, cowlSides: 24, petals: 12,
+  turns: { fan: 4, turbine: -3 },
+};
+
+// The `wings` topper: where it starts along z, and how tall it is, in cm;
+// its points, `[s, h]`: `s` from the wing's front to its back, at the
+// robot's outline, and `h` from its root to its tip, in shares, its
+// fingers' from the top one down; and the plates on each arm. Its painting
+// is `paintWing`'s size, in units of its own.
+const WINGS = {
+  front: -1.2, tall: 9.9,
+  joints: { shoulder: [0.2, 0], elbow: [0.42, 0.4], wrist: [0.13, 0.8], thumb: [0.02, 0.95] },
+  fingers: [[0.6, 1], [0.92, 0.84], [1, 0.52], [0.86, 0.22], [0.5, 0.02]],
+  plates: 9,
+  painting: { length: 1, height: 1 },
+};
+
+function point(x, y, z) {
+  return new THREE.Vector3(x, y, z);
+}
+
+// Returns the shape through `points`, each `[x, y]`.
+function outline(points) {
+  return new THREE.Shape(points.map(([x, y]) => new THREE.Vector2(x, y)));
+}
+
+// Returns the materials toppers have beside the scheme's own.
+function schemeShades({ accent }) {
+  return {
+    black: partMaterial('panel', BLACK),
+    pale: partMaterial('accent', lighter(accent, 0.5)),
+  };
+}
+
+// Returns a material showing the painting `paint(context)` makes, as
+// `paintedCanvas` takes its arguments. Of the kind arena.js's `buildCard`
+// gives a card's face, so that a look compiles no shader program for it.
+function paintedMaterial(size, paint, pxPerUnit) {
+  const texture = new THREE.CanvasTexture(paintedCanvas(size, paint, pxPerUnit));
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return new THREE.MeshLambertMaterial({ map: texture });
+}
+
+// Adds `group` to `robot`, its parts that share a material drawn as one
+// mesh, for fewer draw calls, but for those in `turning`.
+function addMerged(robot, group, turning = []) {
+  const materials = new Set();
+  group.traverse(({ isMesh, material }) => {
+    if (isMesh) materials.add(material);
+  });
+  mergeMeshes(group, materials, turning);
+  robot.object.add(group);
+}
+
+// Returns a copy of `part`, which stands on the robot's right, for its
+// left. The two share their shapes.
+function mirrored(part) {
+  const copy = part.clone();
+  copy.scale.x = -1;
+  return copy;
+}
 
 // Returns how high the controller's lid is, in cm, at the lowest of
 // `points`, each `[x, z]`, so what stands on it there has no gap under
@@ -24,7 +502,7 @@ function lidHeight(robot, points) {
   const down = new THREE.Vector3(0, -1, 0);
   const heights = points.flatMap(([x, z]) => {
     const ray = new THREE.Raycaster(new THREE.Vector3(x, 100, z), down);
-    return ray.intersectObjects(lid).slice(0, 1).map(({ point }) => point.y);
+    return ray.intersectObjects(lid).slice(0, 1).map(({ point: hit }) => hit.y);
   });
   if (heights.length === 0) throw new Error('No point is on the controller\'s lid.');
   return Math.min(...heights);
@@ -46,439 +524,603 @@ function twoSided({ index, attributes }) {
   return geometry;
 }
 
-// Each topper adds its parts to the robot; `parts` is `dressedRobot`'s.
-// Each leaves the light strips (`Robot`'s `places.lights`) in view.
-// A topper with somewhere to write the name sets `parts.nameBoard` to
-// `{ y, z, width, depth, colour }`: a flat top at height `y`, centred at
-// `z`, of that colour.
-export const TOPPER_BUILDERS = {
-  // A rear wing in the accent colour on two dark posts, as wide as the
-  // wheels' inner faces.
-  spoiler(parts) {
-    const { robot, shape, materials, colours } = parts;
-    const { controller, top } = robot.places;
-    const span = shape.track_cm - shape.wheel_width_cm - 1;
-    const chord = 3.6;
-    const thickness = 0.35;
-    const z = controller.length / 2 - 0.2;
-    const wingY = top.y + 3;
-    const post = { x: 2.6, z: controller.length / 2 - 1, width: 0.5, depth: 0.8 };
-    const postBottom = lidHeight(robot, [[post.x + post.width / 2, post.z + post.depth / 2]]);
-    const postHeight = wingY - postBottom;
-    for (const side of [-1, 1]) {
-      robot.object.add(mesh(
-        new THREE.BoxGeometry(post.width, postHeight, post.depth), materials.dark,
-        side * post.x, postBottom + postHeight / 2, post.z,
-      ));
-      robot.object.add(mesh(
-        new THREE.BoxGeometry(0.3, 1.8, chord + 0.4), materials.body,
-        side * (span / 2 + 0.15), wingY + 0.3, z,
-      ));
-    }
-    robot.object.add(mesh(new THREE.BoxGeometry(span, thickness, chord), materials.accent, 0, wingY, z));
-    parts.nameBoard = {
-      y: wingY + thickness / 2,
-      z,
-      width: span - 1,
-      depth: chord - 0.6,
-      colour: colours.accent,
-    };
-  },
-
-  // A dune buggy's whip at the back left: a dark rod on a coiled spring
-  // in the accent colour, swept back as if by the wind, with a ball on
-  // top and a swallowtail pennant streaming back from it, rippling.
-  antenna({ robot, shape, materials, colours }) {
-    const { controller } = robot.places;
-    const { coil, height, sweep } = WHIP;
-    // On the lid's corner, behind the dark top.
-    const x = -(controller.width / 2 - 1.45);
-    const z = controller.length / 2 - 1.6;
-    const mountRadius = 0.5;
-    const mountBottom = lidHeight(robot, Array.from({ length: 8 }, (_, i) => {
-      const angle = (i / 8) * 2 * Math.PI;
-      return [x + mountRadius * Math.cos(angle), z + mountRadius * Math.sin(angle)];
-    }));
-    const coilBottom = lidHeight(robot, [[x, z]]) + 0.2;
-    const mountHeight = coilBottom - mountBottom;
-    robot.object.add(mesh(
-      new THREE.CylinderGeometry(0.45, mountRadius, mountHeight, 12), materials.dark,
-      x, mountBottom + mountHeight / 2, z,
-    ));
-    const coilTop = coilBottom + coil.height;
-    const turns = [];
-    const steps = coil.turns * 12;
-    for (let i = 0; i <= steps; i++) {
-      const angle = (i / steps) * coil.turns * 2 * Math.PI;
-      turns.push(new THREE.Vector3(
-        x + coil.radius * Math.cos(angle),
-        coilBottom + (i / steps) * coil.height,
-        z + coil.radius * Math.sin(angle),
-      ));
-    }
-    const spring = new THREE.CatmullRomCurve3(turns);
-    robot.object.add(mesh(new THREE.TubeGeometry(spring, steps * 2, coil.wire, 5), materials.accent));
-    robot.object.add(mesh(
-      new THREE.CylinderGeometry(0.12, 0.12, coil.height, 6), materials.dark,
-      x, (coilBottom + coilTop) / 2, z,
-    ));
-
-    const whip = new THREE.QuadraticBezierCurve3(
-      new THREE.Vector3(x, coilTop, z),
-      new THREE.Vector3(x, coilTop + 0.7 * height, z),
-      new THREE.Vector3(x, coilTop + height, z + sweep),
-    );
-    robot.object.add(mesh(new THREE.TubeGeometry(whip, 32, 0.1, 6), materials.dark));
-    robot.object.add(mesh(
-      new THREE.SphereGeometry(0.32, 12, 8), materials.accent, ...whip.getPoint(1).toArray(),
-    ));
-
-    // The pennant, along the whip's top from `WHIP.flagFrom` of the way
-    // up to just under the ball, as long as the robot's outline leaves
-    // it at the top.
-    const flagTo = 0.97;
-    const length = shape.length_cm / 2 - 0.4 - whip.getPoint(flagTo).z;
-    const luff = whip.getLength() * (flagTo - WHIP.flagFrom);
-    const canvas = paintedCanvas({ length, height: luff }, (context) => {
-      context.fillStyle = canvasColour(colours.accent);
-      context.fillRect(0, 0, length, luff);
-      // Chevrons pointing back.
-      context.fillStyle = canvasColour(colours.trim);
-      for (const from of [0.18, 0.4]) {
-        const s = from * length;
-        const width = 0.45;
-        const point = 0.9;
-        context.beginPath();
-        context.moveTo(s, 0);
-        context.lineTo(s + width, 0);
-        context.lineTo(s + width + point, luff / 2);
-        context.lineTo(s + width, luff);
-        context.lineTo(s, luff);
-        context.lineTo(s + point, luff / 2);
-        context.closePath();
-        context.fill();
-      }
-      // The sleeve round the whip.
-      context.fillStyle = canvasColour(colours.dark);
-      context.fillRect(0, 0, 0.3, luff);
-    });
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 4;
-    const flag = new THREE.PlaneGeometry(1, 1, 24, 4);
-    const position = flag.getAttribute('position');
-    const uv = flag.getAttribute('uv');
-    for (let i = 0; i < position.count; i++) {
-      const v = uv.getY(i);
-      // Its end notched between its tails, halfway up, on a row of points.
-      const u = uv.getX(i) * (0.7 + 0.3 * Math.abs(2 * v - 1));
-      uv.setX(i, u);
-      const point = whip.getPoint(WHIP.flagFrom + v * (flagTo - WHIP.flagFrom));
-      point.x += WHIP.ripple * u * Math.sin(2.5 * Math.PI * u);
-      point.y -= 0.6 * u * u;
-      point.z += u * length;
-      position.setXYZ(i, point.x, point.y, point.z);
-    }
-    flag.computeVertexNormals();
-    robot.object.add(mesh(twoSided(flag), new THREE.MeshLambertMaterial({ map: texture })));
-  },
-
-  // A supercar's rear: a tail behind the controller block in the body's
-  // colour, louvred on top, with two big hexagonal exhaust tips through
-  // a dark panel on its back, and a diffuser's fins under it. Nothing
-  // runs across the back in the accent colour, which would look like a
-  // light.
-  exhausts({ robot, materials }) {
-    const { controller, lights } = robot.places;
-    const { width, bevel, tipRadius, tipOut } = SUPERCAR;
-    // The tail's side, in z, y: from inside the controller, far enough
-    // for its rounded corners to meet the tail's edges, to the tail's
-    // back, flat on top, where the bevel raises it to `LIGHT_CLEARANCE`
-    // under the back light strip.
-    const inside = controller.length / 2 - 1.8;
-    const front = controller.length / 2 - 0.5;
-    const back = front + SUPERCAR.length;
-    const bottom = controller.bottom + 0.1;
-    const top = lights.bottom - LIGHT_CLEARANCE - bevel;
-    const profile = new THREE.Shape();
-    profile.moveTo(inside, bottom);
-    profile.lineTo(back, bottom);
-    profile.lineTo(back, top);
-    profile.lineTo(inside, top);
-    profile.closePath();
-    robot.object.add(mesh(alongX(profile, width - 2 * bevel, bevel), materials.body));
-    // The bevel stands the tail's faces `bevel` off `profile`.
-    const backFace = back + bevel;
-
-    // Louvres across the engine cover.
-    const louvre = new THREE.BoxGeometry(width - 2, 0.15, 0.35);
-    for (const share of [0.3, 0.5, 0.7]) {
-      robot.object.add(mesh(
-        louvre, materials.dark, 0, top + bevel + 0.05, front + share * (back - front),
-      ));
-    }
-
-    // The dark panel on the back, and the tips through it.
-    const panelHeight = top - bottom;
-    robot.object.add(mesh(
-      new THREE.BoxGeometry(width - 0.6, panelHeight, 0.1), materials.panel,
-      0, (bottom + top) / 2, backFace + 0.05,
-    ));
-    const tipY = (bottom + top) / 2 + 0.1;
-    const tipX = width / 2 - tipRadius - 0.45;
-    // Hexagons, turned so that, laid along z, their top and bottom are
-    // flat.
-    const hexagon = (radius, length, open) =>
-      new THREE.CylinderGeometry(radius, radius, length, 6, 1, open).rotateY(Math.PI / 6);
-    const tipLength = tipOut + 0.6;
-    for (const x of [-tipX, tipX]) {
-      const tip = new THREE.Group();
-      tip.position.set(x, tipY, backFace + tipOut - tipLength / 2);
-      // Built around y, then laid along z, +y pointing back.
-      tip.rotation.x = Math.PI / 2;
-      tip.add(mesh(hexagon(tipRadius, tipLength, true), materials.body));
-      // Its lining, turned to face in.
-      const lining = hexagon(tipRadius - 0.08, tipLength, true).scale(-1, 1, 1);
-      lining.computeVertexNormals();
-      tip.add(mesh(lining, materials.panel));
-      tip.add(mesh(hexagon(tipRadius + 0.12, 0.3, true), materials.accent, 0, tipLength / 2 - 0.15, 0));
-      // The mouth, deep inside.
-      tip.add(mesh(hexagon(tipRadius - 0.1, 0.05, false), materials.panel, 0, -tipLength / 2 + 0.3, 0));
-      robot.object.add(tip);
-      // The accent band's end, round the open mouth, its corners lined
-      // up with the tip's.
-      robot.object.add(mesh(
-        new THREE.RingGeometry(tipRadius - 0.08, tipRadius + 0.12, 6, 1, 0), materials.accent,
-        x, tipY, backFace + tipOut,
-      ));
-    }
-
-    // The diffuser's fins, deepest at the back.
-    const fin = new THREE.Shape();
-    fin.moveTo(front + 0.5, bottom);
-    fin.lineTo(back, bottom);
-    fin.lineTo(back, bottom - SUPERCAR.finDepth);
-    fin.closePath();
-    const fins = SUPERCAR.fins;
-    for (let i = 0; i < fins; i++) {
-      const x = (i / (fins - 1) - 0.5) * (width - 1.4);
-      robot.object.add(mesh(alongX(fin, 0.25, 0), materials.dark, x, 0, 0));
-    }
-  },
-
-  // Twin jet engine pods over the back, behind the dark top, joined by a
-  // wing on a swept pylon. Seen from behind, the pods sit either side of
-  // the name on the top, and from above, clear of it and the arrow.
-  afterburner({ robot, shape, materials }) {
-    const { controller, top } = robot.places;
-    const { radius, rise, ringTube } = AFTERBURNER;
-    const front = top.z + top.length / 2 + ringTube + 0.2;
-    const back = shape.length_cm / 2 - 0.3;
-    const y = top.y + rise;
-    const x = AFTERBURNER.apart / 2;
-    for (const side of [-1, 1]) {
-      // The fans turn opposite ways.
-      const pod = jetPod(robot, materials, front, back, side);
-      pod.position.set(side * x, y, 0);
-      robot.object.add(pod);
-    }
-
-    const wing = { y: y - radius + 0.4, thickness: 0.3, front: front + 1.2, back: front + 3.6 };
-    robot.object.add(mesh(
-      new THREE.BoxGeometry(2 * x, wing.thickness, wing.back - wing.front), materials.dark,
-      0, wing.y, (wing.front + wing.back) / 2,
-    ));
-    // The pylon, swept back from inside the lid, behind the dark top, up
-    // to the wing.
-    const below = wing.y - wing.thickness / 2 + 0.05;
-    const pylon = new THREE.Shape();
-    const foot = [top.z + top.length / 2 + 0.1, controller.length / 2 - 0.5];
-    const footY = top.y - 0.5;
-    pylon.moveTo(foot[0], footY);
-    pylon.lineTo(foot[1], footY);
-    pylon.lineTo(wing.back - 0.4, below);
-    pylon.lineTo(wing.front + 0.3, below);
-    pylon.closePath();
-    robot.object.add(mesh(alongX(pylon, 0.6, 0), materials.dark));
-  },
-
-  // A dragon's bat wings, raised in a V from either side of the dark top
-  // and swept back: skin in the accent colour, scalloped between dark
-  // finger bones, with an ivory claw at each wrist: not the trim, which
-  // in some schemes, at the wing's top, looks like a light. Seen from
-  // behind or above, the name on the top shows between them.
-  wings({ robot, shape, materials }) {
-    const { controller, top } = robot.places;
-    const { tilt, joints, fingers, trailing } = WINGS;
-    // Each wing's plane leans `tilt` out from upright, from its root
-    // beside the dark top, up to the robot's outline.
-    const rootX = top.width / 2 + 0.2;
-    // Inside the lid, which its root's bone stands out of.
-    const rootY = top.y - 0.5;
-    const span = (shape.width_cm / 2 - WINGS.margin - rootX) / Math.sin(tilt);
-    const front = top.z - 1;
-    const back = shape.length_cm / 2 - WINGS.margin;
-    const z = (s) => front + s * (back - front);
-    // In the wing's plane: `[s, h]`, as `WINGS` gives them, as cm.
-    const flat = ([s, h]) => new THREE.Vector2(z(s), h * span);
-    for (const side of [-1, 1]) {
-      // A point of the wing's plane, in cm as `flat` gives it, in the
-      // robot's frame.
-      const lean = (along, up) => new THREE.Vector3(
-        side * (rootX + up * Math.sin(tilt)), rootY + up * Math.cos(tilt), along,
-      );
-      const place = (point) => lean(...flat(point).toArray());
-
-      const outline = new THREE.Shape();
-      outline.moveTo(...flat(joints.shoulder).toArray());
-      outline.lineTo(...flat(joints.wrist).toArray());
-      const tips = [...fingers, trailing];
-      outline.lineTo(...flat(tips[0]).toArray());
-      // Each scallop sags towards the wrist.
-      for (let i = 1; i < tips.length; i++) {
-        const [from, to] = [flat(tips[i - 1]), flat(tips[i])];
-        const sag = from.clone().add(to).multiplyScalar(0.5).lerp(flat(joints.wrist), WINGS.sag);
-        outline.quadraticCurveTo(sag.x, sag.y, to.x, to.y);
-      }
-      outline.closePath();
-      const skin = new THREE.ShapeGeometry(outline, 10);
-      const position = skin.getAttribute('position');
-      for (let i = 0; i < position.count; i++) {
-        position.setXYZ(i, ...lean(position.getX(i), position.getY(i)).toArray());
-      }
-      skin.computeVertexNormals();
-      robot.object.add(mesh(twoSided(skin), materials.accent));
-
-      const bone = (points, radius) => robot.object.add(mesh(
-        new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map(place)), 16, radius, 6),
-        materials.dark,
-      ));
-      bone([joints.shoulder, joints.elbow, joints.wrist], WINGS.armRadius);
-      for (const finger of fingers) bone([joints.wrist, finger], WINGS.fingerRadius);
-      robot.object.add(mesh(
-        new THREE.SphereGeometry(2 * WINGS.armRadius, 10, 8), materials.dark,
-        ...place(joints.shoulder).toArray(),
-      ));
-      const wrist = place(joints.wrist);
-      const thumb = place(joints.thumb);
-      const claw = mesh(
-        new THREE.ConeGeometry(WINGS.armRadius, wrist.distanceTo(thumb), 8),
-        new THREE.MeshLambertMaterial({ color: WINGS.claw }),
-      );
-      claw.position.copy(wrist).lerp(thumb, 0.5);
-      claw.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), thumb.sub(wrist).normalize());
-      robot.object.add(claw);
-    }
-  },
-};
-
-// The `antenna` topper, in cm: its spring's radius, turns, height and
-// wire's radius; how far its whip's tip is above the spring and behind
-// it; how far up the whip, as a share of its length, the pennant
-// starts; and how far its tail ripples either side.
-const WHIP = {
-  coil: { radius: 0.34, turns: 7, height: 2.2, wire: 0.1 },
-  height: 10, sweep: 3.2, flagFrom: 0.45, ripple: 0.5,
-};
-
-// The `exhausts` topper, in cm: the tail's width across, its length
-// back from inside the controller, and the bevel on its edges; each
-// tip's radius, corner to corner, and how far it stands out of the
-// tail; and the diffuser's fins, and how far below the tail they reach
-// at the back.
-const SUPERCAR = {
-  width: 7.2, length: 4.3, bevel: 0.15,
-  tipRadius: 1.1, tipOut: 0.8,
-  fins: 5, finDepth: 2.8,
-};
-
-// The `afterburner` topper: each pod's radius, how far its axis is above
-// the robot's top, and how far apart the two axes are, in cm; its intake
-// ring's thickness, in cm; its fan's blades, an odd number so it never
-// looks the same a half turn on; its nozzle's length, in cm; and the
-// fan's turns for each of the wheels'.
-const AFTERBURNER = {
-  radius: 1.4, rise: 2.8, apart: 8.46, ringTube: 0.3, blades: 7, nozzleLength: 1.8, fanRatio: 4,
-};
-
-// Returns one of the `afterburner` topper's pods, in a group whose
-// origin is on its axis, which runs along z from `front` to `back`: an
-// intake ring in the accent colour, a fan inside that spins as the
-// robot drives, `spin` (-1 or 1) choosing which way, and a nozzle of
-// petals, dark inside. Registers the fan in `robot.spinners`.
-function jetPod(robot, materials, front, back, spin) {
-  const { radius, ringTube, blades, nozzleLength } = AFTERBURNER;
-  const pod = new THREE.Group();
-  // Round parts here are built around y, then laid along z, their +y
-  // pointing back.
-  const alongZ = (geometry, z) => geometry.rotateX(Math.PI / 2).translate(0, 0, z);
-
-  pod.add(mesh(new THREE.TorusGeometry(radius, ringTube, 8, SEGMENTS), materials.accent, 0, 0, front));
-  const bodyFront = front + ringTube / 2;
-  const bodyBack = back - nozzleLength;
-  pod.add(mesh(alongZ(
-    new THREE.CylinderGeometry(radius - 0.18, radius - 0.04, bodyBack - bodyFront, 12),
-    (bodyFront + bodyBack) / 2,
-  ), materials.body));
-  // The intake's dark back, facing forward.
-  const hole = radius - ringTube;
-  const intake = mesh(new THREE.CircleGeometry(hole, SEGMENTS), materials.panel, 0, 0, bodyFront - 0.02);
-  intake.rotation.y = Math.PI;
-  pod.add(intake);
-
-  // The fan: blades in the mark's colour, which shows on the panel's,
-  // round a spinner in the accent colour.
-  const fan = new THREE.Group();
-  fan.position.z = front - 0.08;
-  const spinner = 0.3 * hole;
-  const bladeFrom = 0.8 * spinner;
-  const bladeTo = hole - 0.1;
-  const blade = new THREE.BoxGeometry(0.3, bladeTo - bladeFrom, 0.08);
-  for (let i = 0; i < blades; i++) {
-    const pivot = new THREE.Group();
-    pivot.rotation.z = (i / blades) * 2 * Math.PI;
-    const part = mesh(blade, materials.mark, 0, (bladeFrom + bladeTo) / 2, 0);
-    // Pitched, as a fan's blades are.
-    part.rotation.y = spin * 0.6;
-    pivot.add(part);
-    fan.add(pivot);
+// Bends `plane`, a `THREE.PlaneGeometry`: each point's place in its
+// painting is what `paintedAt(u, v)` makes of its own `u` and `v`, and it
+// goes where `placeAt` puts that.
+function bend(plane, paintedAt, placeAt) {
+  const [position, uv] = [plane.getAttribute('position'), plane.getAttribute('uv')];
+  for (let i = 0; i < position.count; i++) {
+    const [u, v] = paintedAt(uv.getX(i), uv.getY(i));
+    uv.setXY(i, u, v);
+    position.setXYZ(i, ...placeAt(u, v).toArray());
   }
-  fan.add(mesh(
-    alongZ(new THREE.ConeGeometry(spinner, 2 * spinner, 8), 0).rotateX(Math.PI),
-    materials.accent, 0, 0, 0,
-  ));
-  pod.add(fan);
-  robot.spinners.push({ object: fan, ratio: spin * AFTERBURNER.fanRatio });
-
-  // The nozzle: petals narrowing to the back, dark and the body's
-  // colour in turn, round a dark throat. Not the trim's, which in some
-  // schemes looks like fire or a glow.
-  const petals = 8;
-  for (let i = 0; i < petals; i++) {
-    const petal = new THREE.CylinderGeometry(
-      radius - 0.5, radius - 0.18, nozzleLength, 1, 1, true,
-      (i / petals) * 2 * Math.PI, (2 * Math.PI) / petals,
-    );
-    const material = i % 2 ? materials.body : materials.dark;
-    pod.add(mesh(alongZ(petal, bodyBack + nozzleLength / 2), material));
-  }
-  const throat = new THREE.CircleGeometry(radius - 0.22, SEGMENTS);
-  pod.add(mesh(throat, materials.panel, 0, 0, bodyBack + 0.05));
-  return pod;
+  plane.computeVertexNormals();
 }
 
-// The `wings` topper: how far each wing's plane leans out from upright,
-// in radians; how far inside the robot's outline it keeps, in cm; and
-// its points, `[s, h]`: `s` from the wing's front, beside the dark top,
-// to its back, at the robot's outline, and `h` from its root to its
-// tip, in shares. The skin runs from the shoulder to the wrist, out to
-// the fingers' tips and down to `trailing`, each scallop between them
-// sagging `sag` of the way to the wrist. Its arm's and fingers' radii,
-// in cm, and its claws' colour.
-const WINGS = {
-  tilt: 0.7, margin: 0.3, sag: 0.3,
-  joints: { shoulder: [0.25, 0], elbow: [0.5, 0.42], wrist: [0.15, 0.88], thumb: [0.04, 0.98] },
-  fingers: [[0.8, 1], [0.98, 0.6], [0.88, 0.22]],
-  trailing: [0.47, 0],
-  armRadius: 0.22, fingerRadius: 0.1, claw: '#e6dcc3',
-};
+// Returns a skin through `rings`, each a closed loop of as many points,
+// facing out, its faces flat unless `smooth`, and its ends closed unless
+// `open`. With `paintedAt`, `paintedAt(point, corner)` is each point's
+// `[u, v]`, `corner` counting round its ring to as many as it has.
+function loft(rings, { smooth = false, open = false, paintedAt = null } = {}) {
+  const count = rings[0].length;
+  const [positions, uvs, index] = [[], [], []];
+  const put = (at, corner) => {
+    positions.push(at.x, at.y, at.z);
+    if (paintedAt) uvs.push(...paintedAt(at, corner));
+  };
+  for (const ring of rings) {
+    for (let j = 0; j <= count; j++) put(ring[j % count], j);
+  }
+  const corner = (i, j) => i * (count + 1) + j;
+  for (let i = 0; i + 1 < rings.length; i++) {
+    for (let j = 0; j < count; j++) {
+      index.push(
+        corner(i, j), corner(i + 1, j), corner(i + 1, j + 1),
+        corner(i, j), corner(i + 1, j + 1), corner(i, j + 1),
+      );
+    }
+  }
+  if (!open) {
+    for (const [ring, order] of [[rings[0], [0, 1]], [rings.at(-1), [1, 0]]]) {
+      const start = positions.length / 3;
+      ring.forEach(put);
+      for (let j = 1; j + 1 < count; j++) index.push(start, start + j + order[0], start + j + order[1]);
+    }
+  }
+  // Its volume is negative where its faces face in, as they do for rings
+  // that go round the other way. It's measured from its middle, where an
+  // open one's missing ends count for less than its sides.
+  const middle = new THREE.Vector3();
+  for (const p of rings.flat()) middle.addScaledVector(p, 1 / (rings.length * count));
+  const at = (i) => new THREE.Vector3().fromArray(positions, 3 * i).sub(middle);
+  let volume = 0;
+  for (let i = 0; i < index.length; i += 3) {
+    volume += at(index[i]).dot(at(index[i + 1]).cross(at(index[i + 2])));
+  }
+  if (volume < 0) index.reverse();
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  if (paintedAt) geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(index);
+  const faced = smooth ? geometry : geometry.toNonIndexed();
+  faced.computeVertexNormals();
+  return faced;
+}
+
+// Returns a tube along `curve`, `radius(t)` thick, `t` from 0 at its start
+// to 1 at its end.
+function tube(curve, radius, steps, sides, open = false) {
+  const { normals, binormals } = curve.computeFrenetFrames(steps, false);
+  const rings = Array.from({ length: steps + 1 }, (_, i) => {
+    const middle = curve.getPointAt(i / steps);
+    return Array.from({ length: sides }, (__, j) => {
+      const [x, y] = polar(radius(i / steps), (j / sides) * 2 * Math.PI);
+      return middle.clone().addScaledVector(normals[i], x).addScaledVector(binormals[i], y);
+    });
+  });
+  return loft(rings, { smooth: true, open });
+}
+
+// Returns `geometry`, built around y, with its +y turned to `direction`, a
+// unit vector.
+function turnedTo(geometry, direction) {
+  return geometry.applyQuaternion(
+    new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction),
+  );
+}
+
+// Returns a cone with its base's middle at `from` and its point at `to`.
+function cone(from, to, radius) {
+  const away = to.clone().sub(from);
+  const long = away.length();
+  return turnedTo(
+    new THREE.ConeGeometry(radius, long, 6).translate(0, long / 2, 0), away.normalize(),
+  ).translate(from.x, from.y, from.z);
+}
+
+// Returns one of the `spoiler` topper's blades, `chord` cm from front to
+// back in the middle, and less by the share `taper` at the tips; from z =
+// `front`, its flat middle's top at height `y`, `thick` cm thick; swept
+// back and up to its tips.
+function wingBlade(front, chord, y, thick, taper) {
+  const { tip, flat, painting } = FANG_WING;
+  const right = [flat, 5.5, 6.9, 8, tip];
+  const profile = [[0, 0.35], [0.12, 1], [0.8, 1], [1, 0.75], [1, 0.45], [0.5, -0.2], [0.12, -0.1]];
+  return loft([...right.map((x) => -x).reverse(), ...right].map((x) => {
+    const t = (Math.abs(x) - flat) / (tip - flat);
+    const from = front + 2.7 * t ** 1.3;
+    const top = y - 1.5 * Math.sin(Math.PI * Math.min(0.8 * t, 1)) + 2.2 * t ** 2.2;
+    return profile.map(([along, up]) => (
+      point(x, top + (up - 1) * thick, from + along * chord * (1 - taper * t))
+    ));
+  }), {
+    paintedAt: ({ x, z }) => [x / painting.length + 0.5, (painting.back - z) / painting.height],
+  });
+}
+
+// Returns the `spoiler` topper's end plate, in z, y, for a wing whose top
+// is at `wingY`, each edge moved in by about `inset` cm.
+function fang(inset, wingY) {
+  const shape = new THREE.Shape();
+  shape.moveTo(8.1 + 1.6 * inset, wingY - 1.6 + inset);
+  shape.quadraticCurveTo(9.8 + inset, wingY + 1.6, 14.2 - 1.5 * inset, wingY + 4.3 - 2.2 * inset);
+  shape.quadraticCurveTo(12.6 - inset, wingY + 1.6, 13.9 - 1.4 * inset, wingY - 1.2 + 0.4 * inset);
+  shape.quadraticCurveTo(
+    12.2 - 0.6 * inset, wingY - 2.2 + 0.3 * inset, 11.4 - 0.5 * inset, wingY - 4 + 2 * inset,
+  );
+  shape.quadraticCurveTo(10.4, wingY - 1.8 + inset, 8.1 + 1.6 * inset, wingY - 1.6 + inset);
+  return shape;
+}
+
+// Returns one of the `spoiler` topper's necks, in z, y, with a hole through
+// it, from the lid at `footY` to under a wing whose top is at `wingY`.
+function swanNeck(footY, wingY) {
+  const neck = new THREE.Shape();
+  neck.moveTo(3.6, footY);
+  neck.lineTo(6.1, footY);
+  neck.quadraticCurveTo(6.6, footY + 2, 9.9, wingY - 0.35);
+  neck.lineTo(7.7, wingY - 0.35);
+  neck.quadraticCurveTo(4.6, footY + 2.6, 3.6, footY);
+  const hole = new THREE.Path();
+  hole.moveTo(5, footY + 0.6);
+  hole.lineTo(5.6, footY + 0.6);
+  hole.quadraticCurveTo(6.2, footY + 1.9, 7.3, wingY - 1.4);
+  hole.quadraticCurveTo(5.4, footY + 2, 5, footY + 0.6);
+  neck.holes.push(hole);
+  return neck;
+}
+
+// Returns one of the `exhausts` topper's exhausts, its middle at `x`, `y`:
+// hexagonal steps in `materials`, each smaller than the last and turned
+// further, by `turn`, 1 or -1. It looks deep, but is flat, on a collar of
+// `collarMaterial` that stands out of the tail.
+function twistingExhaust(x, y, turn, materials, collarMaterial) {
+  const exhaust = new THREE.Group();
+  exhaust.position.set(x, y, 0);
+  const step = (k) => hexagon(TAIL.radius * 0.83 ** k, Math.PI / 6 + 0.2 * k * turn);
+  const collar = [[1.14, 12.3], [1.14, 13.15], [1, 13.3]].map(([size, z]) => (
+    step(0).map(([a, b]) => point(size * a, size * b, z))
+  ));
+  exhaust.add(mesh(loft(collar), collarMaterial));
+  materials.forEach((material, k) => {
+    const shape = outline(step(k));
+    shape.holes.push(outline(step(k + 1)));
+    exhaust.add(mesh(new THREE.ShapeGeometry(shape), material, 0, 0, 13.32 + 0.02 * k));
+  });
+  return exhaust;
+}
+
+// Returns the `afterburner` topper's right engine, its front's middle at
+// the origin and its back towards +z: `still`, and a group for each of
+// `JET.turns`, which turns about its own z axis.
+function jetEngine(materials, colours) {
+  const { length, cowlLength, sides, cowlSides } = JET;
+  const steel = partMaterial('accent', STEEL);
+  const { black, pale } = schemeShades(colours);
+  const cowl = paintedMaterial(
+    { length: 2 * Math.PI, height: cowlLength }, (context) => paintCowl(context, colours), 80,
+  );
+  const petal = paintedMaterial(
+    { length: 1, height: 1 }, (context) => paintPetal(context, colours), 192,
+  );
+  const still = new THREE.Group();
+  const add = (geometry, material, z = 0) => still.add(mesh(geometry, material, 0, 0, z));
+  // The point `r` out from the axis, `angle` round it from the top towards
+  // the robot's right, and `z` back.
+  const at = (r, angle, z) => point(r * Math.sin(angle), r * Math.cos(angle), z);
+  const ring = (count, r, z, teeth = 0) => Array.from({ length: count }, (_, i) => (
+    at(r, (i / count) * 2 * Math.PI, z + (i % 2) * teeth)
+  ));
+  // Round parts, built around y, laid along z, their +y pointing back.
+  const pipe = (back, front, long) =>
+    new THREE.CylinderGeometry(back, front, long, sides, 1, true).rotateX(Math.PI / 2);
+  // One seen from inside.
+  const lining = (back, front, long) => {
+    const geometry = pipe(back, front, long).scale(-1, 1, 1);
+    geometry.computeVertexNormals();
+    return geometry;
+  };
+  const spike = (radius, long) => new THREE.ConeGeometry(radius, long, 10, 1, true);
+
+  // The cowls, their saw teeth facing each other across the bare engine.
+  for (const rings of [
+    [[1.45, 0], [1.68, 0.4], [1.86, 1.5], [1.9, 3], [1.86, 4.3, 0.75]],
+    [[1.72, 7.4, -0.75], [1.62, 8.6], [1.5, 9.7]],
+  ]) {
+    add(loft(rings.map((sizes) => ring(cowlSides, ...sizes)), {
+      smooth: true, open: true, paintedAt: ({ z }, corner) => [corner / cowlSides, z / cowlLength],
+    }), cowl);
+  }
+  add(new THREE.TorusGeometry(1.44, 0.2, 5, sides), materials.accent);
+
+  // The bare engine: ribs round a dark core, and pipes along it.
+  const rib = (inner, outer, z) => loft(
+    [[inner, z - 0.2], [outer, z], [inner, z + 0.2]].map(([r, along]) => ring(sides, r, along)),
+    { smooth: true, open: true },
+  );
+  add(pipe(1.3, 1.3, 4.4), black, 6);
+  [4.95, 5.5, 6.05, 6.6].forEach((z, i) => {
+    add(rib(1.29, 1.56, z), i === 1 ? materials.trim : materials.accent);
+  });
+  for (const [angle, material] of [
+    [-0.8, steel], [0.5, steel], [0.85, materials.trim], [1.75, steel], [2.1, steel],
+  ]) {
+    const along = new THREE.CatmullRomCurve3(
+      [[1.6, 4.1], [1.8, 4.9], [1.86, 5.8], [1.74, 6.7], [1.55, 7.4]].map(([r, z]) => at(r, angle, z)),
+    );
+    add(tube(along, () => 0.14, 4, 5, true), material);
+  }
+
+  // The intake and the nozzle, each with a dark floor; the spikes in their
+  // middles are round, so they needn't turn.
+  add(lining(1.2, 1.42, 1.2), materials.dark, 0.6);
+  add(new THREE.CircleGeometry(1.3, 12).rotateY(Math.PI), black, 1);
+  add(spike(0.45, 0.9).rotateX(-Math.PI / 2), materials.trim, 0.2);
+  add(rib(1.5, 1.76, 9.35), materials.trim);
+  add(lining(1.2, 1.48, 2.6), materials.dark, length - 1.65);
+  add(new THREE.CircleGeometry(1.38, 12), black, length - 1.9);
+  add(spike(0.42, 1.1).rotateX(Math.PI / 2), steel, length - 1.05);
+  const nozzle = [
+    { turn: 0, from: 9.3, to: length - 0.55, wide: 1.6, narrow: 1.42, inside: false },
+    { turn: 0.5, from: 10, to: length, wide: 1.42, narrow: 1.18, inside: true },
+  ];
+  for (const row of nozzle) {
+    for (let i = 0; i < JET.petals; i++) {
+      add(nozzlePetal(row, (r, across, z) => (
+        at(r, ((i + row.turn + across) / JET.petals) * 2 * Math.PI, z)
+      )), petal);
+    }
+  }
+
+  // A fin on top, leaning out, and one out to the side; and a scoop ahead of
+  // the top one. Each is drawn in z, y, standing on the engine.
+  const standing = (angle, r, x, layers) => {
+    const part = new THREE.Group();
+    part.position.set(r * Math.sin(angle) + x, r * Math.cos(angle), 0);
+    part.rotation.z = -angle;
+    for (const [points, thick, material] of layers) {
+      part.add(mesh(alongX(outline(points), thick, 0), material));
+    }
+    still.add(part);
+  };
+  const lean = 0.32;
+  const fin = (root, chord, tall, sweep) => {
+    const layer = (inset) => [
+      [root + 1.9 * inset, 0.4 * inset], [root + sweep + 0.7 * inset, tall - inset],
+      [root + sweep + 0.42 * chord - 0.5 * inset, tall - inset], [root + chord - 0.7 * inset, 0.4 * inset],
+    ];
+    const stripe = [
+      [root + 0.62 * sweep + 0.35, 0.62 * tall], [root + 0.72 * sweep + 0.35, 0.72 * tall],
+      [root + 0.45 * sweep + 0.62 * chord, 0.72 * tall], [root + 0.4 * sweep + 0.66 * chord, 0.62 * tall],
+    ];
+    return [
+      [layer(0), 0.16, black], [layer(0.16), 0.26, materials.accent], [layer(0.55), 0.34, black],
+      [stripe, 0.4, materials.trim],
+    ];
+  };
+  standing(lean, 1.45, 0, fin(6.8, 3.6, 3.5, 2.6));
+  standing(1.75, 1.45, 0, fin(6.9, 3, 1.75, 1.8));
+  standing(lean, 1.75, 0, [
+    [[[1.6, 0], [1.4, 0.62], [2.2, 0.62], [4, 0]], 0.9, materials.accent],
+    [[[1.33, 0.1], [1.22, 0.52], [1.6, 0.52], [1.6, 0.1]], 0.75, black],
+  ]);
+
+  const turning = (geometry, material, z) => {
+    const part = new THREE.Group();
+    part.position.z = z;
+    part.add(mesh(geometry, material));
+    return part;
+  };
+  return {
+    still,
+    fan: turning(fanBlades(11, 0.35, 1.32, 0.55), pale, 0.55),
+    turbine: turning(fanBlades(9, 0.3, 1.05, -0.6), materials.accent, length - 1.5),
+  };
+}
+
+// Returns a petal of a nozzle's row: from z = `from`, `wide` out, to `to`,
+// `narrow` out, its corners where `at(r, across, z)` puts them, `across`
+// from 0 at the petal's one side to 1 at its other. Only what shows: its
+// outside, the edges of its tip and, with `inside`, its tip's inner face.
+function nozzlePetal({ from, to, wide, narrow, inside }, at) {
+  const middle = from + 0.45 * (to - from);
+  const corners = [
+    [wide, 0.03, from], [wide, 0.97, from], [wide, 0.95, middle],
+    [narrow, 0.8, to], [narrow, 0.2, to], [wide, 0.05, middle],
+  ];
+  const outer = corners.map(([r, across, z]) => at(r, across, z));
+  const inner = corners.map(([r, across, z]) => at(r - 0.14, across, z));
+  const [positions, uvs] = [[], []];
+  // A quad through `face`, each `[side, corner]`.
+  const put = (face) => {
+    for (const k of [0, 1, 2, 0, 2, 3]) {
+      const [side, i] = face[k];
+      positions.push(...side[i].toArray());
+      uvs.push((corners[i][2] - from) / (to - from), corners[i][1]);
+    }
+  };
+  const quad = (side, order) => put(order.map((i) => [side, i]));
+  quad(outer, [0, 5, 2, 1]);
+  quad(outer, [5, 4, 3, 2]);
+  for (const [i, j] of [[2, 3], [3, 4], [4, 5]]) put([[outer, j], [inner, j], [inner, i], [outer, i]]);
+  if (inside) quad(inner, [5, 2, 3, 4]);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+// Returns `count` fan blades in x, y, from `inner` to `outer` cm out, each
+// pitched by `twist` radians, as one part with no thickness.
+function fanBlades(count, inner, outer, twist) {
+  const [positions, index] = [[], []];
+  for (let i = 0; i < count; i++) {
+    const [cos, sin] = polar(1, (i / count) * 2 * Math.PI);
+    const start = positions.length / 3;
+    for (const t of [0, 0.5, 1]) {
+      for (const edge of [-0.21, 0.21]) {
+        const w = edge * (0.6 + 0.9 * t);
+        const x = w * Math.cos(twist) + 0.35 * t * t * Math.sign(twist);
+        const y = inner + t * (outer - inner);
+        positions.push(x * cos - y * sin, x * sin + y * cos, w * Math.sin(twist));
+      }
+    }
+    for (const k of [start, start + 2]) index.push(k, k + 1, k + 3, k, k + 3, k + 2);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(index);
+  geometry.computeVertexNormals();
+  return twoSided(geometry);
+}
+
+// Paints the `spoiler` topper's wing, seen from above, its back edge at the
+// bottom: the accent colour, with slashes swept out to its tips.
+function paintFangWing(context, { accent, trim }) {
+  const { length, height, back } = FANG_WING.painting;
+  context.fillStyle = canvasColour(accent);
+  context.fillRect(0, 0, length, height);
+  for (const side of [-1, 1]) {
+    // `[x, z]`s on the robot's right, on this side.
+    const at = (points) => points.map(([x, z]) => [length / 2 + side * x, back - z]);
+    fillShape(context, at([[4.5, 6], [5.5, 9.3], [4.9, 14.5], [10, 14.5], [10, 6]]), BLACK);
+    for (let i = 0; i < 5; i++) {
+      const [x, from, bent] = [5.1 + 0.93 * i, 7 + 0.3 * i, 10.6 + 0.25 * i];
+      const colour = i === 1 ? trim : accent;
+      const slash = at([
+        [x + 0.12, from], [x + 0.66, from], [x + 1.75, bent],
+        [x + 0.95, 14.4], [x + 0.5, 14.4], [x + 1, bent],
+      ]);
+      fillShape(context, slash, colour);
+      strokeLine(context, slash.slice(1, 4), 0.13, lighter(colour, 0.6));
+    }
+    strokeLine(context, at([[4.25, 6], [5.2, 9.3], [4.6, 14.5]]), 0.14, trim);
+  }
+}
+
+// Paints the `antenna` topper's flag, `FLAG.painting`'s size, the whip on its
+// left: a processor, its traces fanning out to pads and to the flag's end.
+function paintBoard(context, { accent, trim }) {
+  const board = mixed(darker(accent, 0.86), BLACK, 0.35);
+  context.fillStyle = board;
+  context.fillRect(0, 0, 8, 6);
+  // Copper under it, as a faint grid of vias.
+  for (let x = 0.75; x < 8; x += 0.4) {
+    for (let y = 0.2; y < 6; y += 0.4) fillCircle(context, x, y, 0.035, darker(accent, 0.62));
+  }
+  const [cx, cy, half] = [3.35, 3, 1.2];
+  const pad = (x, y, colour, r = 0.17) => {
+    fillCircle(context, x, y, r, colour);
+    fillCircle(context, x, y, 0.45 * r, BLACK);
+  };
+  const trace = (points, colour, width = 0.1, ends = true) => {
+    strokeLine(context, points, width + 0.12, board);
+    strokeLine(context, points, width, colour);
+    if (ends) pad(...points.at(-1), colour);
+  };
+  const [bright, dim] = [accent, darker(accent, 0.35)];
+  // Off its right, on to the flag's end, where the wires carry on.
+  trace([[cx + half, 3.75], [5.1, 3.75], [5.75, 4.4], [8, 4.4]], bright, 0.12, false);
+  trace([[cx + half, 3.4], [5.3, 3.4], [5.95, 4.05], [8, 4.05]], trim, 0.1, false);
+  trace([[cx + half, 3.05], [6, 3.05], [8, 3.05]], bright, 0.12, false);
+  trace([[cx + half, 2.7], [5.6, 2.7], [5.7, 2.6], [6.1, 2.6]], dim);
+  trace([[cx + half, 2.35], [5.1, 2.35], [5.7, 1.75], [8, 1.75]], bright, 0.12, false);
+  trace([[cx + half, 2.05], [4.9, 2.05], [5.55, 1.4], [6.35, 1.4]], trim);
+  // Off its top and bottom.
+  for (const [end, up] of [[1, (y) => y], [-1, (y) => 6 - y]]) {
+    const run = (points, colour, width, ends) =>
+      trace(points.map(([x, y]) => [x, up(y)]), colour, width, ends);
+    run([[2.45, 4.2], [2.45, 4.7], [1.95, 5.2], [1.1, 5.2]], bright);
+    run([[2.8, 4.2], [2.8, 4.95], [2.4, 5.35], [2.4, 5.7]], trim);
+    run([[3.2, 4.2], [3.2, 5.3]], dim);
+    run([[3.6, 4.2], [3.6, 4.85], [4.15, 5.4], [8, 5.4]], bright, 0.12, false);
+    run([[3.95, 4.2], [3.95, 4.55], [4.45, 5.05], [5.3, 5.05]], end > 0 ? trim : dim);
+  }
+  // Off its left.
+  trace([[cx - half, 3.6], [1.75, 3.6], [1.35, 4], [1.35, 4.5]], dim);
+  trace([[cx - half, 3.2], [1.1, 3.2]], bright);
+  trace([[cx - half, 2.8], [1.5, 2.8], [1.15, 2.45]], trim);
+  trace([[cx - half, 2.4], [1.75, 2.4], [1.35, 2], [1.35, 1.5]], bright);
+
+  // Resistors, banded.
+  for (const [x, y] of [[6.4, 4.74], [6.2, 2.16]]) {
+    context.fillStyle = PAPER;
+    context.fillRect(x - 0.4, y - 0.14, 0.8, 0.28);
+    context.fillStyle = canvasColour(trim);
+    context.fillRect(x - 0.2, y - 0.14, 0.1, 0.28);
+    context.fillStyle = canvasColour(accent);
+    context.fillRect(x + 0.05, y - 0.14, 0.1, 0.28);
+  }
+
+  // The processor: pins, its body, and a lid with a hexagonal core.
+  for (let i = 0; i < 8; i++) {
+    const at = -half + 0.15 + (i * (2 * half - 0.3)) / 7;
+    context.fillStyle = STEEL;
+    for (const side of [-1, 1]) {
+      context.fillRect(cx + side * (half + 0.1) - 0.13, cy + at - 0.07, 0.26, 0.14);
+      context.fillRect(cx + at - 0.07, cy + side * (half + 0.1) - 0.13, 0.14, 0.26);
+    }
+  }
+  const square = (h, chop) => [
+    [-h + chop, -h], [h - chop, -h], [h, -h + chop], [h, h - chop],
+    [h - chop, h], [-h + chop, h], [-h, h - chop], [-h, -h + chop],
+  ].map(([x, y]) => [cx + x, cy + y]);
+  fillShape(context, square(half, 0.12), BLACK);
+  fillShape(context, square(half - 0.12, 0.25), accent);
+  fillShape(context, square(half - 0.24, 0.24), darker(accent, 0.5));
+  strokeLine(context, [
+    [cx - 0.94, cy + 0.6], [cx - 0.94, cy + 0.94], [cx + 0.6, cy + 0.94],
+  ], 0.05, lighter(accent, 0.6));
+  const core = (r) => hexagon(r, Math.PI / 6).map(([x, y]) => [cx + x, cy + y]);
+  fillShape(context, core(0.76), BLACK);
+  fillShape(context, core(0.63), trim);
+  fillShape(context, core(0.48), BLACK);
+  // A bolt of lightning in it.
+  fillShape(context, [[0.1, 0.4], [-0.24, -0.06], [-0.03, -0.06], [-0.1, -0.4], [0.24, 0.07], [0.03, 0.07]]
+    .map(([x, y]) => [cx + x, cy + y]), PAPER);
+  fillCircle(context, cx - 0.78, cy - 0.78, 0.08, PAPER);
+
+  // The sleeve, a gold-fingered edge as a card's.
+  context.fillStyle = canvasColour(darker(accent, 0.35));
+  context.fillRect(0, 0, 0.5, 6);
+  context.fillStyle = canvasColour(lighter(accent, 0.45));
+  for (let y = 0.12; y < 6; y += 0.36) context.fillRect(0.16, y, 0.34, 0.2);
+}
+
+// Paints an engine's cowls, unrolled: x round it from the top outwards, in
+// radians, and y from its front back, in cm. Armour plates, behind hazard
+// stripes round the intake.
+function paintCowl(context, { accent, trim, dark, body }) {
+  const all = 2 * Math.PI;
+  const [pale, deep] = [lighter(accent, 0.5), darker(accent, 0.42)];
+  context.fillStyle = canvasColour(accent);
+  context.fillRect(0, 0, all, 10);
+  // Hazard stripes round the intake.
+  context.fillStyle = BLACK;
+  context.fillRect(0, 0, all, 1.05);
+  for (let i = 0; i < 16; i++) {
+    const x = (i / 16) * all;
+    fillShape(context, [
+      [x, 0.12], [x + 0.2, 0.12], [x + 0.36, 0.9], [x + 0.16, 0.9],
+    ], i % 8 === 2 ? trim : accent);
+  }
+  // Plates: two rows round it, half a plate apart, lit along one edge.
+  const row = (from, to, count, shift, chosen) => {
+    const wide = all / count;
+    for (let i = -1; i <= count; i++) {
+      const x = (i + shift) * wide;
+      const plate = (inset) => [
+        [x + inset, from + inset], [x + wide - 0.16 - inset, from + inset],
+        [x + wide - inset, from + 0.22 + inset],
+        [x + wide - inset, to - inset], [x + 0.16 + inset, to - inset], [x + inset, to - 0.22 - inset],
+      ];
+      fillShape(context, plate(0), BLACK);
+      const colour = chosen(i) ?? accent;
+      fillShape(context, plate(0.045), colour);
+      fillShape(context, [
+        [x + 0.09, from + 0.09], [x + wide - 0.2, from + 0.09],
+        [x + wide - 0.26, from + 0.24], [x + 0.09, from + 0.24],
+      ], lighter(colour, 0.55));
+      fillShape(context, [
+        [x + wide - 0.2, from + 0.5], [x + wide - 0.09, from + 0.4], [x + wide - 0.09, to - 0.09],
+        [x + 0.25, to - 0.09], [x + 0.36, to - 0.24], [x + wide - 0.2, to - 0.24],
+      ], darker(colour, 0.42));
+      for (const [a, b] of [[0.17, 0.4], [wide - 0.32, to - from - 0.42]]) {
+        fillCircle(context, x + a, from + b, 0.05, BLACK);
+      }
+    }
+  };
+  row(1.15, 2.75, 7, 0, () => null);
+  row(2.75, 5.2, 7, 0.5, (i) => (i === 1 || i === 4 ? darker(accent, 0.3) : null));
+  // Vents in some, and a slash across the outer side.
+  for (const [x, y] of [[0.95, 3.35], [3.7, 3.35], [5.4, 1.75]]) {
+    for (let k = 0; k < 4; k++) {
+      strokeLine(context, [
+        [x + 0.04 * k, y + 0.27 * k], [x + 0.26, y + 0.13 + 0.27 * k], [x + 0.52 - 0.04 * k, y + 0.27 * k],
+      ], 0.1, BLACK);
+    }
+  }
+  const slash = [[1.12, 5.2], [1.5, 1.1], [1.95, 1.1], [1.75, 2.9], [2.05, 2.9], [1.6, 5.2]];
+  strokeLine(context, [...slash, slash[0], slash[1]], 0.16, BLACK);
+  fillShape(context, slash, trim);
+  fillShape(context, [[1.2, 5.2], [1.56, 1.1], [1.66, 1.1], [1.34, 5.2]], lighter(trim, 0.6));
+
+  // The back cowl: dark, with a chevron band.
+  context.fillStyle = canvasColour(dark);
+  context.fillRect(0, 5.9, all, 4.1);
+  fillShape(context, [[0, 6.6], [all, 6.6], [all, 7.55], [0, 7.55]], BLACK);
+  for (let i = 0; i < 12; i++) {
+    const x = (i / 12) * all;
+    const w = all / 12;
+    fillShape(context, [
+      [x + 0.05, 6.7], [x + w / 2, 7.1], [x + w - 0.05, 6.7],
+      [x + w - 0.05, 7.05], [x + w / 2, 7.45], [x + 0.05, 7.05],
+    ], i % 6 === 3 ? trim : accent);
+  }
+  context.fillStyle = canvasColour(body);
+  context.fillRect(0, 7.7, all, 1.2);
+  for (let i = 0; i < 24; i++) fillCircle(context, ((i + 0.5) / 24) * all, 8.75, 0.045, BLACK);
+  for (let i = 0; i < 12; i++) {
+    context.fillStyle = BLACK;
+    context.fillRect(((i + 0.25) / 12) * all, 7.95, (0.5 / 12) * all, 0.5);
+  }
+  context.fillStyle = canvasColour(pale);
+  context.fillRect(0, 7.6, all, 0.1);
+  context.fillStyle = canvasColour(deep);
+  context.fillRect(0, 9, all, 1);
+}
+
+// Paints a nozzle's petal, 1 by 1, x from its root to its tip.
+function paintPetal(context, { accent, dark, body }) {
+  context.fillStyle = canvasColour(mixed(dark, BLACK, 0.3));
+  context.fillRect(0, 0, 1, 1);
+  fillShape(context, [[0, 0.1], [0.42, 0.1], [0.42, 0.9], [0, 0.9]], lighter(body, 0.14));
+  fillShape(context, [[0, 0.72], [0.42, 0.72], [0.42, 0.9], [0, 0.9]], lighter(body, 0.4));
+  fillShape(context, [
+    [0.5, 0.14], [0.66, 0.5], [0.5, 0.86], [0.66, 0.84], [0.84, 0.5], [0.66, 0.16],
+  ], accent);
+  fillShape(context, [
+    [0.5, 0.86], [0.66, 0.84], [0.84, 0.5], [0.78, 0.5], [0.62, 0.78],
+  ], lighter(accent, 0.6));
+  strokeLine(context, [[0.06, 0.5], [0.36, 0.5]], 0.07, BLACK);
+  context.fillStyle = canvasColour(lighter(body, 0.3));
+  context.fillRect(0.92, 0, 0.08, 1);
+}
+
+// Paints a dragon's wing, `WINGS.painting`'s size: x across its panels, from
+// the top one down, and y from the wrist out to its edge.
+function paintWing(context, { accent, trim }) {
+  const shade = context.createLinearGradient(0, 0, 0, 1);
+  for (const [at, colour] of [
+    [0, darker(accent, 0.8)], [0.3, darker(accent, 0.55)], [0.62, accent],
+    [0.86, lighter(accent, 0.35)], [1, lighter(accent, 0.6)],
+  ]) shade.addColorStop(at, canvasColour(colour));
+  context.fillStyle = shade;
+  context.fillRect(0, 0, 1, 1);
+  const panels = 4;
+  for (let k = 0; k < panels; k++) {
+    const at = ([v, t]) => [(k + v) / panels, t];
+    // Each panel darker by its first bone, as if folded.
+    context.fillStyle = 'rgba(11,13,19,0.22)';
+    context.fillRect(k / panels, 0, 0.32 / panels, 1);
+    // Veins, branching towards the edge.
+    const vein = (points, width, colour) => fillShape(
+      context, ribbon(points.map(at), (t) => width * (1 - 0.8 * t)), colour,
+    );
+    for (const [points, width] of [
+      [[[0.5, 0.1], [0.46, 0.4], [0.55, 0.62], [0.5, 0.9]], 0.018],
+      [[[0.47, 0.4], [0.3, 0.6], [0.26, 0.82]], 0.012],
+      [[[0.55, 0.6], [0.72, 0.74], [0.74, 0.9]], 0.011],
+      [[[0.49, 0.28], [0.72, 0.46], [0.8, 0.62]], 0.011],
+    ]) vein(points, width, darker(accent, 0.72));
+    // Embers of the trim along the edge.
+    for (const [v, t, size] of [[0.18, 0.93, 0.05], [0.5, 0.955, 0.04], [0.82, 0.93, 0.05]]) {
+      fillShape(context, [at([v - size, t]), at([v, t - 3.4 * size]), at([v + size, t])], trim);
+    }
+    // Black along the bones.
+    for (const v of [0, 1]) strokeLine(context, [at([v, 0]), at([v, 1])], 0.016, BLACK);
+  }
+  context.fillStyle = BLACK;
+  context.fillRect(0, 0.965, 1, 0.035);
+}
