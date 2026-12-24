@@ -87,10 +87,10 @@ export const PICTURE_ASPECT = 4 / 3;
 // Where pictures are taken from, for a robot of `shape`, `height` cm high,
 // in cm in the robot's frame (robot.js's header), on the turntable: the
 // camera's position, the point it looks at, and its vertical field of view
-// in degrees. All but `behind` look from the front left; `whole` from
-// further off the taller the robot, so its arm shows; `wheel` looks at
-// the front left wheel's outer face, square on. `above` looks at the
-// robot's top and back, where toppers go, taking in each topper whole
+// in degrees. All but `above` and `behind` look from the front left;
+// `whole` from further off the taller the robot, so its arm shows; `wheel`
+// looks at the front left wheel's outer face, square on. `above` looks from
+// the back left, where toppers show best, taking in each topper whole
 // (`test_each_topper_is_whole_in_its_picture`) and letting the wheels
 // run off its edges. `behind` looks at the trail on the rolling road.
 export const PICTURE_VIEWS = {
@@ -100,7 +100,7 @@ export const PICTURE_VIEWS = {
     const off = 1 + taller / 35;
     return [[-45 * off, look + 36 * off, -45 * off], [0, look, 0], 20];
   },
-  above: () => [[-45, 55, -40], [0, 14, 5], 17],
+  above: () => [[-59.5, 49, 55.5], [-1, 13.2, 6.5], 17],
   block: () => [[-30, 26, -30], [0, 8, 0], 18],
   behind: () => [[-34, 46, 62], [0, 2, 15], 36],
   wheel: (shape) => {
