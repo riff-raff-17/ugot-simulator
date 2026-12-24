@@ -14,7 +14,7 @@
 // (view_server.py's module docstring has both).
 //
 // The 3D view shows the arena; a canvas over it shows the editor's
-// handles, outlines, cards' pictures and problems, in arena centimetres
+// handles, outlines, cards' tiles and problems, in arena centimetres
 // turned into pixels by `View.screenPoint`.
 
 import {
@@ -30,13 +30,25 @@ const SNAP_PX = 8;
 const HIT_PX = 8;
 // The size, in pixels, of a handle and of a track's point.
 const HANDLE_PX = 5;
-// A card's picture on the floor plan, in pixels: its side, how far it is
-// behind the card, how far from another, and the room kept free round the
-// arena, where one behind a card on a wall fits.
+// A card's tile on the floor plan, its picture with its name under it, or
+// its name alone, in pixels: the picture's side; the name's height and
+// font, the room beside it, and the widest it can be, which has to fit
+// "right arm out" in each system's font, as cut short it could be "right
+// arm up"; how far the tile is behind a card on a wall, and from another
+// tile; and the room kept free round the arena, where the tile of a card
+// on a wall fits.
 const PICTURE_PX = 44;
-const PICTURE_GAP_PX = 5;
-const PICTURE_APART_PX = 4;
-const PICTURE_ROOM_PX = 54;
+const NAME_PX = 14;
+const NAME_FONT = '600 10px system-ui, sans-serif';
+const NAME_MARGIN_PX = 3;
+const NAME_MOST_PX = 68;
+const TILE_GAP_PX = 5;
+const TILES_APART_PX = 4;
+const TILE_ROOM_PX = TILE_GAP_PX + NAME_MOST_PX + 2 * NAME_MARGIN_PX + 1;
+// How long a card's arrow is, in pixels, and how far behind a card in the
+// open its tile is: past the arrow of one back to back with it.
+const CARD_ARROW_PX = 14;
+const TILE_OPEN_GAP_PX = CARD_ARROW_PX + 2;
 // A box clicked rather than dragged: its sides and height, in cm.
 const NEW_BOX_CM = 20;
 // How far from a wall, in cm, a new card stands against it.
@@ -65,8 +77,8 @@ const COLOURS = {
   start: '#14b8a6',
   preview: 'rgba(47, 128, 237, 0.8)',
   label: 'rgba(31, 41, 51, 0.85)',
-  picture: '#ffffff',
-  pictureEdge: '#8a94a0',
+  tile: '#ffffff',
+  tileEdge: '#8a94a0',
 };
 
 // Which way a card faces, `facing_deg`, in a student's words.
@@ -96,13 +108,26 @@ function cardPicture(card) {
   return 'hand' in card ? 'hand' : 'tag';
 }
 
-// Returns the label the floor plan shows a card with.
-function cardLabel(card) {
+// Returns a card's name on the floor plan. A pose and a text say what
+// they are; a gesture can be a digit alone.
+function cardName(card) {
   const shows = cardPicture(card);
   if (shows === 'face') return `Face ${card.face}`;
-  if (shows === 'text') return `Text ${textName(card.text)}`;
-  if (shows === 'body') return `Body ${card.body}`;
+  if (shows === 'text') return textName(card.text);
+  if (shows === 'body') return card.body;
   return shows === 'hand' ? `Hand ${gestureName(card.hand)}` : `ID ${card.tag_id}`;
+}
+
+// Returns `text`, cut short with an ellipsis if it's wider than `most`
+// pixels in `context`'s font, and its width.
+function fitted(context, text, most) {
+  let shown = text;
+  let { width } = context.measureText(shown);
+  for (let kept = text.length - 1; width > most && kept > 0; kept--) {
+    shown = `${text.slice(0, kept).trimEnd()}…`;
+    ({ width } = context.measureText(shown));
+  }
+  return { text: shown, width };
 }
 
 // Returns what's typed in a text card's box, `typed`, as lines a text
@@ -221,14 +246,21 @@ function trackEnds(points, rules) {
   return ends;
 }
 
-// Returns `wanted`, numbers in ascending order, moved so that each is at
-// least `side` from the next, by the least (its squares' sum).
-function spreadLine(wanted, side) {
-  // Less `side` for each before it, they need only never fall: where they
-  // would, those in a run that does all take its mean.
+// Returns `wanted`, the middles of things in a line, in ascending order,
+// each as long as its number in `lengths`, moved so that none overlaps
+// the next, by the least (its squares' sum), and so that all are between
+// `low` and `high`, if they fit there.
+function spreadLine(wanted, lengths, [low, high]) {
+  // How far each is from the first when all touch.
+  const touching = [];
+  lengths.forEach((length, i) => {
+    touching.push(i === 0 ? 0 : touching[i - 1] + (lengths[i - 1] + length) / 2);
+  });
+  // Less that, they need only never fall: where they would, those in a run
+  // that does all take its mean.
   const runs = [];
   wanted.forEach((value, i) => {
-    let run = { mean: value - i * side, count: 1 };
+    let run = { mean: value - touching[i], count: 1 };
     while (runs.length && runs.at(-1).mean > run.mean) {
       const { mean, count } = runs.pop();
       const total = count + run.count;
@@ -236,60 +268,81 @@ function spreadLine(wanted, side) {
     }
     runs.push(run);
   });
-  return runs.flatMap(({ mean, count }) => Array(count).fill(mean))
-    .map((value, i) => value + i * side);
+  const least = low + lengths[0] / 2;
+  const most = high - lengths.at(-1) / 2 - touching.at(-1);
+  const within = (mean) => (least > most ? mean : Math.min(Math.max(mean, least), most));
+  return runs.flatMap(({ mean, count }) => Array(count).fill(within(mean)))
+    .map((value, i) => value + touching[i]);
 }
 
-// Returns the middles, `[x, y]`, of squares of `side`, each near its own
-// in `wanted`, `{ x, y, across }`, so that none covers another: moved
-// along x if `across`, or else along y, among those beside it; and the
-// few that still would, to the nearest free place.
-export function spreadSquares(wanted, side) {
+// Returns the middles, `[x, y]`, of rectangles, each near its own in
+// `wanted`, `{ x, y, size: [width, height], across }`, so that none covers
+// another: moved along x if `across`, or else along y, among those beside
+// it, within `bounds`, the `[low, high]` of x and of y, where a row fits
+// there; and the few that still would, to the nearest free place.
+export function spreadTiles(wanted, bounds) {
   const middles = wanted.map(({ x, y }) => [x, y]);
+  // How far apart along `axis` the middles of `i` and `j` are when they
+  // touch.
+  const touching = (i, j, axis) => (wanted[i].size[axis] + wanted[j].size[axis]) / 2;
   for (const axis of [0, 1]) {
-    // Rows along `axis`, of squares under `side` apart the other way.
+    // Rows along `axis`, of those that overlap the row's first the other
+    // way.
+    const other = 1 - axis;
     const rows = [];
     [...middles.keys()]
       .filter((i) => wanted[i].across === (axis === 0))
-      .sort((a, b) => middles[a][1 - axis] - middles[b][1 - axis])
+      .sort((a, b) => middles[a][other] - middles[b][other])
       .forEach((i) => {
         const first = rows.at(-1)?.[0];
-        if (first === undefined || middles[i][1 - axis] - middles[first][1 - axis] >= side) {
+        if (first === undefined
+          || middles[i][other] - middles[first][other] >= touching(i, first, other)) {
           rows.push([]);
         }
         rows.at(-1).push(i);
       });
     for (const row of rows) {
       row.sort((a, b) => middles[a][axis] - middles[b][axis]);
-      const spread = spreadLine(row.map((i) => middles[i][axis]), side);
+      const spread = spreadLine(
+        row.map((i) => middles[i][axis]), row.map((i) => wanted[i].size[axis]), bounds[axis],
+      );
       row.forEach((i, at) => {
         middles[i][axis] = spread[at];
       });
     }
   }
-  const settled = [];
-  // Under `side`, but for rounding.
-  const isFree = ([x, y]) => settled.every(
-    ([ox, oy]) => Math.max(Math.abs(x - ox), Math.abs(y - oy)) > side - 1e-6,
-  );
-  for (const middle of middles) {
-    // The nearest free place is level with it, or touches a square, each
+  middles.forEach((middle, i) => {
+    // How near each before it can be, `[x, y, dx, dy]`: touching, but for
+    // rounding. Worked out once, as many places can be tried.
+    const settled = middles.slice(0, i).map(
+      ([x, y], o) => [x, y, touching(i, o, 0) - 1e-6, touching(i, o, 1) - 1e-6],
+    );
+    const isFree = ([x, y]) => settled.every(
+      ([ox, oy, dx, dy]) => Math.abs(x - ox) > dx || Math.abs(y - oy) > dy,
+    );
+    // The nearest free place is level with it, or touches another, each
     // way. Tries those near first, as there can be many.
-    for (let reach = 2 * side; !isFree(middle); reach *= 2) {
-      const near = settled.filter(
-        ([x, y]) => Math.max(Math.abs(x - middle[0]), Math.abs(y - middle[1])) < reach,
-      );
-      const [xs, ys] = [0, 1].map(
-        (axis) => [middle[axis], ...near.flatMap((o) => [o[axis] - side, o[axis] + side])],
-      );
-      const distance = ([x, y]) => Math.hypot(x - middle[0], y - middle[1]);
-      const place = xs.flatMap((x) => ys.map((y) => [x, y]))
-        .sort((a, b) => distance(a) - distance(b))
-        .find(isFree);
+    for (let reach = 2 * Math.max(...wanted[i].size); !isFree(middle); reach *= 2) {
+      const near = [...settled.keys()].filter((o) => [0, 1].every(
+        (axis) => Math.abs(middles[o][axis] - middle[axis]) < reach,
+      ));
+      const [xs, ys] = [0, 1].map((axis) => [middle[axis], ...near.flatMap((o) => [
+        middles[o][axis] - touching(i, o, axis), middles[o][axis] + touching(i, o, axis),
+      ])]);
+      let place = null;
+      let nearest = Infinity;
+      for (const x of xs) {
+        for (const y of ys) {
+          const distance = Math.hypot(x - middle[0], y - middle[1]);
+          if (distance < nearest && isFree([x, y])) {
+            place = [x, y];
+            nearest = distance;
+          }
+        }
+      }
       if (place) [middle[0], middle[1]] = place;
     }
-    settled.push(middle);
-  }
+  });
   return middles;
 }
 
@@ -336,7 +389,9 @@ export class Editor {
     this._selectedUpdates = [];
     // Each card's picture, in the order of the draft's cards.
     this._cardImages = [];
-    // What `_pictureMiddles` last returned, and what for, as JSON.
+    // Each card's name, as `fitted` returns it, in the same order.
+    this._cardNames = [];
+    // What `_tiles` last returned, and what for, as JSON.
     this._spread = null;
     this._spreadFor = null;
     this._drawing = null;
@@ -359,8 +414,8 @@ export class Editor {
     this._elements['editor-leave-check'].hidden = true;
     this._showStatus('');
     this._overlay.hidden = false;
-    this._view.setEditing(true, PICTURE_ROOM_PX);
-    // From above, a card's label would cover it: `_drawCards` labels it.
+    this._view.setEditing(true, TILE_ROOM_PX);
+    // From above, a card's label would cover it: `_drawTiles` names it.
     this._view.setCardLabelsShown(false);
     this._view.onFrame = () => this._drawOverlay();
     this._changed();
@@ -784,7 +839,7 @@ export class Editor {
     preview.append(image);
     const update = () => {
       setPicture(image, cardPictureUrl(card(), defaults));
-      image.alt = cardLabel(card());
+      image.alt = cardName(card());
       this._chooser.update(card());
     };
     update();
@@ -908,6 +963,10 @@ export class Editor {
     }
     this._cardImages = this._draft.cards
       .map((card) => pictureImage(cardPictureUrl(card, this._rules.defaults)));
+    const context = this._overlay.getContext('2d');
+    context.font = NAME_FONT;
+    this._cardNames = this._draft.cards
+      .map((card) => fitted(context, cardName(card), NAME_MOST_PX));
     this._showFile();
     this._showArenaFields();
     this._showSelected();
@@ -1294,9 +1353,9 @@ export class Editor {
       }
     }
     if (this._insideStart(p)) return { kind: 'start', index: 0 };
-    for (const kind of ['cards', 'pictures', 'props', 'obstacles']) {
-      if (kind === 'pictures') {
-        const index = this._pictureAt(p);
+    for (const kind of ['cards', 'tiles', 'props', 'obstacles']) {
+      if (kind === 'tiles') {
+        const index = this._tileAt(p);
         if (index !== null) return { kind: 'cards', index };
         continue;
       }
@@ -1327,36 +1386,60 @@ export class Editor {
     return this._elements['editor-pictures-shown'].checked;
   }
 
-  // Returns the middle of each card's picture on the floor plan, in
+  // Returns each card's tile on the floor plan, by its middle and size, in
   // pixels as `View.screenPoint` gives them: behind the card, so one on a
-  // wall has its picture outside the arena, unless `moved` to clear
-  // another's.
-  _pictureMiddles() {
-    const away = PICTURE_GAP_PX + PICTURE_PX / 2;
-    const wanted = this._draft.cards.map((card) => {
+  // wall has its tile outside the arena, unless `moved` to clear another's
+  // or to stay in the room `setEditing` keeps.
+  _tiles() {
+    const { width_cm: widthCm, depth_cm: depthCm } = this._draft;
+    const wanted = this._draft.cards.map((card, index) => {
+      const nameWidth = this._cardNames[index].width + 2 * NAME_MARGIN_PX;
+      const [w, h] = this._picturesShown()
+        ? [Math.max(PICTURE_PX, nameWidth), PICTURE_PX + NAME_PX]
+        : [nameWidth, NAME_PX];
       const [x, y] = this._view.screenPoint(card.x_cm, card.y_cm);
       const [fx, fy] = forward(card.facing_deg);
+      // To the wall behind the card, in cm.
+      const behind = Math.abs(fy) > 0.5
+        ? (fy > 0 ? card.y_cm : depthCm - card.y_cm)
+        : (fx > 0 ? card.x_cm : widthCm - card.x_cm);
+      const gap = Math.min(
+        Math.max(behind * this._view.pxPerCm(), TILE_GAP_PX), TILE_OPEN_GAP_PX,
+      );
       // Screen y grows down, where the arena's y grows up.
-      return { x: x - fx * away, y: y + fy * away, across: Math.abs(fy) > 0.5 };
+      return {
+        x: x - fx * (gap + w / 2),
+        y: y + fy * (gap + h / 2),
+        size: [w + TILES_APART_PX, h + TILES_APART_PX],
+        across: Math.abs(fy) > 0.5,
+      };
     });
-    // Kept until they move: `spreadSquares` is slow for a crowd of hundreds.
-    const spreadFor = JSON.stringify(wanted);
+    const room = TILE_ROOM_PX + TILES_APART_PX / 2;
+    const [left, bottom] = this._view.screenPoint(0, 0);
+    const [right, top] = this._view.screenPoint(widthCm, depthCm);
+    const bounds = [[left - room, right + room], [top - room, bottom + room]];
+    // Kept until they move: `spreadTiles` is slow for a crowd of hundreds.
+    const spreadFor = JSON.stringify([wanted, bounds]);
     if (spreadFor !== this._spreadFor) {
       this._spreadFor = spreadFor;
-      this._spread = spreadSquares(wanted, PICTURE_PX + PICTURE_APART_PX).map(([x, y], i) => ({
-        x, y, moved: Math.hypot(x - wanted[i].x, y - wanted[i].y) > 1,
+      this._spread = spreadTiles(wanted, bounds).map(([x, y], i) => ({
+        x,
+        y,
+        w: wanted[i].size[0] - TILES_APART_PX,
+        h: wanted[i].size[1] - TILES_APART_PX,
+        moved: Math.hypot(x - wanted[i].x, y - wanted[i].y) > 1,
       }));
     }
     return this._spread;
   }
 
-  // Returns the index of the card whose picture is at the arena point
-  // `p`, or `null`.
-  _pictureAt(p) {
+  // Returns the index of the card whose tile is at the arena point `p`, or
+  // `null`, as for a name alone.
+  _tileAt(p) {
     if (!this._picturesShown()) return null;
     const [px, py] = this._view.screenPoint(...p);
-    const index = this._pictureMiddles().findIndex(
-      ({ x, y }) => Math.max(Math.abs(px - x), Math.abs(py - y)) <= PICTURE_PX / 2,
+    const index = this._tiles().findIndex(
+      ({ x, y, w, h }) => Math.abs(px - x) <= w / 2 && Math.abs(py - y) <= h / 2,
     );
     return index < 0 ? null : index;
   }
@@ -2093,7 +2176,7 @@ export class Editor {
     }
 
     // First, so what can be taken hold of is over them.
-    if (this._picturesShown()) this._drawPictures(context, problemThings);
+    this._drawTiles(context, problemThings);
 
     // The robot's start.
     const corners = this._startCorners().map(([x, y]) => at(x, y));
@@ -2211,47 +2294,56 @@ export class Editor {
     }
   }
 
-  // Draws each card's picture behind it, with an outline in the colour of
+  // Draws each card's tile behind it, with an outline in the colour of
   // what's in `problemThings`, `kind index`, or chosen, and a line of it
-  // to the card from one moved aside.
-  _drawPictures(context, problemThings) {
-    context.imageSmoothingQuality = 'high';
-    const middles = this._pictureMiddles();
-    this._draft.cards.forEach((card, index) => {
-      const { x, y, moved } = middles[index];
+  // to the card from one moved aside, under every tile.
+  _drawTiles(context, problemThings) {
+    const tiles = this._tiles();
+    const outline = (index) => {
       const chosen = this._inGroup('cards', index)
         || (this._selected?.kind === 'cards' && this._selected.index === index);
       const problem = problemThings.has(`cards ${index}`);
       context.lineWidth = chosen || problem ? 2 : 1;
       context.strokeStyle = problem ? COLOURS.problem
-        : chosen ? COLOURS.selected : COLOURS.pictureEdge;
-      if (moved) {
-        context.beginPath();
-        context.moveTo(...this._view.screenPoint(card.x_cm, card.y_cm));
-        context.lineTo(x, y);
-        context.stroke();
-      }
+        : chosen ? COLOURS.selected : COLOURS.tileEdge;
+    };
+    this._draft.cards.forEach((card, index) => {
+      const { x, y, moved } = tiles[index];
+      if (!moved) return;
+      outline(index);
       context.beginPath();
-      context.roundRect(x - PICTURE_PX / 2, y - PICTURE_PX / 2, PICTURE_PX, PICTURE_PX, 4);
-      context.fillStyle = COLOURS.picture;
+      context.moveTo(...this._view.screenPoint(card.x_cm, card.y_cm));
+      context.lineTo(x, y);
+      context.stroke();
+    });
+    context.imageSmoothingQuality = 'high';
+    context.font = NAME_FONT;
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    tiles.forEach(({ x, y, w, h }, index) => {
+      outline(index);
+      context.beginPath();
+      context.roundRect(x - w / 2, y - h / 2, w, h, 4);
+      context.fillStyle = COLOURS.tile;
       context.fill();
       const image = this._cardImages[index];
       // Not one that hasn't loaded, or failed to.
-      if (image.naturalWidth) {
+      if (this._picturesShown() && image.naturalWidth) {
         const scale = (PICTURE_PX - 4) / Math.max(image.naturalWidth, image.naturalHeight);
         const [width, height] = [image.naturalWidth * scale, image.naturalHeight * scale];
-        context.drawImage(image, x - width / 2, y - height / 2, width, height);
+        const middle = y - h / 2 + PICTURE_PX / 2;
+        context.drawImage(image, x - width / 2, middle - height / 2, width, height);
       }
+      context.fillStyle = COLOURS.pointEdge;
+      context.fillText(this._cardNames[index].text, x, y + (h - NAME_PX) / 2);
       context.stroke();
     });
+    context.textAlign = 'left';
   }
 
   // Outlines each card, which is thin from above, with an arrow the way
-  // its face looks and `cardLabel` in front of it.
+  // its face looks.
   _drawCards(context, at) {
-    context.font = '600 11px system-ui, sans-serif';
-    context.textAlign = 'center';
-    context.textBaseline = 'middle';
     for (const card of this._draft.cards) {
       const box = this._footprint('cards', card);
       const [x0, y0] = at(box.x - box.w / 2, box.y + box.d / 2);
@@ -2263,18 +2355,8 @@ export class Editor {
       const [cx, cy] = at(card.x_cm, card.y_cm);
       // Screen y grows down, where the arena's y grows up.
       const [dx, dy] = [fx, -fy];
-      arrow(context, [cx, cy], [cx + dx * 14, cy + dy * 14]);
-      const text = cardLabel(card);
-      const width = context.measureText(text).width + 6;
-      // Its near edge just past the arrow's tip, however long the text.
-      const away = 18 + Math.abs(dx) * width / 2 + Math.abs(dy) * 8;
-      const [lx, ly] = [cx + dx * away, cy + dy * away];
-      context.fillStyle = 'rgba(255, 255, 255, 0.9)';
-      context.fillRect(lx - width / 2, ly - 8, width, 16);
-      context.fillStyle = COLOURS.pointEdge;
-      context.fillText(text, lx, ly);
+      arrow(context, [cx, cy], [cx + dx * CARD_ARROW_PX, cy + dy * CARD_ARROW_PX]);
     }
-    context.textAlign = 'left';
   }
 
   // Draws what the tool would add where the pointer is.
