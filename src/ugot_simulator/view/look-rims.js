@@ -18,6 +18,7 @@ import {
   hexagon,
   lighter,
   mesh,
+  mixed,
   paintedCanvas,
   polar,
   ribbon,
@@ -216,10 +217,11 @@ export const RIM_BUILDERS = {
     wheel.add(onPaintedFace(disc, painting, shape, face, 0.03));
   },
 
-  // A clockwork model of the planets, over a night sky: a sun with a gear
-  // round it, sunk into the wheel; planets that pass over them; and an edge
-  // of teeth pointing in, one of them in the trim, which shows it turning.
-  // The sun, the gear and the planets each turn at a speed of their own.
+  // A clockwork model of the planets, over a night sky: a sun, a jewel in a
+  // star, with a gear round it, sunk into the wheel; planets that pass over
+  // them, each lit from the sun's side; and an edge of teeth pointing in,
+  // one of them in the trim, which shows it turning. The sun, the gear and
+  // the planets each turn at a speed of their own.
   orrery(parts, wheel, face) {
     const { robot } = parts;
     // The four wheels share its shapes.
@@ -252,6 +254,8 @@ const WELL_DEPTH = 0.74;
 
 // The pixels across a painting of a wheel's face (`paintedFace`).
 const FACE_PX = 1024;
+// And across each of `paintPlanets`' planets.
+const PLANET_PX = 256;
 
 // The `turbine` rim, its sizes across the face in shares of the wheel's
 // radius: the well's edge; its spinner, `height` cm high from `out` cm
@@ -295,21 +299,27 @@ const DRAGON = { middle: 0.65, thickness: 0.37, length: 0.88 * 2 * Math.PI, tape
 // radius: the well's edge; how far each part turns for each turn of the
 // wheel, against it where positive; the colours of its sky and of the
 // well's wall, the same in every scheme; its edge's teeth; its gear; its
-// sun; and its planets, each of radius `size` and `out` from the wheel's
-// centre at angle `at`: `ringed` and `pale` turn together, and `small`
-// with the gear.
+// sun, whose rays reach out from the jewel's `setting`, every other one
+// `short`; the fine line round its sky, beyond the planets' middles; and
+// its planets, each of radius `size` and `out` from the wheel's centre at
+// angle `at`: `ringed`, whose rings are turned by `tilt`, and `rocky` turn
+// together, and `moon` with the gear.
 const ORRERY = {
   wall: 0.648,
   turns: { sun: 0.6, gear: -0.7, planets: 0.45 },
-  night: '#0e1526', wallColour: '#070b15',
+  night: '#080c17', wallColour: '#070b15',
   edge: { teeth: 24, root: 0.82, tip: 0.765 },
-  gear: { teeth: 20, inner: 0.362, root: 0.41, tip: 0.497 },
-  sun: { size: 0.185, rays: 10, reach: 0.325 },
-  ringed: { size: 0.17, out: 0.555, at: 2.35 },
-  pale: { size: 0.148, out: 0.575, at: -0.75 },
-  small: { size: 0.11, out: 0.43, at: -2.2 },
-  // The black line round each part, which keeps them apart from afar.
-  ink: 0.018,
+  gear: { teeth: 20, inner: 0.395, root: 0.45, tip: 0.53 },
+  sun: { jewel: 0.15, setting: 0.195, rays: 16, reach: 0.385, short: 0.3 },
+  track: 0.7,
+  planets: {
+    ringed: { size: 0.172, out: 0.545, at: 2.35, tilt: 0.45 },
+    moon: { size: 0.105, out: 0.455, at: -2.2 },
+    rocky: { size: 0.142, out: 0.575, at: -0.75 },
+  },
+  // The black line round the gear and each planet, which keeps them apart
+  // from what they pass over.
+  ink: 0.012,
 };
 
 // Returns a gear's outline: `count` trapezoid teeth, roots at radius
@@ -336,15 +346,14 @@ function gearOutline(count, root, tip) {
 function orreryParts(parts) {
   const { shape, colours } = parts;
   const radius = shape.wheel_diameter_cm / 2;
-  const { wall, edge, gear, sun, ringed, pale, small, ink } = ORRERY;
+  const { wall, edge, gear, sun, planets, ink } = ORRERY;
   const groups = Object.fromEntries(
     ['still', ...Object.keys(ORRERY.turns)].map((name) => [name, new THREE.Group()]),
   );
   const { accent, trim } = parts.materials;
   const black = partMaterial('panel', BLACK);
-  const ivory = partMaterial('trim', IVORY);
-  const steel = partMaterial('accent', STEEL);
   const bright = partMaterial('accent', lighter(colours.accent, 0.6));
+  const deep = partMaterial('accent', darker(colours.accent, 0.45));
   const wallMaterial = partMaterial('panel', ORRERY.wallColour);
 
   const add = (group, geometry, material) => {
@@ -367,17 +376,27 @@ function orreryParts(parts) {
       bevelSize: bevel, bevelOffset: -bevel, bevelThickness: bevel,
     }).translate(0, 0, from), material);
   };
-  // A planet or the sun, its middle at `[x, y]`: a dome `high` cm high from
-  // `from` cm out, lit as a whole ball.
-  const ball = (group, size, [x, y], from, high, material) => {
-    const [across, up] = [x * radius, y * radius];
-    add(group, new THREE.CircleGeometry((size + ink) * radius, SEGMENTS)
-      .translate(across, up, from - 0.01), black);
+  // The planet `name`: a dome `high` cm high from `from` cm out, lit as a
+  // whole ball, showing its part of `paintPlanets`.
+  const names = Object.keys(planets);
+  const painted = canvasMaterial(paintedCanvas(
+    { length: 2 * names.length, height: 2 }, (context) => paintPlanets(context, colours), PLANET_PX / 2,
+  ));
+  const planet = (group, name, from, high) => {
+    const { size, out, at } = planets[name];
+    const [x, y] = polar(out * radius, at);
+    add(group, new THREE.CircleGeometry((size + ink) * radius, SEGMENTS).translate(x, y, from - 0.01), black);
     const dome = new THREE.SphereGeometry(size * radius, SEGMENTS, 8, 0, 2 * Math.PI, 0, Math.PI / 2)
       .rotateX(Math.PI / 2);
     const points = dome.getAttribute('position');
-    for (let i = 0; i < points.count; i++) points.setZ(i, (points.getZ(i) * high) / (size * radius));
-    add(group, dome.translate(across, up, from), material);
+    const uv = dome.getAttribute('uv');
+    for (let i = 0; i < points.count; i++) {
+      // A little in from its tile's edge, so none of the next one shows.
+      const [across, up] = [points.getX(i), points.getY(i)].map((cm) => 0.5 + (0.49 * cm) / (size * radius));
+      uv.setXY(i, (names.indexOf(name) + across) / names.length, up);
+      points.setZ(i, (points.getZ(i) * high) / (size * radius));
+    }
+    add(group, dome.rotateZ(at).translate(x, y, from), painted);
   };
 
   // The well, the sky on its floor and round it, and the edge.
@@ -395,42 +414,57 @@ function orreryParts(parts) {
     [-0.085, 0.872], [-0.034, 0.74], [0.034, 0.74], [0.085, 0.872],
   ]), null, 0.03, 0.135, trim, 0.02);
 
+  add(groups.still, new THREE.RingGeometry(
+    (ORRERY.track - 0.004) * radius, (ORRERY.track + 0.004) * radius, 2 * SEGMENTS,
+  ).translate(0, 0, 0.03), deep);
+
   solid(groups.gear, teeth(gear, ink), circle(gear.inner - ink), -0.42, -0.36, black);
-  solid(groups.gear, teeth(gear), circle(gear.inner), -0.4, -0.26, accent, 0.035);
-  solid(groups.gear, circle(gear.inner + 0.03), circle(gear.inner + 0.013), -0.26, -0.25, bright);
-  ball(groups.gear, small.size, polar(small.out, small.at), -0.24, 0.2, steel);
+  solid(groups.gear, teeth(gear), circle(gear.inner + 0.02), -0.4, -0.27, deep, 0.03);
+  solid(groups.gear, circle(gear.inner + 0.045), circle(gear.inner), -0.3, -0.25, accent, 0.02);
+  planet(groups.gear, 'moon', -0.22, 0.2);
 
-  const rays = (grow) => inCm(Array.from({ length: sun.rays }, (_, i) => [
-    polar(sun.size + grow, ((2 * i - 1) / sun.rays) * Math.PI),
-    polar(sun.reach + 2 * grow, ((2 * i) / sun.rays) * Math.PI),
-  ]).flat());
-  solid(groups.sun, rays(ink), null, -0.24, -0.18, black);
-  solid(groups.sun, rays(0), null, -0.2, -0.08, bright, 0.03);
-  ball(groups.sun, sun.size, [0, 0], -0.06, 0.16, accent);
+  // Each ray in two halves, one lit and one not, as if it had a ridge.
+  for (let i = 0; i < sun.rays; i++) {
+    const long = i % 2 === 0;
+    const angle = (i / sun.rays) * 2 * Math.PI;
+    const root = 0.9 * sun.setting;
+    const tip = polar(long ? sun.reach : sun.short, angle);
+    const from = long ? -0.17 : -0.24;
+    for (const [half, material] of [[1, long ? bright : accent], [-1, long ? accent : deep]]) {
+      const corners = [tip, polar(root, angle + half * 0.24), polar(0.9 * root, angle)];
+      solid(groups.sun, inCm(half > 0 ? corners : corners.reverse()), null, from, from + 0.05, material);
+    }
+  }
+  solid(groups.sun, circle(sun.setting), circle(sun.jewel - 0.01), -0.14, -0.06, bright, 0.025);
+  // Cut flat on top, and lit as flat facets.
+  const jewel = new THREE.CylinderGeometry(0.5 * sun.jewel * radius, sun.jewel * radius, 0.16, 8)
+    .rotateX(Math.PI / 2).toNonIndexed();
+  jewel.computeVertexNormals();
+  add(groups.sun, jewel.translate(0, 0, -0.03), trim);
 
-  // The ringed planet's ring, as seen from a little above it: its far
-  // half behind the planet and its near half in front.
-  const [middle, tilt] = [polar(ringed.out, ringed.at), 0.45];
-  const halfRing = (from, grow) => {
-    const arc = (across, up) => Array.from({ length: SEGMENTS + 1 }, (_, i) => {
-      const angle = from + (i / SEGMENTS) * Math.PI;
-      return [across * Math.cos(angle), up * Math.sin(angle)];
+  // The ringed planet's two rings, as seen from a little above them: their
+  // far halves behind the planet and their near halves in front.
+  const { ringed } = planets;
+  const middle = polar(ringed.out, ringed.at);
+  const halfRing = (from, inner, outer) => {
+    const arc = (across) => Array.from({ length: SEGMENTS + 1 }, (_, i) => {
+      const [x, y] = polar(across, from + (i / SEGMENTS) * Math.PI);
+      return [x, 0.27 * y];
     });
-    return inCm([
-      ...arc(0.262 + grow, 0.088 + grow), ...arc(0.2 - grow, 0.05 - grow).reverse(),
-    ].map(([x, y]) => [
-      middle[0] + x * Math.cos(tilt) - y * Math.sin(tilt),
-      middle[1] + x * Math.sin(tilt) + y * Math.cos(tilt),
+    return inCm([...arc(outer), ...arc(inner).reverse()].map(([x, y]) => [
+      middle[0] + x * Math.cos(ringed.tilt) - y * Math.sin(ringed.tilt),
+      middle[1] + x * Math.sin(ringed.tilt) + y * Math.cos(ringed.tilt),
     ]));
   };
-  solid(groups.planets, halfRing(0, ink), null, 0.03, 0.035, black);
-  solid(groups.planets, halfRing(0, 0), null, 0.036, 0.042, ivory);
-  ball(groups.planets, ringed.size, middle, 0.055, 0.06, trim);
-  solid(groups.planets, halfRing(Math.PI, ink), null, 0.118, 0.123, black);
-  solid(groups.planets, halfRing(Math.PI, 0), null, 0.124, 0.134, ivory);
-  ball(groups.planets, pale.size, polar(pale.out, pale.at), 0.045, 0.09, ivory);
+  for (const [from, out] of [[0, 0.03], [Math.PI, 0.118]]) {
+    solid(groups.planets, halfRing(from, 0.188, 0.284), null, out, out + 0.004, black);
+    solid(groups.planets, halfRing(from, 0.196, 0.228), null, out + 0.005, out + 0.012, accent);
+    solid(groups.planets, halfRing(from, 0.237, 0.276), null, out + 0.005, out + 0.012, bright);
+  }
+  planet(groups.planets, 'ringed', 0.055, 0.06);
+  planet(groups.planets, 'rocky', 0.045, 0.085);
 
-  const plain = new Set([accent, trim, black, ivory, steel, bright, wallMaterial]);
+  const plain = new Set([accent, trim, black, bright, deep, wallMaterial]);
   for (const group of Object.values(groups)) mergeMeshes(group, plain);
   return groups;
 }
@@ -445,12 +479,17 @@ function paintedFace(parts, paint) {
       context.translate(1, 1);
       paint(context);
     }, FACE_PX / 2);
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 4;
-    parts.facePainting = new THREE.MeshLambertMaterial({ map: texture });
+    parts.facePainting = canvasMaterial(canvas);
   }
   return parts.facePainting;
+}
+
+// Returns a material showing `canvas`.
+function canvasMaterial(canvas) {
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return new THREE.MeshLambertMaterial({ map: texture });
 }
 
 // Returns `geometry` on a wheel's face, as `onFace` does, with the part of
@@ -729,11 +768,95 @@ function paintCore(context, { accent, trim }) {
 // Paints the `orrery` rim's night sky, in `paintedFace`'s space.
 function paintSky(context, { trim }) {
   fillCircle(context, 0, 0, 1, ORRERY.night);
+  const faint = mixed(ORRERY.night, trim, 0.4);
   // Not `Math.random`, so the stars are the same each time it's built.
-  for (let i = 0; i < 60; i++) {
-    const [x, y] = polar(0.36 + 0.54 * ((i * 0.618) % 1), i * 2.39996 + Math.sin(7 * i));
-    fillCircle(context, x, y, 0.009 + 0.014 * ((i * 0.37) % 1) ** 2, i % 3 ? IVORY : lighter(trim, 0.4));
+  for (let i = 0; i < 90; i++) {
+    const [x, y] = polar(0.4 + 0.48 * ((i * 0.618) % 1), i * 2.39996 + Math.sin(7 * i));
+    fillCircle(context, x, y, 0.0025 + 0.004 * ((i * 0.37) % 1), i % 3 ? STEEL : faint);
   }
+  const constellations = [
+    [[0.3, 0.72], [0.42, 0.6], [0.6, 0.62], [0.72, 0.44]],
+    [[0.76, 0.1], [0.82, -0.06], [0.72, -0.2]],
+    [[-0.78, -0.1], [-0.68, -0.26], [-0.74, -0.42], [-0.56, -0.5]],
+    [[-0.2, -0.76], [-0.02, -0.7], [0.1, -0.8], [0.26, -0.74]],
+    [[-0.12, 0.8], [0.04, 0.7]],
+  ];
+  for (const stars of constellations) {
+    strokeLine(context, stars, 0.005, faint);
+    stars.forEach(([x, y], i) => fillCircle(context, x, y, i % 2 ? 0.008 : 0.012, PAPER));
+  }
+}
+
+// Paints the `orrery` rim's planets side by side in the order of
+// `ORRERY.planets`, each 1 out from its middle, lit from its left.
+function paintPlanets(context, { accent, trim }) {
+  // Bands across a planet, each `[y, width, colour]`, turned by `turn` and
+  // bowed as if seen from a little above.
+  const bands = (turn, list) => {
+    context.save();
+    context.rotate(turn);
+    for (const [y, width, colour] of list) {
+      strokeLine(context, Array.from({ length: 25 }, (_, i) => {
+        const x = 1.1 * (i / 12 - 1);
+        return [x, y + 0.12 * x ** 2 + 0.02 * Math.sin(9 * x + 20 * y)];
+      }), width, colour);
+    }
+    context.restore();
+  };
+  const { ringed } = ORRERY.planets;
+  const surfaces = {
+    // Its bands lie along its rings.
+    ringed() {
+      fillCircle(context, 0, 0, 1, trim);
+      bands(ringed.tilt - ringed.at, [
+        [-0.95, 0.3, darker(trim, 0.5)], [-0.62, 0.14, lighter(trim, 0.35)],
+        [-0.42, 0.2, darker(trim, 0.35)], [-0.1, 0.1, lighter(trim, 0.55)],
+        [0.08, 0.16, darker(trim, 0.22)], [0.36, 0.09, lighter(trim, 0.35)],
+        [0.52, 0.16, darker(trim, 0.45)], [0.85, 0.3, darker(trim, 0.6)],
+      ]);
+    },
+    // Its craters, each lit on the lip away from the sun.
+    moon() {
+      fillCircle(context, 0, 0, 1, darker(STEEL, 0.25));
+      for (const [x, y, size] of [
+        [-0.5, 0.3, 0.24], [-0.3, -0.45, 0.3], [0.1, 0.1, 0.17],
+        [-0.72, -0.2, 0.13], [0, 0.66, 0.16], [0.35, -0.3, 0.2],
+      ]) {
+        fillCircle(context, x + 0.035, y, size, lighter(STEEL, 0.4));
+        fillCircle(context, x, y, 0.93 * size, darker(STEEL, 0.6));
+        fillCircle(context, x + 0.04, y, 0.72 * size, darker(STEEL, 0.45));
+      }
+    },
+    // Dark plains and an ice cap.
+    rocky() {
+      fillCircle(context, 0, 0, 1, darker(accent, 0.15));
+      bands(0.6, [
+        [-0.75, 0.3, darker(accent, 0.55)], [-0.3, 0.12, lighter(accent, 0.3)],
+        [-0.08, 0.22, darker(accent, 0.45)], [0.3, 0.07, darker(accent, 0.55)],
+        [0.62, 0.16, darker(accent, 0.4)],
+      ]);
+      fillCircle(context, ...polar(1.12, Math.PI / 2 + 0.6), 0.42, IVORY);
+    },
+  };
+  Object.keys(ORRERY.planets).forEach((name, i) => {
+    context.save();
+    context.translate(2 * i + 1, 1);
+    context.beginPath();
+    context.arc(0, 0, 1, 0, 2 * Math.PI);
+    context.clip();
+    surfaces[name]();
+    // Its night side, in two steps, each with its edge bowed away from the
+    // sun by `bow`.
+    for (const [bow, shade] of [[0.12, 0.4], [0.5, 0.6]]) {
+      context.globalAlpha = shade;
+      context.fillStyle = ORRERY.night;
+      context.beginPath();
+      context.arc(0, 0, 1.02, -Math.PI / 2, Math.PI / 2);
+      context.ellipse(0, 0, 1.02 * bow, 1.02, 0, Math.PI / 2, -Math.PI / 2, true);
+      context.fill();
+    }
+    context.restore();
+  });
 }
 
 // Strokes the closed loop through `points`, each `[x, y]`.
