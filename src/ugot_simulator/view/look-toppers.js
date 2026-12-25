@@ -75,13 +75,12 @@ export const TOPPER_BUILDERS = {
     };
   },
 
-  // A dune buggy's whip at the back left, on a coiled spring, flying a
-  // circuit board as its flag: a processor with its traces running out to
-  // the end, where the board stops in steps and they go on as loose wires.
+  // A dune buggy's whip at the back left, on a coiled spring, flying a torn
+  // black war banner, `</>` on both its sides in blades: the slash a bolt
+  // of lightning.
   antenna({ robot, shape, materials, colours }) {
-    const { x, z, coil, height, sweep, wire } = WHIP;
+    const { x, z, coil, height, sweep } = WHIP;
     const steel = partMaterial('accent', STEEL);
-    const { black } = schemeShades(colours);
     const group = new THREE.Group();
     const round = (top, bottom, high, material, y, sides = 6, at = [x, z]) => group.add(
       mesh(new THREE.CylinderGeometry(top, bottom, high, sides), material, at[0], y, at[1]),
@@ -116,39 +115,19 @@ export const TOPPER_BUILDERS = {
       round(radius, radius, 0.14, i === 1 ? materials.trim : steel, tip.y + 0.25 + 0.27 * i, 12, onTip);
     });
 
-    // The point `u` of the way along the flag, from the whip, and `v` up it.
-    const backZ = shape.length_cm / 2 - MARGIN;
-    const length = backZ - whip.getPoint(0.7).z;
-    const onFlag = (u, v) => {
-      const at = whip.getPoint(FLAG.from + v * (FLAG.to - FLAG.from));
-      return point(
-        at.x + 0.75 * Math.sqrt(u) * Math.sin(7.2 * u + 0.8 * v) + 0.5 * u,
-        at.y - 0.8 * u * u + 0.18 * Math.sin(6 * u),
-        at.z + u * Math.min(length, backZ - at.z),
-      );
-    };
-    const board = paintedMaterial(FLAG.painting, (context) => paintBoard(context, colours), 96);
-    for (const { from, to, end } of FLAG.strips) {
-      const strip = new THREE.PlaneGeometry(1, 1, 22, 2);
-      bend(strip, (u, v) => [u * end, from + v * (to - from)], onFlag);
-      group.add(mesh(twoSided(strip), board));
-    }
-    for (const { v, from, to, lift, colour } of FLAG.wires) {
-      const loose = new THREE.CatmullRomCurve3(Array.from({ length: 6 }, (_, i) => {
-        const t = i / 5;
-        const at = onFlag(from + t * (to - from), v);
-        at.y += lift * t * t + 0.16 * Math.sin(9 * t + 7 * v) * t;
-        at.x += 0.35 * Math.sin(5 * t + 11 * v) * t;
-        return at;
-      }));
-      group.add(mesh(tube(loose, () => wire, 14, 5), materials[colour]));
-      const [end, along] = [loose.getPoint(1), loose.getTangentAt(1)];
-      const plug = (radius, long) =>
-        turnedTo(new THREE.CylinderGeometry(radius, radius, long, 6), along);
-      group.add(
-        mesh(plug(0.17, 0.34), black, ...end.toArray()),
-        mesh(plug(0.07, 0.36), steel, ...end.clone().addScaledVector(along, 0.24).toArray()),
-      );
+    const onBanner = bannerSurface(whip, shape.length_cm / 2 - MARGIN);
+    group.add(mesh(bannerShape(onBanner), paintedMaterial(
+      { length: BANNER.length, height: BANNER.painting.height },
+      (context) => paintBanner(context, colours),
+    )));
+    // Lashed to the whip.
+    for (const y of BANNER.lashings) {
+      const { at } = onBanner(0, y);
+      const up = onBanner(0, y + 0.1).at.sub(at).normalize();
+      for (const [radius, long, material] of [[0.21, 0.46, steel], [0.27, 0.14, materials.trim]]) {
+        const lashing = turnedTo(new THREE.CylinderGeometry(radius, radius, long, 6), up);
+        group.add(mesh(lashing, material, ...at.toArray()));
+      }
     }
     addMerged(robot, group);
   },
@@ -398,36 +377,54 @@ const FANG_WING = {
 };
 
 // The `antenna` topper, in cm: where it stands; its spring's radius,
-// turns, height and wire's radius; how far its whip's tip is above the
-// spring and behind it; and the radius of the flag's loose wires.
+// turns, height and wire's radius; and how far its whip's tip is above the
+// spring and behind it.
 const WHIP = {
   x: -3.1, z: 5.15,
   coil: { radius: 0.42, turns: 6, height: 2.1, wire: 0.12 },
-  height: 9.8, sweep: 1.6, wire: 0.1,
+  height: 9.8, sweep: 1.6,
 };
 
-// The flag it flies: how far up the whip it starts and ends, in shares of
-// the whip; and its strips, one above another, `from` and `to` up the flag,
-// each cut off at `end` along it; all in shares of the flag. Its loose
-// wires, at `v` up it, run from `from`, inside its end, to `to`, past it,
-// their ends `lift` cm up, each in one of `COLOURS`' colours. Its painting is `paintBoard`'s
-// size, in units of its own.
-const FLAG = {
-  from: 0.36, to: 0.97,
-  painting: { length: 8, height: 6 },
-  strips: [
-    { from: 0, to: 0.2, end: 0.7 }, { from: 0.2, to: 0.42, end: 0.86 },
-    { from: 0.42, to: 0.62, end: 0.74 }, { from: 0.62, to: 0.84, end: 0.9 },
-    { from: 0.84, to: 1, end: 0.76 },
+// The banner it flies, in units of the banner's own: x along it from the
+// whip, up to `length`, and y up it, up to `height`. `from` and `to` are how
+// far up the whip that is, in shares of the whip; `lashings`, the heights
+// it's tied at; `cloth`, its outline; and `ribbons`, those of what is torn
+// off behind it. A blade is a line through `spine`, `widths` across at each
+// of its points, with a ridge along it, and its two faces' colours are
+// numbers in `paintBanner`'s row of them.
+//
+// Its painting has the banner's own space at the bottom, then a row for the
+// ribbons, whose colours go by x alone, and one for the blades, a colour to
+// each unit of x.
+const BANNER = {
+  length: 8, height: 7, from: 0.25, to: 0.99,
+  lashings: [0.95, 6],
+  cloth: [
+    [0, 0.8], [1.2, 0.55], [2.1, 0.95], [3.2, 0.5], [4.4, 0.8], [5.6, 0.35], [7.3, 0], [6.3, 0.85],
+    [5.7, 1.25], [6.9, 1.4], [7.9, 1.2], [7.1, 1.95], [6.3, 2.2], [7, 2.65], [7.7, 2.7], [7.98, 3.2],
+    [7.2, 3.5], [6.6, 3.75], [7.2, 4.2], [7.9, 4.3], [7.1, 4.9], [6.1, 4.85], [6.7, 5.4], [7.6, 5.85],
+    [7.9, 6.5], [6.4, 6.3], [5.2, 6], [4.1, 6.45], [3, 6.3], [1.9, 6.5], [0, 6.2],
   ],
-  wires: [
-    { v: 0.1, from: 0.68, to: 0.94, lift: -0.8, colour: 'accent' },
-    { v: 0.16, from: 0.68, to: 0.86, lift: -0.75, colour: 'trim' },
-    { v: 0.508, from: 0.72, to: 0.95, lift: -0.35, colour: 'accent' },
-    { v: 0.57, from: 0.72, to: 0.88, lift: 0.2, colour: 'trim' },
-    { v: 0.9, from: 0.74, to: 0.94, lift: 0.15, colour: 'accent' },
-    { v: 0.955, from: 0.74, to: 0.87, lift: 0.5, colour: 'trim' },
+  ribbons: [
+    [[6, 5.9], [7.2, 6.3], [7.95, 7.1], [7.1, 6.75], [6, 6.7], [4.5, 6.1]],
+    [[6.2, 4.6], [7.3, 4.75], [7.95, 5.35], [7.3, 5.2], [6.4, 5.35], [5.5, 5.1]],
+    [[6.2, 1.5], [7.2, 1.75], [7.95, 2], [7.2, 2.25], [6.3, 2.35], [5.6, 1.95]],
+    [[4.5, 0.3], [5.4, 0], [6.6, -0.35], [6, 0.5], [5, 0.8], [3.7, 1]],
   ],
+  less: {
+    spine: [[2.4, 5.8], [1.45, 4.53], [0.25, 3.45], [1.45, 2.37], [2.4, 1.1]],
+    widths: [0.05, 0.75, 1.1, 0.75, 0.05], faces: [0, 1],
+  },
+  more: {
+    spine: [[4.4, 5.8], [5.35, 4.53], [6.55, 3.45], [5.35, 2.37], [4.4, 1.1]],
+    widths: [0.05, 0.75, 1.1, 0.75, 0.05], faces: [1, 0],
+  },
+  // Its x from the bolt's middle, before it leans (`bannerShape`).
+  bolt: {
+    middle: 3.5, spine: [[0.8, 5.75], [-0.62, 3.1], [0.62, 3.8], [-0.8, 1.15]],
+    widths: [0.08, 0.9, 0.9, 0.08], faces: [2, 3],
+  },
+  painting: { height: 8.6, ribbons: 7, blades: 8 },
 };
 
 // The `exhausts` topper, in cm: its exhausts' middles, `y` as heights are
@@ -910,93 +907,162 @@ function paintFangWing(context, { accent, trim }) {
   }
 }
 
-// Paints the `antenna` topper's flag, `FLAG.painting`'s size, the whip on its
-// left: a processor, its traces fanning out to pads and to the flag's end.
-function paintBoard(context, { accent, trim }) {
-  const board = mixed(darker(accent, 0.86), BLACK, 0.35);
-  context.fillStyle = board;
-  context.fillRect(0, 0, 8, 6);
-  // Copper under it, as a faint grid of vias.
-  for (let x = 0.75; x < 8; x += 0.4) {
-    for (let y = 0.2; y < 6; y += 0.4) fillCircle(context, x, y, 0.035, darker(accent, 0.62));
-  }
-  const [cx, cy, half] = [3.35, 3, 1.2];
-  const pad = (x, y, colour, r = 0.17) => {
-    fillCircle(context, x, y, r, colour);
-    fillCircle(context, x, y, 0.45 * r, BLACK);
+// Returns where the `antenna` topper's banner flies from `whip`, no
+// further back than z = `backZ`: `(x, y, off)`, a point `x` along it and
+// `y` up it (`BANNER`), `off` cm off its left side, to `{ at, out }`, that
+// point and the way out from the left side there.
+function bannerSurface(whip, backZ) {
+  const { length, height, from, to } = BANNER;
+  const long = backZ - whip.getPoint(0.7).z;
+  const place = (x, y) => {
+    const [u, v] = [x / length, y / height];
+    const at = whip.getPoint(from + v * (to - from));
+    // A blade's point reaches ahead of the whip, where it doesn't wave.
+    at.x += 0.75 * Math.sqrt(Math.max(0, u)) * Math.sin(7.2 * u + 0.8 * v) + 0.5 * u;
+    at.y += 0.18 * Math.sin(6 * u) - 0.8 * u * u;
+    at.z += u * Math.min(long, backZ - at.z);
+    return at;
   };
-  const trace = (points, colour, width = 0.1, ends = true) => {
-    strokeLine(context, points, width + 0.12, board);
-    strokeLine(context, points, width, colour);
-    if (ends) pad(...points.at(-1), colour);
+  return (x, y, off = 0) => {
+    const at = place(x, y);
+    const along = place(x + 0.1, y).sub(at);
+    const out = along.cross(place(x, y + 0.1).sub(at)).normalize();
+    return { at: at.addScaledVector(out, off), out };
   };
-  const [bright, dim] = [accent, darker(accent, 0.35)];
-  // Off its right, on to the flag's end, where the wires carry on.
-  trace([[cx + half, 3.75], [5.1, 3.75], [5.75, 4.4], [8, 4.4]], bright, 0.12, false);
-  trace([[cx + half, 3.4], [5.3, 3.4], [5.95, 4.05], [8, 4.05]], trim, 0.1, false);
-  trace([[cx + half, 3.05], [6, 3.05], [8, 3.05]], bright, 0.12, false);
-  trace([[cx + half, 2.7], [5.6, 2.7], [5.7, 2.6], [6.1, 2.6]], dim);
-  trace([[cx + half, 2.35], [5.1, 2.35], [5.7, 1.75], [8, 1.75]], bright, 0.12, false);
-  trace([[cx + half, 2.05], [4.9, 2.05], [5.55, 1.4], [6.35, 1.4]], trim);
-  // Off its top and bottom.
-  for (const [end, up] of [[1, (y) => y], [-1, (y) => 6 - y]]) {
-    const run = (points, colour, width, ends) =>
-      trace(points.map(([x, y]) => [x, up(y)]), colour, width, ends);
-    run([[2.45, 4.2], [2.45, 4.7], [1.95, 5.2], [1.1, 5.2]], bright);
-    run([[2.8, 4.2], [2.8, 4.95], [2.4, 5.35], [2.4, 5.7]], trim);
-    run([[3.2, 4.2], [3.2, 5.3]], dim);
-    run([[3.6, 4.2], [3.6, 4.85], [4.15, 5.4], [8, 5.4]], bright, 0.12, false);
-    run([[3.95, 4.2], [3.95, 4.55], [4.45, 5.05], [5.3, 5.05]], end > 0 ? trim : dim);
-  }
-  // Off its left.
-  trace([[cx - half, 3.6], [1.75, 3.6], [1.35, 4], [1.35, 4.5]], dim);
-  trace([[cx - half, 3.2], [1.1, 3.2]], bright);
-  trace([[cx - half, 2.8], [1.5, 2.8], [1.15, 2.45]], trim);
-  trace([[cx - half, 2.4], [1.75, 2.4], [1.35, 2], [1.35, 1.5]], bright);
+}
 
-  // Resistors, banded.
-  for (const [x, y] of [[6.4, 4.74], [6.2, 2.16]]) {
-    context.fillStyle = PAPER;
-    context.fillRect(x - 0.4, y - 0.14, 0.8, 0.28);
-    context.fillStyle = canvasColour(trim);
-    context.fillRect(x - 0.2, y - 0.14, 0.1, 0.28);
-    context.fillStyle = canvasColour(accent);
-    context.fillRect(x + 0.05, y - 0.14, 0.1, 0.28);
-  }
-
-  // The processor: pins, its body, and a lid with a hexagonal core.
-  for (let i = 0; i < 8; i++) {
-    const at = -half + 0.15 + (i * (2 * half - 0.3)) / 7;
-    context.fillStyle = STEEL;
-    for (const side of [-1, 1]) {
-      context.fillRect(cx + side * (half + 0.1) - 0.13, cy + at - 0.07, 0.26, 0.14);
-      context.fillRect(cx + at - 0.07, cy + side * (half + 0.1) - 0.13, 0.14, 0.26);
+// Returns the banner's shape, with `paintBanner`'s painting on it: its
+// cloth, its ribbons, and its blades on both sides, each side's reading the
+// right way. `onBanner` is `bannerSurface`'s.
+function bannerShape(onBanner) {
+  const { cloth, ribbons, less, more, bolt, painting } = BANNER;
+  const [positions, normals, uvs] = [[], [], []];
+  // Adds a triangle seen from `side`, 1 for the left and -1 for the right:
+  // `corners` are each `[x, y, off]`, `off` cm out on that side, and
+  // `paintedAt(x, y)` is where on the painting one is.
+  const add = (corners, side, paintedAt, flat) => {
+    const placed = corners.map(([x, y, off]) => (
+      { ...onBanner(x, y, side * off), uv: paintedAt(x, y) }
+    ));
+    const [a, b, c] = placed.map(({ at }) => at);
+    const facing = b.clone().sub(a).cross(c.clone().sub(a)).normalize();
+    if (side * facing.dot(placed[0].out) < 0) {
+      placed.reverse();
+      facing.negate();
     }
-  }
-  const square = (h, chop) => [
-    [-h + chop, -h], [h - chop, -h], [h, -h + chop], [h, h - chop],
-    [h - chop, h], [-h + chop, h], [-h, h - chop], [-h, -h + chop],
-  ].map(([x, y]) => [cx + x, cy + y]);
-  fillShape(context, square(half, 0.12), BLACK);
-  fillShape(context, square(half - 0.12, 0.25), accent);
-  fillShape(context, square(half - 0.24, 0.24), darker(accent, 0.5));
-  strokeLine(context, [
-    [cx - 0.94, cy + 0.6], [cx - 0.94, cy + 0.94], [cx + 0.6, cy + 0.94],
-  ], 0.05, lighter(accent, 0.6));
-  const core = (r) => hexagon(r, Math.PI / 6).map(([x, y]) => [cx + x, cy + y]);
-  fillShape(context, core(0.76), BLACK);
-  fillShape(context, core(0.63), trim);
-  fillShape(context, core(0.48), BLACK);
-  // A bolt of lightning in it.
-  fillShape(context, [[0.1, 0.4], [-0.24, -0.06], [-0.03, -0.06], [-0.1, -0.4], [0.24, 0.07], [0.03, 0.07]]
-    .map(([x, y]) => [cx + x, cy + y]), PAPER);
-  fillCircle(context, cx - 0.78, cy - 0.78, 0.08, PAPER);
+    for (const { at, out, uv: [u, v] } of placed) {
+      positions.push(at.x, at.y, at.z);
+      normals.push(...(flat ? facing : out.multiplyScalar(side)).toArray());
+      uvs.push(u / BANNER.length, v / painting.height);
+    }
+  };
 
-  // The sleeve, a gold-fingered edge as a card's.
-  context.fillStyle = canvasColour(darker(accent, 0.35));
-  context.fillRect(0, 0, 0.5, 6);
-  context.fillStyle = canvasColour(lighter(accent, 0.45));
-  for (let y = 0.12; y < 6; y += 0.36) context.fillRect(0.16, y, 0.34, 0.2);
+  const addCloth = (points, off, paintedAt) => {
+    const flat = THREE.ShapeUtils.triangulateShape(points.map(([x, y]) => new THREE.Vector2(x, y)), []);
+    const triangles = flat.flatMap((corners) => halved(corners.map((i) => points[i]), 1.3));
+    for (const triangle of triangles) {
+      for (const side of [1, -1]) add(triangle.map((at) => [...at, off]), side, paintedAt, false);
+    }
+  };
+  addCloth(cloth, 0.04, (x, y) => [x, y]);
+  // Each face behind the cloth's other one, so that none shows through it.
+  for (const ribbon of ribbons) addCloth(ribbon, -0.07, (x) => [x, painting.ribbons + 0.5]);
+
+  const addBlade = ({ spine, widths, faces }, side) => {
+    const [base, ridge] = [0.17, 0.53];
+    bladeEdges(spine, widths).forEach((edge, face) => {
+      // Spread over its colour: all at one point, Mesa's software renderer
+      // drew it speckled.
+      const paintedAt = (x, y) => [
+        faces[face] + 0.25 + x / 16, painting.blades + 0.2 + (0.2 * y) / BANNER.height,
+      ];
+      for (let i = 0; i < spine.length - 1; i++) {
+        const [from, to] = [[...spine[i], ridge], [...spine[i + 1], ridge]];
+        add([from, to, [...edge[i + 1], base]], side, paintedAt, true);
+        add([from, [...edge[i + 1], base], [...edge[i], base]], side, paintedAt, true);
+      }
+    });
+  };
+  for (const side of [1, -1]) {
+    addBlade(less, side);
+    addBlade(more, side);
+    // Leaning right as each side sees it, and further on the right one,
+    // where the banner's droop leans it back.
+    const lean = side > 0 ? 0.72 : -1.22;
+    addBlade({ ...bolt, spine: bolt.spine.map(([x, y]) => [bolt.middle + lean * x, y]) }, side);
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(Array.from({ length: positions.length / 3 }, (_, i) => i));
+  return geometry;
+}
+
+// Returns `triangle`, its corners `[x, y]`, in triangles with no edge
+// longer than `most`, halving the longest first, so that two that share an
+// edge split it alike.
+function halved(triangle, most) {
+  const lengths = triangle.map(([x, y], i) => {
+    const [nextX, nextY] = triangle[(i + 1) % 3];
+    return Math.hypot(nextX - x, nextY - y);
+  });
+  const longest = Math.max(...lengths);
+  if (longest <= most) return [triangle];
+  const i = lengths.indexOf(longest);
+  const [a, b, c] = [0, 1, 2].map((k) => triangle[(i + k) % 3]);
+  const middle = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  return [...halved([a, middle, c], most), ...halved([middle, b, c], most)];
+}
+
+// Returns the two edges of a line through `points`, each `[x, y]`,
+// `widths` across at each, sharp at its corners.
+function bladeEdges(points, widths) {
+  const heading = ([x, y], [nextX, nextY]) => new THREE.Vector2(nextX - x, nextY - y).normalize();
+  const reaches = points.map((at, i) => {
+    const after = heading(...(i < points.length - 1 ? [at, points[i + 1]] : [points[i - 1], at]));
+    const before = i > 0 ? heading(points[i - 1], at) : after;
+    const across = before.clone().add(after).normalize();
+    // As a mitre, longer the sharper the corner, up to a limit.
+    return [-across.y, across.x].map((n) => (n * widths[i]) / 2 / Math.max(0.3, across.dot(before)));
+  });
+  return [1, -1].map((way) => points.map(([x, y], i) => [
+    x + way * reaches[i][0], y + way * reaches[i][1],
+  ]));
+}
+
+// Paints the banner, in `BANNER`'s space and the rows above it.
+function paintBanner(context, { accent, trim }) {
+  const { length, height, more, painting } = BANNER;
+  // A row `high` from `y` up, shaded along it through `stops`, each a share
+  // of the way and the colour there.
+  const shade = (y, high, stops) => {
+    const gradient = context.createLinearGradient(0, 0, length, 0);
+    for (const [at, colour] of stops) gradient.addColorStop(at, canvasColour(colour));
+    context.fillStyle = gradient;
+    context.fillRect(0, y, length, high);
+  };
+  shade(0, height, [
+    [0, BLACK], [0.62, mixed(BLACK, accent, 0.02)], [0.78, darker(accent, 0.7)],
+    [0.9, darker(accent, 0.15)], [1, lighter(accent, 0.4)],
+  ]);
+  // Frayed threads, each starting at a place of its own.
+  for (let i = 0; i < 24; i++) {
+    const [x, y] = [5 + 1.3 * ((0.618 * i) % 1), 0.15 + 0.285 * i];
+    fillShape(context, [[x, y], [length, y - 0.06], [length, y + 0.06]], i % 4 === 0 ? trim : BLACK);
+  }
+  // Black round the `>`, or it would be lost among them.
+  const [left, right] = bladeEdges(more.spine, more.widths.map((width) => width + 0.42));
+  fillShape(context, [...left, ...right.reverse()], BLACK);
+
+  shade(painting.ribbons, painting.blades - painting.ribbons, [
+    [0, BLACK], [0.68, darker(trim, 0.6)], [0.92, trim], [1, lighter(trim, 0.4)],
+  ]);
+  [lighter(accent, 0.3), accent, PAPER, lighter(trim, 0.45)].forEach((colour, i) => {
+    context.fillStyle = canvasColour(colour);
+    context.fillRect(i, painting.blades, 1, painting.height - painting.blades);
+  });
 }
 
 // Paints an engine's cowls, unrolled: x round it from the top outwards, in
