@@ -6,12 +6,12 @@
 // lists the problems, and has the arena as the `arena` event sends it,
 // curves made into points, which the 3D view draws, unless
 // `ViewServer.check` gives none: the 3D view then keeps the arena it
-// drew last. Its boxes, props and cards are moved to where the draft has
-// them without waiting for the answer (`View.placeThings`), so a dragged
-// one keeps up with its outline; tracks wait, as drawing one again draws
-// the whole mat's picture. The rules are the simulator's alone: nothing
-// here decides what's a problem. Saving sends the draft to `/arena`
-// (view_server.py's module docstring has both).
+// drew last. Its boxes, props, cards and stars are moved to where the
+// draft has them without waiting for the answer (`View.placeThings`), so
+// a dragged one keeps up with its outline; tracks wait, as drawing one
+// again draws the whole mat's picture. The rules are the simulator's
+// alone: nothing here decides what's a problem. Saving sends the draft to
+// `/arena` (view_server.py's module docstring has both).
 //
 // The 3D view shows the arena; a canvas over it shows the editor's
 // handles, outlines, cards' tiles and problems, in arena centimetres
@@ -51,6 +51,9 @@ const CARD_ARROW_PX = 14;
 const TILE_OPEN_GAP_PX = CARD_ARROW_PX + 2;
 // A box clicked rather than dragged: its sides and height, in cm.
 const NEW_BOX_CM = 20;
+// The least a size typed can be, in cm, and a text card's capitals.
+const LEAST_CM = 1;
+const LEAST_TEXT_CM = 0.5;
 // How far from a wall, in cm, a new card stands against it.
 const CARD_TO_WALL_CM = 15;
 // How near, in cm, a thing's side is to an edge when it stands against
@@ -67,7 +70,9 @@ const ROUGH_CURVE_STEP_DEG = 5;
 
 // What can be chosen together, by its field in an arena file. A track
 // is chosen whole, never one of its points.
-const GROUPED = ['obstacles', 'props', 'cards', 'tracks', 'start'];
+const GROUPED = ['obstacles', 'props', 'cards', 'stars', 'tracks', 'start'];
+// The lists in an arena file, any of which it can leave out.
+const LISTS = ['obstacles', 'props', 'tracks', 'cards', 'stars'];
 
 const COLOURS = {
   selected: '#2f80ed',
@@ -152,6 +157,8 @@ const HINTS = {
     + 'the first point to close a loop.',
   card: 'R turns a card.',
   track: 'Enter ends the track. Click the first point to close a loop.',
+  star: 'The robot collects a star by driving over all of it. Programs can\'t sense '
+    + 'stars.',
 };
 
 const ids = ['editor', 'editor-overlay', 'editor-file', 'editor-prop-options',
@@ -168,6 +175,14 @@ const ids = ['editor', 'editor-overlay', 'editor-file', 'editor-prop-options',
 function rounded(value, places = 2) {
   const scale = 10 ** places;
   return Math.round(value * scale) / scale;
+}
+
+// Returns the number typed in `input`, kept between its `min` and `max`,
+// which it requires; or `null` when there's none.
+function typedNumber(input) {
+  const value = Number(input.value);
+  if (input.value === '' || !Number.isFinite(value)) return null;
+  return Math.min(Math.max(value, Number(input.min)), Number(input.max));
 }
 
 function copy(value) {
@@ -357,6 +372,9 @@ export class Editor {
     this._chooser = new CardChooser(document.getElementById('card-chooser'));
     this.editing = false;
     this._tool = 'select';
+    // What the field with the focus read when it got it, or when it was
+    // last kept or shown (`_isBeingTyped`).
+    this._settledText = '';
     this._listen();
   }
 
@@ -373,7 +391,7 @@ export class Editor {
     // A file can leave out any of these lists (docs/arenas.md › The
     // file); the editor adds to them, and isn't changed by filling them
     // in.
-    for (const key of ['obstacles', 'props', 'tracks', 'cards']) this._draft[key] ??= [];
+    for (const key of LISTS) this._draft[key] ??= [];
     this._savedJson = JSON.stringify(this._draft);
     // The file the draft saves to, kept while editing, though another
     // page may have the simulator use another: the server then refuses
@@ -455,10 +473,9 @@ export class Editor {
     });
     const arenaField = (element, key, optional) => {
       element.addEventListener('change', () => {
-        const value = Number(element.value);
         this._change(() => {
           if (optional && element.value === '') delete this._draft[key];
-          else if (element.value !== '' && Number.isFinite(value)) this._draft[key] = value;
+          else this._draft[key] = typedNumber(element) ?? this._draft[key];
         });
         // What's kept, though the field may still have the focus.
         element.value = this._draft[key] ?? '';
@@ -503,6 +520,12 @@ export class Editor {
       if (this.editing && this._drawing) this._endDrawing();
     });
     window.addEventListener('keydown', (event) => this._onKey(event));
+    // On the window, so a field's own handler has put what's kept in it.
+    for (const type of ['focusin', 'change']) {
+      window.addEventListener(type, ({ target }) => {
+        if (target === document.activeElement) this._settledText = target.value;
+      });
+    }
     for (const type of ['keydown', 'keyup']) {
       window.addEventListener(type, (event) => {
         this._free = event.altKey;
@@ -511,6 +534,19 @@ export class Editor {
     window.addEventListener('beforeunload', (event) => {
       if (this.editing && this._dirty()) event.preventDefault();
     });
+  }
+
+  // Returns whether `element` is a field with something typed in it that
+  // hasn't been kept yet.
+  _isBeingTyped(element) {
+    return document.activeElement === element && element.value !== this._settledText;
+  }
+
+  // Shows `value` in the field `element`, unless it's being typed into.
+  _showInField(element, value) {
+    if (this._isBeingTyped(element)) return;
+    element.value = value;
+    if (document.activeElement === element) this._settledText = element.value;
   }
 
   _fillChoices() {
@@ -567,10 +603,11 @@ export class Editor {
       [e['editor-depth'], draft.depth_cm],
       [e['editor-wall-height'], draft.wall_height_cm],
     ]) {
-      if (document.activeElement !== element) element.value = value ?? '';
+      this._showInField(element, value ?? '');
     }
     e['editor-wall-height'].placeholder = this._rules.defaults.wall_height_cm;
     e['editor-width'].max = e['editor-depth'].max = this._rules.max_side_cm;
+    e['editor-wall-height'].max = this._rules.max_height_cm;
     e['editor-undo'].disabled = this._history.length === 0;
     e['editor-redo'].disabled = this._future.length === 0;
   }
@@ -633,29 +670,29 @@ export class Editor {
     // Shows `element`'s value from `read`, now and at each
     // `_showSelected`, unless it's being typed into.
     const shown = (element, read) => {
-      const update = () => {
-        if (document.activeElement !== element) element.value = read();
-      };
+      const update = () => this._showInField(element, read());
       update();
       this._selectedUpdates.push(update);
     };
-    // `joined`, for a field of the chosen track's point: tracks that
-    // join it there still do (`_followJoins`).
-    const number = (label, key, {
+    // Keeps what's typed between `range`'s numbers, `[least, most]`: an
+    // absurd one can stop the page, as a curve is drawn here piece by
+    // piece. The simulator still checks what's kept. `joined`, for a field
+    // of the chosen track's point: tracks that join it there still do
+    // (`_followJoins`).
+    const number = (label, key, range, {
       optional = false, placeholder = '', target = item, joined = false,
     } = {}) => {
       const input = document.createElement('input');
       input.type = 'number';
       input.step = 'any';
+      [input.min, input.max] = range;
       input.placeholder = placeholder;
       shown(input, () => target()[key] ?? '');
       input.addEventListener('change', () => {
         this._change(() => {
           const before = joined ? copy(this._draft) : null;
           if (input.value === '' && optional) delete target()[key];
-          else if (input.value !== '' && Number.isFinite(Number(input.value))) {
-            target()[key] = Number(input.value);
-          }
+          else target()[key] = typedNumber(input) ?? target()[key];
           if (joined) this._followJoins(before, selected.index, selected.point);
         });
         // What's kept, though the field may still have the focus.
@@ -681,12 +718,17 @@ export class Editor {
       wrapper.append(label, input);
       return wrapper;
     };
-    const defaults = this._rules.defaults;
+    const { defaults, max_side_cm: mostSide } = this._rules;
+    const { width_cm: width, depth_cm: depth } = this._draft;
+    const alongX = [0, width];
+    const alongY = [0, depth];
+    const size = [LEAST_CM, Math.max(width, depth)];
+    const turn = [-360, 360];
     if (selected.kind === 'start') {
       title.textContent = 'The robot\'s start';
-      number('x, cm', 'x_cm');
-      number('y, cm', 'y_cm');
-      number('Heading, °', 'heading_deg', { optional: true, placeholder: 0 });
+      number('x, cm', 'x_cm', alongX);
+      number('y, cm', 'y_cm', alongY);
+      number('Heading, °', 'heading_deg', turn, { optional: true, placeholder: 0 });
     } else if (selected.kind === 'obstacles') {
       // As `Arena.problems` names it: its sizes can make it one or the
       // other.
@@ -697,19 +739,27 @@ export class Editor {
       };
       showTitle();
       this._selectedUpdates.push(showTitle);
-      for (const [label, key] of [['x, cm', 'x_cm'], ['y, cm', 'y_cm'], ['Width, cm', 'width_cm'],
-        ['Depth, cm', 'depth_cm'], ['Height, cm', 'height_cm']]) {
-        number(label, key);
-      }
+      number('x, cm', 'x_cm', alongX);
+      number('y, cm', 'y_cm', alongY);
+      number('Width, cm', 'width_cm', size);
+      number('Depth, cm', 'depth_cm', size);
+      number('Height, cm', 'height_cm', [LEAST_CM, this._rules.max_height_cm]);
     } else if (selected.kind === 'props') {
       title.textContent = `Prop ${selected.index + 1}`;
       choice('Shape', 'shape', this._rules.prop_shapes.map((shape) => [shape, shape]));
       choice('Colour', 'colour', this._rules.prop_colours.map((colour) => [colour, colour]));
-      number('x, cm', 'x_cm');
-      number('y, cm', 'y_cm');
-      number('Size, cm', 'size_cm', {
+      number('x, cm', 'x_cm', alongX);
+      number('y, cm', 'y_cm', alongY);
+      number('Size, cm', 'size_cm', size, {
         optional: true,
         placeholder: item().shape === 'cube' ? defaults.cube_cm : defaults.ball_cm,
+      });
+    } else if (selected.kind === 'stars') {
+      title.textContent = `Star ${selected.index + 1}`;
+      number('x, cm', 'x_cm', alongX);
+      number('y, cm', 'y_cm', alongY);
+      number('Size, cm', 'size_cm', [LEAST_CM, this._rules.max_star_cm], {
+        optional: true, placeholder: defaults.star_cm,
       });
     } else if (selected.kind === 'cards') {
       title.textContent = `Card ${selected.index + 1}`;
@@ -753,19 +803,21 @@ export class Editor {
         });
         container.append(field('Lines', text));
       }
-      number('x, cm', 'x_cm');
-      number('y, cm', 'y_cm');
+      number('x, cm', 'x_cm', alongX);
+      number('y, cm', 'y_cm', alongY);
       // A file may give one of `FACINGS` a whole turn or more off, as -90.
       choice('Facing', 'facing_deg', FACINGS, Number, undefined,
         (deg) => ((deg % 360) + 360) % 360);
       if (cardPicture(item()) === 'face') {
-        number('Face width, cm', 'face_cm', { optional: true, placeholder: defaults.face_cm });
+        number('Face width, cm', 'face_cm', size, { optional: true, placeholder: defaults.face_cm });
       } else if (cardPicture(item()) === 'tag') {
-        number('Tag size, cm', 'tag_cm', { optional: true, placeholder: defaults.tag_cm });
+        number('Tag size, cm', 'tag_cm', size, { optional: true, placeholder: defaults.tag_cm });
       } else if (cardPicture(item()) === 'body') {
-        number('Height, cm', 'body_cm', { optional: true, placeholder: defaults.body_cm });
+        number('Height, cm', 'body_cm', size, { optional: true, placeholder: defaults.body_cm });
       } else if (cardPicture(item()) === 'text') {
-        number('Capitals, cm', 'text_cm', { optional: true, placeholder: defaults.text_cm });
+        number('Capitals, cm', 'text_cm', [LEAST_TEXT_CM, size[1]], {
+          optional: true, placeholder: defaults.text_cm,
+        });
       }
     } else if (selected.kind === 'tracks') {
       title.textContent = `Track ${selected.index + 1}`;
@@ -780,12 +832,14 @@ export class Editor {
       if (selected.point !== undefined) {
         const point = () => item().points[selected.point];
         if (Array.isArray(point())) {
-          number(`Point ${selected.point + 1} x`, 0, { target: point, joined: true });
-          number(`Point ${selected.point + 1} y`, 1, { target: point, joined: true });
+          number(`Point ${selected.point + 1} x`, 0, alongX, { target: point, joined: true });
+          number(`Point ${selected.point + 1} y`, 1, alongY, { target: point, joined: true });
         } else {
-          number('Centre x', 0, { target: () => point().centre, joined: true });
-          number('Centre y', 1, { target: () => point().centre, joined: true });
-          number('Turn, °', 'turn_deg', { target: point, joined: true });
+          // A shallow curve's can be outside the walls.
+          const centre = [-mostSide, 2 * mostSide];
+          number('Centre x', 0, centre, { target: () => point().centre, joined: true });
+          number('Centre y', 1, centre, { target: () => point().centre, joined: true });
+          number('Turn, °', 'turn_deg', turn, { target: point, joined: true });
         }
       }
     }
@@ -1032,7 +1086,7 @@ export class Editor {
     this._change(() => {
       const draft = this._draft;
       draft.start = { x_cm: rounded(draft.width_cm / 2), y_cm: rounded(draft.depth_cm / 2) };
-      for (const key of ['obstacles', 'props', 'tracks', 'cards']) draft[key] = [];
+      for (const key of LISTS) draft[key] = [];
     });
     this._selected = null;
     this._showSelected();
@@ -1073,15 +1127,15 @@ export class Editor {
     else this._select(null);
   }
 
-  // Chooses every box, prop and card that the rectangle from `a` to `b`
-  // reaches, every track wholly in it, curves and all, and the start if
-  // its centre is in it. A track only partly in it isn't chosen: one
+  // Chooses every box, prop, card and star that the rectangle from `a` to
+  // `b` reaches, every track wholly in it, curves and all, and the start
+  // if its centre is in it. A track only partly in it isn't chosen: one
   // running across the floor would be, whatever else was meant.
   _chooseIn(a, b) {
     const [x0, x1] = [Math.min(a[0], b[0]), Math.max(a[0], b[0])];
     const [y0, y1] = [Math.min(a[1], b[1]), Math.max(a[1], b[1])];
     const things = [];
-    for (const kind of ['obstacles', 'props', 'cards']) {
+    for (const kind of ['obstacles', 'props', 'cards', 'stars']) {
       this._draft[kind].forEach((item, index) => {
         const box = this._footprint(kind, item);
         if (box.x + box.w / 2 >= x0 && box.x - box.w / 2 <= x1
@@ -1202,7 +1256,11 @@ export class Editor {
   // Saves the draft to the file it was read from, or `asNew`, to a new
   // file named in the panel.
   async _save(asNew) {
-    const body = { value: this._draft };
+    // Without a list of no stars, which simulators from before stars
+    // refuse.
+    const { stars, ...rest } = this._draft;
+    const value = copy(stars.length ? this._draft : rest);
+    const body = { value };
     // The server adds `.json`, which a student may type too.
     if (asNew) body.name = this._elements['editor-name'].value.trim().replace(/\.json$/i, '').trim();
     else Object.assign(body, { file: this._fileName, base: this._base });
@@ -1219,7 +1277,7 @@ export class Editor {
       const answer = await response.json();
       if (response.ok) {
         this._savedJson = sent;
-        this._base = JSON.parse(sent);
+        this._base = value;
         this._fileName = answer.name;
         this._savingAs = false;
         this._elements['editor-name'].value = '';
@@ -1248,8 +1306,8 @@ export class Editor {
     return this._draft[selected.kind]?.[selected.index];
   }
 
-  // Returns the box an obstacle, prop or card fills on the floor: its
-  // centre and its sizes along x and y, in cm.
+  // Returns the box an obstacle, prop or card fills on the floor, or a
+  // star fits in: its centre and its sizes along x and y, in cm.
   _footprint(kind, item) {
     const defaults = this._rules.defaults;
     if (kind === 'obstacles') {
@@ -1257,6 +1315,10 @@ export class Editor {
     }
     if (kind === 'props') {
       const size = item.size_cm ?? (item.shape === 'cube' ? defaults.cube_cm : defaults.ball_cm);
+      return { x: item.x_cm, y: item.y_cm, w: size, d: size };
+    }
+    if (kind === 'stars') {
+      const size = item.size_cm ?? defaults.star_cm;
       return { x: item.x_cm, y: item.y_cm, w: size, d: size };
     }
     const sizes = {
@@ -1362,7 +1424,7 @@ export class Editor {
       }
     }
     if (this._insideStart(p)) return { kind: 'start', index: 0 };
-    for (const kind of ['cards', 'tiles', 'props', 'obstacles']) {
+    for (const kind of ['cards', 'tiles', 'props', 'obstacles', 'stars']) {
       if (kind === 'tiles') {
         const index = this._tileAt(p);
         if (index !== null) return { kind: 'cards', index };
@@ -1729,6 +1791,8 @@ export class Editor {
       this._addProp(p, free);
     } else if (this._tool === 'card') {
       this._addCard(p, free);
+    } else if (this._tool === 'star') {
+      this._addStar(p, free);
     } else if (this._tool === 'track') {
       this._addTrackPoint(p, free);
     }
@@ -2149,6 +2213,18 @@ export class Editor {
     this._select({ kind: 'props', index: this._draft.props.length - 1 });
   }
 
+  // Adds a star at `p`, as large as the chosen one, if one is, as the
+  // last one added stays.
+  _addStar(p, free) {
+    const like = this._selected?.kind === 'stars' ? this._item(this._selected) : {};
+    const star = 'size_cm' in like ? { size_cm: like.size_cm } : {};
+    const size = this._footprint('stars', star).w;
+    star.x_cm = this._snapAxis(p[0], size, 0, [p[1], size], null, free, true);
+    star.y_cm = this._snapAxis(p[1], size, 1, [star.x_cm, size], null, free, true);
+    this._change(() => this._draft.stars.push(star));
+    this._select({ kind: 'stars', index: this._draft.stars.length - 1 });
+  }
+
   _addCard(p, free) {
     const { width_cm: width, depth_cm: depth } = this._draft;
     // The nearest wall, and the way a card against it faces: away.
@@ -2294,11 +2370,13 @@ export class Editor {
     const typing = ['INPUT', 'SELECT', 'TEXTAREA'].includes(focused?.tagName)
       && focused.type !== 'checkbox';
     const command = event.ctrlKey || event.metaKey;
-    if (command && event.key.toLowerCase() === 'z' && !typing) {
+    // Until what's typed is kept, undoing it is the field's.
+    const undoable = !(typing && this._isBeingTyped(focused));
+    if (command && event.key.toLowerCase() === 'z' && undoable) {
       event.preventDefault();
       if (event.shiftKey) this._redo();
       else this._undo();
-    } else if (command && event.key.toLowerCase() === 'y' && !typing) {
+    } else if (command && event.key.toLowerCase() === 'y' && undoable) {
       event.preventDefault();
       this._redo();
     } else if (typing || command) {
@@ -2363,7 +2441,7 @@ export class Editor {
     arrow(context, at(start.x_cm, start.y_cm), at(start.x_cm + fx * half, start.y_cm + fy * half));
 
     // Things with problems, and what's chosen.
-    for (const kind of ['obstacles', 'props', 'cards']) {
+    for (const kind of ['obstacles', 'props', 'cards', 'stars']) {
       this._draft[kind].forEach((item, index) => {
         const chosen = this._selected?.kind === kind && this._selected.index === index;
         const problem = problemThings.has(`${kind} ${index}`);
@@ -2374,7 +2452,13 @@ export class Editor {
         const [x1, y1] = at(box.x + box.w / 2, box.y - box.d / 2);
         context.lineWidth = 2;
         context.strokeStyle = problem ? COLOURS.problem : COLOURS.selected;
-        context.strokeRect(x0 - 2, y0 - 2, x1 - x0 + 4, y1 - y0 + 4);
+        if (kind === 'stars') {
+          context.beginPath();
+          context.arc((x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2 + 2, 0, 2 * Math.PI);
+          context.stroke();
+        } else {
+          context.strokeRect(x0 - 2, y0 - 2, x1 - x0 + 4, y1 - y0 + 4);
+        }
         if (chosen && kind === 'obstacles') {
           context.fillStyle = COLOURS.selected;
           const sizable = this._sizable(box, this._cm(HIT_PX));

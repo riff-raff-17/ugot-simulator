@@ -1,5 +1,5 @@
 // The arena in 3D: the mat and its tracks, its walls, and the boxes,
-// props and cards on it.
+// props, cards and stars on it.
 //
 // The scene is in centimetres, y up, with the arena's centre at the
 // origin. The arena's coordinates (arena.py's module docstring) map to
@@ -7,6 +7,7 @@
 // scene -z, so a heading is a rotation about scene y.
 
 import * as THREE from 'three';
+import { Stars } from './stars.js';
 
 // How thick the walls are, outside the arena's floor.
 const WALL_THICKNESS_CM = 2;
@@ -70,13 +71,14 @@ export function sceneZ(arena, yCm) {
 // the cards' ID labels in a group of their own, its
 // `userData.cardLabels`, and the meshes of its boxes, props and cards,
 // each in the order of the arena's, in its `userData.obstacles`,
-// `userData.props` and `userData.cards`. `maxAnisotropy` is the
-// renderer's, for a mat that stays sharp seen at a low angle. `shown`, a
-// group this returned that the new one replaces, if any, lends it its
-// mat's picture when the arena's size and tracks are the same, as
-// drawing and uploading a new one is slow for some computers' GPUs. Pass
-// the new group to `disposeArena` with `shown`. Calls `onPicture` each
-// time a card's picture that hadn't loaded yet shows on its card.
+// `userData.props` and `userData.cards`; and its `Stars`, in its
+// `userData.stars`. `maxAnisotropy` is the renderer's, for a mat that
+// stays sharp seen at a low angle. `shown`, a group this returned that
+// the new one replaces, if any, lends it its mat's picture when the
+// arena's size and tracks are the same, as drawing and uploading a new
+// one is slow for some computers' GPUs. Pass the new group to
+// `disposeArena` with `shown`. Calls `onPicture` each time a card's
+// picture that hadn't loaded yet shows on its card.
 export function buildArena(arena, maxAnisotropy, shown = null, onPicture = () => {}) {
   const group = new THREE.Group();
 
@@ -166,10 +168,14 @@ export function buildArena(arena, maxAnisotropy, shown = null, onPicture = () =>
   });
   group.add(labels);
   group.userData.cardLabels = labels;
+
+  const place = (xCm, yCm) => [sceneX(arena, xCm), sceneZ(arena, yCm)];
+  group.userData.stars = new Stars(arena.stars, place, maxAnisotropy);
+  group.add(group.userData.stars.object);
   return group;
 }
 
-// Moves the boxes, props and cards of `group`, which `buildArena`
+// Moves the boxes, props, cards and stars of `group`, which `buildArena`
 // returned for `arena`, to where `draft`, the editor's, has them: a box
 // with the draft's width and depth, and a card facing as it does there.
 // Every other size is `arena`'s, as a draft can leave out a prop's and
@@ -191,6 +197,11 @@ export function placeThings(group, arena, draft) {
   place('cards', (built, mesh, to) => {
     standCard(arena, built, mesh, to.x_cm, to.y_cm, to.facing_deg);
   });
+  if (draft.stars.length === arena.stars.length) {
+    group.userData.stars.moveTo(
+      draft.stars.map((star) => [sceneX(arena, star.x_cm), sceneZ(arena, star.y_cm)]),
+    );
+  }
 }
 
 // Stands `obstacle`'s `mesh` on the floor, its centre at `xCm`, `yCm` in

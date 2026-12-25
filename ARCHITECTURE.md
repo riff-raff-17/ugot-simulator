@@ -165,7 +165,7 @@ so it can change without changing the rest of the simulation.
   clamp on top
   ([0033](docs/decisions/0033-the-engineer-is-the-mecanum-with-an-arm.md)).
 - **Arena**: the simulated floor with its walls, obstacles, props,
-  tracks and cards.
+  tracks, cards and stars.
 - **Arena file**: an arena written as JSON, which `ugot-sim --arena`
   reads and the view's editor saves
   ([0026](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)).
@@ -194,6 +194,9 @@ so it can change without changing the rest of the simulation.
   or a body, a drawn person head to feet, which pose recognition sees
   ([0039](docs/decisions/0039-bodies-are-cards-with-joints-reported-where-they-show.md)).
   It blocks the robot as an obstacle does.
+- **Star**: a round marker flat on the arena's floor, which the robot
+  collects by covering all of it. Programs can't sense it
+  ([0043](docs/decisions/0043-stars-mark-a-challenge-and-programs-cant-sense-them.md)).
 - **Simulation**: the arena, the simulated robot in it and the clock
   that moves it.
 - **View**: the web page that shows the simulation.
@@ -262,3 +265,4 @@ so it can change without changing the rest of the simulation.
 - [0040: A detailed 3D robot, in a view drawn with three.js](docs/decisions/0040-a-detailed-3d-robot.md)
 - [0041: The distance sensor sees things a little off its line](docs/decisions/0041-the-distance-sensor-sees-a-little-off-its-line.md)
 - [0042: Drive mode gives the keyboard the wheels, and a program starting takes them back](docs/decisions/0042-drive-mode-gives-the-keyboard-the-wheels.md)
+- [0043: Stars mark a challenge's places, and programs can't sense them](docs/decisions/0043-stars-mark-a-challenge-and-programs-cant-sense-them.md)

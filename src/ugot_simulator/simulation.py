@@ -267,6 +267,12 @@ class Snapshot:
     held_prop: int | None
     # The props that aren't in the clamp, nor where the arena has them.
     moved_props: tuple[MovedProp, ...]
+    # The stars the robot has collected, by their index in `Arena.stars`,
+    # in the order it did.
+    collected_stars: tuple[int, ...]
+    # The `time_s` at which it collected the last of the arena's stars, or
+    # `None` while there's one left, or for an arena without any.
+    stars_done_s: float | None
 
 
 # What `Simulation` says of an arena when `Simulation.blocks_start`.
@@ -307,8 +313,7 @@ class Simulation:
         the arm it has as a model with one; without it, `move_clamp`
         mustn't be called.
 
-        Raises `ValueError` when the arena's start overlaps a wall, an
-        obstacle, or a prop's or card's footprint.
+        Raises `ValueError` when `blocks_start`.
         """
         self._length_cm, self._width_cm = outline_cm
         if self.blocks_start(arena):
@@ -375,6 +380,9 @@ class Simulation:
         # The arena as `arena_and_pose` returns it. Each change replaces it
         # whole.
         self._arena_now = self.arena
+        # As in `Snapshot`, but the second is the clock's time.
+        self._collected_stars: list[int] = []
+        self._stars_done_s: float | None = None
 
     def start(self) -> None:
         """Starts the ticker thread."""
@@ -395,7 +403,7 @@ class Simulation:
         """Starts the simulation again, as it was when made: the robot
         stopped at the arena's start, its wheels at 0°, its arm at
         `ARM_UPRIGHT` with the clamp closed, the props where the arena has
-        them, and `Snapshot.time_s` at 0. Ends the moves waiting. Leaves
+        them, no star collected, and `Snapshot.time_s` at 0. Ends the moves waiting. Leaves
         `model` and `drive_mode` as they are.
         """
         with self._changed:
@@ -404,9 +412,12 @@ class Simulation:
 
     def blocks_start(self, arena: Arena) -> bool:
         """Returns whether the robot, at `arena`'s start, would overlap a
-        wall, an obstacle, or a prop's or card's footprint.
+        wall, an obstacle, a prop's or card's footprint, or a star.
         """
-        return arena.blocks(arena.start, self._length_cm, self._width_cm)
+        outline = (arena.start, self._length_cm, self._width_cm)
+        return arena.blocks(*outline) or any(
+            star.reached_by(*outline) for star in arena.stars
+        )
 
     def use_arena(self, arena: Arena) -> None:
         """Starts the simulation again, as `reset` does, in `arena`.
@@ -680,6 +691,12 @@ class Simulation:
                     for index, prop in enumerate(self._props)
                     if index != self._held and prop is not self.arena.props[index]
                 ),
+                collected_stars=tuple(self._collected_stars),
+                stars_done_s=(
+                    None
+                    if self._stars_done_s is None
+                    else self._stars_done_s - self._start_s
+                ),
             )
 
     def arena_and_pose(self) -> tuple[Arena, Pose]:
@@ -893,8 +910,22 @@ class Simulation:
             math.ceil(speed * duration_s / MAX_STEP_CM),
             math.ceil(abs(motion.left_turn_deg_s) * duration_s / MAX_STEP_DEG),
         )
-        for _ in range(steps):
+        for step in range(1, steps + 1):
             self._step(motion, duration_s / steps)
+            self._collect_stars(self._time_s + duration_s * step / steps)
+
+    def _collect_stars(self, now_s: float) -> None:
+        """Collects the stars the robot covers at the clock time `now_s`."""
+        stars = self.arena.stars
+        if len(self._collected_stars) == len(stars):
+            return
+        for index, star in enumerate(stars):
+            if index not in self._collected_stars and star.covered_by(
+                self._pose, self._length_cm, self._width_cm
+            ):
+                self._collected_stars.append(index)
+        if len(self._collected_stars) == len(stars):
+            self._stars_done_s = now_s
 
     def _step(self, motion: Motion, duration_s: float) -> None:
         pose = self._pose

@@ -34,6 +34,8 @@ from playwright.sync_api import Error as PlaywrightError
 
 from ugot_simulator import camera, mecanum, view_server
 from ugot_simulator.arena import (
+    MAX_HEIGHT_CM,
+    MAX_SIDE_CM,
     POINT_DECIMALS,
     QUARTER_PIECES,
     Arena,
@@ -43,6 +45,7 @@ from ugot_simulator.arena import (
     Junction,
     Pose,
     Prop,
+    Star,
     Text,
     arc_points,
 )
@@ -1410,32 +1413,32 @@ def test_dragged_box_keeps_up_with_the_draft_while_checks_are_answered_late(
     page.mouse.up()
 
 
-def test_arena_over_the_size_limit_is_not_drawn(page: Page):
-    page.add_init_script(_LIST_CANVAS_UPLOADS)
-    page.reload()
+@pytest.mark.parametrize(
+    ("field", "most"),
+    [
+        ("#editor-width", MAX_SIDE_CM),
+        ("#editor-depth", MAX_SIDE_CM),
+        ("#editor-wall-height", MAX_HEIGHT_CM),
+    ],
+)
+def test_arena_is_kept_to_the_sizes_it_can_have(page: Page, field: str, most: float):
     start_editing(page)
+    size = page.locator(field)
+    problems = page.locator("#editor-problems")
+    size.fill("1e300")
+    size.press("Enter")
+    expect(size).to_have_value(f"{most:g}")
+    expect(problems).to_contain_text("None: the simulator can use this arena.")
     page.evaluate(_TWO_FRAMES)
-    uploaded = page.evaluate("window.canvasesUploaded")
-    # The mat's picture is the widest canvas, as in
-    # `test_mat_is_drawn_again_only_when_its_size_or_tracks_change`.
-    mat_px = max(uploaded)
-    px_per_cm = mat_px / default_arena().width_cm
 
-    width = page.locator("#editor-width")
-    width.fill("3000")
-    width.dispatch_event("change")
-    expect(page.locator("#editor-problems")).to_contain_text("at most")
+    size.fill("-5")
+    size.press("Enter")
+    expect(size).to_have_value("1")
     page.evaluate(_TWO_FRAMES)
-    new = page.evaluate("window.canvasesUploaded")[len(uploaded) :]
-    assert [px for px in new if px >= mat_px] == []
 
-    # A size within it is drawn again.
-    width.fill("310")
-    width.dispatch_event("change")
-    page.wait_for_function(
-        f"window.canvasesUploaded.includes({round(310 * px_per_cm)})",
-        timeout=TIMEOUT_S * 1000,
-    )
+    page.locator("#editor-undo").click()
+    expect(size).to_have_value(f"{most:g}")
+    expect(problems).to_contain_text("None: the simulator can use this arena.")
 
 
 def test_editor_shows_the_simulators_problems_and_saves_only_without_them(
@@ -2378,6 +2381,96 @@ def test_size_field_emptied_shows_the_size_kept(page: Page, served):
     expect(box_width).to_have_value(f"{simulation.arena.obstacles[0].width_cm:g}")
 
 
+@pytest.mark.parametrize("typed", ["1e300", "-1e300"])
+def test_absurd_numbers_typed_are_kept_to_what_an_arena_can_have(
+    page: Page, served, tmp_path, typed
+):
+    things = {
+        "width_cm": 200,
+        "depth_cm": 150,
+        "start": {"x_cm": 20, "y_cm": 20},
+        "obstacles": [
+            {"x_cm": 100, "y_cm": 60, "width_cm": 20, "depth_cm": 20, "height_cm": 9}
+        ],
+        "props": [{"shape": "ball", "colour": "red", "x_cm": 60, "y_cm": 60}],
+        "cards": [{"text": ["Hi"], "x_cm": 150, "y_cm": 60, "facing_deg": 0}],
+        "stars": [{"x_cm": 100, "y_cm": 100}],
+        "tracks": [
+            {"points": [[20, 100], [40, 100], {"centre": [40, 120], "turn_deg": 90}]}
+        ],
+    }
+    (tmp_path / "things.json").write_text(json.dumps(things), encoding="utf-8")
+    page.locator("#arena-file").focus()
+    use_arena_file(page, "things.json")
+    x, y = ("0", "200"), ("0", "150")
+    size, turn, centre = ("1", "200"), ("-360", "360"), ("-1000", "2000")
+    # By where each is on the floor, its fields and the least and most each
+    # keeps. The last is the end of the curve.
+    fields = {
+        (20, 20): {"x, cm": x, "y, cm": y, "Heading": turn},
+        (100, 60): {"x, cm": x, "y, cm": y, "Width": size, "Height": ("1", "1000")},
+        (60, 60): {"x, cm": x, "y, cm": y, "Size": size},
+        (150, 60): {"x, cm": x, "y, cm": y, "Capitals": ("0.5", "200")},
+        (100, 100): {"x, cm": x, "y, cm": y, "Size": ("1", "20")},
+        (20, 100): {"Point 1 x": x, "Point 1 y": y},
+        (60, 120): {"Centre x": centre, "Centre y": centre, "Turn": turn},
+    }
+    start_editing(page)
+    arena = Arena(200, 150, 15, (), Pose(20, 20, 0))
+    for at, kept in fields.items():
+        page.mouse.click(*on_page(page, arena, *at))
+        for label, (least, most) in kept.items():
+            field = chosen_field(page, label)
+            field.fill(typed)
+            field.press("Enter")
+            expect(field).to_have_value(least if typed.startswith("-") else most)
+            # The page still draws; and back, so the next is where it was.
+            page.evaluate(_TWO_FRAMES)
+            page.locator("#editor-undo").click()
+
+
+@pytest.mark.parametrize("leave", ["Enter", "Tab"])
+def test_undo_keys_undo_a_number_kept_with_a_field_still_focused(
+    page: Page, served, leave: str
+):
+    _, simulation, *_ = served
+    start_editing(page)
+    save = page.locator("#editor-save-new")
+    page.locator("#editor-name").fill("undone")
+    page.mouse.click(*on_page(page, simulation.arena, 35, 210))  # The 1st box.
+    height = chosen_field(page, "Height")
+    before = height.input_value()
+    # One that's kept as typed, and one that isn't.
+    for typed, kept in (("50", "50"), ("99999", f"{MAX_HEIGHT_CM:g}")):
+        height.fill(typed)
+        page.keyboard.press(leave)
+        expect(height).to_have_value(kept)
+        page.keyboard.press("Control+z")
+        expect(height).to_have_value(before)
+        page.keyboard.press("Control+Shift+z")
+        expect(height).to_have_value(kept)
+        page.keyboard.press("Control+z")
+        expect(height).to_have_value(before)
+    expect(save).to_be_enabled()
+    save.click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    assert simulation.arena.obstacles[0].height_cm == float(before)
+
+
+def test_undo_key_while_typing_undoes_only_what_is_typed(page: Page, served):
+    _, simulation, *_ = served
+    start_editing(page)
+    page.mouse.click(*on_page(page, simulation.arena, 35, 210))  # The 1st box.
+    height = chosen_field(page, "Height")
+    height.fill("50")
+    height.press("Enter")
+    height.press("Control+a")
+    height.press_sequentially("7")
+    page.keyboard.press("Control+z")
+    # The 50 kept before is still there, not undone with it.
+    expect(height).to_have_value("50")
+
+
 def test_editors_tools_and_save_row_stay_put_whatever_is_chosen(page: Page, served):
     _, simulation, *_ = served
     start_editing(page)
@@ -2759,6 +2852,117 @@ def test_props_are_drawn_in_the_jaws_and_where_theyre_put_down(page: Page, serve
     assert all(
         (x, y) == pytest.approx(tuple(in_jaws[:2]), abs=0.1) for x, y, *_ in drawn
     )
+
+
+def with_stars(*stars: Star) -> Arena:
+    return Arena(200, 200, 15, (), Pose(100, 100, 0), stars=stars)
+
+
+def test_score_counts_the_stars_collected_and_gives_the_time(page: Page, served):
+    _, simulation, clock, _ = served
+    score = page.locator("#star-score")
+    # The default arena has none.
+    expect(page.locator("#position")).not_to_be_empty()
+    expect(score).to_be_hidden()
+
+    simulation.use_arena(with_stars(Star(100, 130, 6), Star(100, 160, 6)))
+    expect(score).to_have_text("0 of 2")
+    simulation.drive(mecanum.motion(0, 20, 0))
+    clock.now_s += 2
+    simulation.stop()
+    expect(score).to_have_text("1 of 2")
+    simulation.drive(mecanum.motion(0, 20, 0))
+    clock.now_s += 1.5
+    simulation.stop()
+    done_s = simulation.snapshot().stars_done_s
+    expect(score).to_have_text(f"2 of 2 in {done_s:.1f} s")
+
+    start_editing(page)
+    expect(score).to_be_hidden()
+    page.locator("#editor-done").click()
+    expect(score).to_be_visible()
+    simulation.reset()
+    expect(score).to_have_text("0 of 2")
+
+
+def test_view_is_drawn_while_a_collected_star_pops_up_and_then_stops(
+    page: Page, served
+):
+    _, simulation, clock, _ = served
+    simulation.use_arena(with_stars(Star(100, 130, 6)))
+    open_counting_draws(page)
+    expect_drawing_stops(page)
+    simulation.start_move(mecanum.motion(0, 20, 0), 2)
+    clock.now_s += 2
+    expect_drawn(page)
+    expect(page.locator("#star-score")).to_contain_text("1 of 1")
+    expect_drawing_stops(page)
+
+
+def test_collecting_a_star_compiles_no_shaders(page: Page, served):
+    _, simulation, clock, _ = served
+    simulation.use_arena(with_stars(Star(100, 130, 6), Star(100, 170, 6)))
+    page.add_init_script(_COUNT_SHADER_COMPILES)
+    open_counting_draws(page)
+    expect_drawing_stops(page)
+    compiled = page.evaluate("window.shadersCompiled")
+    assert compiled > 0
+
+    simulation.start_move(mecanum.motion(0, 20, 0), 2)
+    clock.now_s += 2
+    expect(page.locator("#star-score")).to_have_text("1 of 2")
+    expect_drawing_stops(page)
+    assert page.evaluate("window.shadersCompiled") == compiled
+
+
+def test_stars_arent_in_the_robots_camera_picture(page: Page, served):
+    _, simulation, *_ = served
+    keep_drawing(served)
+    page.locator("#beam").uncheck()
+
+    def picture() -> str:
+        page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+        page.evaluate(_TWO_FRAMES)
+        return page.evaluate(
+            "() => document.getElementById('camera-picture').toDataURL()"
+        )
+
+    simulation.use_arena(with_stars(Star(100, 160, 20)))
+    expect(page.locator("#star-score")).to_have_text("0 of 1")
+    with_star = picture()
+    simulation.use_arena(with_stars())
+    expect(page.locator("#star-score")).to_be_hidden()
+    assert picture() == with_star
+
+
+def test_stars_are_added_sized_and_saved(page: Page, served, tmp_path):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    page.locator("[data-tool=star]").click()
+    page.mouse.click(*on_page(page, arena, 50, 120))
+    expect(page.locator("#editor-selected-title")).to_have_text("Star 1")
+    size = chosen_field(page, "Size, cm")
+    expect(size).to_have_value("")
+    size.fill("16")
+    # The next is as large as the last one added is now.
+    page.mouse.click(*on_page(page, arena, 250, 120))
+    expect(page.locator("#editor-selected-title")).to_have_text("Star 2")
+    expect(size).to_have_value("16")
+    page.locator("#editor-name").fill("stars")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved to stars.json")
+    assert simulation.arena.stars == (Star(50, 120, 16), Star(250, 120, 16))
+
+    # With none left, the file is one that simulators from before stars
+    # read.
+    page.locator("[data-tool=select]").click()
+    for x_cm in (50, 250):
+        page.mouse.click(*on_page(page, arena, x_cm, 120))
+        page.keyboard.press("Delete")
+    page.locator("#editor-save").click()
+    expect(page.locator("#editor-save")).to_have_text("Saved")
+    assert "stars" not in load_arena(tmp_path / "stars.json")[1]
 
 
 @pytest.mark.parametrize("served", ["engineer"], indirect=True)

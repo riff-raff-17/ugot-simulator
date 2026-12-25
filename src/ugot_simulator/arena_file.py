@@ -26,6 +26,7 @@ from ugot_simulator.arena import (
     DEFAULT_TAG_CM,
     DEFAULT_TEXT_CM,
     DEFAULT_WALL_HEIGHT_CM,
+    STAR_CM,
     Arena,
     Body,
     Card,
@@ -34,6 +35,7 @@ from ugot_simulator.arena import (
     Obstacle,
     Pose,
     Prop,
+    Star,
     Tag,
     Text,
     Track,
@@ -139,6 +141,7 @@ def arena_from_json(value: Any) -> Arena:
             "props": _list,
             "tracks": _list,
             "cards": _list,
+            "stars": _list,
         },
     )
     return Arena(
@@ -150,6 +153,7 @@ def arena_from_json(value: Any) -> Arena:
         props=_each(fields, "props", "prop", _prop),
         tracks=_each(fields, "tracks", "track", _track),
         cards=_each(fields, "cards", "card", _card),
+        stars=_each(fields, "stars", "star", _star),
     )
 
 
@@ -405,6 +409,16 @@ def _text_lines(value: Any, name: str) -> tuple[str, ...]:
         _string(line, f"{name}, line {number},")
         for number, line in enumerate(_list(value, name), 1)
     )
+
+
+def _star(value: Any, name: str) -> Star:
+    fields = _fields(
+        value,
+        name,
+        required={"x_cm": _number, "y_cm": _number},
+        optional={"size_cm": _number},
+    )
+    return Star(fields["x_cm"], fields["y_cm"], fields.get("size_cm", STAR_CM))
 
 
 def default_arena() -> Arena:

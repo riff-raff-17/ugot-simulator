@@ -1,5 +1,5 @@
-"""The arena: a walled floor with obstacles, props, tracks and cards on
-it.
+"""The arena: a walled floor with obstacles, props, tracks, cards and
+stars on it.
 
 Positions are in centimetres from the arena's bottom-left corner as seen
 from above, x to the right and y up. Headings are in degrees: 0 faces
@@ -527,6 +527,58 @@ class Card:
         )
 
 
+# A star's size unless it's given one.
+STAR_CM = 6.0
+# The largest a star may be: less than the robot's width
+# (`mecanum.OUTLINE_CM`), as the robot collects a star by covering it.
+MAX_STAR_CM = 20.0
+MAX_STARS = 255
+
+
+@dataclass(frozen=True)
+class Star:
+    """A round marker flat on the floor, which the robot collects by
+    covering all of it. It blocks nothing, and programs can't sense it
+    (ADR-0043).
+    """
+
+    # Its centre.
+    x_cm: float
+    y_cm: float
+    # Its diameter.
+    size_cm: float
+
+    def covered_by(self, pose: Pose, length_cm: float, width_cm: float) -> bool:
+        """Returns whether all of it is under a robot outlined as
+        `Arena.blocks` takes it.
+        """
+        along, across = self._from(pose)
+        reach = self.size_cm / 2 - _SAME_CM
+        return along + reach <= length_cm / 2 and across + reach <= width_cm / 2
+
+    def reached_by(self, pose: Pose, length_cm: float, width_cm: float) -> bool:
+        """Returns whether any of it is under a robot outlined as
+        `Arena.blocks` takes it; touching doesn't count.
+        """
+        along, across = self._from(pose)
+        gap = math.hypot(
+            max(along - length_cm / 2, 0.0), max(across - width_cm / 2, 0.0)
+        )
+        return gap < self.size_cm / 2 - _SAME_CM
+
+    def _from(self, pose: Pose) -> tuple[float, float]:
+        """Returns how far its centre is from `pose`'s point along the way
+        that faces, and across it, neither below 0.
+        """
+        dx, dy = self.x_cm - pose.x_cm, self.y_cm - pose.y_cm
+        forward_x, forward_y = pose.forward()
+        right_x, right_y = pose.right()
+        return (
+            abs(dx * forward_x + dy * forward_y),
+            abs(dx * right_x + dy * right_y),
+        )
+
+
 @dataclass(frozen=True)
 class Arena:
     """A floor `width_cm` by `depth_cm`, walled on all four sides."""
@@ -540,6 +592,7 @@ class Arena:
     props: tuple[Prop, ...] = ()
     tracks: tuple[Track, ...] = ()
     cards: tuple[Card, ...] = ()
+    stars: tuple[Star, ...] = ()
 
     def junctions(self) -> list[Junction]:
         """Returns each point of `tracks` that 3 or more of their straight
@@ -647,10 +700,12 @@ class Arena:
         each naming the things it's about as `numbered` does: an empty list
         when nothing is. A size that isn't above 0, a side longer than
         `MAX_SIDE_CM`, or walls or an obstacle higher than
-        `MAX_HEIGHT_CM`; more props or cards than `MAX_PROPS_OR_CARDS`; an
-        obstacle, or a prop's or card's footprint, not inside the walls
-        or overlapping another, which the camera can't draw in the right
-        order (ADR-0022); a track's point outside the walls, or two
+        `MAX_HEIGHT_CM`; more props or cards than `MAX_PROPS_OR_CARDS`, or
+        stars than `MAX_STARS`; an obstacle, or a prop's or card's
+        footprint, not inside the walls or overlapping another, which the
+        camera can't draw in the right order (ADR-0022); a star larger
+        than `MAX_STAR_CM`, not inside the walls, or overlapping one of
+        those or another star; a track's point outside the walls, or two
         points in a row the same; and tracks that meet other than at a
         point they share (`Track`), or where more pieces meet than a
         junction has (`Junction`). Not whether the robot's start is
@@ -673,12 +728,15 @@ class Arena:
                         f"most {most:g}"
                     )
                 )
-        for kind, items in (("props", self.props), ("cards", self.cards)):
-            if len(items) > MAX_PROPS_OR_CARDS:
+        for kind, items, most in (
+            ("props", self.props, MAX_PROPS_OR_CARDS),
+            ("cards", self.cards, MAX_PROPS_OR_CARDS),
+            ("stars", self.stars, MAX_STARS),
+        ):
+            if len(items) > most:
                 found.append(
                     Problem(
-                        f"the arena has {len(items)} {kind}; it can have at most "
-                        f"{MAX_PROPS_OR_CARDS}"
+                        f"the arena has {len(items)} {kind}; it can have at most {most}"
                     )
                 )
         if found:
@@ -722,6 +780,7 @@ class Arena:
                 found.append(
                     Problem(f"{name} overlaps {other_name}", (thing, other_thing))
                 )
+        found += self._star_problems(things)
 
         # Each straight piece's track's name and index, start and end.
         pieces = []
@@ -792,6 +851,48 @@ class Arena:
         for problem in found:
             once.setdefault(problem.message, problem)
         return list(once.values())
+
+    def _star_problems(
+        self, things: list[tuple[str, tuple[str, int], Obstacle]]
+    ) -> list[Problem]:
+        """Returns those of `problems` about a star. `things` is each
+        obstacle, prop and card: its name, as `Problem.things` names it,
+        and its box.
+        """
+        found = []
+        for i, star in enumerate(self.stars):
+            name, thing = numbered("star", i), ("stars", i)
+            size = star.size_cm
+            if not size > 0:
+                found.append(Problem(f"{name}'s size_cm must be above 0", (thing,)))
+                continue
+            if size > MAX_STAR_CM:
+                found.append(
+                    Problem(
+                        f"{name}'s size_cm is {_in_full(size)}; it can be at most "
+                        f"{MAX_STAR_CM:g}, as the robot has to cover it",
+                        (thing,),
+                    )
+                )
+            if not _inside(self, star.x_cm, size, star.y_cm, size):
+                found.append(Problem(f"{name} isn't inside the walls", (thing,)))
+            for other_name, other_thing, box in things:
+                # The box's outline is a robot's that faces along y.
+                facing_y = Pose(box.x_cm, box.y_cm, 0)
+                if star.reached_by(facing_y, box.depth_cm, box.width_cm):
+                    found.append(
+                        Problem(f"{name} overlaps {other_name}", (thing, other_thing))
+                    )
+            for j, other in enumerate(self.stars[:i]):
+                apart = math.hypot(star.x_cm - other.x_cm, star.y_cm - other.y_cm)
+                if apart < (size + other.size_cm) / 2 - _SAME_CM:
+                    found.append(
+                        Problem(
+                            f"{numbered('star', j)} overlaps {name}",
+                            (("stars", j), thing),
+                        )
+                    )
+        return found
 
     def _things_at(self, height_cm: float) -> list[Obstacle | Prop]:
         """Returns the boxes at least `height_cm` high, cubes and cards

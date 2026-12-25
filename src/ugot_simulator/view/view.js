@@ -52,7 +52,7 @@ const elements = Object.fromEntries(
     'delete-arena', 'delete-arena-check', 'delete-arena-question', 'delete-arena-yes',
     'delete-arena-no', 'arena-status', 'arena-folder', 'arena-file-buttons', 'keep-position', 'open-garage', 'toggle-panel', 'panel',
     'name-tag', 'robot-model', 'screen', 'sound', 'sound-name', 'sound-left',
-    'start-again']
+    'start-again', 'star-score']
     .map((id) => [id, document.getElementById(id)]),
 );
 const cameraButtons = document.querySelectorAll('[data-camera]');
@@ -211,8 +211,26 @@ function showViewButtons() {
   // invariant: edits-from-this-computer
   elements['start-again'].hidden = !showsArena() || !arenaMessage?.editing.allowed;
   elements['open-garage'].hidden = !garage || garage.open || editing;
+  showStarScore();
   elements['toggle-panel'].hidden = !view || editing;
   driving.show();
+}
+
+// Shows how many of the arena's stars the robot has collected, and in what
+// time once it has them all, as the newest state has it: not while the
+// editor or the garage is in the arena's place.
+function showStarScore() {
+  const score = elements['star-score'];
+  const state = states.at(-1);
+  const count = arena?.stars.length ?? 0;
+  score.hidden = count === 0 || !state || Boolean(editor?.editing) || Boolean(garage?.open);
+  if (score.hidden) return;
+  const doneS = state.stars_done_s;
+  const text = `${state.collected_stars.length} of ${count}`
+    + (doneS === null ? '' : ` in ${format(doneS)} s`);
+  const shown = score.lastElementChild;
+  if (shown.textContent !== text) shown.textContent = text;
+  score.classList.toggle('done', doneS !== null);
 }
 
 // Slides the panel in or out; the 3D view takes its place.
@@ -578,6 +596,7 @@ function drawnAt(nowS) {
       clamp_cm: before.clamp_cm,
       held_prop: before.held_prop,
       moved_props: before.moved_props,
+      collected_stars: before.collected_stars,
       distance_cm: before.distance_cm,
       beam_half_deg: before.beam_half_deg,
     };
@@ -596,6 +615,7 @@ function drawnAt(nowS) {
     clamp_cm: between(before.clamp_cm, after.clamp_cm),
     held_prop: before.held_prop,
     moved_props: before.moved_props,
+    collected_stars: before.collected_stars,
     distance_cm: before.distance_cm === null || after.distance_cm === null
       ? before.distance_cm
       : between(before.distance_cm, after.distance_cm),
@@ -619,6 +639,7 @@ function scenePose(shown, pose) {
 }
 
 function showInPanel(state) {
+  showStarScore();
   const { motion, pose } = state;
   elements.doing.textContent = describe(motion);
   const moving = elements.doing.textContent !== 'Stopped';
@@ -875,8 +896,9 @@ class View {
     this._resize();
   }
 
-  // Moves the boxes, props and cards drawn to where the editor's `draft`
-  // has them, by arena.js's `placeThings`, until the next `showArena`.
+  // Moves the boxes, props, cards and stars drawn to where the editor's
+  // `draft` has them, by arena.js's `placeThings`, until the next
+  // `showArena`.
   placeThings(draft) {
     placeThings(this._arenaGroup, this._arena, draft);
     this.markChanged();
@@ -1061,6 +1083,8 @@ class View {
       this._robot.setArmAngles(drawn.arm_deg);
       this._robot.setClamp(drawn.clamp_cm);
       this._placeProps(drawn.held_prop, drawn.moved_props);
+      const popping = this._arenaGroup.userData.stars.show(drawn.collected_stars, nowS);
+      if (popping) this.markChanged();
       this._robot.setDistance(this._beamShown ? drawn.distance_cm : null, drawn.beam_half_deg);
     }
 
@@ -1160,7 +1184,7 @@ class View {
   // WebGL context, and copied out, and the main view draws over it. A
   // second context would compile every shader again, which is slow on
   // Windows (`showArena` says why). The robot, what its clamp holds, its
-  // trail and the cards' labels aren't in the picture.
+  // trail, the stars and the cards' labels aren't in the picture.
   _drawRobotCamera(picture) {
     const renderer = this._renderer;
     const ratio = renderer.getPixelRatio();
@@ -1189,8 +1213,8 @@ class View {
     );
     lens.rotation.set(-THREE.MathUtils.degToRad(cameraShape.tilt_down_deg), heading, 0);
 
-    const labels = this._arenaGroup.userData.cardLabels;
-    const hidden = [robot, this.trail.object, labels, this._heldMesh]
+    const { cardLabels: labels, stars } = this._arenaGroup.userData;
+    const hidden = [robot, this.trail.object, labels, stars.object, this._heldMesh]
       .filter((object) => object !== null)
       .map((object) => [object, object.visible]);
     for (const [object] of hidden) object.visible = false;
