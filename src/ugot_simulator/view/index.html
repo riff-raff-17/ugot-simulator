@@ -183,6 +183,7 @@
     display: grid; place-items: center; width: 34px; height: 34px; padding: 0;
     background: rgba(255, 255, 255, 0.92); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
   }
+  button.icon[aria-pressed="true"] { background: var(--accent); }
   button.icon[hidden], .show label[hidden] { display: none; }
   button.icon svg {
     width: 20px; height: 20px; fill: none; stroke: currentColor;
@@ -281,6 +282,31 @@
     background: rgba(31, 41, 51, 0.85); color: #fff; white-space: nowrap;
   }
   #garage-trying[hidden] { display: none; }
+  /* Over the 3D view's bottom, in drive mode. */
+  #drive-bar {
+    position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 1;
+    box-sizing: border-box; width: max-content; max-width: calc(100% - 24px);
+    padding: 8px 12px; border-radius: 10px;
+    background: rgba(255, 255, 255, 0.94); box-shadow: 0 2px 12px rgba(0, 0, 0, 0.22);
+  }
+  #drive-bar[hidden], #drive-controls[hidden] { display: none; }
+  #drive-bar p { margin: 0; }
+  #drive-controls {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+    gap: 8px 16px;
+  }
+  #drive-controls :is(.keys, label) { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+  #drive-controls kbd {
+    display: grid; place-items: center; width: 22px; height: 22px; box-sizing: border-box;
+    border: 1px solid #c4ccd6; border-radius: 5px; background: #f5f7fa;
+    font: inherit; font-size: 12px; font-weight: 600;
+  }
+  #drive-controls kbd.held { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #drive-controls .keys span { margin-left: 2px; }
+  #drive-speed { width: 100px; margin: 0 2px; }
+  /* As wide whatever the speed, so the bar keeps its size. */
+  #drive-speed-shown { min-width: 4em; font-variant-numeric: tabular-nums; }
+  #drive-status { color: #a12622; text-align: center; }
   .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
   .note.failed { color: #a12622; }
   /* A setting's name, its list and, for the arena, a button. */
@@ -337,6 +363,15 @@
   <div id="card-chooser" role="dialog" hidden></div>
   <!-- view.js's `showViewButtons` shows each when it can be used. -->
   <div id="view-buttons">
+    <button type="button" id="drive" class="icon" title="Drive with the keyboard"
+            aria-label="Drive with the keyboard" aria-pressed="false" hidden>
+      <!-- A gamepad: a cross on its left, two buttons on its right. -->
+      <svg viewBox="0 0 24 24" aria-hidden="true" stroke-width="2">
+        <path d="M7.5 6.5h9a5 5 0 0 1 5 4.6l.4 4a2.7 2.7 0 0 1-4.8 1.9L15.5 15h-7l-1.6 2
+          a2.7 2.7 0 0 1-4.8-1.9l.4-4a5 5 0 0 1 5-4.6z"/>
+        <path d="M8 9v3.4M6.3 10.7h3.4M14.7 11.8h.01M17.2 9.8h.01"/>
+      </svg>
+    </button>
     <button type="button" id="open-garage" class="icon" title="Garage" aria-label="Garage" hidden>
       <!-- A wrench: its open head at the top right, its handle down to
            the bottom left. -->
@@ -353,6 +388,21 @@
         <line x1="15" y1="4" x2="15" y2="20"/>
       </svg>
     </button>
+  </div>
+  <!-- drive.js shows it in drive mode: its controls where this computer
+       may drive, or else that someone is. -->
+  <div id="drive-bar" role="group" aria-label="Driving" hidden>
+    <div id="drive-controls">
+      <span class="keys"><kbd data-key="KeyW">W</kbd><kbd data-key="KeyA">A</kbd><kbd
+        data-key="KeyS">S</kbd><kbd data-key="KeyD">D</kbd><span>Move</span></span>
+      <span class="keys"><kbd data-key="KeyQ">Q</kbd><kbd data-key="KeyE">E</kbd><span>Turn</span></span>
+      <!-- From the least the SDK's docs give to `mecanum.FASTEST_CM_S`. -->
+      <label>Speed <input type="range" id="drive-speed" min="5" max="80" step="5" value="30"
+        autocomplete="off"><span id="drive-speed-shown"></span></label>
+      <button type="button" id="drive-stop">Stop driving</button>
+    </div>
+    <p id="drive-watching" hidden>Someone is driving the robot from the keyboard.</p>
+    <p id="drive-status" hidden>Can't reach the simulator. Is it running?</p>
   </div>
   <!-- What the garage's robot is trying on, while a picture is pointed at. -->
   <p id="garage-trying" hidden></p>
@@ -438,9 +488,10 @@
 
   <h2>Warnings</h2>
   <p id="skipped-note" hidden>Your program carries on past each of these: a
-    skipped call, whose reading is 0 or empty, or a sound the robot hasn't
-    got, which plays nothing. Each is listed once for each run of your
-    program.</p>
+    skipped call, whose reading is 0 or empty, a sound the robot hasn't
+    got, which plays nothing, or a move while it's driven from the keyboard.
+    Each is listed once for each run of your program, or each time you
+    drive.</p>
   <ul id="warnings"><li class="none">None so far.</li></ul>
 
   <!-- Each starts open on every load, as the boxes above start ticked;

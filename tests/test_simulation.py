@@ -727,3 +727,101 @@ def test_clock_is_precise_on_every_system(takes_a_clock):
     # on one system alone.
     clock = inspect.signature(takes_a_clock).parameters["clock"]
     assert clock.default is time.perf_counter
+
+
+# Drive mode (ADR-0042).
+
+
+def test_steering_keeps_going_while_renewed_then_stops():
+    simulation, clock = simulation_in(empty_arena())
+    simulation.set_drive_mode(True)
+    for _ in range(4):
+        assert simulation.steer(mecanum.motion(0, 10, 0), 0.5)
+        clock.now_s += 0.25
+    # Never renewed again, as when the page has closed.
+    clock.now_s += 5
+
+    snapshot = simulation.snapshot()
+    assert_pose(snapshot.pose, 100, 112.5, 0)
+    assert snapshot.motion.wheel_rpm == WHEELS_STILL
+    assert snapshot.move_left_s is None
+
+
+def test_steering_does_nothing_out_of_drive_mode():
+    simulation, clock = simulation_in(empty_arena())
+    simulation.drive(mecanum.motion(0, 10, 0))
+    assert not simulation.steer(mecanum.motion(0, -10, 0), 0.5)
+    clock.now_s += 1
+
+    assert_pose(simulation.snapshot().pose, 100, 110, 0)
+
+
+def test_only_steering_moves_the_chassis_in_drive_mode():
+    simulation, clock = simulation_in(empty_arena())
+    simulation.set_drive_mode(True)
+    steered = mecanum.motion(0, 10, 0)
+    simulation.steer(steered, 60)
+    for command in (
+        lambda: simulation.drive(mecanum.motion(0, 0, 90)),
+        lambda: simulation.start_move(mecanum.motion(0, 0, 90), 1),
+        lambda: simulation.set_wheel_speeds(Wheels(9, 9, 9, 9)),
+        lambda: simulation.turn_wheels({0: 9}),
+        lambda: simulation.turn_wheels_to({0: 90}, 1),
+        # As the SDK's cleanup sends when a program ends.
+        simulation.stop,
+    ):
+        command()
+        assert simulation.snapshot().motion == steered
+        clock.now_s += 1
+
+    assert_pose(simulation.snapshot().pose, 100, 160, 0)
+
+
+# invariant: moves-answer-when-done
+def test_move_in_drive_mode_waits_out_its_time_without_moving():
+    simulation, clock = simulation_in(empty_arena())
+    simulation.set_drive_mode(True)
+    move = simulation.start_move(mecanum.motion(0, 10, 0), 2)
+    clock.now_s += 1.9
+    assert not simulation.wait(move, 0)
+
+    # Still so once drive mode is off: it was skipped whole.
+    simulation.set_drive_mode(False)
+    assert not simulation.wait(move, 0)
+    clock.now_s += 0.1
+    assert simulation.wait(move, 0)
+    assert_pose(simulation.snapshot().pose, 100, 100, 0)
+
+
+def test_turning_drive_mode_on_ends_the_move_in_progress():
+    simulation, clock = simulation_in(empty_arena())
+    move = simulation.start_move(mecanum.motion(0, 10, 0), 5)
+    clock.now_s += 1
+    simulation.set_drive_mode(True)
+    assert simulation.wait(move, 0)
+    clock.now_s += 1
+
+    assert_pose(simulation.snapshot().pose, 100, 110, 0)
+
+
+def test_turning_drive_mode_off_stops_the_robot_and_lets_commands_move_it():
+    simulation, clock = simulation_in(empty_arena())
+    simulation.set_drive_mode(True)
+    simulation.steer(mecanum.motion(0, 10, 0), 60)
+    clock.now_s += 1
+    simulation.set_drive_mode(False)
+    clock.now_s += 1
+    assert_pose(simulation.snapshot().pose, 100, 110, 0)
+
+    # A wheel command too, which a chassis command would hold off.
+    simulation.turn_wheels({0: 20})
+    assert simulation.snapshot().motion.wheel_rpm == Wheels(20, 0, 0, 0)
+
+
+def test_a_wait_for_a_move_in_drive_mode_returns_on_a_real_clock():
+    simulation = mecanum.simulation(empty_arena())
+    simulation.set_drive_mode(True)
+    started_s = time.monotonic()
+    move = simulation.start_move(mecanum.motion(0, 10, 0), 0.2)
+    assert simulation.wait(move, 5)
+    assert 0.15 < time.monotonic() - started_s < 4

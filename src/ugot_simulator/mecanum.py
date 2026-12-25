@@ -23,6 +23,7 @@ from ugot_simulator import camera, vision
 from ugot_simulator.arena import Beam
 from ugot_simulator.camera import Camera
 from ugot_simulator.simulation import (
+    STOPPED,
     Arm,
     ArmShape,
     DistanceSensor,
@@ -34,6 +35,7 @@ from ugot_simulator.simulation import (
 
 if TYPE_CHECKING:
     from ugot_simulator.arena import Arena
+    from ugot_simulator.audio import Warn
     from ugot_simulator.fake_robot import Handler
     from ugot_simulator.registered_faces import RegisteredFaces
 
@@ -43,6 +45,11 @@ if TYPE_CHECKING:
 MODELS = ("mecanum", "engineer")
 # The one of `MODELS` with an arm.
 ARM_MODEL = "engineer"
+
+# The fastest `mecanum_move_xyz` lets a program ask the robot to go, each
+# way, and to turn.
+FASTEST_CM_S = 80
+FASTEST_TURN_DEG_S = 280
 
 # The robot's length and width overall, without the Engineer's arm,
 # which can reach past it (ADR-0033).
@@ -209,15 +216,16 @@ def motion_from_wheels(wheel_rpm: Wheels) -> Motion:
 
 
 def handlers(
-    simulation: Simulation, pace: camera.Pace, faces: RegisteredFaces
+    simulation: Simulation, pace: camera.Pace, faces: RegisteredFaces, warn: Warn
 ) -> dict[str, Handler]:
     """Returns the handlers for the mecanum's requests, by gRPC path, with
-    its camera's and vision models' answers at `pace`, and faces
-    registered in `faces`. Each returns `None`
+    its camera's and vision models' answers at `pace`, faces registered
+    in `faces`, and warnings, for a request to move the robot in drive
+    mode (ADR-0042), by `warn`. Each returns `None`
     for a request to another model, to a device `simulation` has none
     of, or to a vision model `vision` doesn't simulate.
     """
-    mecanum = _Handlers(simulation)
+    mecanum = _Handlers(simulation, warn)
     return {
         f"{_SERVICE}/modelCommonControl": mecanum.common_control,
         f"{_SERVICE}/mecanumXYZControl": mecanum.xyz_control,
@@ -270,8 +278,20 @@ def _wheels(devices) -> list[int] | None:
 
 
 class _Handlers:
-    def __init__(self, simulation: Simulation) -> None:
+    def __init__(self, simulation: Simulation, warn: Warn) -> None:
         self._simulation = simulation
+        self._warn = warn
+
+    def _warn_in_drive_mode(self) -> None:
+        """Warns that the robot won't move, in drive mode, once each time
+        that's turned on.
+        """
+        if self._simulation.drive_mode:
+            self._warn(
+                f"drive mode {self._simulation.drive_mode_changes}",
+                "Your program can't move the robot while it's driven from the "
+                "keyboard. To let it, click Stop driving in the view.",
+            )
 
     def common_control(self, request: Message, context) -> Message | None:
         if request.type != "mecanum":
@@ -283,6 +303,8 @@ class _Handlers:
             params.linear_speed * math.cos(direction),
             params.rotate_speed,
         )
+        if commanded != STOPPED:
+            self._warn_in_drive_mode()
         duration_s = _duration_s(params)
         if duration_s is None:
             self._simulation.drive(commanded)
@@ -299,7 +321,10 @@ class _Handlers:
         if request.type != "mecanum":
             return None
         params = request.params
-        self._simulation.drive(motion(params.linear_x, params.linear_y, params.angle_z))
+        commanded = motion(params.linear_x, params.linear_y, params.angle_z)
+        if commanded != STOPPED:
+            self._warn_in_drive_mode()
+        self._simulation.drive(commanded)
         return model_pb2.ModelCommonResponse()
 
     def motor_control(self, request: Message, context) -> Message | None:
@@ -311,6 +336,8 @@ class _Handlers:
         wheel_rpm = Wheels(
             params.lf_joint, params.rf_joint, params.lb_joint, params.rb_joint
         )
+        if any(wheel_rpm):
+            self._warn_in_drive_mode()
         self._simulation.set_wheel_speeds(wheel_rpm)
         return model_pb2.ModelCommonResponse()
 
@@ -328,6 +355,8 @@ class _Handlers:
         wheels = _wheels(request.servo_rotate)
         if wheels is None:
             return None
+        if any(info.speed for info in request.servo_rotate):
+            self._warn_in_drive_mode()
         self._simulation.turn_wheels(
             {
                 wheel: info.speed * _MOTOR_SIGNS[wheel]
@@ -340,6 +369,7 @@ class _Handlers:
         wheels = _wheels(request.servo_rotate)
         if wheels is None:
             return None
+        self._warn_in_drive_mode()
         by_duration: dict[int, dict[int, float]] = {}
         for wheel, info in zip(wheels, request.servo_rotate, strict=True):
             by_duration.setdefault(info.duration, {})[wheel] = (

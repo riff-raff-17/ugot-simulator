@@ -33,7 +33,7 @@ from ugot_simulator.arena_file import (
     default_arena_json,
     load_arena,
 )
-from ugot_simulator.simulation import START_BLOCKED
+from ugot_simulator.simulation import START_BLOCKED, WHEELS_STILL
 
 # Longer than any response here takes, in seconds.
 TIMEOUT_S = 5
@@ -1058,3 +1058,75 @@ def test_a_touch_from_another_web_page_is_refused(served):
     status, _ = edit(server, "POST", "/touch-screen", {}, origin="http://example.com")
     assert status == 403
     assert server.controller.message()[1]["screen"]["menu"] is False
+
+
+FORWARD = {"right_cm_s": 0, "forward_cm_s": 30, "left_turn_deg_s": 0}
+
+
+def test_drive_mode_is_turned_on_and_off_and_every_page_told(served):
+    server, simulation, *_ = served
+    stream = get(server, "/state")
+    assert next_event(stream, "drive-mode") == {"on": False}
+
+    assert edit(server, "POST", "/drive-mode", {"on": True}) == (200, {"on": True})
+    assert simulation.drive_mode
+    assert next_event(stream, "drive-mode") == {"on": True}
+
+    # As a program starting does.
+    simulation.set_drive_mode(False)
+    assert next_event(stream, "drive-mode") == {"on": False}
+
+    status, _ = edit(server, "POST", "/drive-mode", {"on": "yes"})
+    assert status == 400
+    assert not simulation.drive_mode
+
+
+def test_steering_moves_the_robot_in_drive_mode_until_not_renewed(served):
+    server, simulation, clock, _ = served
+    start = simulation.snapshot().pose
+    assert edit(server, "POST", "/steer", FORWARD) == (200, {"on": False})
+    clock.now_s += 1
+    assert simulation.snapshot().pose == start
+
+    simulation.set_drive_mode(True)
+    assert edit(server, "POST", "/steer", FORWARD) == (200, {"on": True})
+    clock.now_s += 10
+    pose = simulation.snapshot().pose
+    assert (pose.x_cm, pose.y_cm) == pytest.approx(
+        (start.x_cm, start.y_cm + 30 * view_server.STEER_HOLD_S)
+    )
+
+
+@pytest.mark.parametrize(
+    "request_",
+    [
+        {},
+        [],
+        {"right_cm_s": 0, "forward_cm_s": 30},
+        FORWARD | {"forward_cm_s": "30"},
+        FORWARD | {"forward_cm_s": True},
+        FORWARD | {"forward_cm_s": float("nan")},
+        FORWARD | {"forward_cm_s": mecanum.FASTEST_CM_S + 1},
+        FORWARD | {"left_turn_deg_s": -mecanum.FASTEST_TURN_DEG_S - 1},
+    ],
+)
+def test_steering_that_isnt_a_motion_the_sdk_allows_is_refused(served, request_):
+    server, simulation, *_ = served
+    simulation.set_drive_mode(True)
+    status, _ = edit(server, "POST", "/steer", request_)
+    assert status == 400
+    assert simulation.snapshot().motion.wheel_rpm == WHEELS_STILL
+
+
+# invariant: edits-from-this-computer
+def test_driving_from_another_web_page_is_refused(served):
+    server, simulation, *_ = served
+    origin = "http://example.com"
+    status, _ = edit(server, "POST", "/drive-mode", {"on": True}, origin=origin)
+    assert status == 403
+    assert not simulation.drive_mode
+
+    simulation.set_drive_mode(True)
+    status, _ = edit(server, "POST", "/steer", FORWARD, origin=origin)
+    assert status == 403
+    assert simulation.snapshot().motion.wheel_rpm == WHEELS_STILL

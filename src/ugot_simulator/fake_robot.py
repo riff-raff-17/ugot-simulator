@@ -423,9 +423,9 @@ class FakeRobot(grpc.GenericRpcHandler):
 
     Responses that stream end with no messages.
 
-    A `getLanguage` request is taken as a program starting: it starts
-    the simulation again, unless `keep_position` is set when it comes
-    (ADR-0021), calls `on_program_start`, and makes the next model load
+    A `getLanguage` request is taken as a program starting: it turns
+    drive mode off (ADR-0042), starts the simulation again, unless
+    `keep_position` is set when it comes (ADR-0021), calls `on_program_start`, and makes the next model load
     a program's first (`camera.Pace.start_program`).
 
     Unless `paced` is false, the camera's and vision's answers come as
@@ -459,7 +459,10 @@ class FakeRobot(grpc.GenericRpcHandler):
             "/DevicePackage.DeviceServiceGrpc/getDeviceModel": self._get_device_model,
             "/DevicePackage.DeviceServiceGrpc/getLanguage": self._get_language,
             **mecanum.handlers(
-                simulation, self._pace, RegisteredFaces() if faces is None else faces
+                simulation,
+                self._pace,
+                RegisteredFaces() if faces is None else faces,
+                self.warn_once,
             ),
             **(Controller() if controller is None else controller).handlers(),
             **(Audio() if audio is None else audio).handlers(
@@ -525,6 +528,7 @@ class FakeRobot(grpc.GenericRpcHandler):
         self._pace.start_program()
         if self._on_program_start is not None:
             self._on_program_start()
+        self._simulation.set_drive_mode(False)
         if not self._keep_position.is_set():
             self._simulation.reset()
         # The robot's answer: docs/robot-behaviour.md › Devices and model.

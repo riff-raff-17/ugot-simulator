@@ -1,13 +1,15 @@
 // The view's page: connects to the view server's `/state` stream
 // (view_server.py's module docstring has its events), draws the robot
 // in the arena smoothly between states, and keeps the panel up to date.
-// Its editing mode is editor.js's, and its garage garage.js's.
+// Its editing mode is editor.js's, its garage garage.js's, and its
+// driving from the keyboard drive.js's.
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   buildArena, disposeArena, placeThings, sceneX, sceneZ, standProp,
 } from './arena.js';
+import { Driving } from './drive.js';
 import { Editor } from './editor.js';
 import { Robot } from './robot.js';
 import { ScreenAndLights } from './screen.js';
@@ -77,6 +79,9 @@ const sound = new Sound();
 // Whether this page may touch the screen, as the `arena` event says.
 let touchAllowed = false;
 
+// The keyboard's driving, once `start` has run.
+let driving = null;
+
 // Requires `View` to be defined, which a class isn't until its
 // declaration runs.
 function start() {
@@ -123,6 +128,7 @@ function start() {
   elements['keep-position'].addEventListener('change', changeKeepPosition);
   elements['robot-model'].addEventListener('change', changeModel);
   elements.screen.addEventListener('click', touchScreen);
+  driving = new Driving(showsArena);
   listenToArenaFiles();
   connect();
 }
@@ -132,6 +138,7 @@ function startEditing() {
   // The editor's tools are in the panel.
   setPanelShown(true);
   view.trail.setShown(false);
+  driving.leave();
   editor.start(arenaMessage);
   showViewButtons();
 }
@@ -165,6 +172,7 @@ async function loadGarage() {
 function startGarage() {
   if (!arenaMessage) return;
   elements.watching.hidden = true;
+  driving.leave();
   garage.start(arenaMessage.robot);
   showViewButtons();
 }
@@ -185,12 +193,19 @@ function showLookChoices() {
   showViewButtons();
 }
 
+// Whether the 3D view shows the arena as it is, rather than its editor
+// or the garage.
+function showsArena() {
+  return Boolean(view) && !editor.editing && !garage?.open;
+}
+
 // Shows the buttons over the 3D view that can be used now: neither
 // while editing, nor the garage's while it's open or not loaded.
 function showViewButtons() {
   const editing = Boolean(editor?.editing);
   elements['open-garage'].hidden = !garage || garage.open || editing;
   elements['toggle-panel'].hidden = !view || editing;
+  driving.show();
 }
 
 // Slides the panel in or out; the 3D view takes its place.
@@ -393,6 +408,7 @@ function connect() {
   source.addEventListener('keep-position', (event) => {
     elements['keep-position'].checked = JSON.parse(event.data).keep;
   });
+  source.addEventListener('drive-mode', (event) => driving.set(JSON.parse(event.data).on));
   source.addEventListener('controller', (event) => {
     screenAndLights.set(JSON.parse(event.data), performance.now() / 1000);
   });
@@ -412,6 +428,7 @@ function onArena(message) {
   // invariant: edits-from-this-computer
   elements['keep-position'].disabled = !message.editing.allowed;
   touchAllowed = message.editing.allowed;
+  driving.setAllowed(message.editing.allowed);
   elements.screen.classList.toggle('touchable', touchAllowed);
   elements.screen.title = touchAllowed ? 'Click to reset the screen' : '';
   // While editing, drawn when the editor stops.
@@ -585,7 +602,9 @@ function showInPanel(state) {
   const { motion, pose } = state;
   elements.doing.textContent = describe(motion);
   const moving = elements.doing.textContent !== 'Stopped';
-  if (state.move_left_s !== null) {
+  if (driving.on) {
+    elements['move-left'].textContent = 'Driven from the keyboard.';
+  } else if (state.move_left_s !== null) {
     elements['move-left'].textContent =
       `This move ends in ${format(Math.max(state.move_left_s, 0))} s.`;
   } else {

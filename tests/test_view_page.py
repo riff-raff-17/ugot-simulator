@@ -21,6 +21,7 @@ Needs a Chromium that Playwright can start: its own, once
 import io
 import json
 import logging
+import math
 import os
 import random
 import time
@@ -51,7 +52,7 @@ from ugot_simulator.arena_file import (
     default_arena_json,
     load_arena,
 )
-from ugot_simulator.simulation import Snapshot
+from ugot_simulator.simulation import STOPPED, Motion, Simulation, Snapshot
 
 # Drawing in software takes all the CPU there is, so beside other tests
 # these would gain nothing, and would delay tests that run in real time.
@@ -3646,3 +3647,154 @@ def test_view_works_without_the_garage_when_it_fails_to_load(page: Page):
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
     expect(page.locator("#open-garage")).to_be_hidden()
     assert any("garage could not be loaded" in warning for warning in warnings)
+
+
+# Driving from the keyboard (ADR-0042). The simulation's clock stands
+# still, so a motion steered once is kept until another.
+
+
+def wait_for_motion(simulation: Simulation, expected: Motion) -> None:
+    deadline = time.monotonic() + TIMEOUT_S
+    while (motion := simulation.snapshot().motion) != expected:
+        assert time.monotonic() < deadline, f"still {motion}, not {expected}"
+        time.sleep(0.02)
+
+
+def start_driving(page: Page) -> None:
+    page.locator("#drive").click()
+    expect(page.locator("#drive-bar")).to_be_visible()
+
+
+def test_keys_drive_the_robot_only_in_drive_mode(page: Page, served):
+    _, simulation, *_ = served
+    expect(page.locator("#drive")).to_be_visible()
+    expect(page.locator("#drive-bar")).to_be_hidden()
+    page.keyboard.press("w")
+    start_driving(page)
+    assert simulation.snapshot().motion == STOPPED
+
+    page.keyboard.down("w")
+    wait_for_motion(simulation, mecanum.motion(0, 30, 0))
+    expect(page.locator('[data-key="KeyW"]')).to_contain_class("held")
+    expect(page.locator("#move-left")).to_have_text("Driven from the keyboard.")
+    # No faster on a diagonal, and turning as it goes.
+    page.keyboard.down("d")
+    page.keyboard.down("q")
+    diagonal = 30 / math.hypot(1, 1)
+    wait_for_motion(simulation, mecanum.motion(diagonal, diagonal, 90))
+    for key in "dqw":
+        page.keyboard.up(key)
+    wait_for_motion(simulation, STOPPED)
+
+    page.locator("#drive-stop").click()
+    expect(page.locator("#drive-bar")).to_be_hidden()
+    assert not simulation.drive_mode
+
+
+def test_held_keys_steer_again_while_held(page: Page, served):
+    _, simulation, clock, _ = served
+    start_driving(page)
+    page.keyboard.down("w")
+    wait_for_motion(simulation, mecanum.motion(0, 30, 0))
+    # Past what one request keeps the robot going for.
+    clock.now_s += view_server.STEER_HOLD_S * 2
+    wait_for_motion(simulation, mecanum.motion(0, 30, 0))
+    page.keyboard.up("w")
+    wait_for_motion(simulation, STOPPED)
+
+
+def test_fastest_speed_is_one_the_simulator_takes(page: Page, served):
+    _, simulation, *_ = served
+    start_driving(page)
+    speed = page.locator("#drive-speed")
+    expect(speed).to_have_attribute("max", str(mecanum.FASTEST_CM_S))
+    # Keeps the focus, which the keys drive past.
+    speed.press("End")
+    page.keyboard.down("s")
+    page.keyboard.down("e")
+    wait_for_motion(simulation, mecanum.motion(0, -mecanum.FASTEST_CM_S, -240))
+
+
+def test_controls_used_with_the_mouse_arent_outlined_while_driving(page: Page, served):
+    _, simulation, *_ = served
+    start_driving(page)
+    speed = page.locator("#drive-speed")
+    box = speed.bounding_box()
+    middle_y = box["y"] + box["height"] / 2
+    page.mouse.move(box["x"] + box["width"] / 3, middle_y)
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] + 5, middle_y, steps=3)
+    page.mouse.up()
+    page.keyboard.down("w")
+    wait_for_motion(simulation, mecanum.motion(0, mecanum.FASTEST_CM_S, 0))
+    expect(page.locator(":focus-visible")).to_have_count(0)
+
+    # From the keyboard, its outline says where the focus is.
+    speed.press("ArrowLeft")
+    expect(page.locator("#drive-speed:focus-visible")).to_have_count(1)
+
+
+def test_losing_the_focus_or_a_shortcut_lets_go_of_the_keys(page: Page, served):
+    _, simulation, *_ = served
+    start_driving(page)
+    for let_go in (
+        lambda: page.evaluate("window.dispatchEvent(new Event('blur'))"),
+        lambda: page.keyboard.press("Control"),
+    ):
+        page.keyboard.down("w")
+        wait_for_motion(simulation, mecanum.motion(0, 30, 0))
+        let_go()
+        wait_for_motion(simulation, STOPPED)
+        page.keyboard.up("w")
+
+
+def test_drive_keys_dont_choose_from_a_list_with_the_focus(page: Page, served):
+    _, simulation, *_ = served
+    start_driving(page)
+    models = page.locator("#robot-model")
+    models.focus()
+    # The first letter of Engineer.
+    page.keyboard.down("e")
+    wait_for_motion(simulation, mecanum.motion(0, 0, -90))
+    expect(models).to_have_value("mecanum")
+
+
+@pytest.mark.parametrize("button", ["#edit-arena", "#open-garage"])
+def test_leaving_the_arena_turns_drive_mode_off(page: Page, served, button):
+    _, simulation, *_ = served
+    start_driving(page)
+    page.locator(button).click()
+    expect(page.locator("#drive-bar")).to_be_hidden()
+    expect(page.locator("#drive")).to_be_hidden()
+    deadline = time.monotonic() + TIMEOUT_S
+    while simulation.drive_mode:
+        assert time.monotonic() < deadline, "drive mode is still on"
+        time.sleep(0.02)
+
+    # As another page driving: this one's keys are its editor's or garage's.
+    simulation.set_drive_mode(True)
+    page.keyboard.press("w")
+    page.evaluate(_TWO_FRAMES)
+    assert simulation.snapshot().motion == STOPPED
+
+
+def test_page_on_another_computer_only_says_the_robot_is_driven(
+    page: Page, served, monkeypatch
+):
+    _, simulation, *_ = served
+    # Refused the arena files, which the browser logs as an error: so the
+    # page as it first loaded gets them, and nothing asks for them after.
+    expect(page.locator("#arena-file")).to_be_visible()
+    listing = {"folder": "", "files": [], "current": None}
+    page.route("**/arenas", lambda route: route.fulfill(json=listing))
+    monkeypatch.setattr(view_server._Handler, "_from_this_computer", lambda _: False)
+    page.reload()
+    expect(page.locator("#connection")).to_contain_class("connected")
+    simulation.set_drive_mode(True)
+    expect(page.locator("#drive-watching")).to_be_visible()
+    expect(page.locator("#drive-controls")).to_be_hidden()
+    expect(page.locator("#drive")).to_be_hidden()
+
+    page.keyboard.press("w")
+    page.evaluate(_TWO_FRAMES)
+    assert simulation.snapshot().motion == STOPPED

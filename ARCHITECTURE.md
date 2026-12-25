@@ -93,8 +93,10 @@ the Keep position box
 ([0021](docs/decisions/0021-keep-position-box-in-the-view.md)), the
 robot's model
 ([0033](docs/decisions/0033-the-engineer-is-the-mecanum-with-an-arm.md)),
-and the robot's screen, which a click on the panel's touches
+the robot's screen, which a click on the panel's touches
 ([0035](docs/decisions/0035-the-view-shows-the-robots-screen-and-lights.md)),
+and, in drive mode, how the robot moves
+([0042](docs/decisions/0042-drive-mode-gives-the-keyboard-the-wheels.md)),
 so it can change without changing the rest of the simulation.
 
 ## Platforms and SDK versions
@@ -129,9 +131,9 @@ so it can change without changing the rest of the simulation.
   [Robot behaviour](docs/robot-behaviour.md)).
 - **edits-from-this-computer**: The view server lists, checks, saves,
   uses or deletes arena files, changes Keep position or the robot's
-  model, or touches the screen, only for a request from a page it
-  served, on the computer it runs on. From another computer or another
-  web page, the view only watches.
+  model, touches the screen, or drives the robot, only for a request
+  from a page it served, on the computer it runs on. From another
+  computer or another web page, the view only watches.
 - **only-addresses-at-loopback**: While the view server listens at
   this computer's loopback alone, it answers a request only when its
   `Host` is an address or `localhost`, not another name, which a web
@@ -151,6 +153,9 @@ so it can change without changing the rest of the simulation.
   Most SDK methods send one.
 - **Move**: a movement that ends on its own, after a time, a distance
   or an angle. One that keeps going is a continuous move.
+- **Drive mode**: while it's on, the view's keys move the robot, and
+  programs' commands to its wheels do nothing
+  ([0042](docs/decisions/0042-drive-mode-gives-the-keyboard-the-wheels.md)).
 - **Model**: the robot's build as the SDK names it (`mecanum`,
   `balance`, ...), which the `getDeviceModel` request reports. The
   view's Model list chooses among those simulated.
@@ -254,3 +259,4 @@ so it can change without changing the rest of the simulation.
 - [0039: Whole bodies are cards, reported joint by joint](docs/decisions/0039-bodies-are-cards-with-joints-reported-where-they-show.md)
 - [0040: A detailed 3D robot, in a view drawn with three.js](docs/decisions/0040-a-detailed-3d-robot.md)
 - [0041: The distance sensor sees things a little off its line](docs/decisions/0041-the-distance-sensor-sees-a-little-off-its-line.md)
+- [0042: Drive mode gives the keyboard the wheels, and a program starting takes them back](docs/decisions/0042-drive-mode-gives-the-keyboard-the-wheels.md)
