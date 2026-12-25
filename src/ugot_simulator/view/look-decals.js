@@ -23,7 +23,6 @@ import {
   paintedCanvas,
   polar,
   ribbon,
-  strokeLine,
   textMaterial,
 } from './look-drawing.js';
 import { share } from './robot.js';
@@ -32,31 +31,64 @@ import { share } from './robot.js';
 // Each paints the controller block (`paintBody`), the dark strip along
 // each arm (`paintArms`) and the motors' caps (`paintCaps`).
 export const DECAL_BUILDERS = {
-  // A stripe in the accent colour, pinstriped, along each side over the
-  // ports and sweeping down the corners; one along each arm; and the
-  // look's number on the caps.
+  // A GT racer's slashes, on ink edges so that they show on any body: its
+  // nose solid in the accent colour, then bars leaning back over the ports,
+  // each thinner than the last, and a slashed block on each back corner;
+  // the same bars along each arm; and the look's number on the caps,
+  // between slashes.
   stripes({ robot, look, colours }) {
-    // The trim, toned down: over the ports, a bright one would look like a
-    // light strip.
-    const pinstripe = mixed(colours.trim, colours.body, 0.35);
+    const { accent, trim } = colours;
+    // A bar from `x` along the bottom, `width` across, from `bottom` up to
+    // `top`, going `lean` cm along for each one up.
+    const bar = (context, x, width, bottom, top, lean, colour) => fillShape(context, [
+      [x + lean * bottom, bottom], [x + width + lean * bottom, bottom],
+      [x + width + lean * top, top], [x + lean * top, top],
+    ], colour);
+    const lean = 0.85;
     paintBody(robot, (context, { length }) => {
-      // Its corners `inset` cm further along than the stripe's own.
-      const stripe = (inset, y, width, colour) => {
-        const front = [[1.65 + inset, -0.2], [3.5 + inset, y]];
-        const back = front.map(([s, up]) => [length - s, up]).reverse();
-        strokeLine(context, [...front, ...back], width, colour);
-      };
-      stripe(0.1, 3, 0.62, colours.accent);
-      stripe(-0.45, 3.46, 0.13, pinstripe);
+      // From the edge in, each layer's back edge `back` cm along.
+      for (const [back, colour] of [[3.72, INK], [3.55, PAPER], [3.22, INK], [3.02, accent]]) {
+        fillShape(context, [
+          [1.5, -0.2], [back, -0.2], [back + lean * 6.2, 6], [2.2, 6], [1.5, 3.4],
+        ], colour);
+      }
+      for (const [x, width, colour] of [
+        [4.7, 1.25, accent], [6.6, 0.95, accent], [8.2, 0.72, trim],
+        [9.6, 0.52, accent], [10.85, 0.36, PAPER], [11.95, 0.22, accent],
+      ]) {
+        bar(context, x - 0.1, width + 0.2, 2.75, 6, lean, INK);
+        bar(context, x, width, 2.75, 6, lean, colour);
+      }
+      // The back corner's, up to under the lid, its front edge `front` cm
+      // from the back.
+      const back = length - 1.5;
+      for (const [front, colour] of [[5.8, INK], [5.62, PAPER], [5.3, INK], [5.1, accent]]) {
+        fillShape(context, [
+          [length - front, -0.2], [back, -0.2], [back, 3.1], [length - front + lean * 3.3, 3.1],
+        ], colour);
+      }
+      bar(context, length - 4.1, 0.4, -0.2, 3.1, lean, INK);
     });
     paintArms(robot, (context, { length, height }) => {
-      strokeLine(context, [[0, height / 2], [length, height / 2]], height - 0.24, pinstripe);
-      strokeLine(context, [[0, height / 2], [length, height / 2]], height - 0.52, colours.accent);
+      fillShape(context, [[0, 0], [length, 0], [length, height], [0, height]], INK);
+      let x = -1.2;
+      for (const [width, colour] of [
+        [2.9, accent], [0.8, accent], [0.55, trim], [0.4, accent], [0.26, PAPER], [0.16, accent],
+      ]) {
+        bar(context, x, width, 0, height, 0.9 / height, colour);
+        x += width + 0.24;
+      }
     });
     paintCaps(robot, (context) => {
-      fillCircle(context, 0, 0, 1, colours.accent);
-      fillCircle(context, 0, 0, 0.88, pinstripe);
-      fillCircle(context, 0, 0, 0.83, PAPER);
+      fillCircle(context, 0, 0, 1, INK);
+      context.save();
+      context.beginPath();
+      context.arc(0, 0, 0.93, 0, 2 * Math.PI);
+      context.clip();
+      for (const [x, width, colour] of [
+        [-1.9, 1.3, accent], [-0.52, 0.09, PAPER], [0.7, 0.2, trim], [0.98, 0.6, accent],
+      ]) bar(context, x, width, -1, 1, 0.5, colour);
+      context.restore();
       paintNumber(context, String(look.number));
     });
   },
@@ -236,19 +268,19 @@ export const DECAL_BUILDERS = {
   },
 };
 
-// Writes `text`, a race number, slanted, in the middle of a cap
-// (`paintCaps`).
+// Writes `text`, a race number, slanted, on a cap (`paintCaps`): a little
+// right of its middle, between the `stripes` decal's slashes.
 function paintNumber(context, text) {
   const { a, d, e, f } = context.getTransform();
   context.save();
   // In pixels, the right way up, for the font's sake.
-  context.setTransform(1, 0, -0.16, 1, e, f);
-  const size = -d * (text.length > 1 ? 0.84 : 1.18);
+  context.setTransform(1, 0, -0.16, 1, e + 0.1 * a, f);
+  const size = -d * (text.length > 1 ? 0.72 : 1.02);
   context.font = `900 italic ${Math.round(size)}px system-ui, sans-serif`;
   context.textAlign = 'center';
   context.textBaseline = 'middle';
-  context.fillStyle = INK;
-  context.fillText(text, 0, 0.05 * size, 1.5 * a);
+  context.fillStyle = PAPER;
+  context.fillText(text, 0, 0.05 * size, 1.1 * a);
   context.restore();
 }
 
