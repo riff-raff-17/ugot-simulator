@@ -115,6 +115,8 @@ There you can also:
 
 - drive the robot with the keyboard: click the gamepad at the top of the
   view. A program can't move it meanwhile, and starting one takes over;
+- put the robot and the arena back as they started: click the round
+  arrow beside the gamepad;
 - design arenas of your own, and keep them as files;
 - give the robot a look of your own in the garage: colours, rims,
   decals, a topper, a trail and a name. It's only for show, and kept in

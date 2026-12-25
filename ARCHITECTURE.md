@@ -97,6 +97,7 @@ the robot's screen, which a click on the panel's touches
 ([0035](docs/decisions/0035-the-view-shows-the-robots-screen-and-lights.md)),
 and, in drive mode, how the robot moves
 ([0042](docs/decisions/0042-drive-mode-gives-the-keyboard-the-wheels.md)),
+apart from its Start again button, which starts the simulation again,
 so it can change without changing the rest of the simulation.
 
 ## Platforms and SDK versions
@@ -131,9 +132,10 @@ so it can change without changing the rest of the simulation.
   [Robot behaviour](docs/robot-behaviour.md)).
 - **edits-from-this-computer**: The view server lists, checks, saves,
   uses or deletes arena files, changes Keep position or the robot's
-  model, touches the screen, or drives the robot, only for a request
-  from a page it served, on the computer it runs on. From another
-  computer or another web page, the view only watches.
+  model, touches the screen, drives the robot, or starts the simulation
+  again, only for a request from a page it served, on the computer it
+  runs on. From another computer or another web page, the view only
+  watches.
 - **only-addresses-at-loopback**: While the view server listens at
   this computer's loopback alone, it answers a request only when its
   `Host` is an address or `localhost`, not another name, which a web

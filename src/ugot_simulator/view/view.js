@@ -9,7 +9,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   buildArena, disposeArena, placeThings, sceneX, sceneZ, standProp,
 } from './arena.js';
-import { Driving } from './drive.js';
+import { Driving, dropMouseFocus } from './drive.js';
 import { Editor } from './editor.js';
 import { Robot } from './robot.js';
 import { ScreenAndLights } from './screen.js';
@@ -51,7 +51,8 @@ const elements = Object.fromEntries(
     'edit-arena', 'edit-arena-note', 'arena-files', 'arena-file', 'use-arena',
     'delete-arena', 'delete-arena-check', 'delete-arena-question', 'delete-arena-yes',
     'delete-arena-no', 'arena-status', 'arena-folder', 'arena-file-buttons', 'keep-position', 'open-garage', 'toggle-panel', 'panel',
-    'name-tag', 'robot-model', 'screen', 'sound', 'sound-name', 'sound-left']
+    'name-tag', 'robot-model', 'screen', 'sound', 'sound-name', 'sound-left',
+    'start-again']
     .map((id) => [id, document.getElementById(id)]),
 );
 const cameraButtons = document.querySelectorAll('[data-camera]');
@@ -120,6 +121,8 @@ function start() {
   elements['camera-section'].hidden = !view;
   elements['edit-arena'].addEventListener('click', startEditing);
   elements['open-garage'].addEventListener('click', startGarage);
+  elements['start-again'].addEventListener('click', startAgain);
+  dropMouseFocus(elements['start-again']);
   elements['toggle-panel'].addEventListener('click', () => {
     setPanelShown(elements.panel.classList.contains('closed'));
   });
@@ -199,10 +202,14 @@ function showsArena() {
   return Boolean(view) && !editor.editing && !garage?.open;
 }
 
-// Shows the buttons over the 3D view that can be used now: neither
-// while editing, nor the garage's while it's open or not loaded.
+// Shows the buttons over the 3D view that can be used now: none while
+// editing, the garage's neither while it's open nor before it has
+// loaded, and those that change the simulation only over the arena, on
+// a computer that may.
 function showViewButtons() {
   const editing = Boolean(editor?.editing);
+  // invariant: edits-from-this-computer
+  elements['start-again'].hidden = !showsArena() || !arenaMessage?.editing.allowed;
   elements['open-garage'].hidden = !garage || garage.open || editing;
   elements['toggle-panel'].hidden = !view || editing;
   driving.show();
@@ -368,6 +375,18 @@ function touchScreen() {
   }).catch(() => {});
 }
 
+// Has the simulator start the simulation again. Every page sees it in
+// the `state` event's `start_id`.
+function startAgain() {
+  fetch('start-again', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  }).catch(() => {
+    // The panel says when the simulator can't be reached.
+  });
+}
+
 // Allows editing, or says why it can't be, by the `arena` event's
 // `message`.
 function showEditable(message) {
@@ -429,6 +448,7 @@ function onArena(message) {
   elements['keep-position'].disabled = !message.editing.allowed;
   touchAllowed = message.editing.allowed;
   driving.setAllowed(message.editing.allowed);
+  showViewButtons();
   elements.screen.classList.toggle('touchable', touchAllowed);
   elements.screen.title = touchAllowed ? 'Click to reset the screen' : '';
   // While editing, drawn when the editor stops.

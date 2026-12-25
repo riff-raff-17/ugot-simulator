@@ -7,7 +7,8 @@ or uses or deletes an arena file (ADR-0026), whether a program
 starting leaves the robot where it is (`keep_position`, ADR-0021), the
 robot's model (ADR-0033), the screen, when a page touches it
 (`Controller.touch`, ADR-0035), and, in drive mode, how the robot moves
-(ADR-0042).
+(ADR-0042), apart from starting it again when a page asks
+(`Simulation.reset`).
 Each page holds one `/state` stream, which sends, in this order:
 
 - `arena`: the arena and the robot's shape, as `arena_message` returns
@@ -36,9 +37,9 @@ restarts, and is sent the arena, `model`, `keep-position`,
 `drive-mode`, `controller`, `audio`, the warnings and the state again.
 
 The requests that read or change arena files, `keep_position`, the
-robot's model or the screen, or that drive the robot, are taken only from
-a page this server served, on this computer
-(invariant: edits-from-this-computer):
+robot's model or the screen, that drive the robot, or that start the
+simulation again, are taken only from a page this server served, on this
+computer (invariant: edits-from-this-computer):
 
 - `GET /arenas`: the arena folder, the arena files in it
   (`ViewServer.arena_files`), and the one in use, `null` for the
@@ -63,6 +64,8 @@ a page this server served, on this computer
   "left_turn_deg_s": 0}`, `Motion`'s, up to `mecanum.FASTEST_CM_S` and
   `mecanum.FASTEST_TURN_DEG_S` either way: `Simulation.steer`, for
   `STEER_HOLD_S`, answered with whether drive mode is on, `{"on": true}`.
+- `POST /start-again`, with `{}`: `Simulation.reset`, answered with
+  `{}`.
 
 Any page may also `GET /card-picture`, with a face card's `face`,
 `emotion` and `mask`, a hand card's `hand`, a body card's `body`, or a
@@ -871,6 +874,7 @@ class _Handler(BaseHTTPRequestHandler):
             "/touch-screen",
             "/drive-mode",
             "/steer",
+            "/start-again",
         ):
             self.send_error(404)
             return
@@ -906,6 +910,9 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             on = self.server.simulation.steer(motion, STEER_HOLD_S)
             self._send_json(200, {"on": on})
+        elif path == "/start-again":
+            self.server.simulation.reset()
+            self._send_json(200, {})
         elif path == "/arena/check":
             arena, problems = self.server.check(request)
             answer = {
