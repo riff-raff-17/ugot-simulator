@@ -82,6 +82,10 @@ A box, its sides along the walls:
 `x_cm` and `y_cm` are its centre; `width_cm` is its size along x, and
 `depth_cm` along y. `height_cm` can be up to 1000.
 
+A wall drawn in the view is a box too, 2 cm thick. Where walls meet, the
+view makes one longer or shorter, or splits it in two where they cross,
+so they touch without overlapping.
+
 ### Props
 
 A ball or a cube, which colour recognition sees:

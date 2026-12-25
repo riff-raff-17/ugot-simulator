@@ -148,7 +148,8 @@ const HINTS = {
   select: 'Click to choose, drag to move. Shift-click or drag across the floor '
     + 'to choose more.',
   box: 'Click to add a box, or drag to draw one.',
-  wall: 'Drag to draw a wall.',
+  wall: 'Click each corner of the walls, or drag to draw one. Enter ends them. Click '
+    + 'the first point to close a loop.',
   card: 'R turns a card.',
   track: 'Enter ends the track. Click the first point to close a loop.',
 };
@@ -1500,6 +1501,17 @@ export class Editor {
     return edges;
   }
 
+  // Returns whether `box`, as `_footprint` returns one, overlaps an
+  // obstacle, prop or card other than `thing`; touching doesn't count.
+  _overlapsAny(box, thing) {
+    return ['obstacles', 'props', 'cards'].some((kind) => this._draft[kind].some((item, index) => {
+      if (thing.kind === kind && thing.index === index) return false;
+      const other = this._footprint(kind, item);
+      return Math.abs(box.x - other.x) < (box.w + other.w) / 2 - AGAINST_CM
+        && Math.abs(box.y - other.y) < (box.d + other.d) / 2 - AGAINST_CM;
+    }));
+  }
+
   // Returns which side of `thing`, whose footprint is `box`
   // (`_footprint`), stands against an edge along `axis` (`_edges`, but
   // its own), and that edge: `{ side, edge }`, `side` -1 for its low
@@ -1701,7 +1713,10 @@ export class Editor {
     } else if (this._tool === 'box') {
       this._addBox(gesture, p, free);
     } else if (this._tool === 'wall') {
-      if (gesture.dragged) this._addWall(gesture.start, p, free);
+      // A drag too short for a wall is a click that slipped.
+      const drawn = gesture.dragged && !this._drawing
+        && this._addWall(this._wallPoint(gesture.start, free), p, free);
+      if (!drawn) this._addWallPoint(p, free);
     } else if (this._tool === 'prop') {
       this._addProp(p, free);
     } else if (this._tool === 'card') {
@@ -1824,6 +1839,11 @@ export class Editor {
     const [centreKey, sizeKey] = horizontal ? ['x_cm', 'width_cm'] : ['y_cm', 'depth_cm'];
     const low = original[centreKey] - original[sizeKey] / 2;
     const high = original[centreKey] + original[sizeKey] / 2;
+    const movingLow = hit.edge === 'left' || hit.edge === 'bottom';
+    // Returns the box's sides with the dragged one at `edge`: at least
+    // 1 cm apart, as a box of no size can't be taken hold of.
+    const sides = (edge) => (movingLow
+      ? [Math.min(edge, high - 1), high] : [low, Math.max(edge, low + 1)]);
     let edge = p[axis];
     if (free) {
       edge = rounded(edge, 1);
@@ -1833,12 +1853,20 @@ export class Editor {
         ? [original.y_cm, original.depth_cm]
         : [original.x_cm, original.width_cm];
       const near = this._edges(axis, [hit], across)
-        .find((other) => Math.abs(other - edge) <= reach);
-      edge = near ?? this._snapGrid(edge);
+        .filter((other) => Math.abs(other - edge) <= reach)
+        .sort((a, b) => Math.abs(a - edge) - Math.abs(b - edge));
+      // Both sides of a wall can be within reach: the one that stops
+      // short of it, rather than the one across it.
+      const clear = near.find((other) => {
+        const [from, to] = sides(other);
+        const [centre, size] = [(from + to) / 2, to - from];
+        return !this._overlapsAny(horizontal
+          ? { x: centre, y: across[0], w: size, d: across[1] }
+          : { x: across[0], y: centre, w: across[1], d: size }, hit);
+      });
+      edge = clear ?? near[0] ?? this._snapGrid(edge);
     }
-    const movingLow = hit.edge === 'left' || hit.edge === 'bottom';
-    // At least 1 cm across: a box of no size can't be taken hold of.
-    const [from, to] = movingLow ? [Math.min(edge, high - 1), high] : [low, Math.max(edge, low + 1)];
+    const [from, to] = sides(edge);
     item[centreKey] = rounded((from + to) / 2);
     item[sizeKey] = rounded(to - from);
   }
@@ -1944,36 +1972,160 @@ export class Editor {
     };
   }
 
-  // Returns the box a wall drawn from `start` to `end` fills: along x
-  // or y, whichever it goes further along, centred on `start`'s line
-  // across it; `null` when it's under 1 cm long.
+  // Returns where a wall drawn from `p` starts: on the grid unless `free`,
+  // and not outside the arena.
+  _wallPoint(p, free) {
+    return [this._draft.width_cm, this._draft.depth_cm]
+      .map((length, axis) => Math.min(Math.max(this._snapGrid(p[axis], free), 0), length));
+  }
+
+  // Returns where a wall drawn from `start`, from `_wallPoint`, to `p`
+  // ends: along x or y from `start`, whichever `p` is further along.
+  _wallEnd(start, p, free) {
+    const [x, y] = this._wallPoint(p, free);
+    const alongX = Math.abs(p[0] - start[0]) >= Math.abs(p[1] - start[1]);
+    return alongX ? [x, start[1]] : [start[0], y];
+  }
+
+  // Returns the wall from `start` to `end`, in line along x or y, joined
+  // to the obstacles it meets, so that none overlap: `{ walls, joined }`.
+  // `walls` are the boxes it fills, in order along it: none where an
+  // obstacle already stands, so two for a wall that crosses another, or
+  // none at all. `joined` has the obstacles it changes, by index: a wall
+  // across it that ends on its middle line goes on to fill the corner, or
+  // stops at its side where it carries on past. Unless `free`, its own
+  // ends go on to an edge they'd stop just short of. `null` when it's
+  // under 1 cm long.
   //
   // A wall is a box, so files, the camera and vision need nothing new;
   // a `walls` list of its own could be drawn as the arena's walls are,
   // at the cost of a new kind in the file format, `Arena`, `camera.py` and
   // the view.
   _wall(start, end, free) {
-    const alongX = Math.abs(end[0] - start[0]) >= Math.abs(end[1] - start[1]);
+    const alongX = start[1] === end[1];
     const [along, across] = alongX ? [0, 1] : [1, 0];
-    const from = this._snapGrid(Math.min(start[along], end[along]), free);
-    const to = this._snapGrid(Math.max(start[along], end[along]), free);
-    if (to - from < 1) return null;
-    const middle = this._snapGrid(start[across], free);
-    const length = rounded(to - from);
-    return {
-      x_cm: alongX ? rounded((from + to) / 2) : middle,
-      y_cm: alongX ? middle : rounded((from + to) / 2),
-      width_cm: alongX ? length : WALL_THICKNESS_CM,
-      depth_cm: alongX ? WALL_THICKNESS_CM : length,
-      height_cm: this._draft.wall_height_cm ?? this._rules.defaults.wall_height_cm,
+    const drawnFrom = Math.min(start[along], end[along]);
+    const drawnTo = Math.max(start[along], end[along]);
+    if (drawnTo - drawnFrom < 1) return null;
+    const middle = start[across];
+    const half = WALL_THICKNESS_CM / 2;
+    const [lengthAlong, lengthAcross] = alongX
+      ? [this._draft.width_cm, this._draft.depth_cm]
+      : [this._draft.depth_cm, this._draft.width_cm];
+
+    // The obstacles as the box each fills: from `a0` to `a1` along the
+    // wall, and `c0` to `c1` across it.
+    const boxes = this._draft.obstacles.map((item) => {
+      const { x, y, w, d } = this._footprint('obstacles', item);
+      const [a, c, sizeAlong, sizeAcross] = alongX ? [x, y, w, d] : [y, x, d, w];
+      return {
+        a0: a - sizeAlong / 2, a1: a + sizeAlong / 2, c0: c - sizeAcross / 2, c1: c + sizeAcross / 2,
+      };
+    });
+    const overlap = (one, other) => one.a0 < other.a1 - AGAINST_CM && other.a0 < one.a1 - AGAINST_CM
+      && one.c0 < other.c1 - AGAINST_CM && other.c0 < one.c1 - AGAINST_CM;
+    // Returns the obstacle that fills `box`, `height` high.
+    const obstacle = ({ a0, a1, c0, c1 }, height) => {
+      // To 0.001 cm, as a middle rounded further could overlap what the
+      // box touches.
+      const [a, c] = [rounded((a0 + a1) / 2, 3), rounded((c0 + c1) / 2, 3)];
+      const [sizeAlong, sizeAcross] = [rounded(a1 - a0, 3), rounded(c1 - c0, 3)];
+      return {
+        x_cm: alongX ? a : c,
+        y_cm: alongX ? c : a,
+        width_cm: alongX ? sizeAlong : sizeAcross,
+        depth_cm: alongX ? sizeAcross : sizeAlong,
+        height_cm: height,
+      };
     };
+
+    const joined = new Map();
+    boxes.forEach((box, index) => {
+      if (Math.abs(box.a1 - box.a0 - WALL_THICKNESS_CM) > AGAINST_CM) return;
+      const at = (box.a0 + box.a1) / 2;
+      if (at <= drawnFrom - half || at >= drawnTo + half) return;
+      const atEnd = at < drawnFrom + half || at > drawnTo - half;
+      const by = atEnd ? half : -half;
+      const changed = { ...box };
+      if (Math.abs(box.c0 - middle) < AGAINST_CM) changed.c0 -= by;
+      else if (Math.abs(box.c1 - middle) < AGAINST_CM) changed.c1 += by;
+      else return;
+      if (changed.c1 - changed.c0 < 1 || changed.c0 < 0 || changed.c1 > lengthAcross) return;
+      if (boxes.some((other, i) => i !== index && overlap(changed, other))) return;
+      boxes[index] = changed;
+      joined.set(index, obstacle(changed, this._draft.obstacles[index].height_cm));
+    });
+
+    const beside = boxes
+      .filter(({ c0, c1 }) => c0 < middle + half - AGAINST_CM && c1 > middle - half + AGAINST_CM)
+      .sort((a, b) => a.a0 - b.a0);
+    let [from, to] = [drawnFrom, drawnTo];
+    if (!free) {
+      // Returns the nearest of `edges` on from `end`, the way `way` goes
+      // (1 or -1), within half a grid's step; or `end`.
+      const onTo = (end, edges, way) => {
+        const gaps = edges.map((edge) => (edge - end) * way)
+          .filter((gap) => gap >= 0 && gap <= GRID_CM / 2);
+        return gaps.length ? end + way * Math.min(...gaps) : end;
+      };
+      from = onTo(from, [0, ...beside.map(({ a1 }) => a1)], -1);
+      to = onTo(to, [lengthAlong, ...beside.map(({ a0 }) => a0)], 1);
+    }
+    const walls = [];
+    const add = (a0, a1) => {
+      // Not a stub past the obstacle an end is in.
+      if (Math.min(a1, drawnTo) - Math.max(a0, drawnFrom) < 1) return;
+      walls.push(obstacle(
+        { a0, a1, c0: middle - half, c1: middle + half },
+        this._draft.wall_height_cm ?? this._rules.defaults.wall_height_cm,
+      ));
+    };
+    for (const { a0, a1 } of beside) {
+      if (a1 <= from) continue;
+      if (a0 >= to) break;
+      add(from, a0);
+      from = a1;
+    }
+    add(from, to);
+    return { walls, joined };
   }
 
-  _addWall(start, end, free) {
+  // Adds the wall from `start`, from `_wallPoint`, to where `_wallEnd` has
+  // it end, and chooses it. Returns that end, or `null` when it's too
+  // short for a wall.
+  _addWall(start, p, free) {
+    const end = this._wallEnd(start, p, free);
     const wall = this._wall(start, end, free);
-    if (!wall) return;
-    this._change(() => this._draft.obstacles.push(wall));
-    this._select({ kind: 'obstacles', index: this._draft.obstacles.length - 1 });
+    if (!wall) return null;
+    const obstacles = this._draft.obstacles;
+    const first = obstacles.length;
+    this._change(() => {
+      for (const [index, obstacle] of wall.joined) obstacles[index] = obstacle;
+      obstacles.push(...wall.walls);
+    });
+    if (wall.walls.length) {
+      this._choose(wall.walls.map((_, i) => ({ kind: 'obstacles', index: first + i })));
+    } else {
+      this._select(null);
+    }
+    return end;
+  }
+
+  // Starts drawing walls at `p`, or adds one from the last point to it.
+  _addWallPoint(p, free) {
+    if (!this._drawing) {
+      // `index` is a track's: `null`, as none is being drawn. `before` has
+      // the obstacles as they were before each wall.
+      this._drawing = { index: null, points: [this._wallPoint(p, free)], before: [] };
+      return;
+    }
+    const { points, before } = this._drawing;
+    const obstacles = copy(this._draft.obstacles);
+    const end = this._addWall(points.at(-1), p, free);
+    if (!end) return;
+    points.push(end);
+    before.push(obstacles);
+    if (samePoint(end, points[0])) this._endDrawing();
   }
 
   _addProp(p, free) {
@@ -2092,9 +2244,17 @@ export class Editor {
   }
 
   // Takes back the last point of the track being drawn, and the track
-  // itself when it would have one point left, drawing on from there.
+  // itself when it would have one point left, or the last wall, drawing on
+  // from there.
   _removeLastDrawn() {
     const drawing = this._drawing;
+    if (drawing.points) {
+      drawing.points.pop();
+      const before = drawing.before.pop();
+      if (before) this._change(() => { this._draft.obstacles = before; });
+      else this._endDrawing();
+      return;
+    }
     if (drawing.index === null) {
       this._endDrawing();
       return;
@@ -2366,6 +2526,11 @@ export class Editor {
     context.strokeStyle = COLOURS.preview;
     context.lineWidth = 2;
     context.setLineDash([5, 4]);
+    const outline = (box) => {
+      const [x0, y0] = at(box.x_cm - box.width_cm / 2, box.y_cm + box.depth_cm / 2);
+      const [x1, y1] = at(box.x_cm + box.width_cm / 2, box.y_cm - box.depth_cm / 2);
+      context.strokeRect(x0, y0, x1 - x0, y1 - y0);
+    };
     const gesture = this._gesture;
     if (gesture?.marquee && gesture.dragged) {
       const [x0, y0] = at(Math.min(gesture.start[0], p[0]), Math.max(gesture.start[1], p[1]));
@@ -2373,15 +2538,20 @@ export class Editor {
       context.fillStyle = 'rgba(47, 128, 237, 0.08)';
       context.fillRect(x0, y0, x1 - x0, y1 - y0);
       context.strokeRect(x0, y0, x1 - x0, y1 - y0);
-    } else if ((this._tool === 'box' || this._tool === 'wall') && gesture?.dragged) {
-      const box = this._tool === 'box'
-        ? this._draggedBox(gesture.start, p, this._free)
-        : this._wall(gesture.start, p, this._free);
-      if (box) {
-        const [x0, y0] = at(box.x_cm - box.width_cm / 2, box.y_cm + box.depth_cm / 2);
-        const [x1, y1] = at(box.x_cm + box.width_cm / 2, box.y_cm - box.depth_cm / 2);
-        context.strokeRect(x0, y0, x1 - x0, y1 - y0);
+    } else if (this._tool === 'box' && gesture?.dragged) {
+      const box = this._draggedBox(gesture.start, p, this._free);
+      if (box) outline(box);
+    } else if (this._tool === 'wall') {
+      const start = this._drawing?.points.at(-1)
+        ?? this._wallPoint(gesture?.dragged ? gesture.start : p, this._free);
+      if (this._drawing || gesture?.dragged) {
+        this._wall(start, this._wallEnd(start, p, this._free), this._free)?.walls.forEach(outline);
       }
+      // Where the wall starts, or would.
+      context.setLineDash([]);
+      context.beginPath();
+      context.arc(...at(...start), HANDLE_PX, 0, 2 * Math.PI);
+      context.stroke();
     } else if (this._tool === 'track' && this._drawing) {
       const drawing = this._drawing;
       const from = drawing.index === null
