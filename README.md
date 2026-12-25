@@ -53,8 +53,8 @@ This installs UBTECH's `ugot` SDK too, if you don't have it yet.
 
    With uv, that's `uv run ugot-sim`. If your terminal can't find
    `ugot-sim`, run `python -m ugot_simulator` instead. To design an
-   arena of your own, click Edit arena in the view; to start with one,
-   `ugot-sim --arena my-arena.json`. How arena files work:
+   arena of your own, click Edit, under Setup in the view; to start
+   with one, `ugot-sim --arena my-arena.json`. How arena files work:
    [Arena files](https://github.com/riff-raff-17/ugot-simulator/blob/main/docs/arenas.md).
 
 2. Watch the robot: open the address shown in the terminal,
@@ -76,11 +76,11 @@ This installs UBTECH's `ugot` SDK too, if you don't have it yet.
    [examples](https://github.com/riff-raff-17/ugot-simulator/tree/main/examples).
 
    Each time a program starts, the simulated robot goes back to its
-   start. To keep it where the last program left it, tick "Keep its
-   position when a program starts", under Robot in the view's panel.
+   start. To keep it where the last program left it, tick "Keep
+   position between runs", under Setup in the view's panel.
 
    The simulated robot starts as the mecanum. If yours is an Engineer,
-   choose it in the Model list, also under Robot.
+   choose it in the Model list, also under Setup.
 
 ## What it simulates
 

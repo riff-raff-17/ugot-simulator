@@ -3,7 +3,7 @@ then carries a ball forward.
 
 Start the simulator from this file's folder with
 `ugot-sim --arena arenas/pick-and-place.json`, choose Engineer in the
-view's Model list, under Robot, then run this file. To run it on your
+view's Model list, under Setup, then run this file. To run it on your
 robot instead, put your robot's address in `initialize()`, keep the
 space around the arm clear, and stand a 5 cm cube straight ahead,
 2.5 cm from its front wheels, and a 4 cm ball beside its front right

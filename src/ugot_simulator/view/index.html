@@ -32,8 +32,8 @@
     position: absolute; inset: 0; margin: auto; height: fit-content;
     max-width: 28em; padding: 1em; text-align: center;
   }
-  /* A column, so the warnings can take what's left of its height
-     (`#warnings`). */
+  /* A column, so the editor and the garage can take what's left of its
+     height. */
   #panel {
     display: flex; flex-direction: column;
     width: var(--panel-width); flex: none; overflow-y: auto; padding: var(--panel-padding);
@@ -85,7 +85,7 @@
     display: block; width: 100%; height: auto;
     border-radius: 6px; background: #eef1f4;
   }
-  #view-show { margin-top: 8px; }
+  #view-show { margin-top: 8px; grid-template-columns: auto 1fr; column-gap: 16px; }
   /* A heading that folds its section away, with a triangle before it. */
   details > summary { list-style: none; cursor: pointer; }
   details > summary::-webkit-details-marker { display: none; }
@@ -120,16 +120,12 @@
   dd { margin: 0; font-variant-numeric: tabular-nums; }
   #wheels { white-space: pre; }
   #skipped-note { color: var(--muted); margin: 0 0 8px; }
-  /* Only the warnings scroll, so what's above them stays in view, down
-     to their least height; in a window too short for that, the whole
-     panel scrolls. */
-  #watching { flex: 1 0 auto; display: flex; flex-direction: column; }
-  #watching > :not(#warnings) { flex: none; }
   /* Spaced as if the panel's margins met, as they do outside a column. */
   #panel > h1, #connection { margin-bottom: 0; }
-  #watching-above > :last-child { margin-bottom: 0; }
+  /* Many scroll in a box of their own, so the camera's picture under
+     them stays near. */
   #warnings {
-    flex: 1 1 0; min-height: 120px; overflow-y: auto;
+    max-height: 140px; overflow-y: auto;
     padding: 0; margin: 0; list-style: none;
   }
   #warnings li {
@@ -207,6 +203,7 @@
   #editor-title h2, #editor-title .buttons { margin: 0; }
   #editor-title .buttons { flex-wrap: nowrap; }
   #editor-tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-top: 8px; }
+  #editor-pictures { margin-top: 6px; }
   /* Its sides reach out so as not to cut off a field's focus ring, and
      its scrollbar's width is kept free, so fields don't change width. */
   #editor-middle {
@@ -226,7 +223,7 @@
     display: grid; grid-template-columns: 7em 1fr; align-items: center;
     gap: 6px; margin: 3px 0;
   }
-  #editor input[type="number"], #editor input[type="text"], #editor select, #editor textarea,
+  #editor input[type="number"], #editor input[type="text"], #editor textarea,
   #garage input[type="number"], #garage input[type="text"] {
     font: inherit; min-width: 0; padding: 3px 5px;
     border: 1px solid #c4ccd6; border-radius: 4px;
@@ -286,8 +283,24 @@
   #garage-trying[hidden] { display: none; }
   .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
   .note.failed { color: #a12622; }
-  #arena-file, #robot-model { font: inherit; width: 100%; padding: 3px 5px; }
-  #robot-model-label { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+  /* A setting's name, its list and, for the arena, a button. */
+  .setting { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+  .setting label { flex: none; width: 3.2em; }
+  .setting select { flex: 1; }
+  /* With an arrow of its own: a browser's can touch the edge, as Chrome's
+     does on a Mac, whatever the padding. */
+  #panel select {
+    appearance: none; min-width: 0; padding: 4px 26px 4px 7px;
+    font: inherit; color: inherit;
+    border: 1px solid #c4ccd6; border-radius: 4px; text-overflow: ellipsis;
+    background: var(--panel) right 9px center / 10px no-repeat
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1 5 5 9 1' fill='none' stroke='%23616e7c' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+  #panel select:disabled { opacity: 0.5; }
+  /* Under the list, past its name and the gap after it. */
+  #arena-files { margin-left: calc(3.2em + 6px); }
+  #arena-files > .note:not(:empty) { margin-bottom: 8px; }
+  #arena-file-buttons[hidden] { display: none; }
   #editor-problems { padding: 0; margin: 0; list-style: none; max-height: min(120px, 16vh); overflow-y: auto; }
   #editor-problems li {
     background: #fdecea; color: #a12622; padding: 6px 8px;
@@ -354,15 +367,21 @@
   <p id="connection">Connecting to the simulator…</p>
 
   <div id="watching">
-  <div id="watching-above">
-  <h2>Arena</h2>
+  <h2>Setup</h2>
+  <div class="setting">
+    <label for="arena-file">Arena</label>
+    <select id="arena-file" hidden></select>
+    <button type="button" id="edit-arena" aria-label="Edit arena" disabled>Edit</button>
+  </div>
+  <p id="edit-arena-note" class="note" hidden></p>
+  <!-- view.js's `showArenaFileButtons` shows what applies to the arena
+       chosen. -->
   <div id="arena-files" hidden>
-    <select id="arena-file" aria-label="Arena"></select>
-    <p id="arena-folder" class="note"></p>
-    <div class="buttons">
+    <div id="arena-file-buttons" class="buttons" hidden>
       <button type="button" id="use-arena">Use</button>
       <button type="button" id="delete-arena">Delete…</button>
     </div>
+    <p id="arena-folder" class="note" hidden></p>
     <div id="delete-arena-check" class="confirm" hidden>
       <p id="delete-arena-question"></p>
       <div class="buttons">
@@ -372,8 +391,18 @@
     </div>
     <p id="arena-status" class="note"></p>
   </div>
-  <button type="button" id="edit-arena" disabled>Edit arena</button>
-  <p id="edit-arena-note" class="note" hidden></p>
+  <!-- Its choices and choice from the simulator's `arena` event; usable
+       once that says this computer may change it. -->
+  <div class="setting">
+    <label for="robot-model">Model</label>
+    <select id="robot-model" disabled autocomplete="off"></select>
+  </div>
+  <!-- Ticked or not by the simulator's `keep-position` event; usable
+       once the `arena` event says this computer may change it. -->
+  <div class="show">
+    <label><input type="checkbox" id="keep-position" disabled autocomplete="off">
+      Keep position between runs</label>
+  </div>
 
   <h2>View</h2>
   <div class="segmented" role="group" aria-label="Camera">
@@ -385,27 +414,17 @@
   <!-- autocomplete="off": the page starts with everything shown, so a
        reload mustn't restore an unticked box. -->
   <div class="show" id="view-show">
+    <label><input type="checkbox" id="beam" checked autocomplete="off"> Distance beam</label>
     <div class="row">
       <label><input type="checkbox" id="trail" checked autocomplete="off"> Trail</label>
       <button type="button" id="clear-trail" class="link">Clear</button>
     </div>
-    <label><input type="checkbox" id="beam" checked autocomplete="off"> Distance beam</label>
     <label><input type="checkbox" id="card-labels" checked autocomplete="off"> Card labels</label>
     <!-- view.js's `showLookChoices` shows it. -->
     <label hidden><input type="checkbox" id="name-tag" checked autocomplete="off"> Name tag</label>
   </div>
 
   <h2>Robot</h2>
-  <!-- Its choices and choice from the simulator's `arena` event; usable
-       once that says this computer may change it. -->
-  <label id="robot-model-label">Model
-    <select id="robot-model" disabled autocomplete="off"></select></label>
-  <!-- Ticked or not by the simulator's `keep-position` event; usable
-       once the `arena` event says this computer may change it. -->
-  <div class="show">
-    <label><input type="checkbox" id="keep-position" disabled autocomplete="off">
-      Keep its position when a program starts</label>
-  </div>
   <p id="doing">Waiting for the simulator</p>
   <p id="move-left"></p>
   <p id="blocked" hidden>Pushing against a wall, a box, a ball or a cube</p>
@@ -416,6 +435,13 @@
     <dt>Wheels</dt><dd id="wheels"></dd>
     <dt>Distance</dt><dd id="distance"></dd>
   </dl>
+
+  <h2>Warnings</h2>
+  <p id="skipped-note" hidden>Your program carries on past each of these: a
+    skipped call, whose reading is 0 or empty, or a sound the robot hasn't
+    got, which plays nothing. Each is listed once for each run of your
+    program.</p>
+  <ul id="warnings"><li class="none">None so far.</li></ul>
 
   <!-- Each starts open on every load, as the boxes above start ticked;
        folded, it isn't drawn. -->
@@ -433,14 +459,6 @@
     <p id="sound" class="silent quiet"><span id="sound-name">Silent</span><span
       class="sound-bar"><span id="sound-left"></span></span></p>
   </details>
-  </div>
-
-  <h2>Warnings</h2>
-  <p id="skipped-note" hidden>Your program carries on past each of these: a
-    skipped call, whose reading is 0 or empty, or a sound the robot hasn't
-    got, which plays nothing. Each is listed once for each run of your
-    program.</p>
-  <ul id="warnings"><li class="none">None so far.</li></ul>
   </div>
 
   <!-- editor.js fills in what's chosen, and the problems. -->
@@ -461,6 +479,8 @@
       <button type="button" data-tool="card" aria-pressed="false">Card</button>
       <button type="button" data-tool="track" aria-pressed="false">Track</button>
     </div>
+    <label id="editor-pictures"><input type="checkbox" id="editor-pictures-shown"
+      autocomplete="off" checked> Card pictures</label>
 
     <!-- editor.js's `_showMiddle` shows the parts that apply. -->
     <div id="editor-middle">
@@ -477,7 +497,7 @@
         <h2>Arena</h2>
         <label class="field">Width, cm <input type="number" id="editor-width" min="1" step="any"></label>
         <label class="field">Depth, cm <input type="number" id="editor-depth" min="1" step="any"></label>
-        <label class="field">Walls, cm <input type="number" id="editor-wall-height" min="1" step="any"></label>
+        <label class="field">Wall height, cm <input type="number" id="editor-wall-height" min="1" step="any"></label>
         <div class="buttons">
           <button type="button" id="editor-empty">Empty the arena</button>
         </div>
@@ -487,7 +507,6 @@
         <div id="editor-selected"></div>
       </div>
       <p id="editor-hint" class="note"></p>
-      <label><input type="checkbox" id="editor-pictures-shown" autocomplete="off" checked> Card pictures</label>
       <details id="editor-keys">
         <summary><h2>Mouse and keys</h2></summary>
         <dl>

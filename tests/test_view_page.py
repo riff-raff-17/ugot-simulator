@@ -1105,7 +1105,7 @@ def test_warnings_are_listed_until_a_program_starts(page: Page, served):
         logger.removeHandler(warning_log)
 
 
-def test_only_the_warnings_scroll_down_to_their_least_height(page: Page, served):
+def test_many_warnings_scroll_in_a_box_of_their_own(page: Page, served):
     *_, warning_log = served
     logger = logging.getLogger("test_view_page")
     logger.addHandler(warning_log)
@@ -2089,6 +2089,8 @@ def test_walls_end_dragged_onto_another_wall_stops_at_its_side(page: Page, serve
     drag((45, 100), (70, 100))
     # Still chosen: its left end, dragged to the other wall's middle.
     page.locator("[data-tool=select]").click()
+    # After the default arena's 2 boxes.
+    expect(page.locator("#editor-selected-title")).to_have_text("Wall 4")
     drag((45, 100), (30, 100))
 
     assert drawn_walls(page, simulation) == [(29, 31, 80, 120), (31, 70, 99, 101)]
