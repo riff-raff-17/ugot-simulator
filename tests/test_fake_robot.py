@@ -8,6 +8,7 @@ import logging
 import re
 import socket
 import threading
+import time
 from importlib.metadata import version
 from pathlib import Path
 
@@ -234,3 +235,58 @@ def test_keep_position_still_gives_warnings_again(
         r for r in caplog.records if "skipped: balance_move_speed," in r.getMessage()
     ]
     assert len(skipped) == 2
+
+
+def test_program_in_drive_mode_runs_without_moving_the_robot(
+    start_simulation, connect_sdk, caplog
+):
+    """ADR-0042."""
+    simulation = start_simulation()
+    got = connect_sdk()
+    simulation.set_drive_mode(True)
+
+    started_s = time.monotonic()
+    got.mecanum_move_speed_times(0, 80, 24, 1)
+    # As long as the move takes, so the program doesn't race ahead.
+    assert time.monotonic() - started_s > 0.25
+    got.mecanum_move_xyz(0, 10, 0)
+    got.mecanum_motor_control(20, 20, 20, 20)
+    got.mecanum_stop()
+    assert simulation.snapshot().pose == START
+    assert got.read_distance_data(21) > 0
+
+    def drive_warnings() -> list[str]:
+        return [w for w in warnings(caplog) if "driven from the keyboard" in w]
+
+    assert len(drive_warnings()) == 1
+    # Once more each time drive mode is turned on.
+    simulation.set_drive_mode(False)
+    simulation.set_drive_mode(True)
+    got.mecanum_move_xyz(0, 10, 0)
+    assert len(drive_warnings()) == 2
+
+
+def test_stopping_in_drive_mode_draws_no_warning(start_simulation, connect_sdk, caplog):
+    simulation = start_simulation()
+    got = connect_sdk()
+    simulation.set_drive_mode(True)
+    got.mecanum_stop()
+    got.mecanum_move_xyz(0, 0, 0)
+    assert not warnings(caplog)
+
+
+@pytest.mark.parametrize("keep", [False, True])
+def test_program_starting_turns_drive_mode_off(
+    start_simulation, connect_sdk, simulator_address, keep
+):
+    keep_position = threading.Event()
+    simulation = start_simulation(keep_position=keep_position)
+    got = connect_sdk()
+    simulation.set_drive_mode(True)
+    if keep:
+        keep_position.set()
+
+    got.initialize(simulator_address)
+    assert not simulation.drive_mode
+    got.mecanum_move_xyz(0, 10, 0)
+    assert simulation.snapshot().motion.forward_cm_s == 10

@@ -19,6 +19,9 @@ to the wheels depends on what set them last, as on the robot
 (docs/robot-behaviour.md › Chassis moves): see `_Chassis`. Wheels
 turned one by one move the robot at the motion their speeds drive,
 which the simulation's `Kinematics` gives.
+
+In drive mode (`Simulation.set_drive_mode`), only `Simulation.steer`
+moves the chassis, and programs' commands leave it alone (ADR-0042).
 """
 
 import math
@@ -238,7 +241,7 @@ class Snapshot:
     # `blocked`.
     motion: Motion
     # Seconds until the move in progress ends, or `None` when the motion
-    # keeps going until another command.
+    # keeps going until another command, or is `Simulation.steer`'s.
     move_left_s: float | None
     # A wall, obstacle, prop or card cut short the last step of motion.
     blocked: bool
@@ -319,6 +322,10 @@ class Simulation:
         self._clock = clock
         self._distance_sensor = distance_sensor
         self._next_move = 0
+        # Read without the lock. How many times drive mode has been turned
+        # on or off, so a reader sees a change undone before it looked.
+        self.drive_mode = False
+        self.drive_mode_changes = 0
         # Moves whose requests haven't been answered.
         self._waiting: set[int] = set()
         self._changed = threading.Condition()
@@ -348,6 +355,11 @@ class Simulation:
         self._wheel_turns: dict[int, tuple[float, float]] = {}
         # The move the robot is making, and the clock time it ends.
         self._timed: tuple[int, float] | None = None
+        # The move `start_move` was last given in drive mode, which moves
+        # nothing, and the clock time its request has waited long enough.
+        self._skipped_move: tuple[int, float] | None = None
+        # The clock time `steer`'s motion ends, unless it's renewed.
+        self._steered_until_s: float | None = None
         # Each joint's last turn, in the order of `Arm`.
         self._joint_turns = [
             _JointTurn(deg, deg, self._start_s, self._start_s) for deg in ARM_UPRIGHT
@@ -423,12 +435,48 @@ class Simulation:
                 self._clamp_cm = 0.0
             self.model = model
 
+    def set_drive_mode(self, on: bool) -> None:
+        """Turns drive mode on or off (ADR-0042), which stops the chassis.
+        Turning it on ends the moves waiting. While it's on, only `steer`
+        moves the chassis: programs' commands to it and to its wheels
+        change nothing, and a move they start waits out its time. The arm
+        isn't part of it. Does nothing when it already is.
+        """
+        with self._changed:
+            if on == self.drive_mode:
+                return
+            self._advance_to(self._clock())
+            if on:
+                self._end_moves()
+            self.drive_mode = on
+            self.drive_mode_changes += 1
+            self._timed = None
+            self._steered_until_s = None
+            self._chassis = _Chassis.FREE
+            self._wheel_turns.clear()
+            self._motion = STOPPED
+
+    def steer(self, motion: Motion, hold_s: float) -> bool:
+        """Keeps to `motion` for `hold_s`, unless steered again sooner,
+        then stops. Returns whether drive mode is on; when it isn't,
+        changes nothing.
+        """
+        with self._changed:
+            if not self.drive_mode:
+                return False
+            self._advance_to(self._clock())
+            self._motion = motion
+            self._steered_until_s = self._time_s + hold_s
+            return True
+
     def drive(self, motion: Motion) -> None:
         """Keeps to `motion` until another command, as a chassis command.
         A move in progress stops moving the robot, but its request keeps
-        waiting.
+        waiting. Does nothing in drive mode.
         """
         with self._changed:
+            if self.drive_mode:
+                return
             self._advance_to(self._clock())
             self._motion = motion
             self._timed = None
@@ -436,7 +484,8 @@ class Simulation:
 
     def start_move(self, motion: Motion, duration_s: float) -> int:
         """Keeps to `motion` for `duration_s`, then stops, and returns the
-        move's ID for `wait`. Ends the moves waiting before it.
+        move's ID for `wait`. Ends the moves waiting before it. In drive
+        mode the robot doesn't move, and the move ends at the same time.
         """
         with self._changed:
             self._advance_to(self._clock())
@@ -444,19 +493,26 @@ class Simulation:
             move = self._next_move
             self._next_move += 1
             self._waiting.add(move)
-            self._motion = motion
-            self._timed = (move, self._time_s + max(duration_s, 0.0))
-            self._chassis_takes_wheels()
+            ending = (move, self._time_s + max(duration_s, 0.0))
+            if self.drive_mode:
+                self._skipped_move = ending
+            else:
+                self._motion = motion
+                self._timed = ending
+                self._chassis_takes_wheels()
             self._advance_to(self._time_s)  # Ends a move of no duration.
             return move
 
     def set_wheel_speeds(self, wheel_rpm: Wheels) -> None:
         """Turns the wheels at `wheel_rpm` until another command, which
-        wheel commands change one by one. Ends the moves waiting.
+        wheel commands change one by one. Ends the moves waiting. In drive
+        mode, that's all it does.
         """
         with self._changed:
             self._advance_to(self._clock())
             self._end_moves()
+            if self.drive_mode:
+                return
             self._timed = None
             self._chassis = _Chassis.WHEEL_SPEEDS
             self._wheel_turns.clear()
@@ -465,12 +521,12 @@ class Simulation:
     def turn_wheels(self, wheel_rpm: dict[int, float]) -> None:
         """A wheel command: turns each wheel in `wheel_rpm`, by its index
         in `Wheels`, at its speed until another command, 0 stopping it.
-        The other wheels keep their speeds. Does nothing while a chassis
-        command holds the wheels.
+        The other wheels keep their speeds. Does nothing in drive mode, or
+        while a chassis command holds the wheels.
         """
         with self._changed:
             self._advance_to(self._clock())
-            if self._chassis is _Chassis.MOVE:
+            if self.drive_mode or self._chassis is _Chassis.MOVE:
                 return
             speeds = list(self._motion.wheel_rpm)
             for wheel, rpm in wheel_rpm.items():
@@ -485,12 +541,12 @@ class Simulation:
         angle less the `wrap_deg` of its own, as the robot's motors do,
         so 170 to -170 is nearly a whole turn; a wheel already at its
         angle doesn't turn, so 180 to 180 isn't one. The other wheels keep
-        their speeds. Does nothing while a chassis command holds the
-        wheels.
+        their speeds. Does nothing in drive mode, or while a chassis
+        command holds the wheels.
         """
         with self._changed:
             self._advance_to(self._clock())
-            if self._chassis is _Chassis.MOVE:
+            if self.drive_mode or self._chassis is _Chassis.MOVE:
                 return
             duration_s = max(duration_s, 0.0)
             speeds = list(self._motion.wheel_rpm)
@@ -565,11 +621,14 @@ class Simulation:
     def stop(self) -> None:
         """Stops the chassis, and ends the moves waiting. Wheels only
         wheel commands have turned since the last stop keep turning, and
-        so do the arm's joints and its clamp.
+        so do the arm's joints and its clamp. In drive mode, only ends the
+        moves waiting.
         """
         with self._changed:
             self._advance_to(self._clock())
             self._end_moves()
+            if self.drive_mode:
+                return
             self._timed = None
             if self._chassis is not _Chassis.FREE:
                 self._chassis = _Chassis.FREE
@@ -589,8 +648,9 @@ class Simulation:
                 left_s = deadline - time.monotonic()
                 if left_s <= 0:
                     return False
-                if self._timed is not None and self._timed[0] == move:
-                    left_s = min(left_s, self._timed[1] - self._time_s)
+                for ending in (self._timed, self._skipped_move):
+                    if ending is not None and ending[0] == move:
+                        left_s = min(left_s, ending[1] - self._time_s)
                 self._changed.wait(left_s)
 
     def snapshot(self) -> Snapshot:
@@ -639,6 +699,7 @@ class Simulation:
     # The methods below require the lock.
 
     def _end_moves(self) -> None:
+        self._skipped_move = None
         if self._waiting:
             self._waiting.clear()
             self._changed.notify_all()
@@ -656,6 +717,18 @@ class Simulation:
                 self._blocked = False
                 self._waiting.discard(move)
                 self._changed.notify_all()
+            if self._skipped_move is not None and (
+                self._skipped_move[1] <= self._time_s
+            ):
+                self._waiting.discard(self._skipped_move[0])
+                self._skipped_move = None
+                self._changed.notify_all()
+            if self._steered_until_s is not None and (
+                self._steered_until_s <= self._time_s
+            ):
+                self._steered_until_s = None
+                self._motion = STOPPED
+                self._blocked = False
             self._end_wheel_turns()
             if self._time_s >= now_s:
                 return
@@ -663,6 +736,11 @@ class Simulation:
                 [
                     now_s,
                     *(() if self._timed is None else (self._timed[1],)),
+                    *(
+                        ()
+                        if self._steered_until_s is None
+                        else (self._steered_until_s,)
+                    ),
                     *(end_s for end_s, _ in self._wheel_turns.values()),
                     *(
                         (self._time_s + MAX_CLAMP_STEP_S,)

@@ -5,8 +5,9 @@ simulation's state to the page as server-sent events (ADR-0026).
 `Simulation.arena`, and changes only its arena, when a page saves one,
 or uses or deletes an arena file (ADR-0026), whether a program
 starting leaves the robot where it is (`keep_position`, ADR-0021), the
-robot's model (ADR-0033), and the screen, when a page touches it
-(`Controller.touch`, ADR-0035).
+robot's model (ADR-0033), the screen, when a page touches it
+(`Controller.touch`, ADR-0035), and, in drive mode, how the robot moves
+(ADR-0042).
 Each page holds one `/state` stream, which sends, in this order:
 
 - `arena`: the arena and the robot's shape, as `arena_message` returns
@@ -16,6 +17,8 @@ Each page holds one `/state` stream, which sends, in this order:
   time `ViewServer.set_model` is called with one of `mecanum.MODELS`.
 - `keep-position`: whether `keep_position` is set, `{"keep": true}`,
   then again each time `ViewServer.set_keep_position` is called.
+- `drive-mode`: whether `Simulation.drive_mode` is on, `{"on": true}`,
+  then again each time it's turned on or off.
 - `controller`: the screen and lights, as `Controller.message` gives
   them, then again when they've changed, at most once each
   `SEND_INTERVAL_S`.
@@ -30,11 +33,12 @@ Each page holds one `/state` stream, which sends, in this order:
 
 A browser reconnects a stream that ends, such as when the simulator
 restarts, and is sent the arena, `model`, `keep-position`,
-`controller`, `audio`, the warnings and the state again.
+`drive-mode`, `controller`, `audio`, the warnings and the state again.
 
 The requests that read or change arena files, `keep_position`, the
-robot's model or the screen are taken only from a page this server
-served, on this computer (invariant: edits-from-this-computer):
+robot's model or the screen, or that drive the robot, are taken only from
+a page this server served, on this computer
+(invariant: edits-from-this-computer):
 
 - `GET /arenas`: the arena folder, the arena files in it
   (`ViewServer.arena_files`), and the one in use, `null` for the
@@ -53,6 +57,12 @@ served, on this computer (invariant: edits-from-this-computer):
   `ViewServer.set_model`.
 - `POST /touch-screen`, with `{}`: `Controller.touch`, answered with
   `{}`.
+- `POST /drive-mode`, with `{"on": true}` or `false`:
+  `Simulation.set_drive_mode`, answered with it.
+- `POST /steer`, with `{"right_cm_s": 0, "forward_cm_s": 30,
+  "left_turn_deg_s": 0}`, `Motion`'s, up to `mecanum.FASTEST_CM_S` and
+  `mecanum.FASTEST_TURN_DEG_S` either way: `Simulation.steer`, for
+  `STEER_HOLD_S`, answered with whether drive mode is on, `{"on": true}`.
 
 Any page may also `GET /card-picture`, with a face card's `face`,
 `emotion` and `mask`, a hand card's `hand`, a body card's `body`, or a
@@ -133,7 +143,7 @@ from ugot_simulator.arena_file import (
 )
 from ugot_simulator.audio import Audio
 from ugot_simulator.controller import Controller
-from ugot_simulator.simulation import START_BLOCKED, Simulation, Snapshot
+from ugot_simulator.simulation import START_BLOCKED, Motion, Simulation, Snapshot
 
 # The port the view is served on, unless the caller gives another.
 PORT = 8050
@@ -141,6 +151,10 @@ PORT = 8050
 # How often a page is sent the state, in seconds. The page draws the
 # motion between states smoothly, so this needn't match its frame rate.
 SEND_INTERVAL_S = 0.05
+
+# How long the robot keeps to a `/steer` request, in seconds, unless
+# another comes: how long it drives on after its page has gone.
+STEER_HOLD_S = 0.5
 
 # How long a page waits before reconnecting a stream that ended, in
 # milliseconds.
@@ -762,6 +776,28 @@ def _is_loopback(client_address) -> bool:
     return ipaddress.ip_address(client_address[0]).is_loopback
 
 
+def _steered_motion(request: Any) -> Motion | None:
+    """Returns the motion a `/steer` request's JSON asks for, or `None`
+    when it isn't three numbers no faster than the SDK lets a program go.
+    """
+    if not isinstance(request, dict):
+        return None
+    speeds = []
+    for name, fastest in (
+        ("right_cm_s", mecanum.FASTEST_CM_S),
+        ("forward_cm_s", mecanum.FASTEST_CM_S),
+        ("left_turn_deg_s", mecanum.FASTEST_TURN_DEG_S),
+    ):
+        speed = request.get(name)
+        # `bool` is an `int`. NaN, which `json.loads` takes, fails the range.
+        if isinstance(speed, bool) or not isinstance(speed, int | float):
+            return None
+        if not -fastest <= speed <= fastest:
+            return None
+        speeds.append(speed)
+    return mecanum.motion(*speeds)
+
+
 class _Handler(BaseHTTPRequestHandler):
     server: ViewServer
     # Chromium ignores the `ETag` of an HTTP/1.0 answer, the standard
@@ -833,6 +869,8 @@ class _Handler(BaseHTTPRequestHandler):
             "/keep-position",
             "/model",
             "/touch-screen",
+            "/drive-mode",
+            "/steer",
         ):
             self.send_error(404)
             return
@@ -854,6 +892,20 @@ class _Handler(BaseHTTPRequestHandler):
         elif path == "/touch-screen":
             self.server.controller.touch()
             self._send_json(200, {})
+        elif path == "/drive-mode":
+            on = request.get("on") if isinstance(request, dict) else None
+            if not isinstance(on, bool):
+                self._send_json(400, {"error": "The request says neither on nor off."})
+                return
+            self.server.simulation.set_drive_mode(on)
+            self._send_json(200, {"on": on})
+        elif path == "/steer":
+            motion = _steered_motion(request)
+            if motion is None:
+                self._send_json(400, {"error": "The robot can't be driven like that."})
+                return
+            on = self.server.simulation.steer(motion, STEER_HOLD_S)
+            self._send_json(200, {"on": on})
         elif path == "/arena/check":
             arena, problems = self.server.check(request)
             answer = {
@@ -1007,6 +1059,7 @@ class _Handler(BaseHTTPRequestHandler):
         arena_sent = None
         model_changes_sent = None
         keep_changes_sent = None
+        drive_changes_sent = None
         controller_changes_sent = None
         audio_changes_sent = None
         try:
@@ -1035,6 +1088,10 @@ class _Handler(BaseHTTPRequestHandler):
                     # Read first: a newer change than this is sent again.
                     keep_changes_sent = server.keep_position_changes
                     self._send("keep-position", {"keep": server.keep_position.is_set()})
+                if server.simulation.drive_mode_changes != drive_changes_sent:
+                    # Read first: a newer change than this is sent again.
+                    drive_changes_sent = server.simulation.drive_mode_changes
+                    self._send("drive-mode", {"on": server.simulation.drive_mode})
                 if server.controller.changes != controller_changes_sent:
                     controller_changes_sent, message = server.controller.message()
                     self._send("controller", message)
