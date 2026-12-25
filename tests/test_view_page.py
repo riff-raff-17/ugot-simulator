@@ -2005,6 +2005,95 @@ def test_chosen_wall_moves_when_dragged(page: Page, served):
     assert 79 <= wall.y_cm <= 81
 
 
+def drawn_walls(page: Page, simulation) -> list[tuple[float, float, float, float]]:
+    """Saves the arena being edited, as walls.json, and returns the floor
+    each wall added to the default arena fills: its least and greatest x,
+    then y.
+    """
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+    page.locator("#editor-name").fill("walls")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    added = simulation.arena.obstacles[len(default_arena().obstacles) :]
+    return [
+        (
+            wall.x_cm - wall.width_cm / 2,
+            wall.x_cm + wall.width_cm / 2,
+            wall.y_cm - wall.depth_cm / 2,
+            wall.y_cm + wall.depth_cm / 2,
+        )
+        for wall in added
+    ]
+
+
+def test_walls_clicked_round_a_loop_fill_its_corners_without_overlapping(
+    page: Page, served
+):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    page.locator("[data-tool=wall]").click()
+    for point in ((20, 80), (60, 80), (60, 120), (20, 120)):
+        page.mouse.click(*on_page(page, arena, *point))
+    # Takes back the last wall, and draws on from the corner before it.
+    page.keyboard.press("Delete")
+    for point in ((20, 120), (20, 80)):
+        page.mouse.click(*on_page(page, arena, *point))
+
+    assert drawn_walls(page, simulation) == [
+        (19, 61, 79, 81),
+        (59, 61, 81, 121),
+        (19, 59, 119, 121),
+        (19, 21, 81, 119),
+    ]
+
+
+def test_walls_that_meet_or_cross_partway_touch_without_overlapping(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    page.locator("[data-tool=wall]").click()
+    for start, end in (
+        ((20, 100), (70, 100)),
+        ((40, 80), (40, 120)),  # Across the 1st.
+        ((20, 80), (70, 80)),  # Past the end of the 2nd.
+        ((70, 90), (40, 90)),  # Up to the 2nd's side.
+    ):
+        page.mouse.move(*on_page(page, arena, *start))
+        page.mouse.down()
+        page.mouse.move(*on_page(page, arena, *end), steps=5)
+        page.mouse.up()
+
+    assert drawn_walls(page, simulation) == [
+        (20, 70, 99, 101),
+        (39, 41, 81, 99),
+        (39, 41, 101, 120),
+        (20, 70, 79, 81),
+        (41, 70, 89, 91),
+    ]
+
+
+def test_walls_end_dragged_onto_another_wall_stops_at_its_side(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+
+    def drag(start: tuple[float, float], end: tuple[float, float]) -> None:
+        page.mouse.move(*on_page(page, arena, *start))
+        page.mouse.down()
+        page.mouse.move(*on_page(page, arena, *end), steps=5)
+        page.mouse.up()
+
+    page.locator("[data-tool=wall]").click()
+    drag((30, 80), (30, 120))
+    drag((45, 100), (70, 100))
+    # Still chosen: its left end, dragged to the other wall's middle.
+    page.locator("[data-tool=select]").click()
+    drag((45, 100), (30, 100))
+
+    assert drawn_walls(page, simulation) == [(29, 31, 80, 120), (31, 70, 99, 101)]
+
+
 def test_arena_file_that_leaves_out_its_lists_is_edited(page: Page, served, tmp_path):
     _, simulation, *_ = served
     least = {"width_cm": 200, "depth_cm": 150, "start": {"x_cm": 30, "y_cm": 25}}
