@@ -18,7 +18,7 @@
 // turned into pixels by `View.screenPoint`.
 
 import {
-  MAT_LINE_STEP_CM, WALL_THICKNESS_CM, gestureName, pictureImage, textName,
+  MAT_LINE_STEP_CM, gestureName, pictureImage, textName,
 } from './arena.js';
 import { CardChooser, cardPictureUrl, setPicture } from './card-chooser.js';
 
@@ -688,7 +688,15 @@ export class Editor {
       number('y, cm', 'y_cm');
       number('Heading, °', 'heading_deg', { optional: true, placeholder: 0 });
     } else if (selected.kind === 'obstacles') {
-      title.textContent = `Box ${selected.index + 1}`;
+      // As `Arena.problems` names it: its sizes can make it one or the
+      // other.
+      const showTitle = () => {
+        const { width_cm: width, depth_cm: depth } = item();
+        const isWall = [width, depth].includes(this._rules.wall_thickness_cm);
+        title.textContent = `${isWall ? 'Wall' : 'Box'} ${selected.index + 1}`;
+      };
+      showTitle();
+      this._selectedUpdates.push(showTitle);
       for (const [label, key] of [['x, cm', 'x_cm'], ['y, cm', 'y_cm'], ['Width, cm', 'width_cm'],
         ['Depth, cm', 'depth_cm'], ['Height, cm', 'height_cm']]) {
         number(label, key);
@@ -2008,7 +2016,8 @@ export class Editor {
     const drawnTo = Math.max(start[along], end[along]);
     if (drawnTo - drawnFrom < 1) return null;
     const middle = start[across];
-    const half = WALL_THICKNESS_CM / 2;
+    const thickness = this._rules.wall_thickness_cm;
+    const half = thickness / 2;
     const [lengthAlong, lengthAcross] = alongX
       ? [this._draft.width_cm, this._draft.depth_cm]
       : [this._draft.depth_cm, this._draft.width_cm];
@@ -2041,7 +2050,7 @@ export class Editor {
 
     const joined = new Map();
     boxes.forEach((box, index) => {
-      if (Math.abs(box.a1 - box.a0 - WALL_THICKNESS_CM) > AGAINST_CM) return;
+      if (Math.abs(box.a1 - box.a0 - thickness) > AGAINST_CM) return;
       const at = (box.a0 + box.a1) / 2;
       if (at <= drawnFrom - half || at >= drawnTo + half) return;
       const atEnd = at < drawnFrom + half || at > drawnTo - half;

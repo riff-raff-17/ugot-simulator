@@ -48,7 +48,7 @@ const elements = Object.fromEntries(
     'card-labels', 'camera-section', 'camera-picture', 'no-webgl', 'scene', 'watching',
     'edit-arena', 'edit-arena-note', 'arena-files', 'arena-file', 'use-arena',
     'delete-arena', 'delete-arena-check', 'delete-arena-question', 'delete-arena-yes',
-    'delete-arena-no', 'arena-status', 'arena-folder', 'keep-position', 'open-garage', 'toggle-panel', 'panel',
+    'delete-arena-no', 'arena-status', 'arena-folder', 'arena-file-buttons', 'keep-position', 'open-garage', 'toggle-panel', 'panel',
     'name-tag', 'robot-model', 'screen', 'sound', 'sound-name', 'sound-left']
     .map((id) => [id, document.getElementById(id)]),
 );
@@ -237,6 +237,7 @@ async function refreshArenaFiles() {
   } catch {
     arenaFiles = null;
   }
+  elements['arena-file'].hidden = !arenaFiles;
   elements['arena-files'].hidden = !arenaFiles;
   if (!arenaFiles) return;
   elements['arena-folder'].textContent = `Saved in ${arenaFiles.folder}`;
@@ -254,14 +255,17 @@ async function refreshArenaFiles() {
   showArenaFileButtons();
 }
 
-// For the file in use, Use reads it again, as after changing it by
-// hand, and says so; for the default arena in use, it has nothing to do.
+// Shows what can be done with the arena chosen. For the file in use, Use
+// reads it again, as after changing it by hand, and says so; for the
+// default arena in use, there's nothing to do.
 function showArenaFileButtons() {
   const chosen = elements['arena-file'].value;
   const inUse = Boolean(arenaFiles) && chosen === (arenaFiles.current ?? '');
   elements['use-arena'].textContent = inUse && chosen !== '' ? 'Read again' : 'Use';
   elements['use-arena'].disabled = inUse && chosen === '';
   elements['delete-arena'].disabled = chosen === '';
+  elements['arena-file-buttons'].hidden = inUse && chosen === '';
+  elements['arena-folder'].hidden = chosen === '';
   elements['delete-arena-check'].hidden = true;
 }
 

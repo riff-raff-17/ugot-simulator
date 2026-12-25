@@ -26,9 +26,9 @@ for the last.
 
 ## Decision
 
-- The simulator starts as the mecanum. The view's Model list, under
-  Robot, makes it the Engineer, or the mecanum again, while the
-  simulator runs, from a page on this computer only, as Keep position
+- The simulator starts as the mecanum. The view's Model list makes it
+  the Engineer, or the mecanum again, while the simulator runs, from a
+  page on this computer only, as Keep position
   ([0021](0021-keep-position-box-in-the-view.md)) is (invariant:
   edits-from-this-computer). The robot stays where it is, and every page
   draws it again, with a `model` event of its own: sending the arena

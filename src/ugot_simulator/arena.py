@@ -67,6 +67,9 @@ class Obstacle:
     height_cm: float
 
 
+# How thick a wall drawn in the view's editor is. An obstacle this thick
+# along x or y is named a wall, and any other a box.
+WALL_THICKNESS_CM = 2.0
 # The colours colour recognition names, as the robot names them
 # (docs/robot-behaviour.md › Colour recognition).
 PROP_COLOURS = ("red", "orange", "yellow", "green", "blue", "purple")
@@ -684,7 +687,7 @@ class Arena:
         # Each thing's name, its place in the arena's fields, and its box.
         things = (
             [
-                (numbered("box", i), ("obstacles", i), box)
+                (_obstacle_name(i, box), ("obstacles", i), box)
                 for i, box in enumerate(self.obstacles)
             ]
             + [
@@ -706,7 +709,7 @@ class Arena:
             if obstacle.height_cm > MAX_HEIGHT_CM:
                 found.append(
                     Problem(
-                        f"{numbered('box', i)}'s height_cm is "
+                        f"{_obstacle_name(i, obstacle)}'s height_cm is "
                         f"{_in_full(obstacle.height_cm)}; it can be at most "
                         f"{MAX_HEIGHT_CM:g}",
                         (("obstacles", i),),
@@ -859,9 +862,14 @@ _SAME_CM = 1e-6
 def numbered(kind: str, index: int) -> str:
     """Returns the name of the thing at `index`, from 0, in a list of
     things of `kind`, as the view's editor titles it: "Card 1" for 0. An
-    obstacle's kind is "box" there.
+    obstacle's kind there is "wall" or "box" (`WALL_THICKNESS_CM`).
     """
     return f"{kind.capitalize()} {index + 1}"
+
+
+def _obstacle_name(index: int, obstacle: Obstacle) -> str:
+    thick = WALL_THICKNESS_CM in (obstacle.width_cm, obstacle.depth_cm)
+    return numbered("wall" if thick else "box", index)
 
 
 def _inside(

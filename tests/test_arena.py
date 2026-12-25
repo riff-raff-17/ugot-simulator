@@ -343,6 +343,11 @@ def with_things(**things) -> Arena:
             with_things(obstacles=(box(191, 50),)),
             "Box 1 isn't inside the walls",
         ),
+        # As thick along y as the editor draws a wall.
+        (
+            with_things(obstacles=(box(50, 50), Obstacle(50, 199.5, 60, 2, 15))),
+            "Wall 2 isn't inside the walls",
+        ),
         (
             with_things(props=(Prop("ball", "red", 50, 199, 4),)),
             "Prop 1 isn't inside the walls",

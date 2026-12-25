@@ -18,12 +18,12 @@ An example to start from:
 
 ## Designing arenas in your browser
 
-In the view, click **Edit arena** to draw boxes, walls, props, cards
-and tracks from above, and to move the robot's start; the panel lists
-anything the simulator can't use. Each card's picture and name are shown
-behind it, or its name alone if you untick **Card pictures**; choose a
-face, hand or body card and click its picture in the panel to see all it
-can show.
+In the view, click **Edit**, beside the arena's name, to draw boxes,
+walls, props, cards and tracks from above, and to move the robot's
+start; the panel lists anything the simulator can't use. Each card's
+picture and name are shown behind it, or its name alone if you untick
+**Card pictures**; choose a face, hand or body card and click its
+picture in the panel to see all it can show.
 **Save** writes the arena file in use, and **Save as…** a new one.
 Either way, the simulator uses the arena at once, with the robot back
 at its start. Save doesn't write over a file that has changed since you
@@ -182,4 +182,5 @@ Besides each name and value above, the simulator checks that:
   arena.
 
 It names a thing by its place in its list, as the editor does: Card 2 is
-the second of `cards`, and Box 2 the second of `obstacles`.
+the second of `cards`, and Box 2 the second of `obstacles`, or Wall 2 if
+it's 2 cm thick, as walls drawn in the view are.

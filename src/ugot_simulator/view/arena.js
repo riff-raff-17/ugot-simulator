@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 
 // How thick the walls are, outside the arena's floor.
-export const WALL_THICKNESS_CM = 2;
+const WALL_THICKNESS_CM = 2;
 // Pixels per centimetre in the mat's texture, and the longest the
 // texture's side may be, in pixels: longer, some graphics cards draw
 // it black. A mat that would be longer gets fewer pixels per
