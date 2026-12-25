@@ -395,7 +395,8 @@ class Simulation:
         """Starts the simulation again, as it was when made: the robot
         stopped at the arena's start, its wheels at 0°, its arm at
         `ARM_UPRIGHT` with the clamp closed, the props where the arena has
-        them, and `Snapshot.time_s` at 0. Ends the moves waiting.
+        them, and `Snapshot.time_s` at 0. Ends the moves waiting. Leaves
+        `model` and `drive_mode` as they are.
         """
         with self._changed:
             self._end_moves()

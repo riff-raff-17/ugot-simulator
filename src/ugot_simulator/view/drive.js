@@ -25,6 +25,15 @@ const STEER_EVERY_MS = 150;
 // most, the turn is within mecanum.py's `FASTEST_TURN_DEG_S`.
 const TURN_DEG_S_PER_CM_S = 3;
 
+// Has `control` lose the focus once used with the mouse: the browser
+// outlines a control with the focus at the next key, which here drives
+// the robot. Reached with the keyboard, it keeps its outline.
+export function dropMouseFocus(control) {
+  control.addEventListener('pointerdown', () => {
+    window.addEventListener('pointerup', () => control.blur(), { once: true });
+  });
+}
+
 export class Driving {
   // `canSteer` returns whether the page shows the arena, rather than its
   // editor or the garage, whose keys and fields are their own.
@@ -49,14 +58,8 @@ export class Driving {
       this._showSpeed();
       if (this._held.size) this._steer();
     });
-    // Used with the mouse, a control keeps the focus, and the browser
-    // outlines it at the next key, which here drives the robot. Reached
-    // with the keyboard, it keeps its outline.
-    for (const control of [e.drive, e['drive-speed']]) {
-      control.addEventListener('pointerdown', () => {
-        window.addEventListener('pointerup', () => control.blur(), { once: true });
-      });
-    }
+    dropMouseFocus(e.drive);
+    dropMouseFocus(e['drive-speed']);
     window.addEventListener('keydown', (event) => this._onKeyDown(event));
     window.addEventListener('keyup', (event) => {
       if (this._held.delete(event.code)) this._heldChanged();

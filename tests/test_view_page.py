@@ -3778,6 +3778,33 @@ def test_leaving_the_arena_turns_drive_mode_off(page: Page, served, button):
     assert simulation.snapshot().motion == STOPPED
 
 
+def test_start_again_puts_the_robot_back_and_leaves_drive_mode_on(page: Page, served):
+    _, simulation, clock, _ = served
+    start = simulation.snapshot()
+    simulation.start_move(mecanum.motion(0, 10, 0), 5)
+    clock.now_s += 5
+    start_driving(page)
+    # The default arena's too, which has no file to read again.
+    page.locator("#start-again").click()
+    deadline = time.monotonic() + TIMEOUT_S
+    while (again := simulation.snapshot()).start_id == start.start_id:
+        assert time.monotonic() < deadline, "the simulation hasn't started again"
+        time.sleep(0.02)
+    assert again.pose == start.pose
+    expect(page.locator("#position")).to_have_text(readings(start)["#position"])
+
+    page.keyboard.down("w")
+    wait_for_motion(simulation, mecanum.motion(0, 30, 0))
+    expect(page.locator(":focus-visible")).to_have_count(0)
+
+
+@pytest.mark.parametrize("button", ["#edit-arena", "#open-garage"])
+def test_start_again_is_offered_only_over_the_arena(page: Page, button):
+    expect(page.locator("#start-again")).to_be_visible()
+    page.locator(button).click()
+    expect(page.locator("#start-again")).to_be_hidden()
+
+
 def test_page_on_another_computer_only_says_the_robot_is_driven(
     page: Page, served, monkeypatch
 ):
@@ -3794,6 +3821,7 @@ def test_page_on_another_computer_only_says_the_robot_is_driven(
     expect(page.locator("#drive-watching")).to_be_visible()
     expect(page.locator("#drive-controls")).to_be_hidden()
     expect(page.locator("#drive")).to_be_hidden()
+    expect(page.locator("#start-again")).to_be_hidden()
 
     page.keyboard.press("w")
     page.evaluate(_TWO_FRAMES)

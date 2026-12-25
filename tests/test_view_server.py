@@ -1130,3 +1130,21 @@ def test_driving_from_another_web_page_is_refused(served):
     status, _ = edit(server, "POST", "/steer", FORWARD, origin=origin)
     assert status == 403
     assert simulation.snapshot().motion.wheel_rpm == WHEELS_STILL
+
+
+# invariant: edits-from-this-computer
+def test_only_this_servers_page_starts_the_simulation_again(served):
+    server, simulation, clock, _ = served
+    simulation.start_move(mecanum.motion(0, 10, 0), 5)
+    clock.now_s += 5
+    moved = simulation.snapshot()
+
+    origin = "http://example.com"
+    status, _ = edit(server, "POST", "/start-again", {}, origin=origin)
+    assert status == 403
+    assert simulation.snapshot() == moved
+
+    assert edit(server, "POST", "/start-again", {}) == (200, {})
+    again = simulation.snapshot()
+    assert again.pose == simulation.arena.start != moved.pose
+    assert again.start_id != moved.start_id

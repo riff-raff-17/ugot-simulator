@@ -179,6 +179,9 @@
     position: absolute; top: 10px; right: 10px; z-index: 1;
     display: flex; gap: 6px;
   }
+  /* Sets the buttons that act on the simulation apart from those that
+     change the page, so a slip is less likely to start it again. */
+  #start-again { margin-right: 10px; }
   button.icon {
     display: grid; place-items: center; width: 34px; height: 34px; padding: 0;
     background: rgba(255, 255, 255, 0.92); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
@@ -370,6 +373,15 @@
         <path d="M7.5 6.5h9a5 5 0 0 1 5 4.6l.4 4a2.7 2.7 0 0 1-4.8 1.9L15.5 15h-7l-1.6 2
           a2.7 2.7 0 0 1-4.8-1.9l.4-4a5 5 0 0 1 5-4.6z"/>
         <path d="M8 9v3.4M6.3 10.7h3.4M14.7 11.8h.01M17.2 9.8h.01"/>
+      </svg>
+    </button>
+    <button type="button" id="start-again" class="icon"
+            title="Start again: put the robot and arena back"
+            aria-label="Start again: put the robot and arena back" hidden>
+      <!-- An arrow most of the way round a circle, anticlockwise. -->
+      <svg viewBox="0 0 24 24" aria-hidden="true" stroke-width="2">
+        <path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5L4.5 8.8"/>
+        <path d="M4.5 4.5v4.3h4.3"/>
       </svg>
     </button>
     <button type="button" id="open-garage" class="icon" title="Garage" aria-label="Garage" hidden>
