@@ -11,6 +11,7 @@ import pytest
 from ugot.grpc_pb import audio_pb2
 
 from ugot_simulator import audio as audio_module
+from ugot_simulator import fake_robot
 from ugot_simulator.audio import SPEECH_LONGEST_S, Audio, speech_s
 from ugot_simulator.camera import Pace
 
@@ -288,6 +289,36 @@ def test_speech_stopped_before_it_is_heard_answers_as_the_robot(
         -1,
         "Something is error",
     )
+
+
+def test_speech_sent_over_and_over_doesnt_hold_up_other_requests(
+    start_simulation, connect_sdk, audio
+):
+    """As the robot's (docs/robot-behaviour.md › Audio): a loop that
+    speaks on every pass reads its sensors on time, and still ends what
+    played before it.
+    """
+    start_simulation(paced=True, audio=audio)
+    got = connect_sdk()
+    sound, _ = in_background(lambda: got.AUDIO.playAudioFile("flexin", 2))
+    wait_until_playing(audio)
+
+    speeches = []
+    slowest_s = 0.0
+    start = time.perf_counter()
+    while time.perf_counter() - start < audio_module.CUT_S + LEEWAY_S:
+        speeches.append(in_background(lambda: got.AUDIO.setAudioTts("Hello", 0)))
+        slowest_s = max(slowest_s, timed(lambda: got.read_distance_data(21)))
+        time.sleep(0.01)
+
+    # More than the requests the fake robot answers at once.
+    assert len(speeches) > fake_robot.MAX_WORKERS
+    assert slowest_s < audio_module.CUT_S / 2
+    assert not sound.is_alive()
+    got.stop_audio()
+    for speech, outcome in speeches:
+        speech.join(LEEWAY_S)
+        assert outcome["response"].msg == "Something is error"
 
 
 def test_empty_speech_answers_at_once_as_the_robot(got, audio):

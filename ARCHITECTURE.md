@@ -182,7 +182,7 @@ so it can change without changing the rest of the simulation.
   ([0034](docs/decisions/0034-the-clamp-holds-the-prop-its-jaws-close-on.md)).
 - **Track**: black tape on the arena's floor, as straight pieces
   between points, which line following follows
-  ([0031](docs/decisions/0031-line-following-sees-tracks-from-the-near-row.md)).
+  ([0044](docs/decisions/0044-line-following-looks-past-a-bar-across-the-lines-way.md)).
   Not the mat's lines, which only mark distances.
 - **Junction**: a point where tracks meet, and 3 straight pieces of
   them (a Y or a T) or 4 (a crossroad) leave.
@@ -253,7 +253,7 @@ so it can change without changing the rest of the simulation.
 - [0028: Faces, hands and text are cards, reported when they show whole](docs/decisions/0028-faces-hands-and-text-are-cards-reported-whole.md) (superseded by 0032)
 - [0029: Faces are registered from the simulator's pictures, until it stops](docs/decisions/0029-faces-registered-from-the-simulators-pictures.md)
 - [0030: A model just loaded is ready as late as the robot's](docs/decisions/0030-a-model-just-loaded-is-ready-as-late-as-the-robots.md)
-- [0031: Line following measures tracks from a picture of their own, from the near row](docs/decisions/0031-line-following-sees-tracks-from-the-near-row.md)
+- [0031: Line following measures tracks from a picture of their own, from the near row](docs/decisions/0031-line-following-sees-tracks-from-the-near-row.md) (superseded by 0044)
 - [0032: Faces, hands and text are cards reported whole; hands make the robot's thirteen gestures, with limits by gesture](docs/decisions/0032-hands-make-the-robots-gestures-with-limits-by-gesture.md)
 - [0033: The Engineer is the mecanum with an arm, chosen in the view](docs/decisions/0033-the-engineer-is-the-mecanum-with-an-arm.md)
 - [0034: The clamp holds the prop its jaws close on](docs/decisions/0034-the-clamp-holds-the-prop-its-jaws-close-on.md)
@@ -266,3 +266,4 @@ so it can change without changing the rest of the simulation.
 - [0041: The distance sensor sees things a little off its line](docs/decisions/0041-the-distance-sensor-sees-a-little-off-its-line.md)
 - [0042: Drive mode gives the keyboard the wheels, and a program starting takes them back](docs/decisions/0042-drive-mode-gives-the-keyboard-the-wheels.md)
 - [0043: Stars mark a challenge's places, and programs can't sense them](docs/decisions/0043-stars-mark-a-challenge-and-programs-cant-sense-them.md)
+- [0044: Line following measures tracks from a picture of their own, and looks past a bar across the line's way](docs/decisions/0044-line-following-looks-past-a-bar-across-the-lines-way.md)

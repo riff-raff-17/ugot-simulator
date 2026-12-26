@@ -1,6 +1,6 @@
 # 0031: Line following measures tracks from a picture of their own, from the near row
 
-Status: Accepted
+Status: Superseded by 0044
 
 Supersedes [0017](0017-line-following-measures-tracks-from-a-picture.md),
 and restates the parts of it that stand.

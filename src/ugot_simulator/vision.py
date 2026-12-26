@@ -6,7 +6,7 @@ Colour recognition is simulated: it reports each prop the camera sees
 enough of, measured from where the prop shows in the picture
 (ADR-0016). So is single-track line following: it reports where the
 arena's tracks show on two rows of the picture, and the junctions near
-enough ahead (ADR-0031). So is AprilTag recognition: it reports each
+enough ahead (ADR-0044). So is AprilTag recognition: it reports each
 card's tag that shows whole, measured from where the tag is (ADR-0018).
 So are face recognition and face attributes: they report each face card's
 face that shows whole, from the card (ADR-0032), and face recognition
@@ -111,11 +111,19 @@ FIRST_LOAD_S = 1.6
 LOAD_S = 0.25
 
 # Line following measures a picture this many times the robot's size
-# (ADR-0031).
+# (ADR-0044).
 _LINE_SCALE = 0.5
 # The rows line following reads, in the robot's picture.
 LINE_NEAR_ROW_PX = 445
 LINE_FAR_ROW_PX = 351
+# The widest one stretch of track may be on the far row, and from the
+# near row down, in the robot's pixels, to be the line: about three times
+# the tape's width there. A wider one is a bar across the line's way, as
+# at a right-angle corner, which the robot's points don't follow
+# (docs/robot-behaviour.md › Line following). The two branches of a Y at
+# 45 degrees, where they part, are just under it.
+_WIDEST_FAR_PX = 120
+_WIDEST_NEAR_PX = 195
 # How far ahead of the camera a junction's centre is seen, in cm:
 # between the farthest the robot saw one and the nearest it didn't
 # (docs/robot-behaviour.md › Line following).
@@ -288,16 +296,15 @@ def colour_answer(simulation: Simulation, camera_: Camera) -> str:
 def line_answer(simulation: Simulation, camera_: Camera) -> str:
     """Returns what single-track line following answers for `camera_`
     on the robot `simulation` moves now: the `data` of its inference, as
-    JSON (ADR-0031).
+    JSON (ADR-0044).
     """
     arena, pose = simulation.arena_and_pose()
     shown = camera.seen_tracks(arena, pose, camera_, _LINE_SCALE)
-    near = _track_x(shown, LINE_NEAR_ROW_PX)
-    far = _track_x(shown, LINE_FAR_ROW_PX)
-    far = near if far is None else far
-    if near is None:
+    line = _line_xs(shown)
+    if line is None:
         answer = {"offset": -1, "single_end": [-1, -1], "single_start": [-1, -1]}
     else:
+        near, far = line
         answer = {
             "offset": camera.WIDTH_PX // 2 - (near + far) // 2,
             "single_end": [far, LINE_FAR_ROW_PX],
@@ -632,17 +639,53 @@ def _tag_angles(card, right, up, ahead) -> list[float]:
     ]
 
 
-def _track_x(shown: Image.Image, row_px: int) -> int | None:
-    """Returns the mean x, in the robot's picture, of the pixels of
-    `seen_tracks`' image `shown` on its row for the robot's `row_px`,
-    rounded to an even number; `None` if none is a track.
+def _line_xs(shown: Image.Image) -> tuple[int, int] | None:
+    """Returns the x of the line's near and far points in the robot's
+    picture, from `seen_tracks`' image `shown`; `None` if no line is seen
+    (ADR-0044).
     """
-    row = shown.crop(
-        (0, int(row_px * _LINE_SCALE), shown.width, int(row_px * _LINE_SCALE) + 1)
-    )
-    columns = [column for column, value in enumerate(row.tobytes()) if value]
-    if not columns:
+    row_px = LINE_NEAR_ROW_PX
+    near = _track_columns(shown, row_px)
+    # Below a bar, the line's own piece of track that leads to it.
+    while _widest_px(near) > _WIDEST_NEAR_PX:
+        row_px += round(1 / _LINE_SCALE)
+        if row_px >= camera.HEIGHT_PX:
+            return None
+        near = _track_columns(shown, row_px)
+    if not near:
         return None
+    far = _track_columns(shown, LINE_FAR_ROW_PX)
+    if not far or _widest_px(far) > _WIDEST_FAR_PX:
+        far = near
+    return _mean_x(near), _mean_x(far)
+
+
+def _track_columns(shown: Image.Image, row_px: int) -> list[int]:
+    """Returns the columns of `seen_tracks`' image `shown` where a track
+    shows on its row for the robot's `row_px`, left to right.
+    """
+    row = int(row_px * _LINE_SCALE)
+    pixels = shown.crop((0, row, shown.width, row + 1)).tobytes()
+    return [column for column, value in enumerate(pixels) if value]
+
+
+def _widest_px(columns: list[int]) -> float:
+    """Returns the width of the widest stretch of `columns`, from
+    `_track_columns`, without a gap, in the robot's pixels; 0 for none.
+    """
+    widest = width = 0
+    last = None
+    for column in columns:
+        width = width + 1 if last is not None and column == last + 1 else 1
+        widest = max(widest, width)
+        last = column
+    return widest / _LINE_SCALE
+
+
+def _mean_x(columns: list[int]) -> int:
+    """Returns the mean of `columns`, from `_track_columns`, as an x in
+    the robot's picture, rounded to an even number. Requires at least one.
+    """
     return 2 * round(sum(columns) / len(columns) / (2 * _LINE_SCALE))
 
 
@@ -805,7 +848,7 @@ class _Handlers:
                 code=0, msg="success", data=json.dumps(self._faces.names())
             )
         if request.invoke == _DELETE_NAME:
-            return self._delete(json.loads(request.para).get("name"))
+            return self._delete(_face_name(json.loads(request.para)))
         if request.invoke != _SET_LINE_TYPE:
             return None
         # What the robot does with a line type other than the SDK's 0 or
@@ -826,7 +869,7 @@ class _Handlers:
         robot does; with none, or for a picture the camera didn't send,
         answers as the robot does with no face (ADR-0029).
         """
-        name = para.get("name")
+        name = _face_name(para)
         # The robot's answer for `""` came with a picture uploaded: which
         # it checks first isn't known.
         if name == "":
@@ -860,6 +903,15 @@ class _Handlers:
             return _para_answer(_DELETE_QUOTED_NAME)
         self._faces.delete(name)
         return vision_pb2.SetModelParaResponse(code=0, msg="success", data="null")
+
+
+def _face_name(para: dict) -> object:
+    """Returns the name in `para`, sent to register or delete a face: a
+    whole number as its digits, as the robot takes one
+    (docs/robot-behaviour.md › Faces), and anything else as it is.
+    """
+    name = para.get("name")
+    return str(name) if type(name) is int else name
 
 
 def _para_answer(answer: tuple[int, str]) -> Message:
