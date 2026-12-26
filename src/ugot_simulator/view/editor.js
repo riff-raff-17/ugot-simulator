@@ -59,6 +59,9 @@ const CARD_TO_WALL_CM = 15;
 // How near, in cm, a thing's side is to an edge when it stands against
 // it: under half of what `rounded` rounds positions to.
 const AGAINST_CM = 0.005;
+// How far past a wall, in cm, a thing that touches it can seem to be, as
+// adding up positions isn't exact.
+const INEXACT_CM = 1e-6;
 // How far apart, in pixels, the pointer must move for a press to be a
 // drag rather than a click.
 const DRAG_PX = 3;
@@ -175,6 +178,26 @@ const ids = ['editor', 'editor-overlay', 'editor-file', 'editor-prop-options',
 function rounded(value, places = 2) {
   const scale = 10 ** places;
   return Math.round(value * scale) / scale;
+}
+
+// Returns the point `[x, y]` moved by `dx` and `dy` cm.
+function movedPoint([x, y], dx, dy) {
+  return [rounded(x + dx), rounded(y + dy)];
+}
+
+// Returns a track's `points`, as an arena file gives them, moved by `dx`
+// and `dy` cm, its curves' centres with them.
+function movedPoints(points, dx, dy) {
+  return points.map((point) => (Array.isArray(point)
+    ? movedPoint(point, dx, dy)
+    : { ...point, centre: movedPoint(point.centre, dx, dy) }));
+}
+
+// Returns whether boxes `a` and `b`, as `Editor._footprint` returns one,
+// overlap; touching doesn't count.
+function boxesOverlap(a, b) {
+  return Math.abs(a.x - b.x) < (a.w + b.w) / 2 - AGAINST_CM
+    && Math.abs(a.y - b.y) < (a.d + b.d) / 2 - AGAINST_CM;
 }
 
 // Returns the number typed in `input`, kept between its `min` and `max`,
@@ -372,6 +395,9 @@ export class Editor {
     this._chooser = new CardChooser(document.getElementById('card-chooser'));
     this.editing = false;
     this._tool = 'select';
+    // What `_copy` or `_paste` last kept for `_paste`, or `null`. Not
+    // `start`'s to clear, so things can be pasted into another arena.
+    this._copied = null;
     // What the field with the focus read when it got it, or when it was
     // last kept or shown (`_isBeingTyped`).
     this._settledText = '';
@@ -1186,6 +1212,129 @@ export class Editor {
     this._showSelected();
   }
 
+  // Keeps what's chosen for `_paste`, a track whole though one of its
+  // points is chosen. Not the start, as an arena has one: with nothing
+  // else chosen, what was kept before stays.
+  _copy() {
+    const chosen = (this._selected ? [this._selected] : this._group)
+      .filter(({ kind }) => kind !== 'start');
+    if (!chosen.length) return;
+    const reached = chosen.flatMap((thing) => {
+      if (thing.kind === 'tracks') return this._trackPoints(thing.index).points;
+      const { x, y, w, d } = this._footprint(thing.kind, this._item(thing));
+      return [[x - w / 2, y - d / 2], [x + w / 2, y + d / 2]];
+    });
+    this._copied = {
+      things: chosen.map((thing) => ({ kind: thing.kind, item: copy(this._item(thing)) })),
+      // The corners of the rectangle they fill, in cm, and where the
+      // pointer was.
+      low: [0, 1].map((axis) => Math.min(...reached.map((point) => point[axis]))),
+      high: [0, 1].map((axis) => Math.max(...reached.map((point) => point[axis]))),
+      pointer: this._pointer,
+    };
+  }
+
+  // Adds what `_copied` has, moved as `_pasteMove` says, and chooses it,
+  // with Select to drag it by. A card whose tag ID another card has gets
+  // one of its own. The next paste goes on from this one.
+  _paste() {
+    // While something is held, its drag has a change of its own to keep.
+    if (!this._copied || this._gesture) return;
+    this._setTool('select');
+    const copied = this._copied;
+    const [dx, dy] = this._pasteMove(copied);
+    const pasted = [];
+    this._change(() => {
+      for (const { kind, item } of copied.things) {
+        if (kind === 'tracks') item.points = movedPoints(item.points, dx, dy);
+        else [item.x_cm, item.y_cm] = movedPoint([item.x_cm, item.y_cm], dx, dy);
+        const list = this._draft[kind];
+        if (kind === 'cards' && 'tag_id' in item
+          && list.some((card) => card.tag_id === item.tag_id)) {
+          item.tag_id = this._nextTagId();
+        }
+        pasted.push({ kind, index: list.length });
+        list.push(copy(item));
+      }
+    });
+    this._choose(pasted);
+    copied.low = [copied.low[0] + dx, copied.low[1] + dy];
+    copied.high = [copied.high[0] + dx, copied.high[1] + dy];
+    copied.pointer = this._pointer;
+  }
+
+  // Returns how far, in cm along x and y, to move what `copied`, from
+  // `_copied`, has: its middle to the pointer, inside the walls if it
+  // fits between them; or, with the pointer off the floor or where it
+  // was, to the nearest free place (`_freeMove`). By whole steps of the
+  // grid, so what's on it stays on it, but for keeping inside the walls.
+  _pasteMove(copied) {
+    const { low, high, pointer } = copied;
+    const sides = [this._draft.width_cm, this._draft.depth_cm];
+    const p = this._pointer;
+    const onFloor = p && p.every((at, axis) => at >= 0 && at <= sides[axis]);
+    const still = p && pointer
+      && Math.hypot(p[0] - pointer[0], p[1] - pointer[1]) < this._cm(DRAG_PX);
+    // With no free place, a step from where it is, to show there are two.
+    let move = low.map((at) => (at >= GRID_CM ? -GRID_CM : GRID_CM));
+    if (onFloor && !still) {
+      move = p.map((at, axis) => this._snapGrid(at - (low[axis] + high[axis]) / 2));
+    } else {
+      const free = this._freeMove(copied);
+      if (free) return free;
+    }
+    return move.map((by, axis) => (high[axis] - low[axis] > sides[axis] ? by
+      : Math.min(Math.max(by, -low[axis]), sides[axis] - high[axis])));
+  }
+
+  // Returns the least move, as `_pasteMove` does, that takes what
+  // `copied` has to a place inside the walls where it overlaps nothing,
+  // nor the robot at the start, and none of its tracks is on one like
+  // it; or `null`. That's no move once what was there is deleted, or its
+  // paste undone. Of moves as far, right comes first, then left, so a
+  // row fills before the next one down.
+  _freeMove({ things, low, high }) {
+    const sides = [this._draft.width_cm, this._draft.depth_cm];
+    const steps = [0, 1].map(
+      (axis) => (Math.floor((high[axis] - low[axis]) / GRID_CM) + 1) * GRID_CM,
+    );
+    // Along each axis, the moves that stay inside the walls: none, then
+    // each way in turn, right and down first.
+    const [movesX, movesY] = [0, 1].map((axis) => {
+      const moves = [];
+      // Copied in a larger arena, it can be outside this one.
+      const most = Math.max(sides[axis], high[axis]);
+      for (let by = 0; by <= most; by += steps[axis]) {
+        for (const move of by === 0 ? [0] : axis === 0 ? [by, -by] : [-by, by]) {
+          if (low[axis] + move >= -INEXACT_CM
+            && high[axis] + move <= sides[axis] + INEXACT_CM) moves.push(move);
+        }
+      }
+      return moves;
+    });
+    const moves = movesY.flatMap((dy) => movesX.map((dx) => [dx, dy]))
+      .sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
+
+    const corners = this._startCorners();
+    const [xs, ys] = [0, 1].map((axis) => corners.map((corner) => corner[axis]));
+    const { x_cm: x, y_cm: y } = this._draft.start;
+    const taken = [
+      { x, y, w: Math.max(...xs) - Math.min(...xs), d: Math.max(...ys) - Math.min(...ys) },
+      ...['obstacles', 'props', 'cards', 'stars'].flatMap(
+        (kind) => this._draft[kind].map((item) => this._footprint(kind, item)),
+      ),
+    ];
+    const tracks = new Set(this._draft.tracks.map(({ points }) => JSON.stringify(points)));
+    const boxes = things.filter(({ kind }) => kind !== 'tracks')
+      .map(({ kind, item }) => this._footprint(kind, item));
+    const lines = things.filter(({ kind }) => kind === 'tracks').map(({ item }) => item.points);
+    return moves.find(([dx, dy]) => boxes.every((box) => {
+      const moved = { ...box, x: box.x + dx, y: box.y + dy };
+      return !taken.some((other) => boxesOverlap(moved, other));
+    }) && !lines.some((points) => tracks.has(JSON.stringify(movedPoints(points, dx, dy)))))
+      ?? null;
+  }
+
   // Turns the chosen card, or the start, a quarter turn left, or right
   // when `right`. A card turns about its middle, and one that stood
   // against a wall or a thing then moves to stand against it again.
@@ -1572,13 +1721,11 @@ export class Editor {
   }
 
   // Returns whether `box`, as `_footprint` returns one, overlaps an
-  // obstacle, prop or card other than `thing`; touching doesn't count.
+  // obstacle, prop or card other than `thing` (`boxesOverlap`).
   _overlapsAny(box, thing) {
     return ['obstacles', 'props', 'cards'].some((kind) => this._draft[kind].some((item, index) => {
       if (thing.kind === kind && thing.index === index) return false;
-      const other = this._footprint(kind, item);
-      return Math.abs(box.x - other.x) < (box.w + other.w) / 2 - AGAINST_CM
-        && Math.abs(box.y - other.y) < (box.d + other.d) / 2 - AGAINST_CM;
+      return boxesOverlap(box, this._footprint(kind, item));
     }));
   }
 
@@ -1892,14 +2039,11 @@ export class Editor {
   // the points that join them along. A join at another track's curve's
   // end can't follow: the simulator works that end out from the curve.
   _moveTracks(move, dx, dy) {
-    const moved = ([x, y]) => [rounded(x + dx), rounded(y + dy)];
     for (const { index, points } of move.tracks) {
-      this._draft.tracks[index].points = points.map((point) => (Array.isArray(point)
-        ? moved(point)
-        : { ...point, centre: moved(point.centre) }));
+      this._draft.tracks[index].points = movedPoints(points, dx, dy);
     }
     for (const { index, at, point } of move.joins) {
-      this._draft.tracks[index].points[at] = moved(point);
+      this._draft.tracks[index].points[at] = movedPoint(point, dx, dy);
     }
   }
 
@@ -2379,6 +2523,15 @@ export class Editor {
     } else if (command && event.key.toLowerCase() === 'y' && undoable) {
       event.preventDefault();
       this._redo();
+    } else if (command && !typing && !event.shiftKey && !event.altKey
+      && event.key.toLowerCase() === 'c') {
+      // Text selected on the page is still the browser's to copy.
+      if (String(window.getSelection()) === '') event.preventDefault();
+      this._copy();
+    } else if (command && !typing && !event.shiftKey && !event.altKey
+      && event.key.toLowerCase() === 'v') {
+      event.preventDefault();
+      if (!event.repeat) this._paste();
     } else if (typing || command) {
       // Keys typed into a field are the field's.
     } else if (event.key === 'Escape' || event.key === 'Enter') {
