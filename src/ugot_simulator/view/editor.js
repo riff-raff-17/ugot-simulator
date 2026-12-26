@@ -57,10 +57,10 @@ const LEAST_TEXT_CM = 0.5;
 // How far from a wall, in cm, a new card stands against it.
 const CARD_TO_WALL_CM = 15;
 // How near, in cm, a thing's side is to an edge when it stands against
-// it: under half of what `rounded` rounds positions to.
+// it: more than `middleAgainst` and `filling` leave between them.
 const AGAINST_CM = 0.005;
-// How far past a wall, in cm, a thing that touches it can seem to be, as
-// adding up positions isn't exact.
+// How far past an edge, in cm, a thing that touches it can seem to be, as
+// adding up positions isn't exact: no more than arena.py's `SAME_CM`.
 const INEXACT_CM = 1e-6;
 // How far apart, in pixels, the pointer must move for a press to be a
 // drag rather than a click.
@@ -178,6 +178,28 @@ const ids = ['editor', 'editor-overlay', 'editor-file', 'editor-prop-options',
 function rounded(value, places = 2) {
   const scale = 10 ** places;
   return Math.round(value * scale) / scale;
+}
+
+// Returns the middle, in cm, of a thing `size` across that stands against
+// `edge` with its low side, for a `side` of -1, or its high one, for 1: to
+// 0.001 cm, and short of the edge where that isn't exact, as for a text
+// card's width.
+function middleAgainst(edge, side, size) {
+  const exact = edge - (side * size) / 2;
+  const middle = rounded(exact, 3);
+  return (middle - exact) * side > INEXACT_CM ? rounded(middle - side * 0.001, 3) : middle;
+}
+
+// Returns the middle and size, in cm, of a box that fills the floor from
+// `low` to `high`: each to 0.001 cm, and past neither where that isn't
+// exact. Requires `high` over `low`.
+function filling(low, high) {
+  const middle = rounded((low + high) / 2, 3);
+  let size = rounded(high - low, 3);
+  while (middle - size / 2 < low - INEXACT_CM || middle + size / 2 > high + INEXACT_CM) {
+    size = rounded(size - 0.001, 3);
+  }
+  return { middle, size };
 }
 
 // Returns the point `[x, y]` moved by `dx` and `dy` cm.
@@ -1247,7 +1269,7 @@ export class Editor {
     this._change(() => {
       for (const { kind, item } of copied.things) {
         if (kind === 'tracks') item.points = movedPoints(item.points, dx, dy);
-        else [item.x_cm, item.y_cm] = movedPoint([item.x_cm, item.y_cm], dx, dy);
+        else [item.x_cm, item.y_cm] = [rounded(item.x_cm + dx, 3), rounded(item.y_cm + dy, 3)];
         const list = this._draft[kind];
         if (kind === 'cards' && 'tag_id' in item
           && list.some((card) => card.tag_id === item.tag_id)) {
@@ -1267,7 +1289,8 @@ export class Editor {
   // `_copied`, has: its middle to the pointer, inside the walls if it
   // fits between them; or, with the pointer off the floor or where it
   // was, to the nearest free place (`_freeMove`). By whole steps of the
-  // grid, so what's on it stays on it, but for keeping inside the walls.
+  // grid, so what's on it stays on it, but for keeping inside the walls:
+  // then to 0.01 cm, as a track's points are.
   _pasteMove(copied) {
     const { low, high, pointer } = copied;
     const sides = [this._draft.width_cm, this._draft.depth_cm];
@@ -1284,7 +1307,10 @@ export class Editor {
       if (free) return free;
     }
     return move.map((by, axis) => (high[axis] - low[axis] > sides[axis] ? by
-      : Math.min(Math.max(by, -low[axis]), sides[axis] - high[axis])));
+      : Math.min(
+        Math.max(by, Math.ceil((-low[axis] - INEXACT_CM) * 100) / 100),
+        Math.floor((sides[axis] - high[axis] + INEXACT_CM) * 100) / 100,
+      )));
   }
 
   // Returns the least move, as `_pasteMove` does, that takes what
@@ -1347,8 +1373,8 @@ export class Editor {
         const against = [0, 1].map((axis) => this._against(axis, was, selected));
         card.facing_deg = (((card.facing_deg + (right ? -90 : 90)) % 360) + 360) % 360;
         const box = this._footprint('cards', card);
-        if (against[0]) card.x_cm = rounded(against[0].edge - (against[0].side * box.w) / 2);
-        if (against[1]) card.y_cm = rounded(against[1].edge - (against[1].side * box.d) / 2);
+        if (against[0]) card.x_cm = middleAgainst(against[0].edge, against[0].side, box.w);
+        if (against[1]) card.y_cm = middleAgainst(against[1].edge, against[1].side, box.d);
       });
     } else if (selected?.kind === 'start') {
       this._change(() => {
@@ -1759,7 +1785,7 @@ export class Editor {
     let best = null;
     for (const edge of this._edges(axis, except, across)) {
       for (const side of [-1, 1]) {
-        const moved = edge - (side * size) / 2;
+        const moved = middleAgainst(edge, side, size);
         const distance = Math.abs(moved - centre);
         if (distance <= reach && (best === null || distance < best.distance)) {
           best = { moved, distance };
@@ -1771,8 +1797,13 @@ export class Editor {
     else if (byCentre) snapped = Math.round(centre / GRID_CM) * GRID_CM;
     else snapped = Math.round((centre - size / 2) / GRID_CM) * GRID_CM + size / 2;
     const length = axis === 0 ? this._draft.width_cm : this._draft.depth_cm;
-    if (size <= length) snapped = Math.min(Math.max(snapped, size / 2), length - size / 2);
-    return rounded(snapped);
+    if (size <= length) {
+      snapped = Math.min(
+        Math.max(snapped, middleAgainst(0, -1, size)),
+        middleAgainst(length, 1, size),
+      );
+    }
+    return rounded(snapped, 3);
   }
 
   _snapGrid(value, free) {
@@ -1998,12 +2029,18 @@ export class Editor {
         to = [x, this._snapAxis(y, box.d, 1, [x, box.w], gesture.group, free, byCentre)];
       }
       [moveX, moveY] = [to[0] - original.x_cm, to[1] - original.y_cm];
+      if (gesture.tracks.tracks.length) {
+        // To 0.01 cm, as a track's points are, and short of the edge it
+        // came up to rather than past it.
+        [moveX, moveY] = [moveX, moveY]
+          .map((move) => Math.trunc(rounded(move * 100, 4)) / 100);
+      }
     }
     for (const thing of gesture.group) {
       if (thing.kind === 'tracks') continue;
       const item = this._item(thing);
-      item.x_cm = rounded(thing.original.x_cm + moveX);
-      item.y_cm = rounded(thing.original.y_cm + moveY);
+      item.x_cm = rounded(thing.original.x_cm + moveX, 3);
+      item.y_cm = rounded(thing.original.y_cm + moveY, 3);
     }
     this._moveTracks(gesture.tracks, moveX, moveY);
   }
@@ -2084,9 +2121,9 @@ export class Editor {
       });
       edge = clear ?? near[0] ?? this._snapGrid(edge);
     }
-    const [from, to] = sides(edge);
-    item[centreKey] = rounded((from + to) / 2);
-    item[sizeKey] = rounded(to - from);
+    const { middle, size } = filling(...sides(edge));
+    item[centreKey] = middle;
+    item[sizeKey] = size;
   }
 
   // Moves a track's point, and every straight point of every track
@@ -2245,10 +2282,8 @@ export class Editor {
       && one.c0 < other.c1 - AGAINST_CM && other.c0 < one.c1 - AGAINST_CM;
     // Returns the obstacle that fills `box`, `height` high.
     const obstacle = ({ a0, a1, c0, c1 }, height) => {
-      // To 0.001 cm, as a middle rounded further could overlap what the
-      // box touches.
-      const [a, c] = [rounded((a0 + a1) / 2, 3), rounded((c0 + c1) / 2, 3)];
-      const [sizeAlong, sizeAcross] = [rounded(a1 - a0, 3), rounded(c1 - c0, 3)];
+      const { middle: a, size: sizeAlong } = filling(a0, a1);
+      const { middle: c, size: sizeAcross } = filling(c0, c1);
       return {
         x_cm: alongX ? a : c,
         y_cm: alongX ? c : a,
@@ -2384,8 +2419,8 @@ export class Editor {
         : this._snapAxis(p[0], box.w, 0, [p[1], box.d], null, free, true);
       card.y_cm = facing === 0 ? half : facing === 180 ? depth - half
         : this._snapAxis(p[1], box.d, 1, [p[0], box.w], null, free, true);
-      card.x_cm = rounded(card.x_cm);
-      card.y_cm = rounded(card.y_cm);
+      card.x_cm = rounded(card.x_cm, 3);
+      card.y_cm = rounded(card.y_cm, 3);
     } else {
       card.x_cm = this._snapAxis(p[0], box.w, 0, [p[1], box.d], null, free, true);
       card.y_cm = this._snapAxis(p[1], box.d, 1, [card.x_cm, box.w], null, free, true);
