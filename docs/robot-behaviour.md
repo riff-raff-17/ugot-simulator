@@ -629,6 +629,9 @@ nothing is seen:
   its name at 0.87 to 0.96. `getAllFace` lists the names, which stay on
   the robot. `deleteFeature` removes one, answering code 0 also for a
   name that isn't there; the deleted face came as a stranger.
+- A picture uploaded under a name already used takes its place: after a
+  blank one, `7.jpg` was answered `Can not find face` (replacing seen
+  twice). Nothing in the SDK deletes an upload.
 - Names with `\` or a leading space registered, and were listed and
   recognised as typed. For a name with `"`, the SDK's upload sends the
   file name with `%22` in its place, which the robot keeps, so
