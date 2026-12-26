@@ -8,7 +8,7 @@ from dataclasses import replace
 import pytest
 
 from ugot_simulator import camera, mecanum
-from ugot_simulator.arena import Arena, Obstacle, Pose, Prop
+from ugot_simulator.arena import MAX_STAR_CM, Arena, Obstacle, Pose, Prop, Star
 from ugot_simulator.simulation import (
     ARM_UPRIGHT,
     WHEELS_STILL,
@@ -825,3 +825,82 @@ def test_a_wait_for_a_move_in_drive_mode_returns_on_a_real_clock():
     move = simulation.start_move(mecanum.motion(0, 10, 0), 0.2)
     assert simulation.wait(move, 5)
     assert 0.15 < time.monotonic() - started_s < 4
+
+
+def with_stars(*stars: Star, start: Pose = CENTRE) -> Arena:
+    return replace(empty_arena(start), stars=stars)
+
+
+def test_star_is_collected_once_all_of_it_is_under_the_robot():
+    # Its far side is 6 cm past the robot's front.
+    star = Star(100, 100 + HALF_LENGTH_CM + 3, 6)
+    simulation, clock = simulation_in(with_stars(star, Star(20, 20, 6)))
+    simulation.drive(mecanum.motion(0, 10, 0))
+    clock.now_s += 0.5
+    assert simulation.snapshot().collected_stars == ()
+    clock.now_s += 0.2
+
+    snapshot = simulation.snapshot()
+    assert snapshot.collected_stars == (0,)
+    assert snapshot.stars_done_s is None
+    # Driving off it again leaves it collected.
+    clock.now_s += 5
+    assert simulation.snapshot().collected_stars == (0,)
+
+
+@pytest.mark.parametrize(("size_cm", "collected"), [(6, True), (16, False)])
+def test_larger_star_takes_a_robot_nearer_its_middle(size_cm, collected):
+    # 5 cm to the side: within half the robot's width less half of 6 cm,
+    # but not of 16.
+    simulation, clock = simulation_in(with_stars(Star(105, 150, size_cm)))
+    simulation.drive(mecanum.motion(0, 10, 0))
+    clock.now_s += 9
+    assert bool(simulation.snapshot().collected_stars) == collected
+
+
+@pytest.mark.parametrize("heading_deg", [0, 37])
+def test_robot_can_collect_the_largest_star(heading_deg):
+    start = Pose(100, 60, heading_deg)
+    forward_x, forward_y = start.forward()
+    star = Star(100 + 40 * forward_x, 60 + 40 * forward_y, MAX_STAR_CM)
+    simulation, clock = simulation_in(with_stars(star, start=start))
+    simulation.start_move(mecanum.motion(0, 20, 0), 2)
+    clock.now_s += 2
+    assert simulation.snapshot().collected_stars == (0,)
+
+
+def test_time_the_last_star_was_collected_at_is_kept():
+    # Covered 6 cm and 36 cm on.
+    stars = (Star(100, 133 + HALF_LENGTH_CM, 6), Star(100, 103 + HALF_LENGTH_CM, 6))
+    simulation, clock = simulation_in(with_stars(*stars))
+    clock.now_s += 3
+    simulation.drive(mecanum.motion(0, 10, 0))
+    clock.now_s += 6
+
+    snapshot = simulation.snapshot()
+    assert snapshot.collected_stars == (1, 0)
+    # Within a step of motion.
+    assert snapshot.stars_done_s == pytest.approx(3 + 3.6, abs=0.1)
+
+
+def test_reset_puts_the_stars_back():
+    simulation, clock = simulation_in(with_stars(Star(100, 130, 6)))
+    simulation.drive(mecanum.motion(0, 20, 0))
+    clock.now_s += 2
+    assert simulation.snapshot().stars_done_s is not None
+
+    simulation.reset()
+    snapshot = simulation.snapshot()
+    assert (snapshot.collected_stars, snapshot.stars_done_s) == ((), None)
+
+
+def test_arena_without_stars_is_never_done():
+    simulation, clock = simulation_in(empty_arena())
+    simulation.drive(mecanum.motion(0, 10, 0))
+    clock.now_s += 1
+    assert simulation.snapshot().stars_done_s is None
+
+
+def test_start_on_a_star_is_refused():
+    with pytest.raises(ValueError, match="start"):
+        simulation_in(with_stars(Star(100, 100 + HALF_LENGTH_CM, 6)))

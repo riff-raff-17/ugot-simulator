@@ -118,6 +118,8 @@ There you can also:
 - put the robot and the arena back as they started: click the round
   arrow beside the gamepad;
 - design arenas of your own, and keep them as files;
+- set a challenge with stars, which the robot collects by driving over
+  them: the view counts them, and shows how long the robot took;
 - give the robot a look of your own in the garage: colours, rims,
   decals, a topper, a trail and a name. It's only for show, and kept in
   your browser.

@@ -19,6 +19,7 @@ from ugot_simulator.arena import (
     Obstacle,
     Pose,
     Prop,
+    Star,
     Tag,
     Track,
     arc_points,
@@ -303,6 +304,16 @@ MEET_ITSELF_PARTWAY = (
 )
 
 
+def test_star_may_lie_on_a_track_and_touch_a_wall_a_box_and_a_star():
+    # The third is off the box's corner, by less than half its size along x
+    # and along y, but it's round.
+    stars = (Star(63, 50, 6), Star(69, 50, 6), Star(62.5, 62.5, 6), Star(3, 50, 6))
+    arena = with_things(
+        obstacles=(box(50, 50),), stars=stars, tracks=(Track(((63, 20), (63, 90))),)
+    )
+    assert arena.problems() == []
+
+
 def with_things(**things) -> Arena:
     """Returns a 200 by 200 cm arena with `things`, as `Arena` takes
     them by name.
@@ -355,6 +366,33 @@ def with_things(**things) -> Arena:
         (
             with_things(obstacles=(box(50, 50),), cards=(Card(55, 55, 0, Tag(0, 5)),)),
             "Box 1 overlaps Card 1",
+        ),
+        (
+            with_things(stars=(Star(50, 50, 6),) * 256),
+            "the arena has 256 stars; it can have at most 255",
+        ),
+        (
+            with_things(stars=(Star(50, 50, 0),)),
+            "Star 1's size_cm must be above 0",
+        ),
+        (
+            with_things(stars=(Star(50, 50, 20.5),)),
+            (
+                "Star 1's size_cm is 20.5; it can be at most 20, as the robot has "
+                "to cover it"
+            ),
+        ),
+        (
+            with_things(stars=(Star(50, 198, 6),)),
+            "Star 1 isn't inside the walls",
+        ),
+        (
+            with_things(obstacles=(box(50, 50),), stars=(Star(62, 50, 6),)),
+            "Star 1 overlaps Box 1",
+        ),
+        (
+            with_things(stars=(Star(50, 50, 6), Star(54, 54, 6))),
+            "Star 1 overlaps Star 2",
         ),
         (
             with_things(tracks=(Track(((10, 10), (10, 10), (20, 10))),)),

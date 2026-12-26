@@ -1,7 +1,7 @@
 # Arena files
 
 An arena file describes an arena for the simulator: its size, where the
-robot starts, and the boxes, props, tracks and cards in it. Start the
+robot starts, and the boxes, props, tracks, cards and stars in it. Start the
 simulator with it:
 
 ```
@@ -13,13 +13,15 @@ by hand, choose it in the view and click Use (Read again, for the file
 in use), or start the simulator again. If something in the file isn't right, the simulator says what
 and where, and doesn't start.
 
-An example to start from:
-[obstacle-course.json](../examples/arenas/obstacle-course.json).
+Examples to start from:
+[obstacle-course.json](../examples/arenas/obstacle-course.json), and
+[star-maze.json](../examples/arenas/star-maze.json), a maze with stars
+to collect.
 
 ## Designing arenas in your browser
 
 In the view, click **Edit**, beside the arena's name, to draw boxes,
-walls, props, cards and tracks from above, and to move the robot's
+walls, props, cards, tracks and stars from above, and to move the robot's
 start; the panel lists anything the simulator can't use. Each card's
 picture and name are shown behind it, or its name alone if you untick
 **Card pictures**; choose a face, hand or body card and click its
@@ -60,7 +62,8 @@ things but not after the last, and no comments.
   "obstacles": [],
   "props": [],
   "tracks": [],
-  "cards": []
+  "cards": [],
+  "stars": []
 }
 ```
 
@@ -69,7 +72,7 @@ things but not after the last, and no comments.
 | `width_cm`, `depth_cm` | The floor's size, along x and along y: up to 1000 each. |
 | `wall_height_cm` | How high the walls are: up to 1000. If left out, 15. |
 | `start` | Where the robot's centre starts, and the direction it faces, `heading_deg`. If `heading_deg` is left out, 0. |
-| `obstacles`, `props`, `tracks`, `cards` | Lists of what's in the arena, below. Any can be left out. |
+| `obstacles`, `props`, `tracks`, `cards`, `stars` | Lists of what's in the arena, below. Any can be left out. |
 
 ### Obstacles
 
@@ -169,14 +172,46 @@ wall its middle is 0.15 cm from it. A card has one of `tag_id`,
   card is as wide as its longest line and as tall as its lines, with a
   margin round them.
 
+### Stars
+
+A round marker on the floor, which the robot collects by driving over
+it:
+
+```json
+{ "x_cm": 125, "y_cm": 25, "size_cm": 6 }
+```
+
+`x_cm` and `y_cm` are its centre. `size_cm`, how far it is across, can be
+left out: it's 6 cm, and can be up to 20.
+
+A star is collected once all of it is under the robot, which is 21 cm
+wide. So the larger the star, the more exactly the robot has to drive:
+
+| Star | How far off its middle the robot can pass |
+| --- | --- |
+| 3 cm | 9 cm |
+| 6 cm | 7.5 cm |
+| 16 cm | 2.5 cm |
+
+The view counts the stars collected, and once the robot has them all,
+shows how long it took since the simulation started again. Programs
+can't sense stars, and they aren't in the robot's camera picture: for
+something to find with the camera, put a prop beside one. Version 0.16.0
+and earlier can't read a file with stars in it.
+
+In a maze, make the ways through at least 45 cm wide: the robot needs
+about 36 cm to turn on the spot.
+
 ## What the simulator checks
 
 Besides each name and value above, the simulator checks that:
 
 - every size is more than 0;
-- there are at most 255 props, and at most 255 cards;
+- there are at most 255 props, 255 cards and 255 stars;
 - obstacles, props and cards are inside the walls, and don't overlap
   each other (touching is fine);
+- stars are inside the walls, and don't overlap an obstacle, a prop, a
+  card or each other; they can lie on a track;
 - every track's points are inside the walls, and tracks meet as above;
 - the robot, at its start, doesn't overlap a wall or anything in the
   arena.

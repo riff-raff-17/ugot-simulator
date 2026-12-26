@@ -24,6 +24,7 @@ from ugot_simulator.arena import (
     DEFAULT_TAG_CM,
     DEFAULT_TEXT_CM,
     DEFAULT_WALL_HEIGHT_CM,
+    STAR_CM,
     Body,
     Card,
     Face,
@@ -31,6 +32,7 @@ from ugot_simulator.arena import (
     Obstacle,
     Pose,
     Prop,
+    Star,
     Tag,
     Text,
     arc_points,
@@ -176,7 +178,13 @@ def test_what_a_file_leaves_out_takes_a_default(tmp_path):
     assert arena.wall_height_cm == DEFAULT_WALL_HEIGHT_CM
     assert arena.start.heading_deg == 0
     assert arena.props[0].size_cm == CUBE_CM
-    assert arena.obstacles == arena.tracks == arena.cards == ()
+    assert arena.obstacles == arena.tracks == arena.cards == arena.stars == ()
+
+
+def test_file_describes_stars(tmp_path):
+    stars = [{"x_cm": 90, "y_cm": 80}, {"x_cm": 150, "y_cm": 80, "size_cm": 16}]
+    arena, _ = load_arena(written(tmp_path, LEAST | {"stars": stars}))
+    assert arena.stars == (Star(90, 80, STAR_CM), Star(150, 80, 16))
 
 
 def test_file_saved_with_a_byte_order_mark_loads(tmp_path):
@@ -264,7 +272,7 @@ def test_comma_after_the_last_thing_is_said_in_a_students_terms(
             (
                 ': the arena has "walls", which isn\'t a name it can have; it can have '
                 "width_cm, depth_cm, start, wall_height_cm, obstacles, props, tracks, "
-                "cards"
+                "cards, stars"
             ),
         ),
         (

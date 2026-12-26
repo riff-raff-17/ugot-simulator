@@ -1,0 +1,18 @@
+{
+  "width_cm": 200,
+  "depth_cm": 200,
+  "start": { "x_cm": 25, "y_cm": 25, "heading_deg": 0 },
+  "obstacles": [
+    { "x_cm": 50, "y_cm": 75, "width_cm": 2, "depth_cm": 150, "height_cm": 15 },
+    { "x_cm": 100, "y_cm": 125, "width_cm": 2, "depth_cm": 150, "height_cm": 15 },
+    { "x_cm": 150, "y_cm": 50, "width_cm": 2, "depth_cm": 100, "height_cm": 15 },
+    { "x_cm": 175, "y_cm": 150, "width_cm": 50, "depth_cm": 2, "height_cm": 15 }
+  ],
+  "stars": [
+    { "x_cm": 25, "y_cm": 175 },
+    { "x_cm": 75, "y_cm": 100 },
+    { "x_cm": 125, "y_cm": 25 },
+    { "x_cm": 175, "y_cm": 175 },
+    { "x_cm": 175, "y_cm": 25 }
+  ]
+}
