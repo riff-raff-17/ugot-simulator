@@ -421,9 +421,7 @@ class _Handlers:
             angle_list=[
                 servo_pb2.ServoAngleInfo(
                     deviceId=info.deviceId,
-                    angle=round(
-                        wrap_deg(round(wheel_deg[wheel] * _MOTOR_SIGNS[wheel]))
-                    ),
+                    angle=round(wrap_deg(wheel_deg[wheel] * _MOTOR_SIGNS[wheel])),
                 )
                 for wheel, info in zip(wheels, request.angle_info, strict=True)
             ]
