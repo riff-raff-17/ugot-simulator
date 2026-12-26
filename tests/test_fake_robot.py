@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import socket
+import sys
 import threading
 import time
 from importlib.metadata import version
@@ -134,9 +135,80 @@ def test_tested_ugot_gets_no_warning(monkeypatch):
 def test_picture_port_in_use_only_warns(simulator_address, caplog):
     # As AirPlay Receiver holds it on a Mac.
     with socket.create_server((simulator_address, fake_robot.PICTURE_PORT)):
-        assert fake_robot.serve_pictures(simulator_address, RegisteredFaces()) is None
+        assert fake_robot.serve_pictures(simulator_address, RegisteredFaces()) == []
     [warning] = warnings(caplog)
     assert "face_recognition_add_name" in warning
+
+
+@pytest.fixture
+def serve_pictures(simulator_ports, registered_faces):
+    """Returns `fake_robot.serve_pictures`, taking pictures into
+    `registered_faces`, whose servers are closed after the test.
+    """
+    running = []
+
+    def serve(host: str) -> None:
+        running.extend(fake_robot.serve_pictures(host, registered_faces))
+
+    yield serve
+    for server in running:
+        server.close()
+
+
+def takes_pictures(address: str) -> bool:
+    """Returns whether an upload to `address` gets a `PictureServer`'s
+    answer.
+    """
+    # Not `requests`, which would send it through a proxy the environment
+    # names.
+    upload = http.client.HTTPConnection(address, fake_robot.PICTURE_PORT, timeout=5)
+    try:
+        upload.request("POST", "/vision/picture", b"")
+        return "code" in json.loads(upload.getresponse().read())
+    except (OSError, ValueError):
+        return False
+    finally:
+        upload.close()
+
+
+# As `localhost` can mean `::1` first, where AirPlay Receiver would
+# answer the upload.
+@pytest.mark.usefixtures("ipv6_loopback")
+@pytest.mark.serial
+@pytest.mark.parametrize("host", ["127.0.0.1", "0.0.0.0"])
+def test_pictures_are_taken_at_both_of_localhosts_addresses(
+    serve_pictures, host, caplog
+):
+    serve_pictures(host)
+    assert takes_pictures("127.0.0.1")
+    assert takes_pictures("::1")
+    assert not warnings(caplog)
+
+
+@pytest.mark.usefixtures("ipv6_loopback")
+@pytest.mark.serial
+def test_picture_port_in_use_at_ipv6_loopback_warns(serve_pictures, caplog):
+    with socket.create_server(("::1", fake_robot.PICTURE_PORT), family=socket.AF_INET6):
+        serve_pictures("127.0.0.1")
+        assert takes_pictures("127.0.0.1")
+    [warning] = warnings(caplog)
+    assert "localhost" in warning
+
+
+@pytest.mark.serial
+def test_picture_port_in_use_at_every_address_leaves_this_computers_own(
+    serve_pictures, caplog
+):
+    """As AirPlay Receiver holds it on a Mac, under `--host 0.0.0.0`."""
+    # Linux refuses 127.0.0.1 too beside a program at every address, and
+    # refuses every address beside a program at any one, which macOS and
+    # Windows don't.
+    held = "127.0.0.2" if sys.platform == "linux" else "0.0.0.0"
+    with socket.create_server((held, fake_robot.PICTURE_PORT)):
+        serve_pictures("0.0.0.0")
+        assert takes_pictures("127.0.0.1")
+    [warning] = warnings(caplog)
+    assert "got.initialize('127.0.0.1')" in warning
 
 
 @pytest.mark.usefixtures("picture_server")

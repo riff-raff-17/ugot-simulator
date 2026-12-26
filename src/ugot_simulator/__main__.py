@@ -211,10 +211,9 @@ def main() -> None:
         )
     # Unlike the ports above, a program that doesn't call
     # `face_recognition_add_name` runs without this one. Nor is it
-    # checked with `_require_no_listener`: on a Mac, AirPlay Receiver
-    # listens on it at every address, and a server at 127.0.0.1 still
-    # opens it and gets the connections made to 127.0.0.1.
-    pictures = fake_robot.serve_pictures(args.host, faces)
+    # checked with `_require_no_listener`, which would refuse it beside
+    # AirPlay Receiver, where `serve_pictures` can still open it.
+    picture_servers = fake_robot.serve_pictures(args.host, faces)
     simulation.start()
     view.start()
     watching = (
@@ -241,7 +240,7 @@ def main() -> None:
     finally:
         server.stop(grace=None)
         view.close()
-        if pictures is not None:
+        for pictures in picture_servers:
             pictures.close()
         simulation.close()
 

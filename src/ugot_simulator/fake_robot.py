@@ -7,13 +7,16 @@ the SDK's `ugot.grpc_pb` modules rather than a copy of them, so
 requests a newer SDK adds are answered too (ADR-0004).
 """
 
+import contextlib
 import email.message
 import email.parser
 import email.policy
+import errno
 import json
 import logging
 import pkgutil
 import re
+import socket
 import socketserver
 import sys
 import threading
@@ -51,6 +54,11 @@ _MAX_UPLOAD_BYTES = 2_000_000
 # and for its answer to be taken, in seconds, before it closes the
 # connection.
 _UPLOAD_TIMEOUT_S = 10
+# Ends a warning that `PICTURE_PORT` is in use.
+_AIRPLAY_HINT = (
+    "On a Mac, AirPlay Receiver uses it: turn it off in System Settings, "
+    "under General, AirDrop & Handoff."
+)
 
 # `ugot` releases the simulator has been tested with; any other gets a
 # warning at start (ADR-0004).
@@ -644,6 +652,8 @@ class PictureServer(socketserver.ThreadingTCPServer):
         """Raises `OSError` when `PICTURE_PORT` can't be opened, such as
         when another program already listens on it.
         """
+        if ":" in host:
+            self.address_family = socket.AF_INET6
         super().__init__((host, PICTURE_PORT), _PictureHandler)
         self.faces = faces
         self._thread: threading.Thread | None = None
@@ -664,23 +674,56 @@ class PictureServer(socketserver.ThreadingTCPServer):
         self.server_close()
 
 
-def serve_pictures(host: str, faces: RegisteredFaces) -> PictureServer | None:
+def serve_pictures(host: str, faces: RegisteredFaces) -> list[PictureServer]:
     """Starts a `PictureServer` on `host` and `PICTURE_PORT`, taking
-    pictures into `faces`, or returns `None`, with a warning, when the
-    port can't be opened.
+    pictures into `faces`, and returns those started. Where `host`
+    serves programs that connect to `localhost`, one listens at `::1`
+    too, which `localhost` can mean first. Uploads that won't arrive get
+    a warning.
+
+    On a Mac, AirPlay Receiver listens on the port at every address.
+    `0.0.0.0` then can't be opened, but `127.0.0.1` and `::1` can, and a
+    server there gets the connections made to them. So `0.0.0.0` falls
+    back to `127.0.0.1`: at the computer's address on its network, a
+    server could take AirPlay's own connections.
     """
+    servers = []
     try:
-        server = PictureServer(host, faces)
+        servers.append(PictureServer(host, faces))
     except OSError:
+        if host == "0.0.0.0":
+            with contextlib.suppress(OSError):
+                servers.append(PictureServer("127.0.0.1", faces))
+        if not servers:
+            log.warning(
+                "Port %d is in use, so face_recognition_add_name will stop your "
+                "program with an error. %s",
+                PICTURE_PORT,
+                _AIRPLAY_HINT,
+            )
+            return []
         log.warning(
             "Port %d is in use, so face_recognition_add_name will stop your "
-            "program with an error. On a Mac, AirPlay Receiver uses it: turn "
-            "it off in System Settings, under General, AirDrop & Handoff.",
+            "program with an error, unless it runs on this computer and uses "
+            "got.initialize('127.0.0.1'). %s",
             PICTURE_PORT,
+            _AIRPLAY_HINT,
         )
-        return None
-    server.start()
-    return server
+    if host in ("127.0.0.1", "localhost", "0.0.0.0"):
+        try:
+            servers.append(PictureServer("::1", faces))
+        except OSError as error:
+            # Without IPv6, `localhost` is 127.0.0.1 alone.
+            if error.errno not in (errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT):
+                log.warning(
+                    "Port %d is in use at ::1, so face_recognition_add_name may "
+                    "stop a program that connects to localhost with an error. "
+                    "Use got.initialize('127.0.0.1') instead.",
+                    PICTURE_PORT,
+                )
+    for server in servers:
+        server.start()
+    return servers
 
 
 class _PictureHandler(BaseHTTPRequestHandler):
