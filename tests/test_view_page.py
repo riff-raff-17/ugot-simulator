@@ -2499,6 +2499,88 @@ def test_card_turned_while_held_is_dragged_against_a_wall_as_turned(page: Page, 
     )
 
 
+@pytest.mark.parametrize(
+    "card",
+    [
+        {"tag_id": 0, "tag_cm": 7},
+        {"body": "standing", "body_cm": 31},
+        {"text": ["Left"]},
+    ],
+    ids=lambda card: next(iter(card)),
+)
+def test_card_of_any_width_dragged_against_a_wall_is_inside_it(
+    page: Page, served, tmp_path, card: dict
+):
+    _, simulation, *_ = served
+    value = {
+        "width_cm": 300,
+        "depth_cm": 240,
+        "start": {"x_cm": 150, "y_cm": 40},
+        "cards": [{**card, "x_cm": 150, "y_cm": 120, "facing_deg": 0}],
+    }
+    (tmp_path / "card.json").write_text(json.dumps(value), encoding="utf-8")
+    page.locator("#arena-file").focus()
+    use_arena_file(page, "card.json")
+    start_editing(page)
+    arena = simulation.arena
+    x = 150
+    for wall, side in ((300, 1), (0, -1)):
+        page.mouse.move(*on_page(page, arena, x, 120))
+        page.mouse.down()
+        page.mouse.move(*on_page(page, arena, wall, 120), steps=5)
+        page.mouse.up()
+        expect(page.locator("#editor-problems")).to_contain_text("None")
+        page.locator("#editor-save").click()
+        expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+        footprint = simulation.arena.cards[0].footprint()
+        x = footprint.x_cm
+        # Nearer than the editor counts as standing against it.
+        assert x + side * footprint.width_cm / 2 == pytest.approx(wall, abs=0.002)
+
+
+def test_box_against_a_card_touches_it_sized_moved_and_pasted(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+
+    def drag(start: tuple[float, float], end: tuple[float, float]) -> None:
+        page.mouse.move(*on_page(page, arena, *start))
+        page.mouse.down()
+        page.mouse.move(*on_page(page, arena, *end), steps=5)
+        page.mouse.up()
+
+    # The 3rd card, against the near wall, whose left side is at 143.75.
+    card = arena.cards[2]
+    page.locator("[data-tool=box]").click()
+    drag((110, 0), (135, 20))
+    # Still chosen: its right side.
+    page.locator("[data-tool=select]").click()
+    drag((135, 10), (143.5, 10))
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+    page.locator("#editor-name").fill("touching")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    box = simulation.arena.obstacles[-1]
+    assert (box.x_cm, box.width_cm) == (126.875, 33.75)
+
+    # Together, by the box, then pasted.
+    page.keyboard.down("Shift")
+    # Clear of the box's side, which would be taken hold of first.
+    page.mouse.click(*on_page(page, arena, card.x_cm + 5, card.y_cm))
+    page.keyboard.up("Shift")
+    expect(page.locator("#editor-selected-title")).to_have_text("2 things chosen")
+    drag((125, 10), (125, 70))
+    drag((125, 70), (100, 70))
+    page.keyboard.press("Control+c")
+    page.keyboard.press("Control+v")
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+    page.locator("#editor-save").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    boxes, cards = simulation.arena.obstacles[-2:], simulation.arena.cards
+    for box, moved in ((boxes[0], cards[2]), (boxes[1], cards[-1])):
+        assert box.x_cm + box.width_cm / 2 == moved.x_cm - 6.25
+
+
 def test_undo_keeps_what_is_chosen_where_it_has_moved_to(page: Page, served):
     _, simulation, *_ = served
     arena = simulation.arena
