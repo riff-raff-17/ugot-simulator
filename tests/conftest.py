@@ -178,12 +178,27 @@ def simulator_address() -> str:
 
 def has_address(address: str) -> bool:
     """Returns whether this computer has `address`, to listen at."""
-    with socket.socket() as probe:
+    try:
+        probe = socket.socket(_family(address))
+    except OSError:
+        return False
+    with probe:
         try:
             probe.bind((address, 0))
         except OSError:
             return False
     return True
+
+
+@pytest.fixture
+def ipv6_loopback() -> None:
+    """Skips the test on a computer without `::1`."""
+    if not has_address("::1"):
+        pytest.skip("this computer has no IPv6 loopback")
+
+
+def _family(address: str) -> socket.AddressFamily:
+    return socket.AF_INET6 if ":" in address else socket.AF_INET
 
 
 @pytest.fixture(scope="session")
@@ -205,13 +220,17 @@ def simulator_ports(pytestconfig: pytest.Config) -> Iterator[None]:
 
 def can_listen(address: str, port: int) -> bool:
     """Returns whether a program could listen on `port` now at
-    `address`, and at every address too when that's `SERIAL_ADDRESS`.
-    Not at every address under a worker: other workers hold the port at
-    addresses of their own.
+    `address`, and when that's `SERIAL_ADDRESS`, at every address and at
+    `::1` too, if this computer has it. Not under a worker: other workers
+    hold the port at addresses of their own.
     """
-    probed = (address, "0.0.0.0") if address == SERIAL_ADDRESS else (address,)
+    probed = [address]
+    if address == SERIAL_ADDRESS:
+        probed.append("0.0.0.0")
+        if has_address("::1"):
+            probed.append("::1")
     for probed_address in probed:
-        with socket.socket() as probe:
+        with socket.socket(_family(probed_address)) as probe:
             if sys.platform != "win32":
                 # As `view_server.ViewServer.allow_reuse_address`, so
                 # connections that have closed but linger don't count
