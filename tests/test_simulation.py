@@ -335,6 +335,26 @@ def test_wheel_at_its_angle_doesnt_turn_again(target_deg):
     assert simulation.snapshot().wheel_deg == pytest.approx(turned)
 
 
+@pytest.mark.parametrize("side", [1, -1])
+def test_wheel_turns_back_from_180_the_way_it_came(side):
+    simulation, clock = simulation_in(empty_arena())
+    # The second time from a whole turn on.
+    for whole_turns_deg in (0, 360):
+        simulation.turn_wheels({0: side * 60})
+        clock.now_s += whole_turns_deg / 360
+        simulation.turn_wheels({0: 0})
+        turned = []
+        for target_deg in (180, 90, -180, -90):
+            simulation.turn_wheels_to({0: side * target_deg}, 1)
+            clock.now_s += 1
+            turned.append(simulation.snapshot().wheel_deg[0])
+        assert turned == pytest.approx(
+            [side * (whole_turns_deg + deg) for deg in (180, 90, -180, -90)]
+        )
+        simulation.turn_wheels_to({0: 0}, 1)
+        clock.now_s += 1
+
+
 def test_chassis_command_keeps_its_wheels_from_wheel_commands():
     simulation, clock = simulation_in(empty_arena())
     move = simulation.start_move(mecanum.motion(0, 10, 0), 2)

@@ -335,6 +335,14 @@ def test_motor_turns_to_an_angle_read_in_its_own_sign(simulator):
     assert simulation.snapshot().wheel_deg == pytest.approx((-90, 90, 0, 0))
 
 
+def test_motor_turned_to_180_either_way_reads_as_the_robots(simulator):
+    _, got = simulator()
+    for deg in (180, -180):
+        got.turn_motor_angle([11, 61], deg, 100, wait=True)
+        time.sleep(0.05)
+        assert got.read_motor_angle([11, 61]) == {"11": deg, "61": deg}
+
+
 def test_reading_a_motors_angle_stops_it(simulator):
     _, got = simulator()
     got.turn_motor_speed(WHEEL_IDS, 30)
