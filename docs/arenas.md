@@ -150,27 +150,35 @@ wall its middle is 0.15 cm from it. A card has one of `tag_id`,
   recognition and face attributes see. `emotion` is
   `"happy"`, `"calm"`, `"surprised"` or `"angry"`, and `mask` is
   `"none"`, `"worn"` or `"under the nose"`; left out, they're `"calm"`
-  and `"none"`. `face_cm`, the face's width from ear to ear, can be left
-  out: it's 5 cm. The card is square, 1.6 times that.
+  and `"none"`. As on the robot, `get_face_characteristic_total_info`
+  calls `"none"` `Mask not worn properly`, and `"under the nose"`
+  `No mask`. `face_cm`, the face's width from ear to ear, can be left
+  out: it's 5 cm, which the robot finds from about 12 to 30 cm, and a
+  larger one from farther. The card is square, 1.6 times that.
 - `hand` is the gesture a life-size hand makes, which gesture
   recognition sees, named as it names them: `"stone"`, `"scissor"`,
   `"palm"`, `"ok"`, `"good"` (thumbs up), `"chaping"` (thumbs down),
   `"1"`, `"3"`, `"4"`, `"6"`, `"7"`, `"8"`, or `"heart_two"`, two hands
-  making a heart. The card is 25 cm square.
+  making a heart. The card is 25 cm square, and is found from about
+  35 cm to at least 1 m, but `"6"` only to about 80 cm. As on the robot,
+  `get_gesture_result` names only the first five, as `Stone`,
+  `Scissors`, `Cloth`, `OK` and `Likes`, and returns `''` for the rest.
 - `body` is how a drawn person, seen head to feet, stands, which pose
   recognition sees: `"standing"`, `"arms up"`, `"arms out"`,
   `"left arm up"`, `"right arm up"`, `"left arm out"`,
   `"right arm out"` or `"squatting"`. Left and right are the person's
   own, so the left arm is on the right as you look at the card.
   `body_cm`, the person's height standing, can be left out: it's 30 cm,
-  which the robot sees whole from about 50 cm and finds up to about
-  1.4 m. The card is square, a third taller than the person.
-- `text` is 1 to 3 lines, top first, which text recognition reads, each
-  up to 20 letters A to Z or a to z, digits and spaces, with no space
-  at either end. `text_cm`, the height of its capitals, can be left
-  out: it's 1.3 cm, which the robot reads from up to about 50 cm. The
-  card is as wide as its longest line and as tall as its lines, with a
-  margin round them.
+  which the robot sees whole from about 50 cm, or 60 cm with an arm up,
+  and finds up to about 1.4 m. A joint outside the picture reads `0, 0`.
+  The card is square, a third taller than the person.
+- `text` is 1 to 3 lines, top first, which text recognition reads,
+  bottom line first, as on the robot: the card above reads as
+  `at 3,Turn left`. Each is up to 20 letters A to Z or a to z, digits and
+  spaces, with no space at either end. `text_cm`, the height of its
+  capitals, can be left out: it's 1.3 cm, which the robot reads from up
+  to about 50 cm. The card is as wide as its longest line and as tall as
+  its lines, with a margin round them.
 
 ### Stars
 
