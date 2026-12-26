@@ -553,7 +553,7 @@ class Star:
         `Arena.blocks` takes it.
         """
         along, across = self._from(pose)
-        reach = self.size_cm / 2 - _SAME_CM
+        reach = self.size_cm / 2 - SAME_CM
         return along + reach <= length_cm / 2 and across + reach <= width_cm / 2
 
     def reached_by(self, pose: Pose, length_cm: float, width_cm: float) -> bool:
@@ -564,7 +564,7 @@ class Star:
         gap = math.hypot(
             max(along - length_cm / 2, 0.0), max(across - width_cm / 2, 0.0)
         )
-        return gap < self.size_cm / 2 - _SAME_CM
+        return gap < self.size_cm / 2 - SAME_CM
 
     def _from(self, pose: Pose) -> tuple[float, float]:
         """Returns how far its centre is from `pose`'s point along the way
@@ -624,8 +624,8 @@ class Arena:
                 x = pose.x_cm + along * forward_x + across * right_x
                 y = pose.y_cm + along * forward_y + across * right_y
                 if not (
-                    -_SAME_CM <= x <= self.width_cm + _SAME_CM
-                    and -_SAME_CM <= y <= self.depth_cm + _SAME_CM
+                    -SAME_CM <= x <= self.width_cm + SAME_CM
+                    and -SAME_CM <= y <= self.depth_cm + SAME_CM
                 ):
                     return True
 
@@ -885,7 +885,7 @@ class Arena:
                     )
             for j, other in enumerate(self.stars[:i]):
                 apart = math.hypot(star.x_cm - other.x_cm, star.y_cm - other.y_cm)
-                if apart < (size + other.size_cm) / 2 - _SAME_CM:
+                if apart < (size + other.size_cm) / 2 - SAME_CM:
                     found.append(
                         Problem(
                             f"{numbered('star', j)} overlaps {name}",
@@ -931,7 +931,7 @@ def robot_overlaps(
         ) / 2
         box_reach = (box.width_cm * abs(axis_x) + box.depth_cm * abs(axis_y)) / 2
         gap = abs((pose.x_cm - box.x_cm) * axis_x + (pose.y_cm - box.y_cm) * axis_y)
-        if gap >= robot_reach + box_reach - _SAME_CM:
+        if gap >= robot_reach + box_reach - SAME_CM:
             return False
     return True
 
@@ -957,7 +957,7 @@ def _in_full(number: float) -> str:
 # error in a point worked out with floats, as a card's against a wall or
 # a turned robot's corner is, and far less than anything an arena
 # measures.
-_SAME_CM = 1e-6
+SAME_CM = 1e-6
 
 
 def numbered(kind: str, index: int) -> str:
@@ -980,8 +980,8 @@ def _inside(
     `depth_cm`, is inside `arena`'s walls, touching them or not.
     """
     return (
-        width_cm / 2 - _SAME_CM <= x_cm <= arena.width_cm - width_cm / 2 + _SAME_CM
-        and depth_cm / 2 - _SAME_CM <= y_cm <= arena.depth_cm - depth_cm / 2 + _SAME_CM
+        width_cm / 2 - SAME_CM <= x_cm <= arena.width_cm - width_cm / 2 + SAME_CM
+        and depth_cm / 2 - SAME_CM <= y_cm <= arena.depth_cm - depth_cm / 2 + SAME_CM
     )
 
 
@@ -990,8 +990,8 @@ def _overlap(box: Obstacle, other: Obstacle) -> bool:
     count.
     """
     return (
-        abs(box.x_cm - other.x_cm) < (box.width_cm + other.width_cm) / 2 - _SAME_CM
-        and abs(box.y_cm - other.y_cm) < (box.depth_cm + other.depth_cm) / 2 - _SAME_CM
+        abs(box.x_cm - other.x_cm) < (box.width_cm + other.width_cm) / 2 - SAME_CM
+        and abs(box.y_cm - other.y_cm) < (box.depth_cm + other.depth_cm) / 2 - SAME_CM
     )
 
 
@@ -1009,10 +1009,10 @@ def _where_partway(
 
     def side(px, py, qx, qy, rx, ry) -> float:
         # Twice the signed area of p, q, r: which side of p to q r is,
-        # and 0 when r is within `_SAME_CM` of their line, as a point
+        # and 0 when r is within `SAME_CM` of their line, as a point
         # typed with decimals to lie on it is.
         area = (qx - px) * (ry - py) - (qy - py) * (rx - px)
-        return 0.0 if abs(area) <= _SAME_CM * math.hypot(qx - px, qy - py) else area
+        return 0.0 if abs(area) <= SAME_CM * math.hypot(qx - px, qy - py) else area
 
     def on_piece(px, py, qx, qy, rx, ry) -> bool:
         # Whether r, in line with p to q, is between them.

@@ -30,6 +30,7 @@ from ugot.grpc_pb import vision_pb2
 from ugot_simulator import card_pictures
 from ugot_simulator.arena import (
     CARD_CELLS,
+    SAME_CM,
     TAG_CELLS,
     TRACK_CM,
     Arena,
@@ -993,7 +994,8 @@ def _may_show(view: _View, box: Obstacle) -> bool:
 
 def _hides(a: Obstacle, b: Obstacle, eye_x: float, eye_y: float) -> bool:
     """Returns whether box `a` can hide part of box `b` from a lens at
-    (`eye_x`, `eye_y`). Boxes that overlap are taken by which is nearer.
+    (`eye_x`, `eye_y`). Boxes that overlap are taken by which is nearer;
+    ones that touch, within `SAME_CM`, don't overlap.
 
     Boxes on the floor with sides along the walls that don't overlap
     are apart along x or y. When the lens is on `a`'s side of that gap,
@@ -1006,10 +1008,10 @@ def _hides(a: Obstacle, b: Obstacle, eye_x: float, eye_y: float) -> bool:
     for axis, eye in ((0, eye_x), (2, eye_y)):
         a_low, a_high = a_bounds[axis], a_bounds[axis + 1]
         b_low, b_high = b_bounds[axis], b_bounds[axis + 1]
-        if a_high <= b_low:
+        if a_high <= b_low + SAME_CM:
             gap = (a_high, b_low)
             sides.add("a" if eye < gap[0] else "b" if eye > gap[1] else "neither")
-        elif b_high <= a_low:
+        elif b_high <= a_low + SAME_CM:
             gap = (b_high, a_low)
             sides.add("b" if eye < gap[0] else "a" if eye > gap[1] else "neither")
     if not sides:

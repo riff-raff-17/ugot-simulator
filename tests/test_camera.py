@@ -73,6 +73,26 @@ def test_box_is_drawn_over_a_box_it_hides():
     assert seen(short, tall) == seen(tall)
 
 
+def test_card_touching_a_wall_shows_from_the_side():
+    # The wall's upper side is at 256 cm and so is the card's back, but
+    # worked out with floats, the card's back comes out inside the wall.
+    # From the side, the wall's nearest point is nearer than the card's.
+    wall = Obstacle(x_cm=150, y_cm=255, width_cm=200, depth_cm=2, height_cm=15)
+    card = Card(150, 256.15, 0, Tag(0, 10))
+    assert card.y_cm - card.footprint().depth_cm / 2 < 256
+    pose = Pose(80, 330, 225)
+    arena = Arena(300, 400, 15, (wall,), pose, cards=(card,))
+    assert arena.problems() == []
+
+    middle = camera.where_shown(
+        pose, mecanum.CAMERA, card.face_point(0, card.height_cm() / 2)
+    )
+    pixel = tuple(round(c) for c in middle)
+    drawn = camera.draw(arena, pose, mecanum.CAMERA).getpixel(pixel)
+    without_wall = replace(arena, obstacles=())
+    assert drawn == camera.draw(without_wall, pose, mecanum.CAMERA).getpixel(pixel)
+
+
 def test_box_out_of_the_picture_doesnt_change_it():
     # Four boxes round the lens, each able to hide the next, so no order
     # suits them all: a low kerb ahead, a wall behind the card the lens
