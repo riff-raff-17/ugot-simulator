@@ -3315,6 +3315,19 @@ def test_panel_hides_and_shows_with_the_view_taking_its_place(page: Page):
     expect(toggle).to_be_visible()
 
 
+@pytest.mark.parametrize(
+    ("button", "done"),
+    [("#edit-arena", "#editor-done"), ("#open-garage", "#garage-done")],
+)
+def test_hidden_panel_shows_for_the_editor_and_the_garage(page: Page, button, done):
+    page.locator("#toggle-panel").click()
+    expect(page.locator("#panel")).to_be_hidden()
+    # The editor's button is in the panel, so out of a pointer's reach.
+    page.locator(button).dispatch_event("click")
+    expect(page.locator(done)).to_be_visible()
+    expect(page.locator("#toggle-panel")).to_have_attribute("aria-expanded", "true")
+
+
 # Run in the page before its own scripts: lists, in
 # `window.canvasEvents`, 'frame' as each animation frame starts, 'resize'
 # when the 3D view's canvas is resized, and 'draw' when WebGL draws.

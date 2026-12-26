@@ -175,6 +175,8 @@ async function loadGarage() {
 function startGarage() {
   if (!arenaMessage) return;
   elements.watching.hidden = true;
+  // The garage's pictures and Done are in the panel.
+  setPanelShown(true);
   driving.leave();
   garage.start(arenaMessage.robot);
   showViewButtons();
