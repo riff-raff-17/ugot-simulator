@@ -106,7 +106,9 @@ is the mecanum with an arm. Both have:
 The Engineer also has:
 
 - **Its arm:** its three joints, and its clamp, which picks up balls and
-  cubes, carries them and puts them down.
+  cubes, carries them and puts them down. Where the arm stands on the
+  robot is read off photos for now, so with it turned to one side, its
+  jaws can be a few centimetres from where the robot's would be.
 
 It drives in an arena with walls, boxes, coloured balls and cubes, a
 track to follow, and cards with AprilTags, drawn faces, drawn hands,
