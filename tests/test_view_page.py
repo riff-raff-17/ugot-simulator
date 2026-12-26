@@ -1151,6 +1151,18 @@ def test_screen_shows_what_a_program_drew(page: Page, served):
     )
 
 
+def test_screen_shows_what_was_under_an_emotion_once_it_ends(page: Page, served):
+    server, *_ = served
+    # The lights stay steady: moving ones have the screen drawn all along.
+    assert server.controller.message()[1]["lights"]["effect"] == "steady"
+    server.controller.show_background("#ff0000")
+    red = f"({_SCREEN_MIDDLE})().join() === '255,0,0'"
+    page.wait_for_function(red, timeout=TIMEOUT_S * 1000)
+    server.controller.play_emotion("Blink", False)
+    page.wait_for_function(f"!({red})", timeout=TIMEOUT_S * 1000)
+    page.wait_for_function(red, timeout=TIMEOUT_S * 1000)
+
+
 def test_clicking_the_screen_touches_it(page: Page, served):
     server, *_ = served
     server.controller.print_text("Hi", "#ffffff", False)

@@ -125,7 +125,8 @@ export class ScreenAndLights {
     const emotion = this._emotionAt(nowS);
     const moving = emotion !== null || this._message.lights.effect !== 'steady';
     if (!this._changed && !moving && width === this._width) return;
-    this._changed = false;
+    // An emotion's last picture is drawn over once it ends.
+    this._changed = emotion !== null;
     const bezel = BEZEL * width;
     const screen = { x: bezel, y: bezel, width: width - 2 * bezel };
     screen.height = (screen.width * SCREEN_CM.across) / SCREEN_CM.along;

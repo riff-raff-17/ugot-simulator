@@ -1432,6 +1432,8 @@ export class Editor {
         this._elements['editor-name'].value = '';
         this._showStatus(`Saved to ${answer.name}. The simulator now uses this arena, `
           + 'with the robot at its start.');
+        // What changed during the save is still unsaved.
+        if (!this._dirty()) this._elements['editor-leave-check'].hidden = true;
       } else if (answer.problems) {
         this._answer = { sent, problems: answer.problems };
         this._showProblems();
