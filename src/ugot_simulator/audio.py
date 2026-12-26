@@ -161,6 +161,8 @@ class Playing:
     end_s: float
     # When another sound or a stop ended it, or `None`.
     ended_s: float | None = None
+    # When the next to play ends it, once one has come (`Audio.play_next`).
+    cut_s: float | None = None
 
     def heard(self) -> bool:
         """Whether it was heard, by when it ended or ends."""
@@ -184,6 +186,9 @@ class Audio:
         self._changes = 0
         # The last started, which may have ended.
         self._last: Playing | None = None
+        # How many `play_next` calls have come, so one waiting its turn
+        # knows when a newer one has.
+        self._came = 0
         self._volume = START_VOLUME
 
     @property
@@ -244,6 +249,37 @@ class Audio:
             self._changes += 1
             self._changed.notify_all()
             return self._last
+
+    def play_next(
+        self,
+        kind: str,
+        name: str,
+        length_s: float,
+        heard_after_s: float,
+        cut_after_s: float,
+    ) -> Playing | None:
+        """Plays as `play` does, once what plays has gone on for
+        `cut_after_s` since the first of these calls that came to end it.
+        Returns `None`, playing nothing, as soon as a newer call comes
+        while this one waits, so a program that speaks on every pass of a
+        loop keeps one request waiting, not one for each pass: they'd take
+        every worker that answers requests.
+        """
+        with self._changed:
+            self._came += 1
+            came = self._came
+            self._changed.notify_all()
+            now_s = self._clock()
+            playing = self._playing(now_s)
+            if playing is not None:
+                if playing.cut_s is None:
+                    playing.cut_s = now_s + cut_after_s
+                while now_s < playing.cut_s:
+                    self._changed.wait(playing.cut_s - now_s)
+                    if self._came != came:
+                        return None
+                    now_s = self._clock()
+            return self.play(kind, name, length_s, heard_after_s)
 
     def stop(self) -> None:
         """Ends what plays, if anything does."""
@@ -334,7 +370,7 @@ class _Handlers:
             )
         length_s = min(whole_s, SPEECH_LONGEST_S) - SPEECH_HEARD_AFTER_S
         playing = self._play(context, "speech", request.text, length_s, heard_after_s)
-        if not playing.heard():
+        if playing is None or not playing.heard():
             return _answer(-1, "Something is error")
         if cut_off and playing.ended_s is None:
             return _answer(-1, "network timeout")
@@ -359,15 +395,18 @@ class _Handlers:
 
     def _play(
         self, context, kind: str, name: str, length_s: float, heard_after_s: float
-    ) -> Playing:
-        """Plays `name`, after `CUT_S` if something plays, and returns it
-        once it has ended or its program has gone. A program gone leaves
-        it playing, as on the robot.
+    ) -> Playing | None:
+        """Plays `name` by `Audio.play_next`, cutting what plays after
+        `CUT_S`, and returns it once it has ended or its program has gone,
+        or `None` if a newer one took its turn. A program gone leaves it
+        playing, as on the robot.
         """
-        came_s = self._pace.now()
-        if self._audio.is_playing():
-            self._pace.answer(came_s, CUT_S)
-        playing = self._audio.play(kind, name, length_s, heard_after_s)
+        cut_after_s = CUT_S if self._pace.paced else 0.0
+        playing = self._audio.play_next(
+            kind, name, length_s, heard_after_s, cut_after_s
+        )
+        if playing is None:
+            return None
         while not self._audio.wait(playing, _CONNECTED_CHECK_S):
             if not context.is_active():
                 break

@@ -94,6 +94,8 @@ here is tested on one before it's relied on.
   the same call again turned the front left a whole turn and not the
   front right. Each was the same in two runs: a motor stops a little
   short of its angle or a little past it.
+- From 180, turned to 90, both front wheels turned a quarter turn back,
+  and from -180 to -90 too.
 
 ### Devices and model
 
@@ -397,6 +399,12 @@ servos (IDs 51, 52 and 53, firmware `V2.1.9_T_20231110`), and the clamp
   sounds and speech, two to four times each; once, the dog over a
   sound wasn't heard, though its request took as long as after the
   others.
+- Speech sent on every pass of a loop, without `wait`, didn't slow the
+  distance readings in it, in two runs: a median of 20 to 23 ms, as with
+  no speech, and 143 at most. Sent about 8 or 45 times a second, "Hello"
+  was never heard, and each request was answered `code -1`, `Something
+  is error`, mostly within 0.5 s, though in one run some took up to
+  5.2 s. Sent once a second, it was heard two or three times in six.
 - `stop_audio` ends what plays straight away, as heard. Its request,
   and the one it ended, are answered 0.4 to 1.7 s after it was sent,
   most often about 0.9 s. With nothing playing, it's answered `success`
@@ -554,7 +562,14 @@ nothing is seen:
   the camera, and an `offset` of 320 less their mean x; every x was
   even. On a row across a Y's two branches, the point is between them.
   With the line ending before the far row, or turning a right angle,
-  the far point took the near one's x. With the line starting past the
+  the far point took the near one's x. So it did, to within 8 pixels,
+  with a corner's bar 23 to 29 cm ahead, lying right across the far row
+  at 23 and 24. Nearer, with the bar 12 to 14 cm ahead, lying across the
+  near row, the near point stayed within about 25 pixels of the middle
+  of the line's own piece, and the far one within 24 of the near one.
+  With it 15 and 16 cm ahead, just above the near row, the far point was
+  pulled towards it, by 6 to 108 pixels, differing between readings with
+  the robot still. With the line starting past the
   near row, 20 cm ahead, across the far row alone, no line was
   reported at all, straight or turned 20°, in every read of two runs.
   On a grey concrete floor, a line from 10 cm ahead, across both rows,
@@ -623,6 +638,10 @@ nothing is seen:
   answered `""` with code 1008, `There is no name!`, and a name with
   `"`, not registered, with code 1, `delFace operate database failed!`
   (each seen once).
+- The name 7, a number, registered the face, which came as `"7"`, as it
+  was listed; `deleteFeature` deleted it by the number 7 and by `"7"`
+  (each seen once). A face registered under two names came as one or the
+  other from one reading to the next.
 
 ### Gestures
 

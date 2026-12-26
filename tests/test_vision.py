@@ -352,8 +352,23 @@ def test_row_past_a_tracks_end_takes_the_others_x():
     assert answer["offset"] == 320 - near[0]
 
 
+@pytest.mark.parametrize("side", [-1, 1], ids=["left", "right"])
+def test_right_angle_corners_bar_doesnt_pull_the_offset(side):
+    # As on the robot, with the bar's middle from just short of the near
+    # row to past the far one (docs/robot-behaviour.md › Line following).
+    start = Pose(150, 60, 0)
+    for half_cm in range(29, 60):
+        bar_y_cm = start.y_cm + mecanum.CAMERA.ahead_cm + half_cm / 2
+        track = Track(((150, 45), (150, bar_y_cm), (150 + side * 40, bar_y_cm)))
+        arena = replace(default_arena(), tracks=(track,), start=start)
+        answer = json.loads(
+            vision.line_answer(mecanum.simulation(arena), mecanum.CAMERA)
+        )
+        assert answer["offset"] == pytest.approx(0, abs=2), f"{half_cm / 2} cm ahead"
+
+
 def test_track_starting_past_the_near_row_isnt_seen():
-    # As on the robot (ADR-0031): a track whose end is 20 cm ahead of the
+    # As on the robot (ADR-0044): a track whose end is 20 cm ahead of the
     # camera crosses the far row alone.
     def answer(ahead_cm: float) -> dict:
         start = Pose(150, 100, 0)
@@ -826,17 +841,22 @@ def test_empty_name_and_one_with_a_quote_are_turned_down(
 
 
 @pytest.mark.usefixtures("picture_server")
-def test_face_isnt_registered_under_a_name_that_isnt_text(
-    start_simulation, connect_sdk, simulator_address
+@pytest.mark.parametrize(
+    ("name", "code", "names"),
+    # A whole number as the robot does (docs/robot-behaviour.md › Faces);
+    # what it does with another isn't known.
+    [(5, 0, ["5"]), (5.5, 1, [])],
+    ids=["whole number", "other number"],
+)
+def test_face_registered_and_deleted_under_a_number(
+    name, code, names, start_simulation, connect_sdk, simulator_address
 ):
     # As `face_recognition_add_name(5)` sends it.
     start_simulation(arena_with(face_card(25)))
     got = connect_sdk()
-    got.load_models([FACE_MODEL])
-    got.open_camera()
-    picture = base64.b64decode(got.VISION.readCameraData().pdata)
-    assert upload(simulator_address, "5.jpg", picture)["code"] == 0
-    assert got.VISION.face_recognition_insert_data("5.jpg", 5).code == 1
+    assert register(got, simulator_address, name).code == code
+    assert got.face_recognition_get_all_names() == names
+    got.face_recognition_delete_name(name)
     assert got.face_recognition_get_all_names() == []
 
 
