@@ -1555,6 +1555,160 @@ def test_things_chosen_together_move_and_delete_together(page: Page, served):
     assert simulation.arena.props == (arena.props[1], arena.props[2])
 
 
+def test_box_is_pasted_beside_itself_or_at_the_pointer(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    title = page.locator("#editor-selected-title")
+    page.mouse.click(*on_page(page, arena, 35, 210))  # The 1st box.
+    page.keyboard.press("Control+c")
+    # Each clear of the one before, as the pointer hasn't moved.
+    page.keyboard.press("Control+v")
+    expect(title).to_have_text("Box 3")
+    page.keyboard.press("Control+v")
+    expect(title).to_have_text("Box 4")
+    # Undone and pasted again, it's back in the same place.
+    page.keyboard.press("Control+z")
+    page.keyboard.press("Control+v")
+    expect(title).to_have_text("Box 4")
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+
+    # Whatever the tool, what's pasted can then be dragged.
+    page.locator("[data-tool=star]").click()
+    page.mouse.move(*on_page(page, arena, 46, 101))
+    page.keyboard.press("Control+v")
+    expect(title).to_have_text("Box 5")
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 46, 71), steps=5)
+    page.mouse.up()
+    page.locator("#editor-name").fill("pasted")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    box = arena.obstacles[0]
+    pasted = tuple(
+        replace(box, x_cm=x, y_cm=y) for x, y in ((70, 210), (105, 210), (45, 70))
+    )
+    assert simulation.arena.obstacles == (*arena.obstacles, *pasted)
+    assert simulation.arena.stars == ()
+
+
+def test_pastes_fill_the_floor_that_is_free_without_overlapping(
+    page: Page, served, tmp_path
+):
+    _, simulation, *_ = served
+    # Room for a box and its gap 4 times across and 3 up, but for the
+    # robot in the corner, which takes one place.
+    small = {
+        "width_cm": 100,
+        "depth_cm": 75,
+        "start": {"x_cm": 85, "y_cm": 15, "heading_deg": 0},
+        "obstacles": [
+            {"x_cm": 10, "y_cm": 65, "width_cm": 20, "depth_cm": 20, "height_cm": 9}
+        ],
+    }
+    (tmp_path / "small.json").write_text(json.dumps(small), encoding="utf-8")
+    page.locator("#arena-file").focus()
+    use_arena_file(page, "small.json")
+    start_editing(page)
+    title = page.locator("#editor-selected-title")
+    problems = page.locator("#editor-problems")
+    page.mouse.click(*on_page(page, simulation.arena, 10, 65))
+    page.keyboard.press("Control+c")
+    for number in range(2, 12):
+        page.keyboard.press("Control+v")
+        expect(title).to_have_text(f"Box {number}")
+    expect(problems).to_contain_text("None")
+    page.locator("#editor-save").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    places = [(box.x_cm, box.y_cm) for box in simulation.arena.obstacles]
+    # The row it's in first, then on down.
+    assert places[:4] == [(10, 65), (35, 65), (60, 65), (85, 65)]
+    assert set(places) == {(x, y) for x in (10, 35, 60, 85) for y in (65, 40, 15)} - {
+        (85, 15)
+    }
+
+    # With none free, it's still pasted, and is a problem.
+    page.keyboard.press("Control+v")
+    expect(title).to_have_text("Box 12")
+    expect(problems).to_contain_text("overlaps")
+
+
+def test_things_pasted_together_keep_their_places_and_get_unused_tags(
+    page: Page, served, tmp_path
+):
+    _, simulation, *_ = served
+    things = {
+        "width_cm": 300,
+        "depth_cm": 200,
+        "start": {"x_cm": 250, "y_cm": 30},
+        "cards": [
+            {"tag_id": 0, "x_cm": 52, "y_cm": 50, "facing_deg": 0},
+            {"tag_id": 1, "x_cm": 280, "y_cm": 150, "facing_deg": 90},
+        ],
+        "tracks": [
+            {"points": [[30, 80], [60, 80], {"centre": [60, 100], "turn_deg": 90}]}
+        ],
+    }
+    empty = {key: things[key] for key in ("width_cm", "depth_cm", "start")}
+    for name, value in (("things.json", things), ("empty.json", empty)):
+        (tmp_path / name).write_text(json.dumps(value), encoding="utf-8")
+    page.locator("#arena-file").focus()
+    use_arena_file(page, "things.json")
+    arena = simulation.arena
+    start_editing(page)
+    title = page.locator("#editor-selected-title")
+    page.mouse.move(*on_page(page, arena, 15, 30))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 95, 115), steps=5)
+    page.mouse.up()
+    expect(title).to_have_text("2 things chosen")
+    page.keyboard.press("Control+c")
+    page.mouse.move(*on_page(page, arena, 150, 150))
+    page.keyboard.press("Control+v")
+    expect(title).to_have_text("2 things chosen")
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+
+    # Both go, and come back, in one step each.
+    page.keyboard.press("Control+z")
+    expect(page.locator("#editor-undo")).to_be_disabled()
+    page.keyboard.press("Control+y")
+    page.locator("#editor-save").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    first, _, card = simulation.arena.cards
+    assert card.picture.tag_id == 2
+    dx, dy = card.x_cm - first.x_cm, card.y_cm - first.y_cm
+    # By the grid's 5 cm steps.
+    assert dx > 0 and dy > 0 and dx % 5 == 0 and dy % 5 == 0
+    track, pasted = simulation.arena.tracks
+    assert list(pasted.points) == [
+        pytest.approx((x + dx, y + dy), abs=0.011) for x, y in track.points
+    ]
+
+    # Into another arena, where the tag's ID is free.
+    page.locator("#editor-done").click()
+    use_arena_file(page, "empty.json")
+    start_editing(page)
+    page.mouse.move(*on_page(page, arena, 100, 100))
+    page.keyboard.press("Control+v")
+    expect(title).to_have_text("2 things chosen")
+    page.locator("#editor-save").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    assert [card.picture.tag_id for card in simulation.arena.cards] == [2]
+    assert len(simulation.arena.tracks) == 1
+
+
+def test_copy_and_paste_keys_in_a_field_are_the_fields(page: Page, served):
+    _, simulation, *_ = served
+    start_editing(page)
+    page.mouse.click(*on_page(page, simulation.arena, 35, 210))  # The 1st box.
+    page.keyboard.press("Control+c")
+    chosen_field(page, "Height").focus()
+    page.keyboard.press("Control+v")
+    page.evaluate(_TWO_FRAMES)
+    expect(page.locator("#editor-selected-title")).to_have_text("Box 1")
+    expect(page.locator("#editor-undo")).to_be_disabled()
+
+
 def test_track_chosen_with_other_things_moves_with_them_pulling_its_joins(
     page: Page, served
 ):
