@@ -463,19 +463,22 @@ Vision, by `doModelInference`, whose `data` is JSON, with boxes as
 nothing is seen:
 
 - A model that isn't loaded answers code 1006, `get pic failed!`, and
-  the SDK returns its empty result; so does one just loaded, whichever
-  model it is. A program's first load did for 0.58 to 1.62 s in 9 runs
-  of 13, and for 0.11 to 0.19 s in the others; every later load, for
-  0.09 to 0.25 s, but for two of the pose model's, 1.46 and 1.54 s. The
-  line model answers code 1, `failed`, with data
-  `null`, until `set_track_recognition_line` sets its line type, and
-  again once it's released, by name or with every model, and loaded
-  again. Set with the line model not loaded, the line type answered
-  code 1007, `Model has not been loaded!`, and wasn't kept: loaded, the
-  model answered code 1. Twice, line and text
-  recognition answered 1006 for minutes while the program also read
-  pictures; released, loaded again and read without pictures, they
-  worked.
+  the SDK returns its empty result. So does one just loaded, whichever
+  model it is, when no model was loaded before it: for 0.5 to 1.7 s
+  after a program's first load, though 6 of 25 answered at once, and
+  for 0.75 to 1 s after a load 1 to 3 s after every model was released.
+  Loaded straight after a release, 12 of 14 answered at once, and the
+  others after 1.4 s, or up to 1.7 in other tests. One loaded in
+  another's place, with no release, answered as soon as the load was
+  answered, in 0.06 to 0.3 s, a median of 0.15, and so did one loaded
+  15 s after the last read. The line model answers code 1, `failed`,
+  with data `null`, until `set_track_recognition_line` sets its line
+  type, and again once it's released, by name or with every model, and
+  loaded again. Set with the line model not loaded, the line type
+  answered code 1007, `Model has not been loaded!`, and wasn't kept:
+  loaded, the model answered code 1. Twice, line and text recognition
+  answered 1006 for minutes while the program also read pictures;
+  released, loaded again and read without pictures, they worked.
 - An answer takes its model's time every time, not just what's left of
   it since the last. Answers that run no model took the network's time
   alone, 15 to 45 ms. Over Wi-Fi from a Mac, medians in milliseconds,
@@ -497,8 +500,9 @@ nothing is seen:
   107, `Call not found.`, in that program and the next, until the robot
   was restarted; pictures still came (seen once). With colour loaded
   and then AprilTag by a second `load_models`, colour answered code 1
-  at once (seen once).
-- Models loaded in one `load_models` call all answered, and loading a
+  at once (seen twice).
+- Models loaded in one `load_models` call all answered (the two face
+  models, and colour with AprilTag), and loading a
   model already loaded didn't make it wait again. A `load_models` call
   put the models loaded before it but not in it out of use: they
   answered code 1, `failed`, with data `null`. Face attributes did

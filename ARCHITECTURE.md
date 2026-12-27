@@ -52,8 +52,8 @@ view's Keep position box is ticked
 ([0021](docs/decisions/0021-keep-position-box-in-the-view.md)). Its
 camera's pictures and vision's answers come as late as the robot's
 ([0027](docs/decisions/0027-vision-answers-as-late-as-the-robots.md)),
-and a model just loaded is ready as late
-([0030](docs/decisions/0030-a-model-just-loaded-is-ready-as-late-as-the-robots.md)).
+and models loaded with none loaded before them are ready as late
+([0045](docs/decisions/0045-models-wait-only-when-none-was-loaded.md)).
 The screen's and lights' requests change state of their own, which the
 view server reads and a program starting leaves as it is
 ([0035](docs/decisions/0035-the-view-shows-the-robots-screen-and-lights.md)),
@@ -252,7 +252,7 @@ so it can change without changing the rest of the simulation.
 - [0027: Vision answers and pictures come as late as the robot's](docs/decisions/0027-vision-answers-as-late-as-the-robots.md)
 - [0028: Faces, hands and text are cards, reported when they show whole](docs/decisions/0028-faces-hands-and-text-are-cards-reported-whole.md) (superseded by 0032)
 - [0029: Faces are registered from the simulator's pictures, until it stops](docs/decisions/0029-faces-registered-from-the-simulators-pictures.md)
-- [0030: A model just loaded is ready as late as the robot's](docs/decisions/0030-a-model-just-loaded-is-ready-as-late-as-the-robots.md)
+- [0030: A model just loaded is ready as late as the robot's](docs/decisions/0030-a-model-just-loaded-is-ready-as-late-as-the-robots.md) (superseded by 0045)
 - [0031: Line following measures tracks from a picture of their own, from the near row](docs/decisions/0031-line-following-sees-tracks-from-the-near-row.md) (superseded by 0044)
 - [0032: Faces, hands and text are cards reported whole; hands make the robot's thirteen gestures, with limits by gesture](docs/decisions/0032-hands-make-the-robots-gestures-with-limits-by-gesture.md)
 - [0033: The Engineer is the mecanum with an arm, chosen in the view](docs/decisions/0033-the-engineer-is-the-mecanum-with-an-arm.md)
@@ -267,4 +267,5 @@ so it can change without changing the rest of the simulation.
 - [0042: Drive mode gives the keyboard the wheels, and a program starting takes them back](docs/decisions/0042-drive-mode-gives-the-keyboard-the-wheels.md)
 - [0043: Stars mark a challenge's places, and programs can't sense them](docs/decisions/0043-stars-mark-a-challenge-and-programs-cant-sense-them.md)
 - [0044: Line following measures tracks from a picture of their own, and looks past a bar across the line's way](docs/decisions/0044-line-following-looks-past-a-bar-across-the-lines-way.md)
+- [0045: A model just loaded waits to answer only when none was loaded](docs/decisions/0045-models-wait-only-when-none-was-loaded.md)
 - [0046: The distance sensor sees a little off its line only what's well in front](docs/decisions/0046-the-distance-sensor-sees-off-its-line-whats-well-in-front.md)

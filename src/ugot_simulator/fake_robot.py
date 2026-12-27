@@ -433,8 +433,8 @@ class FakeRobot(grpc.GenericRpcHandler):
 
     A `getLanguage` request is taken as a program starting: it turns
     drive mode off (ADR-0042), starts the simulation again, unless
-    `keep_position` is set when it comes (ADR-0021), calls `on_program_start`, and makes the next model load
-    a program's first (`camera.Pace.start_program`).
+    `keep_position` is set when it comes (ADR-0021), and calls
+    `on_program_start`.
 
     Unless `paced` is false, the camera's and vision's answers come as
     late as the robot's, and models just loaded are ready as late
@@ -533,7 +533,6 @@ class FakeRobot(grpc.GenericRpcHandler):
         with self._warned_lock:
             self._warned.clear()
             self._warned_keys.clear()
-        self._pace.start_program()
         if self._on_program_start is not None:
             self._on_program_start()
         self._simulation.set_drive_mode(False)
