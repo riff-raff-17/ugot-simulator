@@ -79,14 +79,22 @@ jobs:
           python-version: ${{ matrix.python }}
       # macOS has only 127.0.0.1 on its loopback, and each pytest-xdist
       # worker needs an address of its own (`simulator_address` in
-      # tests/conftest.py). `-n auto` starts no more workers than
-      # `hw.ncpu`.
+      # tests/conftest.py). `-n logical` starts no more workers
+      # than `hw.ncpu`.
       - if: runner.os == 'macOS'
         run: |
           for i in $(seq 2 $(( $(sysctl -n hw.ncpu) + 1 ))); do
             sudo ifconfig lo0 alias "127.0.0.$i" up
           done
-      - run: uv run --locked pytest -n auto --durations=20
+      # A worker for each CPU: `-n auto` counts cores, which on Linux and
+      # Windows here are half as many. The slowest tests mostly wait, in
+      # real time, so sharing a core costs them little, but it can make
+      # one late. When a test fails here on a time, an angle or a
+      # distance, check that before the code: run the job again, and the
+      # test alone. If both pass, suspect the workers, and try `-n auto`
+      # rather than widening the test's limits. If either fails, suspect
+      # the code.
+      - run: uv run --locked pytest -n logical --durations=20
       # The tests that can't run beside others, which `-n` leaves out.
       # Run even when the others fail, so the job shows every failure.
       - if: ${{ !cancelled() }}
@@ -111,7 +119,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        # `--part` deals the tests out in turn, and dealt between four, the
+        # three slowest would all be in one part.
+        part: [1, 2, 3, 4, 5]
     runs-on: ubuntu-latest
     env:
       # No browser fails the tests, rather than skipping them.
