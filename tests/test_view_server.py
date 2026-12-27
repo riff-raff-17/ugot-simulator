@@ -723,8 +723,26 @@ def this_computers_other_address() -> str | None:
     return None if address.startswith("127.") else address
 
 
+def seem_from_another_computer(
+    server: view_server.ViewServer, monkeypatch, address: str
+) -> None:
+    """Has `server` take each connection opened to `address` as another
+    computer's, which a test has none of.
+    """
+    accept = server.get_request
+
+    def get_request():
+        connection, client_address = accept()
+        if connection.getsockname()[0] == address:
+            # An address no computer has.
+            client_address = ("192.0.2.7", client_address[1])
+        return connection, client_address
+
+    monkeypatch.setattr(server, "get_request", get_request)
+
+
 # invariant: edits-from-this-computer
-def test_edit_from_another_computer_is_refused(tmp_path):
+def test_edit_from_another_computer_is_refused(tmp_path, monkeypatch):
     address = this_computers_other_address()
     if address is None:
         pytest.skip("this computer has no address but its loopback")
@@ -738,9 +756,9 @@ def test_edit_from_another_computer_is_refused(tmp_path):
         None,
         tmp_path,
     )
+    seem_from_another_computer(server, monkeypatch, address)
     server.start()
     try:
-        # Connected to its other address, as another computer would.
         connection = http.client.HTTPConnection(address, server.port, TIMEOUT_S)
         connection.request("GET", "/state")
         assert (
@@ -753,6 +771,60 @@ def test_edit_from_another_computer_is_refused(tmp_path):
         assert list(tmp_path.iterdir()) == []
     finally:
         server.close()
+
+
+# invariant: edits-from-this-computer
+def test_edit_from_this_computers_network_address_is_taken(tmp_path, monkeypatch):
+    # As a browser on this computer sends it under `--host` with that
+    # address.
+    address = this_computers_other_address()
+    if address is None:
+        pytest.skip("this computer has no address but its loopback")
+    # Nor is it held to other computers' limit.
+    monkeypatch.setattr(view_server, "_MOST_FROM_OTHER_COMPUTERS", 0)
+    server = view_server.ViewServer(
+        address,
+        0,
+        mecanum.simulation(default_arena()),
+        view_server.WarningLog(),
+        default_value(),
+        None,
+        tmp_path,
+    )
+    server.start()
+    try:
+        connection = http.client.HTTPConnection(address, server.port, TIMEOUT_S)
+        connection.request("GET", "/state")
+        assert (
+            next_event(connection.getresponse(), "arena")["editing"]["allowed"] is True
+        )
+
+        body = {"value": default_value(), "name": "maze"}
+        status, _ = edit(server, "PUT", "/arena", body, address=address)
+        assert status == 200
+        assert load_arena(tmp_path / "maze.json")[1] == default_value()
+
+        status, _ = edit(
+            server,
+            "POST",
+            "/keep-position",
+            {"keep": True},
+            origin="http://example.com",
+            address=address,
+        )
+        assert status == 403
+    finally:
+        server.close()
+
+
+def test_connection_ended_before_its_taken_doesnt_stop_the_server(served):
+    server, *_ = served
+    with socket.socket() as ended:
+        pass
+    with pytest.raises(OSError):
+        ended.getsockname()
+    # Raised here, it would end the server's thread.
+    server.verify_request(ended, ("192.0.2.7", 50000))
 
 
 def test_connections_from_other_computers_past_the_most_are_closed(
@@ -772,8 +844,8 @@ def test_connections_from_other_computers_past_the_most_are_closed(
         None,
         tmp_path,
     )
+    seem_from_another_computer(server, monkeypatch, address)
     server.start()
-    # Connected to its other address, as other computers would.
     held = [
         socket.create_connection((address, server.port), TIMEOUT_S) for _ in range(2)
     ]

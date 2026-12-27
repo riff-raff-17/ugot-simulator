@@ -312,10 +312,10 @@ def test_watch_from_network_opens_the_view_alone_to_other_computers():
         try:
             view.request("GET", "/")
             assert view.getresponse().status == 200
-            # The request comes from the network address, as another
-            # computer's would.
+            # invariant: edits-from-this-computer. The request comes from
+            # the address it's sent to, so from this computer.
             view.request("GET", "/arenas")
-            assert view.getresponse().status == 403
+            assert view.getresponse().status == 200
         finally:
             view.close()
         with pytest.raises(OSError):
