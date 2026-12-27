@@ -6,6 +6,7 @@ simulated.
 
 import itertools
 import math
+from dataclasses import replace
 
 import pytest
 
@@ -140,7 +141,7 @@ def test_ball_behind_the_point_isnt_met():
 
 
 # What `distance_in_beam`'s tests see with, other than the mecanum's.
-BEAM = Beam(half_deg=5, clear_half_deg=10, clear_ratio=2)
+BEAM = Beam(half_deg=5, ratio=1.25, clear_half_deg=10, clear_ratio=2)
 
 
 def board(edge_deg: float, near_cm: float) -> Obstacle:
@@ -160,8 +161,22 @@ def read(with_things: Arena, heading_deg: float = 0) -> tuple[float, float]:
 @pytest.mark.parametrize("side", [-1, 1])
 @pytest.mark.parametrize(
     ("edge_deg", "near_cm", "seen_by_deg"),
-    [(4.9, 60, 5), (5.1, 60, None), (9.9, 40, 10), (10.1, 40, None)],
-    ids=["beam", "past the beam", "clear beam", "past the clear beam"],
+    [
+        (4.9, 60, 5),
+        (5.1, 60, None),
+        (4.9, 79, 5),
+        (4.9, 81, None),
+        (9.9, 40, 10),
+        (10.1, 40, None),
+    ],
+    ids=[
+        "beam",
+        "past the beam",
+        "far enough in front",
+        "too near what's behind",
+        "clear beam",
+        "past the clear beam",
+    ],
 )
 def test_box_beside_the_line_is_read_within_the_beam(
     edge_deg, near_cm, seen_by_deg, side
@@ -194,6 +209,34 @@ def test_walls_and_a_box_the_line_meets_are_read_along_the_line():
     assert arena().distance_in_beam(pose, 3, BEAM).distance_cm == pytest.approx(100)
     big = arena(Obstacle(20, 100, 40, 200, 30))
     assert read(big, 45).distance_cm == pytest.approx(60 * math.sqrt(2))
+
+
+@pytest.mark.parametrize("past_cm", [-4, -1, 0.5, 2, 4])
+@pytest.mark.parametrize(
+    "things",
+    [
+        {"obstacles": (Obstacle(60, 151, 80, 2, 30), Obstacle(140, 151, 80, 2, 30))},
+        {
+            "obstacles": (Obstacle(100, 151, 160, 2, 30),),
+            "cards": (Card(93.75, 149.85, 180, Tag(0, 10)),),
+        },
+        {"obstacles": (Obstacle(60, 151, 80, 2, 30), Obstacle(101, 110, 2, 80, 30))},
+    ],
+    ids=["two pieces", "card on a wall", "corner"],
+)
+def test_wall_at_an_angle_reads_along_the_line_past_a_join_card_or_corner(
+    things, past_cm
+):
+    # The line, at 45°, would meet the wall `past_cm` past the join, the
+    # card's edge or the corner, all at (100, 150), 60 cm on.
+    pose = Pose(0, 0, -45)
+    x, y = pose.forward()
+    pose = Pose(100 + past_cm - 60 * x, 150 - 60 * y, -45)
+    with_things = replace(arena(), **things)
+    assert with_things.distance_in_beam(pose, 3, BEAM) == (
+        with_things.distance_ahead_cm(pose, 3),
+        BEAM.half_deg,
+    )
 
 
 def test_gap_shows_what_is_behind_only_when_the_beam_fits_through():

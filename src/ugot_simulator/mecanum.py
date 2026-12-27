@@ -89,7 +89,7 @@ DISTANCE_SENSOR = DistanceSensor(
     ahead_cm=18 - 14 / 2,
     height_cm=3,
     range_cm=250,
-    beam=Beam(half_deg=4, clear_half_deg=8, clear_ratio=2.5),
+    beam=Beam(half_deg=4, ratio=1.25, clear_half_deg=8, clear_ratio=2.5),
 )
 CAMERA = Camera(ahead_cm=DISTANCE_SENSOR.ahead_cm, height_cm=7.5, tilt_down_deg=2)
 DISTANCE_SENSOR_ID = 21

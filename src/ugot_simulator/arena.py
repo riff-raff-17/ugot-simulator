@@ -37,12 +37,14 @@ class Pose:
 @dataclass(frozen=True)
 class Beam:
     """How far off its line a distance sensor sees obstacles, props and
-    cards (ADR-0041), in degrees to either side.
+    cards (ADR-0046), in degrees to either side.
     """
 
+    # For a thing when what the line meets is at least `ratio` times as
+    # far away.
     half_deg: float
-    # For a thing when what the line meets is at least `clear_ratio`
-    # times as far away.
+    ratio: float
+    # The same, for `clear_ratio`.
     clear_half_deg: float
     clear_ratio: float
 
@@ -671,10 +673,11 @@ class Arena:
         self, pose: Pose, height_cm: float, beam: Beam
     ) -> DistanceReading:
         """Returns what a distance sensor with `beam` reads from `pose`'s
-        point, `height_cm` above the floor (ADR-0041): `distance_ahead_cm`,
-        unless an obstacle, prop or card the line doesn't meet is nearer
-        and in the beam, then how far it is to its nearest part in the
-        beam. Requires what `distance_ahead_cm` requires.
+        point, `height_cm` above the floor (ADR-0046): `distance_ahead_cm`,
+        unless an obstacle, prop or card the line doesn't meet is in the
+        beam, and nearer by the beam's ratio, then how far it is to its
+        nearest part in the beam. Requires what `distance_ahead_cm`
+        requires.
         """
         ahead_cm = self.distance_ahead_cm(pose, height_cm)
         reading = DistanceReading(ahead_cm, beam.half_deg)
@@ -684,15 +687,13 @@ class Arena:
             # to the side would read a face at an angle short.
             if _along_cm(pose, dx, dy, height_cm, thing) == ahead_cm:
                 continue
-            near_cm = _within_cm(pose, beam.half_deg, height_cm, thing)
-            if near_cm < reading.distance_cm:
-                reading = DistanceReading(near_cm, beam.half_deg)
-            clear_cm = _within_cm(pose, beam.clear_half_deg, height_cm, thing)
-            if (
-                clear_cm < reading.distance_cm
-                and ahead_cm >= beam.clear_ratio * clear_cm
+            for half_deg, ratio in (
+                (beam.half_deg, beam.ratio),
+                (beam.clear_half_deg, beam.clear_ratio),
             ):
-                reading = DistanceReading(clear_cm, beam.clear_half_deg)
+                near_cm = _within_cm(pose, half_deg, height_cm, thing)
+                if near_cm < reading.distance_cm and ahead_cm >= ratio * near_cm:
+                    reading = DistanceReading(near_cm, half_deg)
         return reading
 
     def problems(self) -> list[Problem]:
