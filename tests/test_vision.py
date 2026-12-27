@@ -151,24 +151,23 @@ def test_released_model_answers_as_not_loaded(got):
     assert infer(got, "gesture").code == 1006
 
 
-def test_model_just_loaded_answers_as_not_loaded_until_ready(
+def test_models_wait_to_answer_only_when_loaded_with_nothing_loaded(
     start_simulation, connect_sdk
 ):
-    # Paced, as students' programs get it (ADR-0030).
+    # Paced, as students' programs get it (ADR-0045).
     start_simulation(paced=True)
     got = connect_sdk()
     got.load_models([COLOUR_MODEL])
     assert infer(got, COLOUR_MODEL).code == 1006
-    # A later load in the program is ready sooner.
-    got.release_models()
+    # Taking the place of one that isn't ready yet makes it no sooner.
+    got.load_models([APRILTAG_MODEL])
+    assert infer(got, APRILTAG_MODEL).code == 1006
+    time.sleep(vision.VISION_START_S)
+    assert infer(got, APRILTAG_MODEL).code == 0
     got.load_models([COLOUR_MODEL])
-    time.sleep(vision.LOAD_S)
     assert infer(got, COLOUR_MODEL).code == 0
-    # A program starting makes its first load wait again.
     got.release_models()
-    got = connect_sdk()
     got.load_models([COLOUR_MODEL])
-    time.sleep(vision.LOAD_S)
     assert infer(got, COLOUR_MODEL).code == 1006
 
 
@@ -563,7 +562,7 @@ def test_answers_come_as_late_as_the_robots(start_simulation, connect_sdk):
         return time.perf_counter() - start
 
     got.load_models(list(vision.ANSWER_S))
-    time.sleep(vision.FIRST_LOAD_S)
+    time.sleep(vision.VISION_START_S)
     got.set_track_recognition_line(SINGLE_TRACK)
     for model, answer_s in vision.ANSWER_S.items():
         assert took_s(lambda model=model: infer(got, model)) >= answer_s
@@ -1095,7 +1094,7 @@ def test_text_comes_through_the_sdk_as_the_robots_does(start_simulation, connect
     start_simulation(arena_with(text_card(40, lines=("Left", "Right"))))
     got = connect_sdk()
     assert got.load_models([TEXT_MODEL])
-    time.sleep(vision.FIRST_LOAD_S)
+    time.sleep(vision.VISION_START_S)
     # Joined by the SDK, bottom line first.
     assert got.get_words_result() == "Right,Left"
 
