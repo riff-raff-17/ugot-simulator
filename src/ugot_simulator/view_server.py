@@ -545,21 +545,20 @@ class ViewServer(ThreadingHTTPServer):
 
     def arena_files(self) -> list[str]:
         """Returns the names of the arena files in the arena folder, in
-        alphabetical order: the files that end in `.json`, and the one
-        in use whatever it's called, that `_looks_like_an_arena`, so
-        nothing else there is used or deleted.
+        alphabetical order: the files that end in `.json` and
+        `_looks_like_an_arena`, so nothing else there is used or deleted;
+        and the one in use, whatever it's called and holds, or if it's
+        gone, so that using it again says what's wrong with it.
         """
         try:
             paths = list(self.arena_folder.glob("*.json"))
         except OSError:
-            return []
+            paths = []
+        names = {path.name for path in paths if _looks_like_an_arena(path)}
         in_use = self.arena_path
         if in_use is not None:
-            paths.append(in_use)
-        return sorted(
-            {path.name for path in paths if _looks_like_an_arena(path)},
-            key=str.casefold,
-        )
+            names.add(in_use.name)
+        return sorted(names, key=str.casefold)
 
     def save(
         self, value: Any, file: Any, name: Any, base: Any = None
@@ -714,14 +713,13 @@ def _looks_like_an_arena(path: Path) -> bool:
 
 
 def _changed_since(path: Path, base: Any) -> bool:
-    """Returns whether the file at `path` no longer holds the JSON `base`:
-    it reads as other JSON, or not as JSON. Not when it's gone.
+    """Returns whether the file at `path` no longer holds the arena file
+    JSON `base`: it holds other JSON, or `load_arena` refuses it. Not when
+    it's gone.
     """
     try:
-        return json.loads(path.read_text(encoding="utf-8-sig")) != base
-    except FileNotFoundError:
-        return False
-    except (OSError, ValueError, RecursionError):
+        return path.exists() and load_arena(path)[1] != base
+    except (ArenaFileError, OSError):
         return True
 
 
