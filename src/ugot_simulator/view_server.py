@@ -9,7 +9,8 @@ robot's model (ADR-0033), the screen, when a page touches it
 (`Controller.touch`, ADR-0035), and, in drive mode, how the robot moves
 (ADR-0042), apart from starting it again when a page asks
 (`Simulation.reset`).
-Each page holds one `/state` stream, which sends, in this order:
+Each page holds one `/state` stream, or none while it's hidden behind
+others (`connectInTurn` in view.js), which sends, in this order:
 
 - `arena`: the arena and the robot's shape, as `arena_message` returns
   them, with the arena file's JSON and name (`file`) and what the
