@@ -2579,6 +2579,9 @@ export class Editor {
     const typing = ['INPUT', 'SELECT', 'TEXTAREA'].includes(focused?.tagName)
       && focused.type !== 'checkbox';
     const command = event.ctrlKey || event.metaKey;
+    // A list keeps the focus once chosen from, and then has no use for Esc.
+    const leavesTool = event.key === 'Escape' && focused?.tagName === 'SELECT'
+      && this._tool !== 'select';
     // Until what's typed is kept, undoing it is the field's.
     const undoable = !(typing && this._isBeingTyped(focused));
     if (command && event.key.toLowerCase() === 'z' && undoable) {
@@ -2597,7 +2600,7 @@ export class Editor {
       && event.key.toLowerCase() === 'v') {
       event.preventDefault();
       if (!event.repeat) this._paste();
-    } else if (typing || command) {
+    } else if ((typing && !leavesTool) || command) {
       // Keys typed into a field are the field's.
     } else if (event.key === 'Escape' || event.key === 'Enter') {
       if (this._drawing) this._endDrawing();

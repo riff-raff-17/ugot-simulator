@@ -1980,6 +1980,17 @@ def test_escape_ends_walls_then_goes_back_to_select(page: Page, served):
     expect(page.locator("#editor-selected-title")).to_have_text("Wall 3")
 
 
+def test_escape_leaves_the_prop_tool_from_its_lists(page: Page, served):
+    start_editing(page)
+    tool = page.locator("[data-tool][aria-pressed=true]")
+    for prop_list in ("#editor-prop-shape", "#editor-prop-colour"):
+        page.locator("[data-tool=prop]").click()
+        page.locator(prop_list).focus()
+        page.keyboard.press("ArrowDown")
+        page.keyboard.press("Escape")
+        expect(tool).to_have_text("Select")
+
+
 def test_card_is_placed_and_what_it_shows_set_in_its_fields(page: Page, served):
     _, simulation, *_ = served
     start_editing(page)
