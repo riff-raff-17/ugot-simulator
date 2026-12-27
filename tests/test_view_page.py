@@ -1923,6 +1923,63 @@ def chosen_field(page: Page, label: str):
     return field.locator("select, input, textarea")
 
 
+def test_adding_goes_back_to_select_once_shift_is_not_held(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    tool = page.locator("[data-tool][aria-pressed=true]")
+    title = page.locator("#editor-selected-title")
+    for name, x_cm, added in (
+        ("box", 40, "Box 3"),
+        ("prop", 70, "Prop"),
+        ("star", 100, "Star 1"),
+        ("card", 130, "Card 5"),
+    ):
+        page.locator(f"[data-tool={name}]").click()
+        page.mouse.click(*on_page(page, arena, x_cm, 120))
+        expect(tool).to_have_text("Select")
+        expect(title).to_contain_text(added)
+
+    # Pressed again, the card is moved, not joined by another.
+    page.mouse.move(*on_page(page, arena, 130, 120))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 130, 140), steps=5)
+    page.mouse.up()
+    expect(title).to_have_text("Card 5")
+
+    page.locator("[data-tool=card]").click()
+    page.keyboard.down("Shift")
+    for x_cm, added in ((160, "Card 6"), (190, "Card 7")):
+        page.mouse.click(*on_page(page, arena, x_cm, 120))
+        expect(tool).to_have_text("Card")
+        expect(title).to_have_text(added)
+    page.keyboard.up("Shift")
+    expect(tool).to_have_text("Select")
+    expect(title).to_have_text("Card 7")
+
+    page.locator("#editor-name").fill("added")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    assert len(simulation.arena.cards) == len(arena.cards) + 3
+    moved = simulation.arena.cards[4]
+    assert (moved.x_cm, moved.y_cm) == (130, 140)
+
+
+def test_escape_ends_walls_then_goes_back_to_select(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    tool = page.locator("[data-tool][aria-pressed=true]")
+    page.locator("[data-tool=wall]").click()
+    for point in ((20, 100), (70, 100)):
+        page.mouse.click(*on_page(page, arena, *point))
+    page.keyboard.press("Escape")
+    expect(tool).to_have_text("Wall")
+    page.keyboard.press("Escape")
+    expect(tool).to_have_text("Select")
+    expect(page.locator("#editor-selected-title")).to_have_text("Wall 3")
+
+
 def test_card_is_placed_and_what_it_shows_set_in_its_fields(page: Page, served):
     _, simulation, *_ = served
     start_editing(page)
@@ -2022,6 +2079,8 @@ def test_leaving_the_chooser_keeps_the_card_chosen_and_adds_nothing(page: Page, 
     _, simulation, *_ = served
     arena = simulation.arena
     start_editing(page)
+    # Held, so that the Card tool stays on.
+    page.keyboard.down("Shift")
     chooser = open_chooser(page, arena, "hand")
     page.keyboard.press("Escape")
     expect(chooser).to_be_hidden()
@@ -2036,6 +2095,7 @@ def test_leaving_the_chooser_keeps_the_card_chosen_and_adds_nothing(page: Page, 
     # The next does.
     page.mouse.click(*beside)
     expect(page.locator("#editor-selected-title")).to_have_text("Card 6")
+    page.keyboard.up("Shift")
 
     # Its card no longer chosen: a tool that adds things leaves none.
     chosen_field(page, "Shows").select_option("body")
@@ -2862,6 +2922,7 @@ def test_next_prop_is_as_the_last_one_added_is_now(page: Page, served):
 
     chosen_field(page, "Shape").select_option("cube")
     chosen_field(page, "Colour").select_option("green")
+    page.locator("[data-tool=prop]").click()
     page.mouse.click(*on_page(page, arena, 80, 120))
     expect(chosen_field(page, "Shape")).to_have_value("cube")
     expect(chosen_field(page, "Colour")).to_have_value("green")
@@ -2870,6 +2931,7 @@ def test_next_prop_is_as_the_last_one_added_is_now(page: Page, served):
     chosen_field(page, "Colour").select_option("red")
     page.locator("#editor-undo").click()
     expect(chosen_field(page, "Colour")).to_have_value("green")
+    page.locator("[data-tool=prop]").click()
     page.mouse.click(*on_page(page, arena, 100, 120))
     expect(chosen_field(page, "Colour")).to_have_value("green")
 
@@ -3297,6 +3359,7 @@ def test_stars_are_added_sized_and_saved(page: Page, served, tmp_path):
     expect(size).to_have_value("")
     size.fill("16")
     # The next is as large as the last one added is now.
+    page.locator("[data-tool=star]").click()
     page.mouse.click(*on_page(page, arena, 250, 120))
     expect(page.locator("#editor-selected-title")).to_have_text("Star 2")
     expect(size).to_have_value("16")
