@@ -1,6 +1,6 @@
 # 0041: The distance sensor sees things a little off its line
 
-Status: Accepted
+Status: Superseded by 0046
 
 Supersedes [0011](0011-distance-sensor-reads-one-exact-ray.md), and
 restates the parts of it that stand: exact distances, to things at least

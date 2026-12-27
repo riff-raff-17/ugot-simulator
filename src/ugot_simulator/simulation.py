@@ -164,7 +164,7 @@ class _Chassis(Enum):
 class DistanceSensor:
     """Where a distance sensor sits on the robot, facing straight ahead,
     how far off the line ahead of its face it sees, and the most it reads
-    (ADR-0041).
+    (ADR-0046).
     """
 
     # Its face's centre: how far ahead of the robot's centre, and how

@@ -62,6 +62,11 @@ here is tested on one before it's relied on.
   Aimed between the boxes, it read the wall, or 250.0 with none there.
   This was with the sensor 3.5 cm above the floor, where an uneven floor
   gave stray readings of 23 to 40 cm.
+- Turned slowly past the edge of something against a wall, the wall at
+  about 45° and 50 or 100 cm ahead, it read about the distance along its
+  line, not the edge's: past a paper card, to within 1.5 cm, and past a
+  book 3 cm thick, to within 3 cm. In an inside corner it read up to
+  1 cm short at 50 cm, and 3 at 100.
 
 ### Gyro and attitude
 
