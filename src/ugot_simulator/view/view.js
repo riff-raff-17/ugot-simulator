@@ -65,6 +65,9 @@ let states = [];
 // The page's clock (performance.now(), in seconds) minus the
 // simulation's `time_s`, when states arrive quickest.
 let arrivalOffsetS = null;
+// Whether the page has been without its stream since the last of
+// `states`, as `disconnect` leaves it.
+let missedStates = false;
 // The 3D scene, or `null` in a browser without WebGL2.
 let view = null;
 // The last `arena` event's message, its robot's model the last `model`
@@ -133,7 +136,7 @@ function start() {
   elements.screen.addEventListener('click', touchScreen);
   driving = new Driving(showsArena);
   listenToArenaFiles();
-  connect();
+  connectInTurn();
 }
 
 function startEditing() {
@@ -426,8 +429,65 @@ function showEditable(message) {
 // (`ViewServer.verify_request`), and the page can't tell when it has.
 const atLoopback = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 
+// How many of this browser's tabs of the view keep their streams: the
+// last ones shown, besides any in front. A browser opens at most 6
+// connections to one server, for all its tabs together, and a request
+// waiting for one says nothing. So this leaves some for the buttons, and
+// for a tab being opened.
+const STREAMS_KEPT = 3;
+
+// The page's stream, or `null` while it has none.
+let source = null;
+
+// Connects, and from then on disconnects while the page is hidden and
+// `STREAMS_KEPT` other tabs have been shown since it was: what a
+// student leaves open by following the terminal's link each time the
+// simulator starts. A page disconnected whenever it's hidden would lose
+// the trail of a program run from a notebook in another tab.
+function connectInTurn() {
+  let tabs;
+  try {
+    tabs = new BroadcastChannel('ugot-simulator.view-shown');
+  } catch {
+    // The browser keeps its tabs apart, as some do with cookies off.
+    connect();
+    return;
+  }
+  const id = Math.random();
+  // The tabs shown since this one last was, by their `id`s. Tabs shown,
+  // rather than opened: going round old tabs keeps none of them connected
+  // past the limit.
+  const shownSince = new Set();
+  const onShown = () => {
+    shownSince.clear();
+    tabs.postMessage(id);
+    if (!source) connect();
+  };
+  const giveWay = () => {
+    if (source && document.hidden && shownSince.size >= STREAMS_KEPT) disconnect();
+  };
+  tabs.addEventListener('message', (event) => {
+    shownSince.add(event.data);
+    giveWay();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) giveWay();
+    else onShown();
+  });
+  // Also when it's opened hidden, to be shown later.
+  onShown();
+}
+
+function disconnect() {
+  source.close();
+  source = null;
+  missedStates = true;
+  elements.connection.textContent = 'Connecting to the simulator…';
+  elements.connection.classList.remove('connected');
+}
+
 function connect() {
-  const source = new EventSource('state');
+  source = new EventSource('state');
   source.addEventListener('open', () => {
     elements.connection.textContent = 'Connected to the simulator.';
     elements.connection.classList.add('connected');
@@ -513,13 +573,15 @@ function onWarning({ message, from_program: fromProgram }) {
 
 function onState(state) {
   const last = states[states.length - 1];
-  if (last && state.start_id !== last.start_id) {
+  if (last && (missedStates || state.start_id !== last.start_id)) {
     // The simulation started again, or the simulator did
-    // (simulation.py's `Snapshot.start_id`), whatever its time reads.
+    // (simulation.py's `Snapshot.start_id`), whatever its time reads; or
+    // the trail would go straight to here, whatever way the robot took.
     states = [];
     arrivalOffsetS = null;
     view?.trail.clear();
   }
+  missedStates = false;
   // A state that arrives late would make the robot jump, so the robot
   // is drawn by when states arrive quickest; a slow drift later lets
   // that follow a page that has become slower to receive them.

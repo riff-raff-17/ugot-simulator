@@ -792,6 +792,109 @@ def test_trail_is_cleared_when_the_simulator_restarts_whatever_its_clock_reads(
         again.close()
 
 
+# Run in the page before its own scripts: has `setHidden` hide the page
+# or show it, as switching tabs does, as a headless browser shows them all.
+_SET_HIDDEN = """window.setHidden = (hidden) => {
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+  document.dispatchEvent(new Event('visibilitychange'));
+}"""
+
+
+def test_buttons_work_however_many_tabs_are_open(browser: Browser, served, monkeypatch):
+    """Each tab opened in front of the last, after going back round those
+    already open.
+    """
+    server, simulation, clock, _ = served
+    streams: set[int] = set()
+    stream = view_server._Handler._stream
+
+    def counted(handler):
+        streams.add(id(handler))
+        try:
+            stream(handler)
+        finally:
+            streams.discard(id(handler))
+
+    monkeypatch.setattr(view_server._Handler, "_stream", counted)
+    # The tabs of one browser: each `browser.new_page` is one of its own.
+    context = browser.new_context(viewport=PAGE_SIZE)
+    context.add_init_script(_NO_ANTIALIASING)
+    context.add_init_script(_SET_HIDDEN)
+    tabs: list[Page] = []
+    try:
+        for _ in range(8):
+            for tab in tabs:
+                tab.evaluate("setHidden(false)")
+                tab.evaluate("setHidden(true)")
+            tab = context.new_page()
+            tab.goto(f"http://127.0.0.1:{server.port}/")
+            expect(tab.locator("#connection")).to_contain_class("connected")
+            tab.evaluate("setHidden(true)")
+            tabs.append(tab)
+        tab.evaluate("setHidden(false)")
+
+        started = simulation.snapshot().start_id
+        tab.locator("#start-again").click()
+        deadline = time.monotonic() + TIMEOUT_S
+        while simulation.snapshot().start_id == started or len(streams) > 4:
+            assert time.monotonic() < deadline, f"not answered: {len(streams)} streams"
+            time.sleep(0.05)
+
+        # The first tab connects again once it's shown.
+        connection = tabs[0].locator("#connection")
+        expect(connection).not_to_contain_class("connected")
+        tab.evaluate("setHidden(true)")
+        clock.now_s += 5
+        tabs[0].evaluate("setHidden(false)")
+        expect(connection).to_contain_class("connected")
+        expect(tabs[0].locator("#time")).to_have_text(
+            readings(simulation.snapshot())["#time"]
+        )
+    finally:
+        context.close()
+
+
+def test_hidden_tab_keeps_its_trail_until_it_gives_up_its_stream(page: Page, served):
+    _, simulation, clock, _ = served
+    page.evaluate(_SET_HIDDEN)
+    position = page.locator("#position")
+    expect(position).to_have_text(readings(simulation.snapshot())["#position"])
+
+    def drive() -> None:
+        simulation.start_move(mecanum.motion(0, 10, 0), 2)
+        clock.now_s += 2
+
+    def others_shown(count: int) -> None:
+        page.evaluate(
+            """(count) => {
+              const tabs = new BroadcastChannel('ugot-simulator.view-shown');
+              for (let i = 0; i < count; i += 1) tabs.postMessage(`tab ${i}`);
+            }""",
+            count,
+        )
+
+    def is_trail_shown() -> bool:
+        """Clears the trail too."""
+        before = scene_picture(page)
+        page.locator("#clear-trail").click()
+        return ImageChops.difference(before, scene_picture(page)).getbbox() is not None
+
+    page.evaluate("setHidden(true)")
+    others_shown(2)
+    drive()
+    expect(position).to_have_text(readings(simulation.snapshot())["#position"])
+    page.evaluate("setHidden(false)")
+    assert is_trail_shown()
+
+    page.evaluate("setHidden(true)")
+    others_shown(3)
+    expect(page.locator("#connection")).not_to_contain_class("connected")
+    drive()
+    page.evaluate("setHidden(false)")
+    expect(position).to_have_text(readings(simulation.snapshot())["#position"])
+    assert not is_trail_shown()
+
+
 # Keeps, in `window.trailPoses`, where the trail has been drawn to.
 _LOG_TRAIL_POSES = (
     "  _moveTo(pose) {\n",

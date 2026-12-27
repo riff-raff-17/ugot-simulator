@@ -65,7 +65,8 @@ has them try again.
   port 8050 at the fake robot's address, or at every address with
   `ugot-sim --watch-from-network`, which leaves the fake robot and the
   picture port at `--host`. Each page holds one stream of
-  server-sent events: the arena, and again each time one is saved;
+  server-sent events (closed while the page is hidden, once several
+  others have been shown): the arena, and again each time one is saved;
   every warning; and the state every 0.05 s. The page draws the robot
   0.1 s behind the newest state, between the two states either side of
   that moment.
