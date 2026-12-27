@@ -464,7 +464,7 @@ class ViewServer(ThreadingHTTPServer):
         # or stop the simulator. Taking the connection only to answer
         # that would take a thread for each, so it's closed unanswered:
         # a page's stream tries again (`_RETRY_MS`). ADR-0026.
-        if _is_loopback(client_address):
+        if _is_from_here(request, client_address):
             return True
         with self._from_other_computers_lock:
             if len(self._from_other_computers) >= _MOST_FROM_OTHER_COMPUTERS:
@@ -776,11 +776,26 @@ _ONLY_THIS_COMPUTER = "Only the computer the simulator runs on can make changes.
 _REFUSED = object()
 
 
-def _is_loopback(client_address) -> bool:
-    """Returns whether a connection's `client_address`, as
-    `socket.accept` gives it, is this computer's loopback address.
+def _is_from_here(connection: socket.socket, client_address) -> bool:
+    """Returns whether `connection`, from `client_address`, as
+    `socket.accept` gives them, was opened on this computer: from its
+    loopback, or from the very address it was opened to, as a browser
+    here is at an address of this computer's on the network.
+
+    Another computer can't open one from that address: this computer's
+    replies to it go to itself. The loopback alone would leave nobody able
+    to edit under `--host` with a network address, and listing every
+    address this computer has would take code for each system.
     """
-    return ipaddress.ip_address(client_address[0]).is_loopback
+    if ipaddress.ip_address(client_address[0]).is_loopback:
+        return True
+    try:
+        return connection.getsockname()[0] == client_address[0]
+    except OSError:
+        # Some systems don't say once the sender has ended the
+        # connection. Raised from `verify_request`, it would stop the
+        # server.
+        return False
 
 
 def _steered_motion(request: Any) -> Motion | None:
@@ -960,7 +975,10 @@ class _Handler(BaseHTTPRequestHandler):
         computer, and let every viewer edit (invariant:
         edits-from-this-computer). ADR-0026.
         """
-        return _is_loopback(self.client_address) and self._at_address_or_localhost()
+        return (
+            _is_from_here(self.connection, self.client_address)
+            and self._at_address_or_localhost()
+        )
 
     def _at_address_or_localhost(self) -> bool:
         """Returns whether the request's `Host` is `localhost` or an
