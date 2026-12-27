@@ -23,8 +23,9 @@ got.initialize('127.0.0.1')  # the simulator, instead of your robot
 give `initialize()` the simulator's address yourself.
 
 The simulated robot moves exactly as commanded. The real one speeds
-up, slips and slows down as its battery runs low, so tune distances and
-timings on the robot itself. Why:
+up, slips and slows down as its battery runs low, and can turn slower
+than it's told. Tune distances and timings on the robot itself. Why the
+simulator doesn't copy this:
 [decision 0003](https://github.com/riff-raff-17/ugot-simulator/blob/main/docs/decisions/0003-ideal-motion-no-physics-engine.md).
 
 ## Installation
@@ -132,8 +133,9 @@ dog), and the arm's reset and `mechanical_move_axis`.
 Not planned: from vision, QR codes, double-track line following,
 recognising traffic signs, licence plates and toys, and models you train
 yourself (KNN), whose training pictures are on the robot; from audio,
-listening, speech recognition and where a sound comes from; and the
-controller's pins and serial port, for wiring your own electronics.
+listening, speech recognition and where a sound comes from; programs
+reading UBTECH's Bluetooth gamepad; and the controller's pins and serial
+port, for wiring your own electronics.
 Issues labelled `help wanted` aren't planned either, but a pull
 request for one is welcome.
 
