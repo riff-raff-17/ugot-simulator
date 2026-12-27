@@ -150,18 +150,23 @@ function textLines(typed, rules) {
     .slice(0, rules.most_text_lines);
 }
 
+// The tools that add a whole thing at once. Each goes back to Select once
+// it has and Shift isn't held, to change or move the thing by; walls and
+// tracks are drawn on from.
+const ADDS_ONE = ['box', 'prop', 'card', 'star'];
 // What a tool does that trying it wouldn't show, or how to use one that
-// has nothing to set (`_showMiddle`); a tool left out has no hint.
+// has nothing to set (`_showMiddle`).
 const HINTS = {
   select: 'Click to choose, drag to move. Shift-click or drag across the floor '
     + 'to choose more.',
-  box: 'Click to add a box, or drag to draw one.',
+  box: 'Click to add a box, or drag to draw one. Hold Shift to add several.',
   wall: 'Click each corner of the walls, or drag to draw one. Enter ends them. Click '
     + 'the first point to close a loop.',
-  card: 'R turns a card.',
+  prop: 'Hold Shift to add several.',
+  card: 'R turns a card. Hold Shift to add several.',
   track: 'Enter ends the track. Click the first point to close a loop.',
   star: 'The robot collects a star by driving over all of it. Programs can\'t sense '
-    + 'stars.',
+    + 'stars. Hold Shift to add several.',
 };
 
 const ids = ['editor', 'editor-overlay', 'editor-file', 'editor-prop-options',
@@ -467,6 +472,12 @@ export class Editor {
     // Whether Alt was held at the last key or pointer move: the preview
     // then snaps to nothing, as what's added then doesn't.
     this._free = false;
+    // Whether the tool has added something and is still on only because
+    // Shift was held (`_backIfShiftLetGo`).
+    this._keptOn = false;
+    // A new star's size, in cm: the last chosen one's, or `undefined` for
+    // the default.
+    this._starCm = undefined;
     // The newest answer from `/arena/check`, with the draft it's about.
     this._answer = null;
     this._checking = false;
@@ -577,6 +588,7 @@ export class Editor {
     for (const type of ['keydown', 'keyup']) {
       window.addEventListener(type, (event) => {
         this._free = event.altKey;
+        this._backIfShiftLetGo(event);
       });
     }
     window.addEventListener('beforeunload', (event) => {
@@ -606,18 +618,28 @@ export class Editor {
   }
 
   // Takes up `tool`. One that adds things leaves nothing chosen, so the
-  // panel shows what it would add.
+  // panel shows what it would add; Select keeps what's chosen.
   _setTool(tool) {
     if (this._drawing) this._endDrawing();
+    this._keptOn = false;
     this._tool = tool;
     for (const button of document.querySelectorAll('[data-tool]')) {
       button.setAttribute('aria-pressed', String(button.dataset.tool === tool));
     }
-    this._elements['editor-hint'].textContent = HINTS[tool] ?? '';
-    this._elements['editor-hint'].hidden = !(tool in HINTS);
+    this._elements['editor-hint'].textContent = HINTS[tool];
     this._view.canvas.style.cursor = tool === 'select' ? '' : 'crosshair';
     if (tool === 'select') this._showSelected();
     else this._select(null);
+  }
+
+  // Goes back to Select if only Shift kept the tool on, and `event`, a
+  // key's or the pointer's, says it's no longer held. The pointer's too, as
+  // the page isn't told of a key let go in another window. Not during a
+  // `_gesture`, so that a box being drawn is still added.
+  _backIfShiftLetGo(event) {
+    if (this.editing && this._keptOn && !event.shiftKey && !this._gesture) {
+      this._setTool('select');
+    }
   }
 
   // Shows the parts of the panel's middle that apply: what's chosen, or
@@ -668,10 +690,13 @@ export class Editor {
     const selected = this._selected;
     const item = selected ? this._item(selected) : null;
     this._showMiddle();
-    if (this._tool === 'prop' && selected?.kind === 'props') {
-      // The next prop is as the one just added is now, changed or undone.
+    // The next prop or star is as the last one chosen is now, changed or
+    // undone.
+    if (selected?.kind === 'props') {
       this._elements['editor-prop-shape'].value = item.shape;
       this._elements['editor-prop-colour'].value = item.colour;
+    } else if (selected?.kind === 'stars') {
+      this._starCm = item.size_cm;
     }
     const layout = JSON.stringify([
       this._group,
@@ -1922,6 +1947,7 @@ export class Editor {
     const p = this._at(event);
     this._pointer = p;
     this._free = event.altKey;
+    this._backIfShiftLetGo(event);
     const gesture = this._gesture;
     if (!gesture) {
       if (this._tool === 'select') {
@@ -1976,6 +2002,11 @@ export class Editor {
     } else if (this._tool === 'track') {
       this._addTrackPoint(p, free);
     }
+    // A box too small to add leaves the tool on, to try again.
+    const added = ADDS_ONE.includes(this._tool)
+      && JSON.stringify(this._draft) !== gesture.before;
+    if (added) this._keptOn = true;
+    this._backIfShiftLetGo(event);
   }
 
   // Moves what `gesture` took hold of to follow the pointer at `p`.
@@ -2394,11 +2425,8 @@ export class Editor {
     this._select({ kind: 'props', index: this._draft.props.length - 1 });
   }
 
-  // Adds a star at `p`, as large as the chosen one, if one is, as the
-  // last one added stays.
   _addStar(p, free) {
-    const like = this._selected?.kind === 'stars' ? this._item(this._selected) : {};
-    const star = 'size_cm' in like ? { size_cm: like.size_cm } : {};
+    const star = this._starCm === undefined ? {} : { size_cm: this._starCm };
     const size = this._footprint('stars', star).w;
     star.x_cm = this._snapAxis(p[0], size, 0, [p[1], size], null, free, true);
     star.y_cm = this._snapAxis(p[1], size, 1, [star.x_cm, size], null, free, true);
@@ -2573,6 +2601,7 @@ export class Editor {
       // Keys typed into a field are the field's.
     } else if (event.key === 'Escape' || event.key === 'Enter') {
       if (this._drawing) this._endDrawing();
+      else if (event.key === 'Escape' && this._tool !== 'select') this._setTool('select');
       else if (event.key === 'Escape') this._select(null);
     } else if (event.key === 'Delete' || event.key === 'Backspace') {
       event.preventDefault();
