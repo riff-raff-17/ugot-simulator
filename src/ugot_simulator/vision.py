@@ -103,12 +103,12 @@ ANSWER_S = {
     TEXT_MODEL: 0.18,
     POSE_MODEL: 0.09,
 }
-# How long after its request a model just loaded answers as not loaded,
-# in seconds, for a program's first load and for the others: the
-# robot's longest over Wi-Fi (docs/robot-behaviour.md › Vision,
-# ADR-0030).
-FIRST_LOAD_S = 1.6
-LOAD_S = 0.25
+# How long loading models takes to answer, in seconds: the robot's median
+# over Wi-Fi. And how long after a load with nothing loaded before it the
+# models answer as not loaded: the robot's longest
+# (docs/robot-behaviour.md › Vision, ADR-0045).
+LOAD_S = 0.15
+VISION_START_S = 1.8
 
 # Line following measures a picture this many times the robot's size
 # (ADR-0044).
@@ -733,8 +733,9 @@ def _junctions_seen(
 class _Handlers:
     """The models' requests. A model stays loaded until it's released,
     when a program starts too: what ends a program's models is the SDK's
-    cleanup, which releases them all. A model just loaded answers as not
-    loaded until it's ready (`Pace.ready_s`). A `load_models` call puts
+    cleanup, which releases them all. After a load with nothing loaded
+    before it, models answer as not loaded for `VISION_START_S`; one
+    loaded in another's place answers at once. A `load_models` call puts
     the models loaded before it but not in it out of use, until they're
     loaded again or a model is released. Putting the line model out of
     use, or releasing it, forgets its line type. All as the robot's do
@@ -752,37 +753,36 @@ class _Handlers:
         self._camera = camera_
         self._pace = pace
         self._faces = faces
-        # The loaded models, and when each is ready, a time from
-        # `Pace.now`; and the models a later load put out of use.
-        self._ready_s: dict[str, float] = {}
+        # The loaded models; when they answer from, a time from `Pace.now`;
+        # and the models a later load put out of use.
+        self._loaded: set[str] = set()
+        self._ready_s = 0.0
         self._out_of_use: set[str] = set()
         # The line model's line type, `None` until it's set.
         self._line_type: int | None = None
         self._lock = threading.Lock()
 
     def load_model(self, request: Message, context) -> Message:
-        ready_s = self._pace.ready_s(self._pace.now(), FIRST_LOAD_S, LOAD_S)
-        models = [info.model for info in request.models]
+        came_s = self._pace.now()
+        models = {info.model for info in request.models}
         with self._lock:
-            for model in [model for model in self._ready_s if model not in models]:
-                del self._ready_s[model]
-                self._out_of_use.add(model)
-                if model == LINE_MODEL:
-                    self._line_type = None
-            for model in models:
-                self._out_of_use.discard(model)
-                # Loading a model already loaded doesn't make it wait again.
-                self._ready_s.setdefault(model, ready_s)
+            if not self._loaded:
+                self._ready_s = self._pace.ready_s(came_s, VISION_START_S)
+            replaced = self._loaded - models
+            if LINE_MODEL in replaced:
+                self._line_type = None
+            self._out_of_use = (self._out_of_use | replaced) - models
+            self._loaded = models
+        self._pace.answer(came_s, LOAD_S)
         return vision_pb2.LoadModelResponse()
 
     def release_model(self, request: Message, context) -> Message:
         with self._lock:
             # `release_models()` with no names sends none, for every model.
             if request.models:
-                for model in request.models:
-                    self._ready_s.pop(model, None)
+                self._loaded -= set(request.models)
             else:
-                self._ready_s.clear()
+                self._loaded.clear()
             if not request.models or LINE_MODEL in request.models:
                 self._line_type = None
             self._out_of_use.clear()
@@ -792,10 +792,7 @@ class _Handlers:
         came_s = self._pace.now()
         models = [info.model for info in request.models]
         with self._lock:
-            loaded = all(
-                model in self._ready_s and self._ready_s[model] <= came_s
-                for model in models
-            )
+            loaded = self._loaded.issuperset(models) and self._ready_s <= came_s
             out_of_use = any(model in self._out_of_use for model in models)
             line_type = self._line_type
         if out_of_use or (models == [LINE_MODEL] and loaded and line_type is None):
@@ -861,7 +858,7 @@ class _Handlers:
     def _is_loaded(self, model: str) -> bool:
         """Returns whether `model` is loaded, ready or not."""
         with self._lock:
-            return model in self._ready_s
+            return model in self._loaded
 
     def _register(self, para: dict) -> Message:
         """Registers the largest face face recognition reports in the

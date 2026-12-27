@@ -124,8 +124,8 @@ class Camera:
 class Pace:
     """Holds back the camera's and vision's answers so each goes out its
     time after its request came, as the robot's do, however long working
-    it out took (ADR-0027), and a model just loaded until it's ready
-    (ADR-0030); and audio's, by the robot's delays (ADR-0037). Unpaced,
+    it out took (ADR-0027), and models just loaded until they're ready
+    (ADR-0045); and audio's, by the robot's delays (ADR-0037). Unpaced,
     they go out at once, and models are ready at once.
 
     `clock` and `sleep` are in seconds, as `time.perf_counter` and
@@ -143,10 +143,6 @@ class Pace:
         self._paced = paced
         self._clock = clock
         self._sleep = sleep
-        # Whether the next load is a program's first: the simulator's
-        # first load counts as one.
-        self._first_load = True
-        self._lock = threading.Lock()
 
     @property
     def paced(self) -> bool:
@@ -165,22 +161,12 @@ class Pace:
         if self._paced and left_s > 0:
             self._sleep(left_s)
 
-    def start_program(self) -> None:
-        """Makes the next `ready_s` a program's first load's."""
-        with self._lock:
-            self._first_load = True
-
-    def ready_s(self, came_s: float, first_s: float, later_s: float) -> float:
-        """Returns when a model loaded by a request that came at `came_s`,
-        a time from `now`, is ready: `first_s` after it for the first
-        load since `start_program`, `later_s` for the others, or
+    def ready_s(self, came_s: float, start_s: float) -> float:
+        """Returns when models that take `start_s` to be ready are, once
+        loaded by a request that came at `came_s`, a time from `now`:
         `came_s` itself if this is unpaced.
         """
-        with self._lock:
-            first, self._first_load = self._first_load, False
-        if not self._paced:
-            return came_s
-        return came_s + (first_s if first else later_s)
+        return came_s + start_s if self._paced else came_s
 
 
 # How long after its request the camera's picture comes, in seconds: the

@@ -1,6 +1,6 @@
 # 0030: A model just loaded is ready as late as the robot's
 
-Status: Accepted
+Status: Superseded by 0045
 
 ## Context
 
