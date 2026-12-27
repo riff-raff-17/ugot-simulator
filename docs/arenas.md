@@ -52,7 +52,8 @@ so 90 points left, 180 down and 270 right.
 ## The file
 
 A file is JSON: names and text in double quotes, a comma between two
-things but not after the last, and no comments.
+things but not after the last, no name twice in the same `{ }`, and no
+comments.
 
 ```json
 {

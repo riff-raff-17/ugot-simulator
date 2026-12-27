@@ -221,6 +221,41 @@ def test_json_mistake_is_said_in_a_students_terms(tmp_path, text, said):
     assert problem(tmp_path, text) == said
 
 
+@pytest.mark.parametrize(
+    ("typed", "said"),
+    [
+        ('"props": [], "props": []', 'the arena has "props"'),
+        (
+            (
+                '"props": [{"shape": "ball", "colour": "red", "x_cm": 9, "y_cm": 9}, '
+                '{"shape": "ball", "x_cm": 90, "colour": "red", "x_cm": 9, "y_cm": 9}]'
+            ),
+            'Prop 2 has "x_cm"',
+        ),
+        # Looked at before its fields, for which picture it has.
+        (
+            (
+                '"cards": [{"tag_id": 1, "tag_id": 2, "x_cm": 50, "y_cm": 148, '
+                '"facing_deg": 180}]'
+            ),
+            'Card 1 has "tag_id"',
+        ),
+        (
+            (
+                '"tracks": [{"points": [[30, 60], '
+                '{"centre": [60, 60], "turn_deg": 90, "turn_deg": -90}]}]'
+            ),
+            'Track 1\'s point 2 has "turn_deg"',
+        ),
+    ],
+)
+def test_name_more_than_once_is_refused_where_it_is(tmp_path, typed, said):
+    text = f"{json.dumps(LEAST)[:-1]}, {typed}}}"
+    assert problem(tmp_path, text) == (
+        f": {said} more than once; it can have it only once"
+    )
+
+
 def test_brackets_nested_too_deep_to_read_are_refused(tmp_path):
     # How deep that is goes by the Python and the system's stack; where
     # all of these are read, the file is refused for what it lacks.

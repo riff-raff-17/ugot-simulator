@@ -95,7 +95,9 @@ def load_arena(path: Path) -> tuple[Arena, Any]:
     if not text.strip():
         raise ArenaFileError(f"{path} is empty")
     try:
-        value = json.loads(text, parse_constant=_refuse_constant)
+        value = json.loads(
+            text, parse_constant=_refuse_constant, object_pairs_hook=_object_of
+        )
     except json.JSONDecodeError as error:
         mistake = next(
             (
@@ -157,6 +159,29 @@ def arena_from_json(value: Any) -> Arena:
     )
 
 
+class _Repeating(dict):
+    """An object in a file that has the name `repeated` more than once,
+    which `_object` refuses.
+    """
+
+    repeated: str
+
+
+def _object_of(pairs: list[tuple[str, Any]]) -> dict:
+    """Returns the JSON object with `pairs`, a `_Repeating` when a name is
+    in it more than once: `json.loads` would otherwise keep the last alone
+    and say nothing. Refusing it here couldn't say which thing in the
+    arena it is.
+    """
+    value = dict(pairs)
+    if len(value) == len(pairs):
+        return value
+    names = [name for name, _ in pairs]
+    repeating = _Repeating(value)
+    repeating.repeated = next(name for name in names if names.count(name) > 1)
+    return repeating
+
+
 def _refuse_constant(constant: str) -> None:
     """Refuses JSON's `NaN` and `Infinity`, which `json.loads` would
     otherwise take as numbers.
@@ -203,6 +228,11 @@ def _list(value: Any, name: str) -> list:
 def _object(value: Any, name: str) -> dict:
     if not isinstance(value, dict):
         raise _NotAsDescribed(f"{name} must be in {{ }}, with names and values")
+    if isinstance(value, _Repeating):
+        raise _NotAsDescribed(
+            f"{name} has {json.dumps(value.repeated)} more than once; "
+            "it can have it only once"
+        )
     return value
 
 
@@ -213,8 +243,8 @@ def _fields(
     optional: dict[str, Callable[[Any, str], Any]],
 ) -> dict[str, Any]:
     """Returns `value`'s fields, each checked by its function in
-    `required` or `optional`. Raises `ValueError` when `value` isn't an
-    object, lacks a field in `required`, or has one in neither.
+    `required` or `optional`. Raises `ValueError` when `_object` refuses
+    `value`, or it lacks a field in `required`, or has one in neither.
     """
     _object(value, name)
     known = required | optional

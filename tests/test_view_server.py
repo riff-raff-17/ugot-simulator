@@ -583,6 +583,25 @@ def test_save_over_a_file_changed_since_editing_started_is_refused(served, tmp_p
     assert load_arena(path)[1] == value
 
 
+def test_save_over_a_file_given_a_name_twice_by_hand_is_refused(served, tmp_path):
+    server, *_ = served
+    base = default_value()
+    edit(server, "PUT", "/arena", {"value": base, "name": "maze"})
+    path = tmp_path / "maze.json"
+    # Python's `json` alone reads the same JSON as before.
+    by_hand = path.read_text(encoding="utf-8").replace(
+        '"props"', '"props": [], "props"', 1
+    )
+    assert json.loads(by_hand) == base
+    path.write_text(by_hand, encoding="utf-8")
+
+    body = {"value": base, "file": "maze.json", "base": base}
+    status, answer = edit(server, "PUT", "/arena", body)
+    assert status == 409
+    assert "maze.json has changed since you started editing it" in answer["error"]
+    assert path.read_text(encoding="utf-8") == by_hand
+
+
 def test_arena_with_problems_isnt_saved(served, tmp_path):
     server, simulation, *_ = served
     value = default_value()
@@ -892,6 +911,30 @@ def test_arena_file_with_a_json_mistake_is_listed_and_says_where(served, tmp_pat
     assert status == 409
     assert "line 1, column" in answer["error"]
     assert simulation.arena == default_arena()
+
+
+def test_arena_file_in_use_is_listed_whatever_it_holds_and_says_whats_wrong(
+    served, tmp_path
+):
+    server, simulation, *_ = served
+    write_arena(tmp_path, "small.json", SMALL)
+    edit(server, "POST", "/arena/use", {"file": "small.json"})
+
+    # One of the names `_looks_like_an_arena` goes by, misspelt by hand.
+    misspelt = {"widht_cm" if key == "width_cm" else key: SMALL[key] for key in SMALL}
+    write_arena(tmp_path, "small.json", misspelt)
+    write_arena(tmp_path, "other.json", misspelt)
+    assert json.loads(get(server, "/arenas").read())["files"] == ["small.json"]
+    status, answer = edit(server, "POST", "/arena/use", {"file": "small.json"})
+    assert status == 409
+    assert '"widht_cm", which isn\'t a name it can have' in answer["error"]
+
+    (tmp_path / "small.json").unlink()
+    assert json.loads(get(server, "/arenas").read())["files"] == ["small.json"]
+    status, answer = edit(server, "POST", "/arena/use", {"file": "small.json"})
+    assert status == 409
+    assert "can't read" in answer["error"]
+    assert simulation.arena.width_cm == 100
 
 
 def test_deleting_the_arena_file_in_use_goes_back_to_the_simulators_own(
