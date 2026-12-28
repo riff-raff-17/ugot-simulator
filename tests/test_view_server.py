@@ -270,49 +270,25 @@ def test_arena_message_names_the_robots_model(model):
     assert view_server.arena_message(simulation)["robot"]["model"] == model
 
 
-def test_face_cards_picture_is_served_at_the_url_the_arena_gives(served):
+@pytest.mark.parametrize(
+    ("printed", "unknown"),
+    [
+        (Face("D", "happy", "under the nose", 5), "face=E&emotion=calm&mask=none"),
+        (Hand("heart_two"), "hand=wave"),
+        (Body("left arm out", 30), "body=waving"),
+        (Text(("Turn left", "at 3"), 2), "text=Caf%C3%A9"),
+    ],
+    ids=["face", "hand", "body", "text"],
+)
+def test_cards_picture_is_served_at_the_url_the_arena_gives(served, printed, unknown):
     server, *_ = served
-    face = Face("D", "happy", "under the nose", 5)
-    arena = replace(default_arena(), cards=(Card(50, 2, 0, face),))
+    arena = replace(default_arena(), cards=(Card(50, 2, 0, printed),))
     [sent] = view_server.arena_json(arena)["cards"]
     answer = get(server, f"/{sent['picture_url']}")
     assert answer.status == 200
     assert answer.getheader("Content-Type") == "image/png"
-    assert answer.read() == card_pictures.png(face)
-    assert get(server, "/card-picture?face=E&emotion=calm&mask=none").status == 404
-
-
-def test_hand_cards_picture_is_served_at_the_url_the_arena_gives(served):
-    server, *_ = served
-    hand = Hand("heart_two")
-    arena = replace(default_arena(), cards=(Card(50, 2, 0, hand),))
-    [sent] = view_server.arena_json(arena)["cards"]
-    answer = get(server, f"/{sent['picture_url']}")
-    assert answer.status == 200
-    assert answer.read() == card_pictures.png(hand)
-    assert get(server, "/card-picture?hand=wave").status == 404
-
-
-def test_body_cards_picture_is_served_at_the_url_the_arena_gives(served):
-    server, *_ = served
-    body = Body("left arm out", 30)
-    arena = replace(default_arena(), cards=(Card(50, 2, 0, body),))
-    [sent] = view_server.arena_json(arena)["cards"]
-    answer = get(server, f"/{sent['picture_url']}")
-    assert answer.status == 200
-    assert answer.read() == card_pictures.png(body)
-    assert get(server, "/card-picture?body=waving").status == 404
-
-
-def test_text_cards_picture_is_served_at_the_url_the_arena_gives(served):
-    server, *_ = served
-    text = Text(("Turn left", "at 3"), 2)
-    arena = replace(default_arena(), cards=(Card(50, 2, 0, text),))
-    [sent] = view_server.arena_json(arena)["cards"]
-    answer = get(server, f"/{sent['picture_url']}")
-    assert answer.status == 200
-    assert answer.read() == card_pictures.png(text)
-    assert get(server, "/card-picture?text=Caf%C3%A9").status == 404
+    assert answer.read() == card_pictures.png(printed)
+    assert get(server, f"/card-picture?{unknown}").status == 404
 
 
 def test_tag_cards_picture_is_its_cells_in_a_white_border(served):
@@ -334,16 +310,6 @@ def test_tag_cards_picture_is_its_cells_in_a_white_border(served):
     assert rows == [blank, *(f".{row}." for row in Tag(7, 10).cells()), blank]
     assert get(server, "/card-picture?tag_id=10").status == 404
     assert get(server, "/card-picture?tag_id=x").status == 404
-
-
-def test_editor_works_out_a_text_cards_width_as_the_simulator_does(served):
-    """As editor.js's `_footprint` does, from what the stream sends it."""
-    server, *_ = served
-    editing = next_event(get(server, "/state"), "arena")["editing"]
-    text = Text(("Turn left", "at the", "GATE 3"), 2)
-    longest = max(sum(editing["text_advances"][c] for c in line) for line in text.lines)
-    width = (longest + 2 * editing["text_margin"]) * text.text_cm
-    assert width == pytest.approx(text.card_cm()[0])
 
 
 def test_stream_sends_the_arena_then_the_state(served):

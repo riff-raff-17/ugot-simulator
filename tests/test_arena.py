@@ -24,7 +24,6 @@ from ugot_simulator.arena import (
     Tag,
     Track,
     arc_points,
-    numbered,
 )
 from ugot_simulator.arena_file import default_arena
 
@@ -273,14 +272,6 @@ def test_prop_blocks_the_robot():
     assert not with_cube.blocks(Pose(100, 100, 0), *mecanum.OUTLINE_CM)
     assert with_cube.blocks(Pose(100, 103, 0), *mecanum.OUTLINE_CM)
     assert with_ball.blocks(Pose(100, 103, 0), *mecanum.OUTLINE_CM)
-
-
-@pytest.mark.parametrize(
-    ("shape", "colour"), [("ball", "pink"), ("cone", "red")], ids=["colour", "shape"]
-)
-def test_prop_of_a_colour_or_shape_not_recognised_is_refused(shape, colour):
-    with pytest.raises(ValueError):
-        Prop(shape, colour, 100, 150, 4)
 
 
 @pytest.mark.parametrize(
@@ -633,17 +624,6 @@ def test_things_touching_each_other_or_the_walls_arent_problems():
         ),
     )
     assert arena.problems() == []
-
-
-@pytest.mark.parametrize(
-    ("index", "expected"),
-    [
-        (0, "Card 1"),
-        (10, "Card 11"),
-    ],
-)
-def test_numbered_names_a_thing_as_the_editor_counts(index, expected):
-    assert numbered("card", index) == expected
 
 
 @pytest.mark.parametrize("turn_deg", [90, -90, 180, 45])

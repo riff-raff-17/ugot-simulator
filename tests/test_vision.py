@@ -511,6 +511,7 @@ def test_apriltag_bearings_and_turn_are_signed_as_the_robots():
         ((card_ahead(30, right_cm=-17),), False),
         # Its right edge past the picture's.
         ((card_ahead(30, right_cm=21),), False),
+        ((replace(card_ahead(30), facing_deg=0),), False),
     ],
     ids=[
         "1.25 m ahead",
@@ -519,16 +520,12 @@ def test_apriltag_bearings_and_turn_are_signed_as_the_robots():
         "near the right side",
         "near the left side",
         "cut off",
+        "from behind",
     ],
 )
 def test_apriltag_is_reported_only_if_whole_large_and_inside_enough(things, reported):
     """As the robot's: docs/robot-behaviour.md › AprilTag recognition."""
     assert (apriltag_answer(*things) != []) == reported
-
-
-def test_apriltag_isnt_reported_from_behind():
-    card = replace(card_ahead(30), facing_deg=0)
-    assert apriltag_answer(card) == []
 
 
 def test_apriltag_reports_tags_largest_first(got, caplog):
@@ -721,10 +718,10 @@ def test_face_attributes_are_the_robots_codes(face, codes):
 
 def test_faces_are_listed_largest_first():
     nearer = face_card(20, right_cm=-6, person="A")
-    farther = face_card(30, right_cm=6, person="B")
+    farther = face_card(30, right_cm=6, person="C")
     named, attributes = face_answers(farther, nearer)
     assert [answer["position"][2] for answer in named] == [86, 58]
-    assert [answer["gender"] for answer in attributes] == [0, 0]
+    assert [answer["gender"] for answer in attributes] == [0, 1]
     assert named[0]["position"][0] < named[1]["position"][0]
 
 
@@ -747,7 +744,8 @@ def register(got, address: str, name: str) -> vision_pb2.SetModelParaResponse:
     it writes beside the SDK.
     """
     got.load_models([FACE_MODEL])
-    got.open_camera()
+    # Not `got.open_camera`, which then sleeps.
+    got.VISION.openCamera()
     picture = base64.b64decode(got.VISION.readCameraData().pdata)
     assert upload(address, f"{name}.jpg", picture) == {"code": 0, "msg": "success."}
     return got.VISION.face_recognition_insert_data(f"{name}.jpg", name)
@@ -1094,7 +1092,6 @@ def test_text_comes_through_the_sdk_as_the_robots_does(start_simulation, connect
     start_simulation(arena_with(text_card(40, lines=("Left", "Right"))))
     got = connect_sdk()
     assert got.load_models([TEXT_MODEL])
-    time.sleep(vision.VISION_START_S)
     # Joined by the SDK, bottom line first.
     assert got.get_words_result() == "Right,Left"
 

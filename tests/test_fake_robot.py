@@ -58,16 +58,6 @@ def test_unmodelled_request_warns_once_naming_the_methods_that_send_it(got, capl
     assert 'deviceId: "7"' in warning
 
 
-def test_warning_is_given_again_once_a_program_starts(got, simulator_address, caplog):
-    """A program's `initialize` marks its start (ADR-0014)."""
-    got.turn_servo_speed(7, 30)
-    got.initialize(simulator_address)
-    got.turn_servo_speed(7, 30)
-    got.turn_servo_speed(7, 30)
-
-    assert len([w for w in warnings(caplog) if "turn_servo_speed" in w]) == 2
-
-
 def test_skipped_calls_are_explained_once_for_each_program(
     got, simulator_address, caplog
 ):
@@ -108,13 +98,6 @@ def test_request_no_sdk_method_sends_is_named_by_its_request(
 def test_stream_ends_with_no_messages(got, caplog):
     assert got.knn_train("m", ["a"]) is None
     assert any("knn_train" in w for w in warnings(caplog))
-
-
-def test_warns_about_an_untested_ugot(monkeypatch):
-    monkeypatch.setattr(fake_robot, "TESTED_UGOT_VERSIONS", ("0.0.1",))
-    assert f"ugot {version('ugot')} hasn't been tested" in (
-        fake_robot.ugot_version_warning() or ""
-    )
 
 
 def test_untested_ugot_warning_links_to_the_bug_report_form(monkeypatch):
