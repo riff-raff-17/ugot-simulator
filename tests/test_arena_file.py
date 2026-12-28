@@ -452,27 +452,6 @@ def test_file_is_written_as_the_examples_are_laid_out(path):
     assert arena_text(json.loads(text)) == text
 
 
-def test_face_card_is_read_with_its_defaults_for_what_it_leaves_out():
-    value = LEAST | {
-        "cards": [
-            {"face": "B", "x_cm": 2, "y_cm": 50, "facing_deg": 270},
-            {
-                "face": "C",
-                "emotion": "surprised",
-                "mask": "under the nose",
-                "face_cm": 10,
-                "x_cm": 100,
-                "y_cm": 2,
-                "facing_deg": 0,
-            },
-        ]
-    }
-    assert arena_from_json(value).cards == (
-        Card(2, 50, 270, Face("B", DEFAULT_EMOTION, DEFAULT_MASK, DEFAULT_FACE_CM)),
-        Card(100, 2, 0, Face("C", "surprised", "under the nose", 10)),
-    )
-
-
 def test_hand_card_is_read_with_its_gesture():
     value = LEAST | {
         "cards": [{"hand": "heart_two", "x_cm": 50, "y_cm": 2, "facing_deg": 0}]

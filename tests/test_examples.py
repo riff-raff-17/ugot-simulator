@@ -86,6 +86,40 @@ FINAL_ARMS = {"move_arm.py": (0, 90, -90), "pick_and_place.py": (0, 45, -45)}
 # Where those that move props leave them: each one's index in the arena's
 # `props`, and its x and y in centimetres.
 FINAL_PROPS = {"pick_and_place.py": ((0, 85.3, 61), (1, 100, 109.5))}
+# The last lines printed by the examples whose output says what they saw,
+# in the order they meet what's in their arenas.
+PRINTED = {
+    # Turned left from Ada: a stranger, Ada again, a stranger, and Ada,
+    # each card's emotion after it.
+    "find_faces.py": [
+        "Hello, stranger!",
+        "  You look happy.",
+        "Hello, Ada!",
+        "  You look surprised.",
+        "Hello, stranger!",
+        "  You look calm.",
+        "Hello, Ada!",
+        "  You look calm.",
+    ],
+    "follow_arms.py": [
+        "Sliding right.",
+        "Coming to you.",
+        "Sliding left.",
+        "Both arms up: here I stay.",
+    ],
+    "follow_signs.py": [
+        "Turning right.",
+        "Turning left.",
+        "Stop. Here I stay.",
+    ],
+    # Turned left from the fist: scissors, an open hand and a thumbs up.
+    "rock_paper_scissors.py": [
+        "You play rock, I play paper. I win!",
+        "You play scissors, I play rock. I win!",
+        "You play paper, I play scissors. I win!",
+        "Likes? That's not a move.",
+    ],
+}
 # The examples time continuous moves with `time.sleep()`, so where
 # they end varies with how promptly their requests arrive, most on slow
 # CI runners. The tolerances leave room for that, and stay well under
@@ -165,7 +199,13 @@ def test_every_example_is_tested():
 @pytest.mark.slow
 @pytest.mark.parametrize("name", FINAL_POSES)
 def test_example_ends_where_expected_and_stopped(
-    name, start_simulation, simulator_address, tmp_path, caplog, request
+    name,
+    start_simulation,
+    simulator_address,
+    tmp_path,
+    caplog,
+    request,
+    registered_faces,
 ):
     # `face_recognition_add_name` uploads a photo to
     # `fake_robot.PICTURE_PORT`.
@@ -179,6 +219,9 @@ def test_example_ends_where_expected_and_stopped(
         result = run_example(name, simulator_address, tmp_path)
 
     assert result.returncode == 0, result.stderr
+    if name in PRINTED:
+        printed = result.stdout.splitlines()
+        assert printed[-len(PRINTED[name]) :] == PRINTED[name]
     assert not blocked.is_set()
     snapshot = simulation.snapshot()
     x_cm, y_cm, heading_deg = FINAL_POSES[name]
@@ -196,6 +239,8 @@ def test_example_ends_where_expected_and_stopped(
         snapshot.moved_props, FINAL_PROPS.get(name, ()), strict=True
     ):
         assert moved == pytest.approx(expected, abs=1)
+    # One that registers a face deletes its name.
+    assert registered_faces.names() == []
     assert warnings(caplog) == []
 
 
@@ -280,82 +325,3 @@ def test_notebook_move_outlasts_its_cell_until_got_is_replaced(
     run_cell(kernel, cells["stop"])
     assert simulation.snapshot().motion.wheel_rpm == WHEELS_STILL
     assert warnings(caplog) == []
-
-
-@pytest.mark.slow
-@pytest.mark.usefixtures("picture_server")
-def test_find_faces_greets_the_face_it_registered(
-    start_simulation, simulator_address, tmp_path, registered_faces
-):
-    start_simulation(load_arena(ARENAS["find_faces.py"])[0])
-    result = run_example("find_faces.py", simulator_address, tmp_path)
-    assert result.returncode == 0, result.stderr
-    greetings = [
-        line
-        for line in result.stdout.splitlines()
-        if line.startswith(("Hello", "  You look"))
-    ]
-    # Turned left from Ada: a stranger, Ada again, a stranger, and Ada,
-    # each card's emotion after it (`examples/arenas/faces.json`).
-    assert greetings == [
-        "Hello, stranger!",
-        "  You look happy.",
-        "Hello, Ada!",
-        "  You look surprised.",
-        "Hello, stranger!",
-        "  You look calm.",
-        "Hello, Ada!",
-        "  You look calm.",
-    ]
-    # It deletes the name it registered.
-    assert registered_faces.names() == []
-
-
-@pytest.mark.slow
-def test_rock_paper_scissors_beats_each_hand(
-    start_simulation, simulator_address, tmp_path
-):
-    start_simulation(load_arena(ARENAS["rock_paper_scissors.py"])[0])
-    result = run_example("rock_paper_scissors.py", simulator_address, tmp_path)
-    assert result.returncode == 0, result.stderr
-    # Turned left from the fist: scissors, an open hand and a thumbs up
-    # (`examples/arenas/hands.json`), after what the SDK prints.
-    assert result.stdout.splitlines()[-4:] == [
-        "You play rock, I play paper. I win!",
-        "You play scissors, I play rock. I win!",
-        "You play paper, I play scissors. I win!",
-        "Likes? That's not a move.",
-    ]
-
-
-@pytest.mark.slow
-def test_follow_signs_turns_at_each_sign_and_stops(
-    start_simulation, simulator_address, tmp_path
-):
-    start_simulation(load_arena(ARENAS["follow_signs.py"])[0])
-    result = run_example("follow_signs.py", simulator_address, tmp_path)
-    assert result.returncode == 0, result.stderr
-    # `examples/arenas/signs.json`'s signs, in the order it meets them,
-    # after what the SDK prints.
-    assert result.stdout.splitlines()[-3:] == [
-        "Turning right.",
-        "Turning left.",
-        "Stop. Here I stay.",
-    ]
-
-
-@pytest.mark.slow
-def test_follow_arms_obeys_each_sign_and_finishes(
-    start_simulation, simulator_address, tmp_path
-):
-    start_simulation(load_arena(ARENAS["follow_arms.py"])[0])
-    result = run_example("follow_arms.py", simulator_address, tmp_path)
-    assert result.returncode == 0, result.stderr
-    # `examples/arenas/arms.json`'s people, in the order it obeys them,
-    # after what the SDK prints.
-    assert result.stdout.splitlines()[-4:] == [
-        "Sliding right.",
-        "Coming to you.",
-        "Sliding left.",
-        "Both arms up: here I stay.",
-    ]

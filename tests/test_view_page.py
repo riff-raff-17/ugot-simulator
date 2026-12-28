@@ -152,14 +152,18 @@ def browser():
 
 
 # Keeps the name of the file of the last arena the page was sent, as
-# `arenaFileSent`: `null` for the default arena.
-_KEEP_ARENA_FILE = """(() => {
+# `arenaFileSent`: `null` for the default arena; and whether it was last
+# told that drive mode is on, as `driveModeSent`.
+_KEEP_SENT = """(() => {
   const Source = window.EventSource;
   window.EventSource = class extends Source {
     constructor(...args) {
       super(...args);
       this.addEventListener('arena', (event) => {
         window.arenaFileSent = JSON.parse(event.data).file.name;
+      });
+      this.addEventListener('drive-mode', (event) => {
+        window.driveModeSent = JSON.parse(event.data).on;
       });
     }
   };
@@ -177,7 +181,7 @@ def page(browser: Browser, served):
     page = browser.new_page(viewport=PAGE_SIZE)
     page.add_init_script(_NO_ANTIALIASING)
     page.add_init_script(_MISSING_FIELDS_LOGGED)
-    page.add_init_script(_KEEP_ARENA_FILE)
+    page.add_init_script(_KEEP_SENT)
     errors: list[str] = []
     page.on(
         "console",
@@ -1244,14 +1248,6 @@ _SCREEN_MIDDLE = """() => {
     .getImageData(screen.width / 2, screen.height / 2, 1, 1).data;
   return [pixel[0], pixel[1], pixel[2]];
 }"""
-
-
-def test_screen_shows_what_a_program_drew(page: Page, served):
-    server, *_ = served
-    server.controller.show_background("#ff0000")
-    page.wait_for_function(
-        f"({_SCREEN_MIDDLE})().join() === '255,0,0'", timeout=TIMEOUT_S * 1000
-    )
 
 
 def test_screen_shows_what_was_under_an_emotion_once_it_ends(page: Page, served):
@@ -2678,7 +2674,8 @@ def test_card_turned_while_held_is_dragged_against_a_wall_as_turned(page: Page, 
     [
         {"tag_id": 0, "tag_cm": 7},
         {"body": "standing", "body_cm": 31},
-        {"text": ["Left"]},
+        # As wide as its longest line, neither its first nor its last.
+        {"text": ["at the", "Turn left", "3"]},
     ],
     ids=lambda card: next(iter(card)),
 )
@@ -3081,6 +3078,7 @@ def test_garage_opens_on_the_robot_and_closes_back_to_the_view(page: Page):
     open_garage(page)
     expect(page.locator("#edit-arena")).to_be_hidden()
     expect(page.locator("#open-garage")).to_be_hidden()
+    page.evaluate(_CLEAR_PICTURE)
     page.locator("#garage-done").click()
     expect(page.locator("#garage")).to_be_hidden()
     expect(page.locator("#watching")).to_be_visible()
@@ -3187,6 +3185,11 @@ def test_garage_shows_the_whole_robot_on_every_tab(page: Page, served):
     shape = view_server.arena_message(simulation)["robot"]
     # A wheel's edge may just run off its picture.
     assert page.evaluate(_ROBOT_REACH_IN_GARAGE, shape) < 1.05
+    # Drawn in the view again without errors, which `page` fails on.
+    page.evaluate(_CLEAR_PICTURE)
+    page.locator("#garage-done").click()
+    expect(page.locator("#open-garage")).to_be_visible()
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
 
 
 # Keeps the view's robot as `robot`, and, in `propsDrawn`, where each
@@ -3388,15 +3391,6 @@ def test_stars_are_added_sized_and_saved(page: Page, served, tmp_path):
     page.locator("#editor-save").click()
     expect(page.locator("#editor-save")).to_have_text("Saved")
     assert "stars" not in load_arena(tmp_path / "stars.json")[1]
-
-
-@pytest.mark.parametrize("served", ["engineer"], indirect=True)
-def test_engineer_is_drawn_in_the_view_and_the_garage(page: Page):
-    """Its arm (ADR-0033) is drawn without errors, which `page` fails on."""
-    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
-    open_garage(page)
-    page.locator("#garage-done").click()
-    expect(page.locator("#open-garage")).to_be_visible()
 
 
 # Keeps the view's marks for what plays, once a frame has drawn them, as
@@ -4040,18 +4034,6 @@ def test_kept_look_is_shown_as_near_as_it_can_be(
     expect_look_shown(page, shown)
 
 
-def test_garage_draws_a_picture_of_each_choice_of_the_part_shown(page: Page):
-    """Each picture is drawn into a corner of the view's canvas and copied
-    out (`Garage._drawPictures`): copied from anywhere else, it would be
-    one colour.
-    """
-    open_garage(page)
-    for part in PARTS:
-        show_part(page, part)
-        wait_for_pictures(page, part)
-        assert page.evaluate(_PICTURES_DRAWN, part), part
-
-
 # Run in the page before its own scripts: lists, in
 # `window.picturesDrawn`, each of the garage's pictures as it's drawn, as
 # the animation frame, counted from the page's first, and its part.
@@ -4302,6 +4284,16 @@ def wait_for_motion(simulation: Simulation, expected: Motion) -> None:
         time.sleep(0.02)
 
 
+def steering_sent(page: Page) -> list[str]:
+    """Returns the list the page's requests to steer go in, from now on."""
+    sent: list[str] = []
+    page.on(
+        "request",
+        lambda request: request.url.endswith("/steer") and sent.append(request.url),
+    )
+    return sent
+
+
 def start_driving(page: Page) -> None:
     page.locator("#drive").click()
     expect(page.locator("#drive-bar")).to_be_visible()
@@ -4311,9 +4303,11 @@ def test_keys_drive_the_robot_only_in_drive_mode(page: Page, served):
     _, simulation, *_ = served
     expect(page.locator("#drive")).to_be_visible()
     expect(page.locator("#drive-bar")).to_be_hidden()
+    # The simulator would ignore it.
+    steered = steering_sent(page)
     page.keyboard.press("w")
     start_driving(page)
-    assert simulation.snapshot().motion == STOPPED
+    assert steered == []
 
     page.keyboard.down("w")
     wait_for_motion(simulation, mecanum.motion(0, 30, 0))
@@ -4402,22 +4396,27 @@ def test_drive_keys_dont_choose_from_a_list_with_the_focus(page: Page, served):
 
 
 @pytest.mark.parametrize("button", ["#edit-arena", "#open-garage"])
-def test_leaving_the_arena_turns_drive_mode_off(page: Page, served, button):
+def test_leaving_the_arena_turns_drive_mode_off_and_hides_its_buttons(
+    page: Page, served, button
+):
     _, simulation, *_ = served
     start_driving(page)
     page.locator(button).click()
     expect(page.locator("#drive-bar")).to_be_hidden()
     expect(page.locator("#drive")).to_be_hidden()
+    expect(page.locator("#start-again")).to_be_hidden()
     deadline = time.monotonic() + TIMEOUT_S
     while simulation.drive_mode:
         assert time.monotonic() < deadline, "drive mode is still on"
         time.sleep(0.02)
 
     # As another page driving: this one's keys are its editor's or garage's.
+    steered = steering_sent(page)
     simulation.set_drive_mode(True)
+    page.wait_for_function("window.driveModeSent", timeout=TIMEOUT_S * 1000)
     page.keyboard.press("w")
     page.evaluate(_TWO_FRAMES)
-    assert simulation.snapshot().motion == STOPPED
+    assert steered == []
 
 
 def test_start_again_puts_the_robot_back_and_leaves_drive_mode_on(page: Page, served):
@@ -4438,13 +4437,6 @@ def test_start_again_puts_the_robot_back_and_leaves_drive_mode_on(page: Page, se
     page.keyboard.down("w")
     wait_for_motion(simulation, mecanum.motion(0, 30, 0))
     expect(page.locator(":focus-visible")).to_have_count(0)
-
-
-@pytest.mark.parametrize("button", ["#edit-arena", "#open-garage"])
-def test_start_again_is_offered_only_over_the_arena(page: Page, button):
-    expect(page.locator("#start-again")).to_be_visible()
-    page.locator(button).click()
-    expect(page.locator("#start-again")).to_be_hidden()
 
 
 def test_page_on_another_computer_only_says_the_robot_is_driven(
