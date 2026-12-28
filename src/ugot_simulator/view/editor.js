@@ -157,16 +157,17 @@ const ADDS_ONE = ['box', 'prop', 'card', 'star'];
 // What a tool does that trying it wouldn't show, or how to use one that
 // has nothing to set (`_showMiddle`).
 const HINTS = {
-  select: 'Click to choose, drag to move. Shift-click or drag across the floor '
-    + 'to choose more.',
-  box: 'Click to add a box, or drag to draw one. Hold Shift to add several.',
-  wall: 'Click each corner of the walls, or drag to draw one. Enter ends them. Click '
-    + 'the first point to close a loop.',
-  prop: 'Hold Shift to add several.',
-  card: 'R turns a card. Hold Shift to add several.',
-  track: 'Enter ends the track. Click the first point to close a loop.',
-  star: 'The robot collects a star by driving over all of it. Programs can\'t sense '
-    + 'stars. Hold Shift to add several.',
+  select: 'Click something to change it or drag it to move it. Drag across the floor '
+    + 'to choose several things.',
+  box: 'Click to place a box or drag to draw your own size. Hold Shift to add more '
+    + 'than one.',
+  wall: 'Click where you want each corner. Press Enter when you\'re done.',
+  prop: 'Hold Shift to add more than one.',
+  card: 'Press R to turn a card after you place it. Hold Shift to add more than one.',
+  track: 'Click to add points. Press Enter when you\'re done. Finish on the first '
+    + 'point to make a loop.',
+  star: 'The robot has to drive over the whole star to collect it. Programs can\'t '
+    + 'sense stars. Hold Shift to add more than one.',
 };
 
 const ids = ['editor', 'editor-overlay', 'editor-file', 'editor-prop-options',
