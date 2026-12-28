@@ -204,6 +204,18 @@ def test_file_saved_with_a_byte_order_mark_loads(tmp_path):
                 "or a closing bracket"
             ),
         ),
+        (
+            '{"width_cm" 200}',
+            ", line 1, column 13: a colon is missing after a name",
+        ),
+        (
+            '{"width_cm": 200} }',
+            ", line 1, column 19: there's more after the arena's closing }",
+        ),
+        (
+            '{"width_cm: 200}',
+            ", line 1, column 2: a double quote is missing at a string's end",
+        ),
         ('{"width_cm": NaN}', ": NaN isn't a number an arena can have"),
         (
             '{"width_cm": 1e400, "depth_cm": 150, "start": {"x_cm": 30, "y_cm": 25}}',
