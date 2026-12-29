@@ -62,6 +62,13 @@ export const SCHEMES = {
       accent: '#8fe3cf', trim: '#fff1a8',
     },
   },
+  periwinkle: {
+    label: 'Periwinkle',
+    colours: {
+      body: '#7d8ff0', dark: '#5c6bc4', panel: '#272d5c', roller: '#2e3146',
+      accent: '#ff8fa3', trim: '#ffe08a',
+    },
+  },
   custom: { label: 'Custom', colours: null },
 };
 
