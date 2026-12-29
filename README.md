@@ -116,10 +116,10 @@ drawn people or text, shown in 3D in your browser.
 There you can also:
 
 - drive the robot with the keyboard, and move the Engineer's arm and
-  clamp: click the gamepad at the top of the view. A program can't move
+  clamp: click Drive, at the top of the view. A program can't move
   the robot meanwhile, and starting one takes over;
-- put the robot and the arena back as they started: click the round
-  arrow beside the gamepad;
+- put the robot and the arena back as they started: click Start again,
+  beside Drive;
 - design arenas of your own, and keep them as files;
 - set a challenge with stars, which the robot collects by driving over
   them: the view counts them, and shows how long the robot took;

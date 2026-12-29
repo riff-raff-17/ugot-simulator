@@ -9,8 +9,8 @@ ugot-sim --arena my-arena.json
 ```
 
 The simulator reads the file when it starts. After changing the file
-by hand, choose it in the view and click Use (Read again, for the file
-in use), or start the simulator again. If something in the file isn't right, the simulator says what
+by hand, choose it in the view, or click Read again there if it's in
+use, or start the simulator again. If something in the file isn't right, the simulator says what
 and where, and doesn't start.
 
 Examples to start from:
@@ -34,9 +34,9 @@ instead.
 
 The view lists the arena files in the arena folder: the folder of the
 file you started the simulator with, or else the folder you started it
-in. Choose one and click **Use** to switch to it, or **Delete…** to
-delete it: a deleted file is gone, not in the bin. **Default** is the
-arena the simulator comes with.
+in. Choose one to use it, with the robot back at its start. **Delete…**
+deletes the one in use: a deleted file is gone, not in the bin.
+**Default** is the arena the simulator comes with.
 
 Only the computer the simulator runs on can edit, use or delete
 arenas. A file the view saves is laid out as the example is, so a file

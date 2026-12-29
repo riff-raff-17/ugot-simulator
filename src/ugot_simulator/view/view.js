@@ -53,11 +53,11 @@ const elements = Object.fromEntries(
   ['connection', 'doing', 'move-left', 'blocked', 'time', 'position', 'heading',
     'wheels', 'distance', 'skipped-note', 'warnings', 'trail', 'clear-trail', 'beam',
     'card-labels', 'camera-section', 'camera-picture', 'no-webgl', 'scene', 'watching',
-    'edit-arena', 'edit-arena-note', 'arena-files', 'arena-file', 'use-arena',
+    'edit-arena', 'edit-arena-note', 'arena-files', 'arena-file', 'read-arena',
     'delete-arena', 'delete-arena-check', 'delete-arena-question', 'delete-arena-yes',
-    'delete-arena-no', 'arena-status', 'arena-folder', 'arena-file-buttons', 'keep-position', 'open-garage', 'toggle-panel', 'panel',
+    'delete-arena-no', 'arena-status', 'arena-file-buttons', 'keep-position', 'open-garage', 'toggle-panel', 'panel',
     'name-tag', 'robot-model', 'screen', 'sound', 'sound-name', 'sound-left',
-    'start-again', 'star-score']
+    'start-again', 'star-score', 'show-warnings', 'warnings-heading']
     .map((id) => [id, document.getElementById(id)]),
 );
 const cameraButtons = document.querySelectorAll('[data-camera]');
@@ -96,7 +96,7 @@ let driving = null;
 function start() {
   if (hasWebGL2()) {
     view = new View(elements.scene);
-    editor = new Editor(view, leaveEditing, arenaUsed);
+    editor = new Editor(view, leaveEditing);
     loadGarage();
   } else {
     elements['no-webgl'].hidden = false;
@@ -131,6 +131,11 @@ function start() {
   elements['open-garage'].addEventListener('click', startGarage);
   elements['start-again'].addEventListener('click', startAgain);
   dropMouseFocus(elements['start-again']);
+  elements['show-warnings'].addEventListener('click', () => {
+    setPanelShown(true);
+    elements['warnings-heading'].scrollIntoView();
+  });
+  dropMouseFocus(elements['show-warnings']);
   elements['toggle-panel'].addEventListener('click', () => {
     setPanelShown(elements.panel.classList.contains('closed'));
   });
@@ -222,6 +227,7 @@ function showViewButtons() {
   elements['start-again'].hidden = !showsArena() || !arenaMessage?.editing.allowed;
   elements['open-garage'].hidden = !garage || garage.open || editing;
   showStarScore();
+  showWarningCount();
   elements['toggle-panel'].hidden = !view || editing;
   driving.show();
 }
@@ -243,6 +249,15 @@ function showStarScore() {
   score.classList.toggle('done', doneS !== null);
 }
 
+// Shows how many warnings the panel lists, over the arena, as they can be
+// out of sight there.
+function showWarningCount() {
+  const count = elements.warnings.querySelectorAll('li:not(.none)').length;
+  const button = elements['show-warnings'];
+  button.hidden = count === 0 || !showsArena();
+  button.lastElementChild.textContent = count === 1 ? '1 warning' : `${count} warnings`;
+}
+
 // Slides the panel in or out; the 3D view takes its place.
 function setPanelShown(shown) {
   elements.panel.classList.toggle('closed', !shown);
@@ -257,34 +272,23 @@ function setPanelShown(shown) {
 // `null` before it arrives or where it's refused.
 let arenaFiles = null;
 
-// Whether the student has chosen in the list, and hasn't used or deleted
-// what they chose. Not whether the list has the focus: a click on Use
-// takes it away before the click counts.
-let arenaChosen = false;
+// What the student has chosen in the list, as its option's value, while the
+// simulator is being asked to use it; otherwise `null`.
+let arenaAsked = null;
 
-// The name of the arena file in use, as the page last heard: `null` for
-// the default arena, `undefined` before it hears.
-let arenaInUse;
-
-// Takes the name of the arena file in use. A choice made in the list
-// before another came into use is dropped; one made after it is kept,
-// however late the list of files, or another word of the same file, comes.
-function arenaUsed(name) {
-  if (name === arenaInUse) return;
-  arenaInUse = name;
-  arenaChosen = false;
-}
+// How many times `refreshArenaFiles` has asked for the listing.
+let listingsAsked = 0;
 
 function listenToArenaFiles() {
   const select = elements['arena-file'];
   // The files may have changed on disk since the list was filled.
   select.addEventListener('focus', refreshArenaFiles);
   window.addEventListener('focus', refreshArenaFiles);
-  select.addEventListener('change', () => {
-    arenaChosen = true;
-    showArenaFileButtons();
+  select.addEventListener('change', useArena);
+  elements['read-arena'].addEventListener('click', async () => {
+    await changeArenaFile('use', `Read ${select.value} again.`);
+    await refreshArenaFiles();
   });
-  elements['use-arena'].addEventListener('click', () => changeArenaFile('use'));
   elements['delete-arena'].addEventListener('click', () => {
     elements['delete-arena-question'].textContent =
       `Delete ${select.value} from ${arenaFiles.folder}? This can't be undone.`;
@@ -292,56 +296,69 @@ function listenToArenaFiles() {
     // Below the buttons, which can be the last thing scrolled into view.
     elements['delete-arena-check'].scrollIntoView({ block: 'nearest' });
   });
-  elements['delete-arena-yes'].addEventListener('click', () => changeArenaFile('delete'));
+  elements['delete-arena-yes'].addEventListener('click', async () => {
+    await changeArenaFile('delete', `Deleted ${select.value}.`);
+    await refreshArenaFiles();
+  });
   elements['delete-arena-no'].addEventListener('click', () => {
     elements['delete-arena-check'].hidden = true;
   });
 }
 
-// Lists the arena files, choosing the one in use, or keeping what the
-// student chose (`arenaChosen`); hides the list where the server refuses
-// it, on another computer.
+// Lists the arena files, choosing the one in use, or the one being asked
+// for (`arenaAsked`); hides the list where the server refuses it, on
+// another computer. A listing that comes after a later one was asked for
+// is dropped, as it can name an arena no longer in use.
 async function refreshArenaFiles() {
+  listingsAsked += 1;
+  const asked = listingsAsked;
+  let listing;
   try {
     const response = await fetch('arenas');
     if (!response.ok) throw new Error(response.statusText);
-    arenaFiles = await response.json();
+    listing = await response.json();
   } catch {
-    arenaFiles = null;
+    listing = null;
   }
+  if (asked !== listingsAsked) return;
+  arenaFiles = listing;
   elements['arena-file'].hidden = !arenaFiles;
   elements['arena-files'].hidden = !arenaFiles;
   if (!arenaFiles) return;
-  elements['arena-folder'].textContent = `Saved in ${arenaFiles.folder}`;
   const select = elements['arena-file'];
-  const chosen = select.value;
+  const shown = select.value;
+  select.title = `Arena files are saved in ${arenaFiles.folder}`;
   select.replaceChildren(
     new Option('Default', ''),
     ...arenaFiles.files.map((file) => new Option(file, file)),
   );
-  // Until its file is gone.
-  arenaChosen &&= chosen === '' || arenaFiles.files.includes(chosen);
-  select.value = arenaChosen ? chosen : (arenaFiles.current ?? '');
+  select.value = arenaAsked ?? arenaFiles.current ?? '';
+  // Its question names the file.
+  if (select.value !== shown) elements['delete-arena-check'].hidden = true;
   showArenaFileButtons();
 }
 
-// Shows what can be done with the arena chosen. For the file in use, Use
-// reads it again, as after changing it by hand, and says so; for the
-// default arena in use, there's nothing to do.
+// Shows what can be done with the arena file chosen: nothing with the
+// default arena.
 function showArenaFileButtons() {
-  const chosen = elements['arena-file'].value;
-  const inUse = Boolean(arenaFiles) && chosen === (arenaFiles.current ?? '');
-  elements['use-arena'].textContent = inUse && chosen !== '' ? 'Read again' : 'Use';
-  elements['use-arena'].disabled = inUse && chosen === '';
-  elements['delete-arena'].disabled = chosen === '';
-  elements['arena-file-buttons'].hidden = inUse && chosen === '';
-  elements['arena-folder'].hidden = chosen === '';
-  elements['delete-arena-check'].hidden = true;
+  elements['arena-file-buttons'].hidden = elements['arena-file'].value === '';
 }
 
-// Has the simulator use, or delete, the chosen arena file: `action` is
-// 'use' or 'delete'.
-async function changeArenaFile(action) {
+// Has the simulator use the arena just chosen in the list. If it can't, as
+// when the file has a mistake, the list goes back to the one in use.
+async function useArena() {
+  const chosen = elements['arena-file'].value;
+  arenaAsked = chosen;
+  showArenaFileButtons();
+  await changeArenaFile('use', '');
+  // Unless another has been chosen since.
+  if (arenaAsked === chosen) arenaAsked = null;
+  await refreshArenaFiles();
+}
+
+// Has the simulator use, or delete, the chosen arena file, then says
+// `done`, or why it couldn't: `action` is 'use' or 'delete'.
+async function changeArenaFile(action, done) {
   const file = elements['arena-file'].value || null;
   const status = elements['arena-status'];
   elements['delete-arena-check'].hidden = true;
@@ -352,17 +369,12 @@ async function changeArenaFile(action) {
       body: JSON.stringify({ file }),
     });
     const answer = await response.json();
-    status.textContent = !response.ok ? answer.error
-      : action === 'use' ? `Using ${file ?? 'the default arena'}.`
-        : `Deleted ${file}.`;
+    status.textContent = response.ok ? done : answer.error;
     status.classList.toggle('failed', !response.ok);
-    if (response.ok) arenaUsed(answer.name);
   } catch {
     status.textContent = 'Can\'t reach the simulator. Is it running?';
     status.classList.add('failed');
   }
-  arenaChosen = false;
-  await refreshArenaFiles();
 }
 
 // Has the simulator leave the robot where it is when a program starts,
@@ -564,7 +576,6 @@ function onArena(message) {
   // The stream sends one each time it connects, as when the simulator
   // is back.
   editor?.checkAgainIfFailed();
-  arenaUsed(message.file.name);
   refreshArenaFiles();
 }
 
@@ -590,6 +601,7 @@ function onProgram() {
 function clearWarnings() {
   elements.warnings.replaceChildren(noneYet());
   elements['skipped-note'].hidden = true;
+  showWarningCount();
 }
 
 function onWarning({ message, from_program: fromProgram }) {
@@ -599,6 +611,7 @@ function onWarning({ message, from_program: fromProgram }) {
   elements.warnings.append(item);
   // The note explains the warnings programs draw.
   if (fromProgram) elements['skipped-note'].hidden = false;
+  showWarningCount();
 }
 
 function onState(state) {
