@@ -24,6 +24,7 @@ import logging
 import math
 import os
 import random
+import threading
 import time
 from dataclasses import replace
 
@@ -1218,6 +1219,36 @@ def test_warnings_are_listed_until_a_program_starts(page: Page, served):
         logger.removeHandler(warning_log)
 
 
+def test_button_over_the_view_counts_the_warnings_and_shows_them(page: Page, served):
+    *_, warning_log = served
+    button = page.locator("#show-warnings")
+    logger = logging.getLogger("test_view_page")
+    logger.addHandler(warning_log)
+    # Too short to show the warnings without scrolling.
+    page.set_viewport_size({"width": PAGE_SIZE["width"], "height": 400})
+    try:
+        expect(button).to_be_hidden()
+        logger.warning("one", extra={"from_program": True})
+        expect(button).to_have_text("1 warning")
+        logger.warning("two", extra={"from_program": True})
+        expect(button).to_have_text("2 warnings")
+
+        page.locator("#toggle-panel").click()
+        expect(page.locator("#panel")).to_be_hidden()
+        button.click()
+        expect(page.locator("#warnings li").first).to_be_in_viewport()
+
+        start_editing(page)
+        expect(button).to_be_hidden()
+        page.locator("#editor-done").click()
+        expect(button).to_be_visible()
+
+        warning_log.program_started()
+        expect(button).to_be_hidden()
+    finally:
+        logger.removeHandler(warning_log)
+
+
 def test_many_warnings_scroll_in_a_box_of_their_own(page: Page, served):
     *_, warning_log = served
     logger = logging.getLogger("test_view_page")
@@ -1339,12 +1370,10 @@ def on_page(page: Page, arena: Arena, x_cm: float, y_cm: float) -> tuple[float, 
 
 
 def use_arena_file(page: Page, name: str) -> None:
-    """Uses the arena file `name` from the page's list, and waits until
-    the page has its arena, which can be after it says it's in use.
+    """Chooses the arena file `name` in the page's list, which uses it, and
+    waits until the page has its arena.
     """
     page.locator("#arena-file").select_option(name)
-    page.locator("#use-arena").click()
-    expect(page.locator("#arena-status")).to_contain_text(f"Using {name}")
     page.wait_for_function(
         "(name) => window.arenaFileSent === name", arg=name, timeout=TIMEOUT_S * 1000
     )
@@ -2960,7 +2989,8 @@ def test_arena_files_are_used_saved_as_and_deleted_from_the_page(
     expect(choice.locator("option")).to_have_text(
         ["Default", "other.json", "small.json"]
     )
-    expect(page.locator("#arena-folder")).to_have_text(f"Saved in {tmp_path}")
+    expect(choice).to_have_attribute("title", f"Arena files are saved in {tmp_path}")
+    expect(page.locator("#delete-arena")).to_be_hidden()
 
     use_arena_file(page, "small.json")
     assert simulation.arena.width_cm == 310
@@ -2973,66 +3003,120 @@ def test_arena_files_are_used_saved_as_and_deleted_from_the_page(
     assert load_arena(tmp_path / "copy.json")[1] == small
     page.locator("#editor-done").click()
 
-    choice.select_option("other.json")
+    expect(choice).to_have_value("copy.json")
+
+    use_arena_file(page, "other.json")
     page.locator("#delete-arena").click()
     expect(page.locator("#delete-arena-question")).to_contain_text("Delete other.json")
     page.locator("#delete-arena-yes").click()
     expect(status).to_have_text("Deleted other.json.")
     assert not (tmp_path / "other.json").exists()
-    expect(choice).to_have_value("copy.json")
-    expect(page.locator("#delete-arena")).to_be_enabled()
-    page.locator("#delete-arena").click()
-    page.locator("#delete-arena-yes").click()
     # Back to the default arena, which can't be deleted.
     expect(choice).to_have_value("")
-    expect(page.locator("#delete-arena")).to_be_disabled()
+    expect(page.locator("#delete-arena")).to_be_hidden()
     assert simulation.arena == default_arena()
 
 
-def test_arena_chosen_stays_chosen_when_use_is_the_click_back_to_the_window(
-    page: Page, served, tmp_path
-):
-    for name in ("chosen.json", "other.json"):
-        (tmp_path / name).write_text(json.dumps(default_arena_json()), encoding="utf-8")
-    choice = page.locator("#arena-file")
-    choice.focus()
-    expect(choice.locator("option")).to_have_count(3)
-    use_arena_file(page, "other.json")
-    choice.select_option("chosen.json")
-    # Shows when the page has listed the files again.
-    (tmp_path / "new.json").write_text(
-        json.dumps(default_arena_json()), encoding="utf-8"
+def test_arena_file_changed_by_hand_is_read_again(page: Page, served, tmp_path):
+    _, simulation, *_ = served
+    file = tmp_path / "mine.json"
+    file.write_text(json.dumps(default_arena_json()), encoding="utf-8")
+    page.locator("#arena-file").focus()
+    use_arena_file(page, "mine.json")
+    file.write_text(
+        json.dumps(default_arena_json() | {"width_cm": 310}), encoding="utf-8"
     )
-
-    # The press gives the window the focus, and the button; the list comes
-    # before the button is let go.
-    page.locator("#use-arena").hover()
-    page.mouse.down()
-    page.evaluate("window.dispatchEvent(new Event('focus'))")
-    expect(choice.locator("option")).to_have_count(4)
-    expect(choice).to_have_value("chosen.json")
-    page.mouse.up()
-    expect(page.locator("#arena-status")).to_have_text("Using chosen.json.")
+    page.locator("#read-arena").click()
+    expect(page.locator("#arena-status")).to_have_text("Read mine.json again.")
+    assert simulation.arena.width_cm == 310
 
 
-def test_arena_saved_as_a_new_file_replaces_one_chosen_but_not_used(
-    page: Page, served, tmp_path
+def test_choosing_an_arena_file_with_a_mistake_says_so_and_goes_back(
+    browser: Browser, served, tmp_path
 ):
-    for name in ("chosen.json", "other.json"):
+    server, *_ = served
+    for name, width_cm in (("good.json", 310), ("broken.json", -5)):
+        (tmp_path / name).write_text(
+            json.dumps(default_arena_json() | {"width_cm": width_cm}), encoding="utf-8"
+        )
+    # Not `page`, which fails a test whose page has a request refused.
+    page = browser.new_page(viewport=PAGE_SIZE)
+    page.add_init_script(_KEEP_SENT)
+    page.goto(f"http://127.0.0.1:{server.port}/")
+    choice = page.locator("#arena-file")
+    status = page.locator("#arena-status")
+    use_arena_file(page, "good.json")
+    choice.select_option("broken.json")
+    expect(status).to_have_class("note failed")
+    expect(status).to_contain_text("width_cm")
+    expect(choice).to_have_value("good.json")
+
+    # What went wrong goes once another is used.
+    choice.select_option("")
+    expect(status).to_be_empty()
+    expect(choice).to_have_value("")
+    page.close()
+
+
+@pytest.mark.parametrize("late", ["the list", "the arena"])
+def test_arena_chosen_before_the_page_hears_of_the_one_saved_is_used(
+    page: Page, served, tmp_path, monkeypatch, late
+):
+    for name in ("used.json", "other.json"):
         (tmp_path / name).write_text(json.dumps(default_arena_json()), encoding="utf-8")
     choice = page.locator("#arena-file")
     choice.focus()
     expect(choice.locator("option")).to_have_count(3)
-    use_arena_file(page, "other.json")
-    choice.select_option("chosen.json")
+    use_arena_file(page, "used.json")
 
     start_editing(page)
     page.locator("#editor-save-as").click()
     page.locator("#editor-name").fill("copy")
+    arrives = threading.Event()
+    held = []
+    if late == "the list":
+
+        def hold(route) -> None:
+            if arrives.is_set():
+                route.continue_()
+            else:
+                # As it is now, given to the page later.
+                held.append((route, route.fetch()))
+
+        page.route("**/arenas", hold)
+    else:
+        send = view_server._Handler._send
+
+        def send_late(handler, event: str, data: dict) -> None:
+            if event == "arena":
+                arrives.wait(TIMEOUT_S)
+            send(handler, event, data)
+
+        monkeypatch.setattr(view_server._Handler, "_send", send_late)
     page.locator("#editor-save-new").click()
     expect(page.locator("#editor-save-status")).to_contain_text("Saved to copy.json")
     page.locator("#editor-done").click()
-    expect(choice).to_have_value("copy.json")
+    if late == "the list":
+        # Asked for as the page hears of the arena.
+        page.wait_for_function(
+            "window.arenaFileSent === 'copy.json'", timeout=TIMEOUT_S * 1000
+        )
+        page.evaluate(_TWO_FRAMES)
+        assert held
+        arrives.set()
+    choice.select_option("other.json")
+    arrives.set()
+    page.wait_for_function(
+        "window.arenaFileSent === 'other.json'", timeout=TIMEOUT_S * 1000
+    )
+    expect(choice.locator("option")).to_have_text(
+        ["Default", "copy.json", "other.json", "used.json"]
+    )
+    for route, listing in held:
+        with page.expect_event("requestfinished"):
+            route.fulfill(response=listing)
+    page.evaluate(_TWO_FRAMES)
+    expect(choice).to_have_value("other.json")
 
 
 # looks.js's `STORAGE_KEY`: where it keeps the robot's look, in
@@ -3327,6 +3411,36 @@ def test_props_are_drawn_in_the_jaws_and_where_theyre_put_down(page: Page, serve
     assert all(
         (x, y) == pytest.approx(tuple(in_jaws[:2]), abs=0.1) for x, y, *_ in drawn
     )
+
+
+@pytest.mark.parametrize("size", [(720, 820), (800, 500), (1600, 500)])
+@pytest.mark.parametrize("arena_cm", [(200, 200), (400, 100), (100, 400)])
+def test_orbit_camera_sees_the_whole_arena_in_any_window(
+    page: Page, served, size, arena_cm
+):
+    _, simulation, *_ = served
+    width_cm, depth_cm = arena_cm
+    simulation.use_arena(
+        Arena(width_cm, depth_cm, 15, (), Pose(width_cm / 2, depth_cm / 2, 0))
+    )
+    expect(page.locator("#position")).to_have_text(
+        readings(simulation.snapshot())["#position"]
+    )
+    # After the arena came, as when a student makes the window narrower.
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    page.add_style_tag(content="#scene > :not(canvas) { visibility: hidden; }")
+    page.evaluate(_TWO_FRAMES)
+
+    picture = scene_picture(page)
+    width, height = picture.size
+    # All but the walls and what's in them: the ground is nearly the sky's
+    # colour.
+    empty = Image.new("RGB", picture.size, picture.getpixel((0, 0)))
+    differs = ImageChops.difference(picture, empty).convert("L")
+    left, top, right, bottom = differs.point(lambda by: 255 * (by > 30)).getbbox()
+    assert left > 0 and top > 0 and right < width and bottom < height
+    # As large as fits, one way or the other.
+    assert right - left > 0.85 * width or bottom > 0.9 * height
 
 
 def with_stars(*stars: Star) -> Arena:

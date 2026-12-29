@@ -33,6 +33,11 @@ const MAX_STATES = 400;
 const CAMERA_STILL_CM = 0.001;
 const CAMERA_STILL_RAD = 0.00001;
 
+// Which way the orbit camera sees the arena from at first, from its
+// middle; and the share of the 3D view the arena may take up.
+const ORBIT_FROM = new THREE.Vector3(0, 0.75, 0.85).normalize();
+const ORBIT_SHARE = 0.95;
+
 // Where the follow camera sits, in cm from the robot, and how fast it
 // catches up, per second.
 const FOLLOW_BEHIND_CM = 45;
@@ -48,11 +53,11 @@ const elements = Object.fromEntries(
   ['connection', 'doing', 'move-left', 'blocked', 'time', 'position', 'heading',
     'wheels', 'distance', 'skipped-note', 'warnings', 'trail', 'clear-trail', 'beam',
     'card-labels', 'camera-section', 'camera-picture', 'no-webgl', 'scene', 'watching',
-    'edit-arena', 'edit-arena-note', 'arena-files', 'arena-file', 'use-arena',
+    'edit-arena', 'edit-arena-note', 'arena-files', 'arena-file', 'read-arena',
     'delete-arena', 'delete-arena-check', 'delete-arena-question', 'delete-arena-yes',
-    'delete-arena-no', 'arena-status', 'arena-folder', 'arena-file-buttons', 'keep-position', 'open-garage', 'toggle-panel', 'panel',
+    'delete-arena-no', 'arena-status', 'arena-file-buttons', 'keep-position', 'open-garage', 'toggle-panel', 'panel',
     'name-tag', 'robot-model', 'screen', 'sound', 'sound-name', 'sound-left',
-    'start-again', 'star-score']
+    'start-again', 'star-score', 'show-warnings', 'warnings-heading']
     .map((id) => [id, document.getElementById(id)]),
 );
 const cameraButtons = document.querySelectorAll('[data-camera]');
@@ -126,6 +131,11 @@ function start() {
   elements['open-garage'].addEventListener('click', startGarage);
   elements['start-again'].addEventListener('click', startAgain);
   dropMouseFocus(elements['start-again']);
+  elements['show-warnings'].addEventListener('click', () => {
+    setPanelShown(true);
+    elements['warnings-heading'].scrollIntoView();
+  });
+  dropMouseFocus(elements['show-warnings']);
   elements['toggle-panel'].addEventListener('click', () => {
     setPanelShown(elements.panel.classList.contains('closed'));
   });
@@ -217,6 +227,7 @@ function showViewButtons() {
   elements['start-again'].hidden = !showsArena() || !arenaMessage?.editing.allowed;
   elements['open-garage'].hidden = !garage || garage.open || editing;
   showStarScore();
+  showWarningCount();
   elements['toggle-panel'].hidden = !view || editing;
   driving.show();
 }
@@ -238,6 +249,15 @@ function showStarScore() {
   score.classList.toggle('done', doneS !== null);
 }
 
+// Shows how many warnings the panel lists, over the arena, as they can be
+// out of sight there.
+function showWarningCount() {
+  const count = elements.warnings.querySelectorAll('li:not(.none)').length;
+  const button = elements['show-warnings'];
+  button.hidden = count === 0 || !showsArena();
+  button.lastElementChild.textContent = count === 1 ? '1 warning' : `${count} warnings`;
+}
+
 // Slides the panel in or out; the 3D view takes its place.
 function setPanelShown(shown) {
   elements.panel.classList.toggle('closed', !shown);
@@ -252,21 +272,23 @@ function setPanelShown(shown) {
 // `null` before it arrives or where it's refused.
 let arenaFiles = null;
 
-// Whether the student has chosen in the list, and hasn't used or deleted
-// what they chose. Not whether the list has the focus: a click on Use
-// takes it away before the click counts.
-let arenaChosen = false;
+// What the student has chosen in the list, as its option's value, while the
+// simulator is being asked to use it; otherwise `null`.
+let arenaAsked = null;
+
+// How many times `refreshArenaFiles` has asked for the listing.
+let listingsAsked = 0;
 
 function listenToArenaFiles() {
   const select = elements['arena-file'];
   // The files may have changed on disk since the list was filled.
   select.addEventListener('focus', refreshArenaFiles);
   window.addEventListener('focus', refreshArenaFiles);
-  select.addEventListener('change', () => {
-    arenaChosen = true;
-    showArenaFileButtons();
+  select.addEventListener('change', useArena);
+  elements['read-arena'].addEventListener('click', async () => {
+    await changeArenaFile('use', `Read ${select.value} again.`);
+    await refreshArenaFiles();
   });
-  elements['use-arena'].addEventListener('click', () => changeArenaFile('use'));
   elements['delete-arena'].addEventListener('click', () => {
     elements['delete-arena-question'].textContent =
       `Delete ${select.value} from ${arenaFiles.folder}? This can't be undone.`;
@@ -274,60 +296,69 @@ function listenToArenaFiles() {
     // Below the buttons, which can be the last thing scrolled into view.
     elements['delete-arena-check'].scrollIntoView({ block: 'nearest' });
   });
-  elements['delete-arena-yes'].addEventListener('click', () => changeArenaFile('delete'));
+  elements['delete-arena-yes'].addEventListener('click', async () => {
+    await changeArenaFile('delete', `Deleted ${select.value}.`);
+    await refreshArenaFiles();
+  });
   elements['delete-arena-no'].addEventListener('click', () => {
     elements['delete-arena-check'].hidden = true;
   });
 }
 
-// Lists the arena files, choosing the one in use, or keeping what the
-// student chose (`arenaChosen`); hides the list where the server refuses
-// it, on another computer.
+// Lists the arena files, choosing the one in use, or the one being asked
+// for (`arenaAsked`); hides the list where the server refuses it, on
+// another computer. A listing that comes after a later one was asked for
+// is dropped, as it can name an arena no longer in use.
 async function refreshArenaFiles() {
-  let usedBefore;
+  listingsAsked += 1;
+  const asked = listingsAsked;
+  let listing;
   try {
     const response = await fetch('arenas');
     if (!response.ok) throw new Error(response.statusText);
-    const listing = await response.json();
-    usedBefore = arenaFiles?.current;
-    arenaFiles = listing;
+    listing = await response.json();
   } catch {
-    arenaFiles = null;
+    listing = null;
   }
+  if (asked !== listingsAsked) return;
+  arenaFiles = listing;
   elements['arena-file'].hidden = !arenaFiles;
   elements['arena-files'].hidden = !arenaFiles;
   if (!arenaFiles) return;
-  elements['arena-folder'].textContent = `Saved in ${arenaFiles.folder}`;
   const select = elements['arena-file'];
-  const chosen = select.value;
+  const shown = select.value;
+  select.title = `Arena files are saved in ${arenaFiles.folder}`;
   select.replaceChildren(
     new Option('Default', ''),
     ...arenaFiles.files.map((file) => new Option(file, file)),
   );
-  // Until its file is gone, or another arena is used, as after Save as.
-  arenaChosen &&= arenaFiles.current === usedBefore
-    && (chosen === '' || arenaFiles.files.includes(chosen));
-  select.value = arenaChosen ? chosen : (arenaFiles.current ?? '');
+  select.value = arenaAsked ?? arenaFiles.current ?? '';
+  // Its question names the file.
+  if (select.value !== shown) elements['delete-arena-check'].hidden = true;
   showArenaFileButtons();
 }
 
-// Shows what can be done with the arena chosen. For the file in use, Use
-// reads it again, as after changing it by hand, and says so; for the
-// default arena in use, there's nothing to do.
+// Shows what can be done with the arena file chosen: nothing with the
+// default arena.
 function showArenaFileButtons() {
-  const chosen = elements['arena-file'].value;
-  const inUse = Boolean(arenaFiles) && chosen === (arenaFiles.current ?? '');
-  elements['use-arena'].textContent = inUse && chosen !== '' ? 'Read again' : 'Use';
-  elements['use-arena'].disabled = inUse && chosen === '';
-  elements['delete-arena'].disabled = chosen === '';
-  elements['arena-file-buttons'].hidden = inUse && chosen === '';
-  elements['arena-folder'].hidden = chosen === '';
-  elements['delete-arena-check'].hidden = true;
+  elements['arena-file-buttons'].hidden = elements['arena-file'].value === '';
 }
 
-// Has the simulator use, or delete, the chosen arena file: `action` is
-// 'use' or 'delete'.
-async function changeArenaFile(action) {
+// Has the simulator use the arena just chosen in the list. If it can't, as
+// when the file has a mistake, the list goes back to the one in use.
+async function useArena() {
+  const chosen = elements['arena-file'].value;
+  arenaAsked = chosen;
+  showArenaFileButtons();
+  await changeArenaFile('use', '');
+  // Unless another has been chosen since.
+  if (arenaAsked === chosen) arenaAsked = null;
+  await refreshArenaFiles();
+}
+
+// Has the simulator use, or delete, the chosen arena file, then says
+// `done`, or why it couldn't: `action` is 'use' or 'delete'.
+async function changeArenaFile(action, done) {
   const file = elements['arena-file'].value || null;
   const status = elements['arena-status'];
   elements['delete-arena-check'].hidden = true;
@@ -338,16 +369,12 @@ async function changeArenaFile(action) {
       body: JSON.stringify({ file }),
     });
     const answer = await response.json();
-    status.textContent = !response.ok ? answer.error
-      : action === 'use' ? `Using ${file ?? 'the default arena'}.`
-        : `Deleted ${file}.`;
+    status.textContent = response.ok ? done : answer.error;
     status.classList.toggle('failed', !response.ok);
   } catch {
     status.textContent = 'Can\'t reach the simulator. Is it running?';
     status.classList.add('failed');
   }
-  arenaChosen = false;
-  await refreshArenaFiles();
 }
 
 // Has the simulator leave the robot where it is when a program starts,
@@ -574,6 +601,7 @@ function onProgram() {
 function clearWarnings() {
   elements.warnings.replaceChildren(noneYet());
   elements['skipped-note'].hidden = true;
+  showWarningCount();
 }
 
 function onWarning({ message, from_program: fromProgram }) {
@@ -583,6 +611,7 @@ function onWarning({ message, from_program: fromProgram }) {
   elements.warnings.append(item);
   // The note explains the warnings programs draw.
   if (fromProgram) elements['skipped-note'].hidden = false;
+  showWarningCount();
 }
 
 function onState(state) {
@@ -840,6 +869,12 @@ class View {
     this._orbitControls.enableDamping = true;
     // Never below the mat.
     this._orbitControls.maxPolarAngle = 0.48 * Math.PI;
+    // Whether the student has moved the orbit camera since the arena
+    // came, which `_frameOrbit` then leaves alone.
+    this._orbitMoved = false;
+    this._orbitControls.addEventListener('start', () => {
+      this._orbitMoved = true;
+    });
 
     // Looks straight down, with the arena's +y up the screen.
     this._topCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 5000);
@@ -911,15 +946,16 @@ class View {
 
     // A reconnection to the same arena keeps the cameras and the trail.
     const arenaJson = JSON.stringify(arena);
-    if (arenaJson === this._arenaJson) return;
+    if (arenaJson === this._arenaJson) {
+      // Framed for the editor's draft, if resized while editing.
+      this._frameOrbit();
+      return;
+    }
     this._arenaJson = arenaJson;
     this.trail.clear();
 
     const size = Math.max(arena.width_cm, arena.depth_cm);
-    this._orbitCamera.position.set(0, 0.75 * size, 0.85 * size);
-    this._orbitControls.target.set(0, 0, 0);
-    this._orbitControls.maxDistance = 4 * size;
-    this._orbitControls.update();
+    this._orbitMoved = false;
     this._topCamera.position.set(0, 2 * size, 0);
     this._topCamera.zoom = 1;
     this._topControls.target.set(0, 0, 0);
@@ -1358,6 +1394,41 @@ class View {
       camera.updateProjectionMatrix();
     }
     this._frameTop();
+    this._frameOrbit();
+  }
+
+  // Has the orbit camera see the whole arena and its walls, as large as
+  // fits, unless the student has moved it.
+  _frameOrbit() {
+    if (!this._arena || this._orbitMoved) return;
+    const { width_cm: widthCm, depth_cm: depthCm, wall_height_cm: wallCm } = this._arena;
+    const camera = this._orbitCamera;
+    camera.position.copy(ORBIT_FROM);
+    camera.lookAt(0, 0, 0);
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+    // How far to a side the camera sees, for each cm ahead of it.
+    const upShare = ORBIT_SHARE * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    const rightShare = upShare * camera.aspect;
+    // Far enough for each corner of the walls, at the floor and the top.
+    let distanceCm = 0;
+    for (const x of [-widthCm / 2, widthCm / 2]) {
+      for (const z of [-depthCm / 2, depthCm / 2]) {
+        for (const y of [0, wallCm]) {
+          const corner = new THREE.Vector3(x, y, z);
+          const aside = Math.max(
+            Math.abs(corner.dot(right)) / rightShare,
+            Math.abs(corner.dot(up)) / upShare,
+          );
+          distanceCm = Math.max(distanceCm, corner.dot(ORBIT_FROM) + aside);
+        }
+      }
+    }
+    this._orbitControls.target.set(0, 0, 0);
+    // The student can zoom out at least as far as this.
+    this._orbitControls.maxDistance = Math.max(distanceCm, 4 * Math.max(widthCm, depthCm));
+    camera.position.copy(ORBIT_FROM).multiplyScalar(distanceCm);
+    this._orbitControls.update();
   }
 
   // Has the top camera see the arena and its walls, with a margin, as
