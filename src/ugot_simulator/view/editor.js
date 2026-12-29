@@ -78,12 +78,12 @@ const GROUPED = ['obstacles', 'props', 'cards', 'stars', 'tracks', 'start'];
 const LISTS = ['obstacles', 'props', 'tracks', 'cards', 'stars'];
 
 const COLOURS = {
-  selected: '#2f80ed',
+  selected: '#1f6fd6',
   problem: '#d93025',
   point: '#ffffff',
   pointEdge: '#1f2933',
   start: '#14b8a6',
-  preview: 'rgba(47, 128, 237, 0.8)',
+  preview: 'rgba(31, 111, 214, 0.8)',
   label: 'rgba(31, 41, 51, 0.85)',
   tile: '#ffffff',
   tileEdge: '#8a94a0',
@@ -413,13 +413,11 @@ export function spreadTiles(wanted, bounds) {
   return middles;
 }
 
-// The editing mode. Calls `onStop` once it has stopped, and `onSaved`
-// with the file's name once the simulator has saved the arena and uses it.
+// The editing mode. Calls `onStop` once it has stopped.
 export class Editor {
-  constructor(view, onStop, onSaved) {
+  constructor(view, onStop) {
     this._view = view;
     this._onStop = onStop;
-    this._onSaved = onSaved;
     this._elements = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)]));
     this._overlay = this._elements['editor-overlay'];
     this._chooser = new CardChooser(document.getElementById('card-chooser'));
@@ -1482,7 +1480,6 @@ export class Editor {
         this._savedJson = sent;
         this._base = value;
         this._fileName = answer.name;
-        this._onSaved(answer.name);
         this._savingAs = false;
         this._elements['editor-name'].value = '';
         this._showStatus(`Saved to ${answer.name}. The simulator now uses this arena, `
@@ -2854,7 +2851,7 @@ export class Editor {
     if (gesture?.marquee && gesture.dragged) {
       const [x0, y0] = at(Math.min(gesture.start[0], p[0]), Math.max(gesture.start[1], p[1]));
       const [x1, y1] = at(Math.max(gesture.start[0], p[0]), Math.min(gesture.start[1], p[1]));
-      context.fillStyle = 'rgba(47, 128, 237, 0.08)';
+      context.fillStyle = 'rgba(31, 111, 214, 0.08)';
       context.fillRect(x0, y0, x1 - x0, y1 - y0);
       context.strokeRect(x0, y0, x1 - x0, y1 - y0);
     } else if (this._tool === 'box' && gesture?.dragged) {
