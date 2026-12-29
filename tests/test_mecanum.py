@@ -586,6 +586,10 @@ def test_stopping_one_motor_leaves_the_arm_turning(simulator):
         ("mechanical_move_axis", (0, 0, 0, 20)),
         ("mechanical_clamp_release", ()),
         ("mechanical_get_clamp_status", ()),
+        ("turn_servo_angle", (51, 0, 20)),
+        ("turn_servo_speed", (52, 5)),
+        ("read_servo_angle", (53,)),
+        ("stop_servo", ([51, 52, 53],)),
     ],
 )
 def test_arm_of_a_robot_with_none_says_how_to_give_it_one(
@@ -600,6 +604,104 @@ def test_arm_of_a_robot_with_none_says_how_to_give_it_one(
     assert warning.from_program
     assert simulation.snapshot().arm_deg == ARM_UPRIGHT
     assert simulation.clamp_closes()
+
+
+def test_reset_folds_the_arm_and_leaves_the_clamp_open(simulator, caplog):
+    simulation, got = simulator(model="engineer")
+    got.mechanical_clamp_release()
+    got.mechanical_arms_restory()
+    assert simulation.snapshot().arm_deg != (0, -51, 50)
+    wait_for_arm(simulation, (0, -51, 50))
+    assert not simulation.clamp_closes()
+    assert not [r for r in caplog.records if r.levelno == logging.WARNING]
+
+
+@pytest.mark.parametrize(
+    "r_cm, h_cm, joint2, joint3",
+    [
+        (20, 10, 7, 49),
+        (20, 7, -17, 71),
+        (20, 5, -30, 80),
+        (18, 7, -25, 89),
+        (18, 10, -3, 70),
+        (16, 12, 9, 69),
+        (14, 14, 24, 61),
+        (10, 17, 56, 37),
+        (22, 5, -18, 58),
+        (22, 7, -5, 46),
+        (21, 10, 13, 34),
+    ],
+)
+def test_move_axis_turns_the_joints_as_the_robot_read_them(
+    simulator, r_cm, h_cm, joint2, joint3
+):
+    """The readings `docs/robot-behaviour.md › Positions` rests on, whose
+    servos read to a degree.
+    """
+    simulation, got = simulator(model="engineer")
+    got.mechanical_move_axis(r_cm, h_cm, 0.5, 20)
+    time.sleep(0.05)
+    arm_deg = simulation.snapshot().arm_deg
+    assert arm_deg == pytest.approx((math.degrees(0.5), joint2, joint3), abs=2)
+
+
+@pytest.mark.parametrize("r_cm, h_cm", [(22, 10), (24.9, 18.2), (15, 10)])
+def test_move_axis_out_of_reach_leaves_the_arm_still_and_says_so(
+    simulator, caplog, r_cm, h_cm
+):
+    simulation, got = simulator(model="engineer")
+    got.mechanical_move_axis(r_cm, h_cm, 0, 20)
+    time.sleep(0.05)
+    assert simulation.snapshot().arm_deg == ARM_UPRIGHT
+    [warning] = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert f"can't reach r {r_cm:g}, h {h_cm:g}" in warning.getMessage()
+
+
+def test_servos_turn_and_read_their_joints_in_their_own_angles(simulator, caplog):
+    simulation, got = simulator(model="engineer")
+    assert got.read_servo_angle([51, 52, 53]) == {"51": 90, "52": -170, "53": 0}
+    got.turn_servo_angle(51, 75, 20)
+    got.turn_servo_angle(52, -135, 20)
+    got.turn_servo_angle(53, -45, 20)
+    wait_for_arm(simulation, (15, 55, -45))
+    assert got.read_servo_angle(52) == {"52": -135}
+    # Past the end of joint 1's range, it stops there.
+    got.turn_servo_angle(51, -10, 20)
+    wait_for_arm(simulation, (90, 55, -45))
+    assert not [r for r in caplog.records if r.levelno == logging.WARNING]
+
+
+def test_reading_a_servos_angle_stops_its_joint_alone(simulator):
+    simulation, got = simulator(model="engineer")
+    got.mechanical_joint_control(90, 0, 30, 1000)
+    [angle] = got.read_servo_angle(51).values()
+    wait_for_arm(simulation, (simulation.snapshot().arm_deg.joint1, 0, 30))
+    stopped = simulation.snapshot().arm_deg.joint1
+    assert stopped < 90
+    assert angle == round(90 - stopped)
+
+
+def test_servo_speed_turns_its_joint_until_stopped_or_at_the_end(simulator):
+    simulation, got = simulator(model="engineer")
+    # The simulation's clock, as `Simulation` says.
+    before = time.perf_counter()
+    got.turn_servo_speed([51, 53], 20)
+    started = time.perf_counter()
+    time.sleep(0.2)
+    stopping = time.perf_counter()
+    got.stop_servo([51, 53])
+    after = time.perf_counter()
+    turned = simulation.snapshot().arm_deg
+    # 20 RPM is 120° a second. The column's servo counts the other way.
+    least = min(120 * (stopping - started), 90)
+    most = 120 * (after - before)
+    assert least <= turned.joint3 <= most
+    assert least <= -turned.joint1 <= most
+    time.sleep(0.05)
+    assert simulation.snapshot().arm_deg == turned
+
+    got.turn_servo_speed(53, 100)
+    wait_for_arm(simulation, (turned.joint1, 90, 90))
 
 
 def test_clamp_picks_a_prop_up_while_the_program_goes_on(simulator):

@@ -59,17 +59,23 @@ for the last.
   stays where it was left, so it has no start of its own.
 - A joint turned again partway goes on from where it is.
   `stop_all_servos`, which the SDK also sends when a program ends, stops
-  the joints where they are, as the robot's does. It leaves the clamp
-  moving until a robot test shows what the robot's does.
+  the joints where they are, and leaves the clamp moving, as the robot's
+  does.
 - The arm is only drawn: it passes through walls, things, the floor and
   the robot, and the robot is blocked where the mecanum is.
 - On the mecanum, the arm's requests are skipped, with a warning that
   says how to choose the Engineer.
 - The clamp picks props up: see
   [0034](0034-the-clamp-holds-the-prop-its-jaws-close-on.md).
-- The arm's other requests get default answers and skipped-call
-  warnings (invariant: every-request-answered) until a robot test shows
-  what they do.
+- `mechanical_arms_restory` and `mechanical_move_axis` turn the joints
+  as the robot's do (see [Reset](../robot-behaviour.md#reset) and
+  [Positions](../robot-behaviour.md#positions)). Asked for a position
+  out of reach, the arm stays still, as the robot's does, and the
+  simulator says so, as the robot doesn't.
+- The joints answer as servos too (see
+  [Servos](../robot-behaviour.md#servos)), turning at exactly the speed
+  asked for. One turned past its joint's range stops at its end, as what
+  the robot's does isn't known.
 
 ## Alternatives rejected
 
@@ -129,7 +135,6 @@ for the last.
 
 ## Revisit if
 
-- A robot test shows what the arm's other requests do, or what
-  `stop_all_servos` does to the clamp.
+- A robot test shows what a servo turned past its joint's range does.
 - Students miss the arm being blocked, or showing in the camera's view.
 - Students with an Engineer find choosing it after each start a chore.

@@ -67,6 +67,11 @@ here is tested on one before it's relied on.
   line, not the edge's: past a paper card, to within 1.5 cm, and past a
   book 3 cm thick, to within 3 cm. In an inside corner it read up to
   1 cm short at 50 cm, and 3 at 100.
+- On the Engineer, with the arm down to pick something up in front of it
+  (joints 2 and 3 at -20 and -50), it read 10.4 with the clamp closed
+  and 8.4 with it closed on a 5 cm cube, and nothing nearby with it
+  open. With the cube held higher, at 30 and -90 or at 45 and -45, it
+  read nothing nearby.
 
 ### Gyro and attitude
 
@@ -222,7 +227,7 @@ Switched on, another robot's arm stayed where it was left.
 
 `stop_all_servos`, sent 1 s into a 3 s rise, stopped the arm where it
 was, and was answered after 0.53 s. The SDK sends the same request when
-a program ends. What it does to the clamp wasn't tested.
+a program ends. `mecanum_stop` and `stop_chassis` left the arm rising.
 
 ### Clamp
 
@@ -235,6 +240,51 @@ and a 5 cm prop both fit between them.
 
 `mechanical_get_clamp_status` reads 1 closed, closed on a cube
 included, and 0 open.
+
+`stop_all_servos`, sent as soon as the clamp was told to open or close,
+didn't stop it: it opened and closed all the way.
+
+### Reset
+
+`mechanical_arms_restory` turns the joints to 0, -51 and 50: the arm
+folded down, its jaws level and facing forward. It returns straight
+away, in about 0.02 s. From 0, 45 and -45, the arm was still turning
+0.4 s after, and there by 0.7. The clamp stays as it was: open, or
+closed on a cube, which it kept.
+
+### Positions
+
+`mechanical_move_axis(r, h, theta, duration)` returns in 0.02 to 0.5 s,
+with the arm still moving. `theta` is joint 1's angle, in radians,
+positive to the left. `r` and `h`, in centimetres, are where the jaws
+go: `h` up from the shoulder's axis, and `r` outwards from 6.7 behind
+it, 0.6 ahead of where the column's middle was measured, with the elbow
+bent up. Worked out so, with the lengths measured
+([Arm lengths](#arm-lengths)), the joints' angles are within 1.5° of
+what the servos read at all 11 positions tried.
+
+For a position out of its reach, the arm stays still, and the answer is
+the usual one, with code 0: 22, 10 and 24.9, 18.2 are too far for its
+lengths, and 15, 10 would take joint 3 past 90°.
+
+### Servos
+
+The joints answer as servos too: joint 1 is servo 51, joint 2 is 52 and
+joint 3 is 53. What `read_servo_angle` reads, and `turn_servo_angle`
+turns to, is 90 less joint 1's angle, -80 less joint 2's, and joint 3's
+own.
+
+- `read_servo_angle` stops the joint where it is, as
+  `read_motor_angle` does a wheel motor.
+- `turn_servo_angle` and `mechanical_single_joint_control`, sent while
+  the other was turning a joint, each took over straight away.
+- `turn_servo_speed`'s speeds are in RPM, and a positive one raises the
+  servo's angle. The elbow turned at about 1.5 RPM at 3, 3.5 at 5, 8.6
+  at 10 and 20 at 20.
+- `stop_servo`, sent partway up, stopped the arm, and it held its place,
+  sinking 1° at most in 3 s, with `lock` on or off. With it off, one
+  joint was loose to the hand.
+- Not tested: a servo turned past its joint's range.
 
 ### Arm lengths
 
