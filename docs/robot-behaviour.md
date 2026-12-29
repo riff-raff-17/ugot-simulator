@@ -344,9 +344,26 @@ behind the tips with joint 1 at 90 and 11.5 with it at -90, where that
 column puts them at 12. On both sides they were 7.5 out from the wheels
 and 6 up, where it puts them at 7.7 and 7.
 
+From the back of the column to the shoulder's axis was 8.8. That puts
+the axis 6.4 ahead of the column's middle, where the lengths above put
+it 7.3 ahead. Moving the column to match would put the jaws further from
+the readings with joint 1 turned.
+
 To pick up, with joints 2 and 3 at -35 and -35, the clamp held a 4 cm
 ball, by about a third of the way down it, and a 5 cm cube. At -20 and
 -50 it closed above the ball.
+
+### Arm parts
+
+Measured by a collaborator, in centimetres:
+
+- The column is 4.8 across, and the piece from it to the shoulder 6.1
+  across at its widest and 2.3 at the shoulder, where it's 3.8 high.
+- The link from the shoulder to the elbow is 11.8 long overall, 4.8 high
+  and 2.3 across, or 3.3 round the shoulder's servo.
+- The clamp is 14.6 long closed, from the back of the elbow's servo to
+  the ends of its fingers. Its body is 3.6 across and 3 high, and its
+  fingers 1.2 high, with pads 2.2 long.
 
 ### Arm devices
 
