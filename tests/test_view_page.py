@@ -3388,6 +3388,36 @@ def test_props_are_drawn_in_the_jaws_and_where_theyre_put_down(page: Page, serve
     )
 
 
+@pytest.mark.parametrize("size", [(720, 820), (800, 500), (1600, 500)])
+@pytest.mark.parametrize("arena_cm", [(200, 200), (400, 100), (100, 400)])
+def test_orbit_camera_sees_the_whole_arena_in_any_window(
+    page: Page, served, size, arena_cm
+):
+    _, simulation, *_ = served
+    width_cm, depth_cm = arena_cm
+    simulation.use_arena(
+        Arena(width_cm, depth_cm, 15, (), Pose(width_cm / 2, depth_cm / 2, 0))
+    )
+    expect(page.locator("#position")).to_have_text(
+        readings(simulation.snapshot())["#position"]
+    )
+    # After the arena came, as when a student makes the window narrower.
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    page.add_style_tag(content="#scene > :not(canvas) { visibility: hidden; }")
+    page.evaluate(_TWO_FRAMES)
+
+    picture = scene_picture(page)
+    width, height = picture.size
+    # All but the walls and what's in them: the ground is nearly the sky's
+    # colour.
+    empty = Image.new("RGB", picture.size, picture.getpixel((0, 0)))
+    differs = ImageChops.difference(picture, empty).convert("L")
+    left, top, right, bottom = differs.point(lambda by: 255 * (by > 30)).getbbox()
+    assert left > 0 and top > 0 and right < width and bottom < height
+    # As large as fits, one way or the other.
+    assert right - left > 0.85 * width or bottom > 0.9 * height
+
+
 def with_stars(*stars: Star) -> Arena:
     return Arena(200, 200, 15, (), Pose(100, 100, 0), stars=stars)
 

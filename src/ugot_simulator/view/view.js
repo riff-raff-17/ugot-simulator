@@ -33,6 +33,11 @@ const MAX_STATES = 400;
 const CAMERA_STILL_CM = 0.001;
 const CAMERA_STILL_RAD = 0.00001;
 
+// Which way the orbit camera sees the arena from at first, from its
+// middle; and the share of the 3D view the arena may take up.
+const ORBIT_FROM = new THREE.Vector3(0, 0.75, 0.85).normalize();
+const ORBIT_SHARE = 0.95;
+
 // Where the follow camera sits, in cm from the robot, and how fast it
 // catches up, per second.
 const FOLLOW_BEHIND_CM = 45;
@@ -851,6 +856,12 @@ class View {
     this._orbitControls.enableDamping = true;
     // Never below the mat.
     this._orbitControls.maxPolarAngle = 0.48 * Math.PI;
+    // Whether the student has moved the orbit camera since the arena
+    // came, which `_frameOrbit` then leaves alone.
+    this._orbitMoved = false;
+    this._orbitControls.addEventListener('start', () => {
+      this._orbitMoved = true;
+    });
 
     // Looks straight down, with the arena's +y up the screen.
     this._topCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 5000);
@@ -922,15 +933,16 @@ class View {
 
     // A reconnection to the same arena keeps the cameras and the trail.
     const arenaJson = JSON.stringify(arena);
-    if (arenaJson === this._arenaJson) return;
+    if (arenaJson === this._arenaJson) {
+      // Framed for the editor's draft, if resized while editing.
+      this._frameOrbit();
+      return;
+    }
     this._arenaJson = arenaJson;
     this.trail.clear();
 
     const size = Math.max(arena.width_cm, arena.depth_cm);
-    this._orbitCamera.position.set(0, 0.75 * size, 0.85 * size);
-    this._orbitControls.target.set(0, 0, 0);
-    this._orbitControls.maxDistance = 4 * size;
-    this._orbitControls.update();
+    this._orbitMoved = false;
     this._topCamera.position.set(0, 2 * size, 0);
     this._topCamera.zoom = 1;
     this._topControls.target.set(0, 0, 0);
@@ -1369,6 +1381,41 @@ class View {
       camera.updateProjectionMatrix();
     }
     this._frameTop();
+    this._frameOrbit();
+  }
+
+  // Has the orbit camera see the whole arena and its walls, as large as
+  // fits, unless the student has moved it.
+  _frameOrbit() {
+    if (!this._arena || this._orbitMoved) return;
+    const { width_cm: widthCm, depth_cm: depthCm, wall_height_cm: wallCm } = this._arena;
+    const camera = this._orbitCamera;
+    camera.position.copy(ORBIT_FROM);
+    camera.lookAt(0, 0, 0);
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+    // How far to a side the camera sees, for each cm ahead of it.
+    const upShare = ORBIT_SHARE * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    const rightShare = upShare * camera.aspect;
+    // Far enough for each corner of the walls, at the floor and the top.
+    let distanceCm = 0;
+    for (const x of [-widthCm / 2, widthCm / 2]) {
+      for (const z of [-depthCm / 2, depthCm / 2]) {
+        for (const y of [0, wallCm]) {
+          const corner = new THREE.Vector3(x, y, z);
+          const aside = Math.max(
+            Math.abs(corner.dot(right)) / rightShare,
+            Math.abs(corner.dot(up)) / upShare,
+          );
+          distanceCm = Math.max(distanceCm, corner.dot(ORBIT_FROM) + aside);
+        }
+      }
+    }
+    this._orbitControls.target.set(0, 0, 0);
+    // The student can zoom out at least as far as this.
+    this._orbitControls.maxDistance = Math.max(distanceCm, 4 * Math.max(widthCm, depthCm));
+    camera.position.copy(ORBIT_FROM).multiplyScalar(distanceCm);
+    this._orbitControls.update();
   }
 
   // Has the top camera see the arena and its walls, with a margin, as
