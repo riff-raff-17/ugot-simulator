@@ -37,6 +37,9 @@ from ugot_simulator.simulation import Simulation
 # The most `ports_free_again` waits after a test, in seconds.
 PORT_WAIT_S = 5
 
+# What `dealt_out` takes a test without a `ci_seconds` mark to take.
+UNMARKED_S = 2
+
 # The file a test run holds a lock on while it uses the simulator's
 # ports, shared by every checkout and worktree on this computer.
 RUN_LOCK = Path(tempfile.gettempdir()) / "ugot-simulator-tests.lock"
@@ -114,14 +117,35 @@ def pytest_addoption(parser: pytest.Parser):
     )
 
 
+def dealt_out(items: list[pytest.Item], count: int) -> list[list[pytest.Item]]:
+    """Returns `items` in `count` parts that take about as long as each
+    other, going by the tests' `ci_seconds` marks, each part in the order
+    of `items`. The same `items` are always dealt out the same way, as
+    each part is run by a process of its own.
+    """
+
+    def seconds(item: pytest.Item) -> float:
+        mark = item.get_closest_marker("ci_seconds")
+        return mark.args[0] if mark else UNMARKED_S
+
+    part_of = {}
+    totals = [0.0] * count
+    # The longest first, each to the part with the least so far, so that
+    # the short ones even the parts out.
+    for item in sorted(items, key=seconds, reverse=True):
+        part = totals.index(min(totals))
+        part_of[item] = part
+        totals[part] += seconds(item)
+    return [[i for i in items if part_of[i] == part] for part in range(count)]
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]):
-    """Leaves out the tests that aren't in `--part`, dealt out in turn, so
-    that slow neighbours are shared between the parts; and under a
-    worker, those marked `serial`.
+    """Leaves out the tests that aren't in `--part`; and under a worker,
+    those marked `serial`.
     """
     if part := config.getoption("--part"):
         number, count = part
-        kept = items[number - 1 :: count]
+        kept = dealt_out(items, count)[number - 1]
         config.hook.pytest_deselected(items=[i for i in items if i not in kept])
         items[:] = kept
     if WORKER is None:

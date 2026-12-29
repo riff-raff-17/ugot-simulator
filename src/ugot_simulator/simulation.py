@@ -60,7 +60,7 @@ _LANDINGS_PER_CIRCLE = 24
 MAX_STEP_CM = 1.0
 MAX_STEP_DEG = 2.0
 
-_DEG_S_PER_RPM = 360 / 60
+DEG_S_PER_RPM = 360 / 60
 
 # Halvings that find how far a blocked step can go; each halves the gap
 # left between the robot and what blocks it.
@@ -579,7 +579,7 @@ class Simulation:
                     self._time_s + duration_s,
                     self._wheel_deg[wheel] + turn_deg,
                 )
-                speeds[wheel] = turn_deg / duration_s / _DEG_S_PER_RPM
+                speeds[wheel] = turn_deg / duration_s / DEG_S_PER_RPM
             self._motion = self._kinematics(Wheels(*speeds))
 
     def turn_joints_to(self, joint_deg: dict[int, float], duration_s: float) -> None:
@@ -599,16 +599,19 @@ class Simulation:
                     self._time_s + duration_s,
                 )
 
-    def stop_joints(self) -> None:
-        """Stops the arm's joints where they are. The clamp and the chassis
-        carry on as they were.
+    def stop_joints(self, joints: list[int] | None = None) -> None:
+        """Stops the arm's `joints`, by their index in `Arm`, or all of
+        them without it, where they are. The other joints, the clamp and
+        the chassis carry on as they were.
         """
         with self._changed:
             self._advance_to(self._clock())
-            self._joint_turns = [
-                _JointTurn(deg, deg, self._time_s, self._time_s)
-                for deg in self._arm_deg()
-            ]
+            arm_deg = self._arm_deg()
+            for joint in range(len(arm_deg)) if joints is None else joints:
+                deg = arm_deg[joint]
+                self._joint_turns[joint] = _JointTurn(
+                    deg, deg, self._time_s, self._time_s
+                )
 
     def move_clamp(self, close: bool) -> None:
         """Closes or opens the clamp, over up to `ArmShape.clamp_s`, as the
@@ -774,7 +777,7 @@ class Simulation:
             turned_deg = self._pose.heading_deg - heading_deg
             self._turned = (self._motion, turned_deg / duration_s)
             for wheel, rpm in enumerate(self._motion.wheel_rpm):
-                self._wheel_deg[wheel] += rpm * _DEG_S_PER_RPM * duration_s
+                self._wheel_deg[wheel] += rpm * DEG_S_PER_RPM * duration_s
             self._time_s = end_s
             self._step_clamp(duration_s)
 

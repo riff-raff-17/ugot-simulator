@@ -67,6 +67,11 @@ here is tested on one before it's relied on.
   line, not the edge's: past a paper card, to within 1.5 cm, and past a
   book 3 cm thick, to within 3 cm. In an inside corner it read up to
   1 cm short at 50 cm, and 3 at 100.
+- On the Engineer, with the arm down to pick something up in front of it
+  (joints 2 and 3 at -20 and -50), it read 10.4 with the clamp closed
+  and 8.4 with it closed on a 5 cm cube, and nothing nearby with it
+  open. With the cube held higher, at 30 and -90 or at 45 and -45, it
+  read nothing nearby.
 
 ### Gyro and attitude
 
@@ -222,7 +227,7 @@ Switched on, another robot's arm stayed where it was left.
 
 `stop_all_servos`, sent 1 s into a 3 s rise, stopped the arm where it
 was, and was answered after 0.53 s. The SDK sends the same request when
-a program ends. What it does to the clamp wasn't tested.
+a program ends. `mecanum_stop` and `stop_chassis` left the arm rising.
 
 ### Clamp
 
@@ -236,27 +241,112 @@ and a 5 cm prop both fit between them.
 `mechanical_get_clamp_status` reads 1 closed, closed on a cube
 included, and 0 open.
 
+`stop_all_servos`, sent as soon as the clamp was told to open or close,
+didn't stop it: it opened and closed all the way.
+
+### Reset
+
+`mechanical_arms_restory` turns the joints to 0, -51 and 50: the arm
+folded down, its jaws level and facing forward. It returns straight
+away, in about 0.02 s. From 0, 45 and -45, the arm was still turning
+0.4 s after, and there by 0.7. The clamp stays as it was: open, or
+closed on a cube, which it kept.
+
+### Positions
+
+`mechanical_move_axis(r, h, theta, duration)` returns in 0.02 to 0.5 s,
+with the arm still moving. `theta` is joint 1's angle, in radians,
+positive to the left. `r` and `h`, in centimetres, are where the jaws
+go: `h` up from the shoulder's axis, and `r` outwards from 6.7 behind
+it, 0.6 ahead of where the column's middle was measured, with the elbow
+bent up. Worked out so, with the lengths measured
+([Arm lengths](#arm-lengths)), the joints' angles are within 1.5° of
+what the servos read at all 11 positions tried.
+
+For a position out of its reach, the arm stays still, and the answer is
+the usual one, with code 0: 22, 10 and 24.9, 18.2 are too far for its
+lengths, and 15, 10 would take joint 3 past 90°.
+
+### Servos
+
+The joints answer as servos too: joint 1 is servo 51, joint 2 is 52 and
+joint 3 is 53. What `read_servo_angle` reads, and `turn_servo_angle`
+turns to, is 90 less joint 1's angle, -80 less joint 2's, and joint 3's
+own.
+
+- `read_servo_angle` stops the joint where it is, as
+  `read_motor_angle` does a wheel motor.
+- `turn_servo_angle` and `mechanical_single_joint_control`, sent while
+  the other was turning a joint, each took over straight away.
+- `turn_servo_speed`'s speeds are in RPM, and a positive one raises the
+  servo's angle. The elbow turned at about 1.5 RPM at 3, 3.5 at 5, 8.6
+  at 10 and 20 at 20.
+- `stop_servo`, sent partway up, stopped the arm, and it held its place,
+  sinking 1° at most in 3 s, with `lock` on or off. With it off, one
+  joint was loose to the hand.
+- A failing servo doesn't say so. With one, joint 1 now and then stayed
+  still or stopped partway, though the move was answered as usual, with
+  code 0, and the servo's fault code read 0. On another arm,
+  `read_servo_angle` gave `{}` at times, and `mechanical_move_axis` was
+  once answered with code -102, `Robotic Arm does not exist`, which the
+  SDK doesn't pass on. Where the joints are a moment after a move shows
+  it.
+- Not tested: a servo turned past its joint's range.
+
 ### Arm lengths
+
+Read off the arm with a ruler, between the points its joints turn about:
+7 cm from the shoulder to the elbow, and 11 from there to where the jaws
+meet, the middle of their pads. The shoulder's axis was 17 above the
+surface it stood on, and 3.2 behind the front wheels' tips, where the
+jaws' positions below put it 4.7 behind.
 
 Where the jaws were, by a ruler, in centimetres ahead of the front
 wheels' tips, which are 14.5 ahead of the robot's centre, and above the
-surface it stood on, with the joints at each of these angles; and where
-the lengths below put them:
+surface, with the clamp closed and the joints at each of these angles;
+and where the lengths below put them:
 
 | Joints 1, 2, 3 | Ahead, measured | Up, measured | Ahead, worked out | Up, worked out |
 |----------------|-----------------|--------------|-------------------|----------------|
-| 0, 90, 0       | -9.5            | 37           | -7.9              | 38.4           |
-| 0, 0, 0        | 14.5            | 19           | 13.3              | 17.2           |
-| 0, 45, -45     | 10              | 24           | 10.5              | 23.9           |
-| 0, 30, -90     | 7               | 11.5         | 6.2               | 11.8           |
+| 0, 90, 0       | -6.5            | 36           | -4.7              | 35.6           |
+| 0, 0, 0        | 14              | not read     | 13.5              | 17.4           |
+| 0, 7, 49       | 8.5             | 28           | 8.6               | 27.5           |
+| 0, -17, 58     | 10.5            | 22           | 10.5              | 22.6           |
+| 0, 0, -70      | 6.5             | 7            | 6.2               | 7.0            |
+| 0, -20, -50    | 6.5             | 4.5          | 5.8               | 4.5            |
+| 0, -30, -40    | 5.5             | 3            | 5.2               | 3.4            |
+| 0, -35, -35    | 5               | 3            | 4.9               | 2.9            |
+| 0, -40, -30    | 4.5             | 2            | 4.5               | 2.4            |
+| 0, -45, -25    | 4               | 2            | 4.1               | 1.9            |
 
-The lengths that fit them best: the shoulder's axis 6.6 ahead of the
-robot's centre and 17.2 above the floor, 9.5 from it to the elbow's, and
-11.7 from there to where the jaws meet. They put the jaws within 2 cm of
-each reading, about as close as the ruler was read.
+And with another arm, on the same robot:
 
-Not measured: where the column stands. With joint 1 at 0, as in every
-reading above, the jaws are in the same place wherever it is.
+| Joints 1, 2, 3 | Ahead, measured | Up, measured | Ahead, worked out | Up, worked out |
+|----------------|-----------------|--------------|-------------------|----------------|
+| 0, 90, 0       | -9.5            | 37           | -4.7              | 35.6           |
+| 0, 0, 0        | 14.5            | 19           | 13.5              | 17.4           |
+| 0, 45, -45     | 10              | 24           | 11.4              | 22.4           |
+| 0, 30, -90     | 7               | 11.5         | 7.0               | 11.3           |
+
+The lengths that fit them best: the shoulder's axis 9.8 ahead of the
+robot's centre and 17.4 above the floor, 7.1 from it to the elbow's, and
+11.1 from there to where the jaws meet. They put the jaws within 1 cm of
+the first arm's readings, but 2 with it straight up, and within 2 of the
+other's, but 5 with it straight up.
+
+Open, the jaws' pads are nearer the arm: at 0, 0 and -70 and at 0, -20
+and -50, they were 0.5 to 1 higher than closed.
+
+The column's middle stands 2.5 ahead of the robot's centre, on its
+middle line. By a ruler, the column's edges were 10 and 14.5 behind the
+front wheels' tips. With joints 2 and 3 at 0 and -70, the jaws were 12
+behind the tips with joint 1 at 90 and 11.5 with it at -90, where that
+column puts them at 12. On both sides they were 7.5 out from the wheels
+and 6 up, where it puts them at 7.7 and 7.
+
+To pick up, with joints 2 and 3 at -35 and -35, the clamp held a 4 cm
+ball, by about a third of the way down it, and a 5 cm cube. At -20 and
+-50 it closed above the ball.
 
 ### Arm devices
 

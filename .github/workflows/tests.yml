@@ -119,8 +119,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # `--part` deals the tests out in turn, and dealt between four, the
-        # three slowest would all be in one part.
         part: [1, 2, 3, 4, 5]
     runs-on: ubuntu-latest
     env:
@@ -131,9 +129,10 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.15"
-      # The headless Chromium that the locked Playwright drives, and the
-      # system's libraries it needs.
-      - run: uv run --locked playwright install --with-deps --only-shell chromium
+      # The headless Chromium that the locked Playwright drives. Without
+      # `--with-deps`: GitHub's image has the libraries it needs, and the
+      # fonts that adds can take longer to download than the job may run.
+      - run: uv run --locked playwright install --only-shell chromium
       - run: uv run --locked pytest tests/test_view_page.py --part ${{ matrix.part }}/${{ strategy.job-total }} --durations=20
 
   # Passes once every part has: the one check the `main` ruleset requires

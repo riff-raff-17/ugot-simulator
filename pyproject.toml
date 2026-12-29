@@ -1,6 +1,6 @@
 [project]
 name = "ugot-simulator"
-version = "0.17.0"
+version = "0.18.0"
 description = "A simulated UGOT robot for programs written with UBTECH's ugot SDK"
 readme = "README.md"
 license = "MIT"
@@ -44,6 +44,7 @@ faulthandler_timeout = 30
 markers = [
     "slow: runs a student program in real time; -m 'not slow' leaves these out",
     "serial: can't run beside other tests, so is left out of a run with -n; -m serial runs these alone",
+    "ci_seconds(seconds): about how long a slow test takes in CI, which --part deals the tests out by",
 ]
 
 [dependency-groups]

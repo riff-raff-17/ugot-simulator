@@ -463,7 +463,7 @@ def test_reset_stands_the_arm_up_again():
 # Its clamp (ADR-0034). `REACHING` puts the jaws straight ahead, near the
 # floor and past the robot's outline.
 
-REACHING = (0, -20, -50)
+REACHING = (0, -35, -35)
 JAWS_RIGHT_CM, JAWS_AHEAD_CM, _ = mecanum.ARM.jaws_cm(REACHING)
 
 
@@ -503,13 +503,13 @@ def close_clamp(simulation: Simulation, clock: Clock) -> None:
 @pytest.mark.parametrize(
     "arm_deg, right_cm, ahead_cm, height_cm",
     [
-        # 4.1 cm of bracket, then 9.5 + 11.7 of arm, from a column 2.5 ahead.
-        ((0, 90, 0), 0, 6.6, 38.4),
-        ((0, 0, 0), 0, 27.8, 17.2),
-        ((90, 0, 0), -25.3, 2.5, 17.2),
-        ((-90, 0, 0), 25.3, 2.5, 17.2),
-        ((0, 0, -90), 0, 16.1, 5.5),
-        ((0, 0, 90), 0, 16.1, 28.9),
+        # 7.3 cm of bracket, then 7.1 + 11.1 of arm, from a column 2.5 ahead.
+        ((0, 90, 0), 0, 9.8, 35.6),
+        ((0, 0, 0), 0, 28, 17.4),
+        ((90, 0, 0), -25.5, 2.5, 17.4),
+        ((-90, 0, 0), 25.5, 2.5, 17.4),
+        ((0, 0, -90), 0, 16.9, 6.3),
+        ((0, 0, 90), 0, 16.9, 28.5),
     ],
 )
 def test_jaws_are_where_the_joints_put_them(arm_deg, right_cm, ahead_cm, height_cm):
@@ -521,10 +521,16 @@ def test_jaws_are_where_the_joints_put_them(arm_deg, right_cm, ahead_cm, height_
 @pytest.mark.parametrize(
     "arm_deg, past_wheels_cm, height_cm",
     [
-        ((0, 90, 0), -9.5, 37),
+        ((0, 90, 0), -6.5, 36),
         ((0, 0, 0), 14.5, 19),
         ((0, 45, -45), 10, 24),
         ((0, 30, -90), 7, 11.5),
+        ((0, 7, 49), 8.5, 28),
+        ((0, -17, 58), 10.5, 22),
+        ((0, 0, -70), 6.5, 7),
+        ((0, -20, -50), 6.5, 4.5),
+        ((0, -35, -35), 5, 3),
+        ((0, -45, -25), 4, 2),
     ],
 )
 def test_jaws_are_near_where_a_ruler_put_the_robots(arm_deg, past_wheels_cm, height_cm):
@@ -585,9 +591,7 @@ def test_clamp_misses_a_prop_wider_than_it_is_open():
     close_clamp(wide, clock)
     assert wide.snapshot().held_prop is None
 
-    half_open, clock = reaching_in(with_props(prop_at_jaws(size_cm=5)))
-    close_clamp(half_open, clock)
-    half_open.reset()
+    half_open, clock = simulation_in(with_props(prop_at_jaws(size_cm=5)))
     half_open.turn_joints_to(dict(enumerate(REACHING)), 1)
     clock.now_s += 1
     half_open.move_clamp(close=False)
@@ -702,9 +706,8 @@ def test_clamp_with_nowhere_to_put_a_prop_down_stays_closed_on_it():
     # The robot, with the prop ahead of it, just fits between the walls.
     # Once it has driven up to where the prop was, no room is left.
     length_cm, width_cm = mecanum.OUTLINE_CM
-    prop = Prop("cube", "red", 0, 0, 5)
     start = Pose(width_cm / 2 + 0.5, length_cm / 2 + 0.1, 0)
-    prop = replace(prop, x_cm=start.x_cm, y_cm=start.y_cm + JAWS_AHEAD_CM)
+    prop = Prop("cube", "red", start.x_cm, start.y_cm + JAWS_AHEAD_CM, 5)
     arena = Arena(
         width_cm=width_cm + 1,
         depth_cm=prop.y_cm + prop.size_cm / 2 + 0.1,
