@@ -91,7 +91,7 @@ let driving = null;
 function start() {
   if (hasWebGL2()) {
     view = new View(elements.scene);
-    editor = new Editor(view, leaveEditing);
+    editor = new Editor(view, leaveEditing, arenaUsed);
     loadGarage();
   } else {
     elements['no-webgl'].hidden = false;
@@ -257,6 +257,19 @@ let arenaFiles = null;
 // takes it away before the click counts.
 let arenaChosen = false;
 
+// The name of the arena file in use, as the page last heard: `null` for
+// the default arena, `undefined` before it hears.
+let arenaInUse;
+
+// Takes the name of the arena file in use. A choice made in the list
+// before another came into use is dropped; one made after it is kept,
+// however late the list of files, or another word of the same file, comes.
+function arenaUsed(name) {
+  if (name === arenaInUse) return;
+  arenaInUse = name;
+  arenaChosen = false;
+}
+
 function listenToArenaFiles() {
   const select = elements['arena-file'];
   // The files may have changed on disk since the list was filled.
@@ -284,13 +297,10 @@ function listenToArenaFiles() {
 // student chose (`arenaChosen`); hides the list where the server refuses
 // it, on another computer.
 async function refreshArenaFiles() {
-  let usedBefore;
   try {
     const response = await fetch('arenas');
     if (!response.ok) throw new Error(response.statusText);
-    const listing = await response.json();
-    usedBefore = arenaFiles?.current;
-    arenaFiles = listing;
+    arenaFiles = await response.json();
   } catch {
     arenaFiles = null;
   }
@@ -304,9 +314,8 @@ async function refreshArenaFiles() {
     new Option('Default', ''),
     ...arenaFiles.files.map((file) => new Option(file, file)),
   );
-  // Until its file is gone, or another arena is used, as after Save as.
-  arenaChosen &&= arenaFiles.current === usedBefore
-    && (chosen === '' || arenaFiles.files.includes(chosen));
+  // Until its file is gone.
+  arenaChosen &&= chosen === '' || arenaFiles.files.includes(chosen);
   select.value = arenaChosen ? chosen : (arenaFiles.current ?? '');
   showArenaFileButtons();
 }
@@ -342,6 +351,7 @@ async function changeArenaFile(action) {
       : action === 'use' ? `Using ${file ?? 'the default arena'}.`
         : `Deleted ${file}.`;
     status.classList.toggle('failed', !response.ok);
+    if (response.ok) arenaUsed(answer.name);
   } catch {
     status.textContent = 'Can\'t reach the simulator. Is it running?';
     status.classList.add('failed');
@@ -549,6 +559,7 @@ function onArena(message) {
   // The stream sends one each time it connects, as when the simulator
   // is back.
   editor?.checkAgainIfFailed();
+  arenaUsed(message.file.name);
   refreshArenaFiles();
 }
 

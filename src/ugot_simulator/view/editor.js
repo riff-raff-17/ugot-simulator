@@ -413,11 +413,13 @@ export function spreadTiles(wanted, bounds) {
   return middles;
 }
 
-// The editing mode. Calls `onStop` once it has stopped.
+// The editing mode. Calls `onStop` once it has stopped, and `onSaved`
+// with the file's name once the simulator has saved the arena and uses it.
 export class Editor {
-  constructor(view, onStop) {
+  constructor(view, onStop, onSaved) {
     this._view = view;
     this._onStop = onStop;
+    this._onSaved = onSaved;
     this._elements = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)]));
     this._overlay = this._elements['editor-overlay'];
     this._chooser = new CardChooser(document.getElementById('card-chooser'));
@@ -1480,6 +1482,7 @@ export class Editor {
         this._savedJson = sent;
         this._base = value;
         this._fileName = answer.name;
+        this._onSaved(answer.name);
         this._savingAs = false;
         this._elements['editor-name'].value = '';
         this._showStatus(`Saved to ${answer.name}. The simulator now uses this arena, `

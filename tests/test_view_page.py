@@ -24,6 +24,7 @@ import logging
 import math
 import os
 import random
+import threading
 import time
 from dataclasses import replace
 
@@ -3033,6 +3034,64 @@ def test_arena_saved_as_a_new_file_replaces_one_chosen_but_not_used(
     expect(page.locator("#editor-save-status")).to_contain_text("Saved to copy.json")
     page.locator("#editor-done").click()
     expect(choice).to_have_value("copy.json")
+
+
+@pytest.mark.parametrize("late", ["the list", "the arena"])
+def test_arena_chosen_before_the_page_hears_of_the_one_saved_stays_chosen(
+    page: Page, served, tmp_path, monkeypatch, late
+):
+    for name in ("used.json", "other.json"):
+        (tmp_path / name).write_text(json.dumps(default_arena_json()), encoding="utf-8")
+    choice = page.locator("#arena-file")
+    choice.focus()
+    expect(choice.locator("option")).to_have_count(3)
+    use_arena_file(page, "used.json")
+
+    start_editing(page)
+    page.locator("#editor-save-as").click()
+    page.locator("#editor-name").fill("copy")
+    arrives = threading.Event()
+    held = []
+    if late == "the list":
+
+        def hold(route) -> None:
+            if arrives.is_set():
+                route.continue_()
+            else:
+                held.append(route)
+
+        page.route("**/arenas", hold)
+    else:
+        send = view_server._Handler._send
+
+        def send_late(handler, event: str, data: dict) -> None:
+            if event == "arena":
+                arrives.wait(TIMEOUT_S)
+            send(handler, event, data)
+
+        monkeypatch.setattr(view_server._Handler, "_send", send_late)
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved to copy.json")
+    page.locator("#editor-done").click()
+    choice.select_option("other.json")
+    if late == "the list":
+        # Asked for as the page hears of the arena.
+        page.wait_for_function(
+            "window.arenaFileSent === 'copy.json'", timeout=TIMEOUT_S * 1000
+        )
+        page.evaluate(_TWO_FRAMES)
+        assert held
+    arrives.set()
+    for route in held:
+        route.continue_()
+    page.wait_for_function(
+        "window.arenaFileSent === 'copy.json'", timeout=TIMEOUT_S * 1000
+    )
+    expect(choice.locator("option")).to_have_text(
+        ["Default", "copy.json", "other.json", "used.json"]
+    )
+    page.evaluate(_TWO_FRAMES)
+    expect(choice).to_have_value("other.json")
 
 
 # looks.js's `STORAGE_KEY`: where it keeps the robot's look, in
