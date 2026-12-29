@@ -605,7 +605,7 @@ def test_arm_of_a_robot_with_none_says_how_to_give_it_one(
 
 
 def test_clamp_picks_a_prop_up_while_the_program_goes_on(start_simulation, connect_sdk):
-    right_cm, ahead_cm, _ = mecanum.ARM.jaws_cm((0, -20, -50))
+    right_cm, ahead_cm, _ = mecanum.ARM.jaws_cm((0, -35, -35))
     ball = Prop("ball", "red", START.x_cm + right_cm, START.y_cm + ahead_cm, 4)
     simulation = start_simulation(replace(OPEN_ARENA, props=(ball,)), model="engineer")
     got = connect_sdk()
@@ -618,8 +618,8 @@ def test_clamp_picks_a_prop_up_while_the_program_goes_on(start_simulation, conne
     if time.perf_counter() - started < mecanum.ARM.clamp_s:
         assert opening_cm < mecanum.ARM.clamp_open_cm
 
-    got.mechanical_joint_control(0, -20, -50, 200)
-    wait_for_arm(simulation, (0, -20, -50))
+    got.mechanical_joint_control(0, -35, -35, 200)
+    wait_for_arm(simulation, (0, -35, -35))
     got.load_models(["color_recognition"])
     time.sleep(mecanum.ARM.clamp_s)
     assert got.get_color_total_info()[0] == "Red"

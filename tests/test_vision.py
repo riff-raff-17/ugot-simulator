@@ -93,7 +93,7 @@ def test_every_model_sees_the_arena_and_pose_of_one_moment(answer):
 def test_prop_just_taken_or_put_down_is_seen_so_at_once():
     """With no ticker to bring the simulation up to date first."""
     now_s = 0.0
-    right_cm, ahead_cm, _ = mecanum.ARM.jaws_cm((0, -20, -50))
+    right_cm, ahead_cm, _ = mecanum.ARM.jaws_cm((0, -35, -35))
     ball = Prop("ball", "red", 100 + right_cm, 50 + ahead_cm, 4)
     arena = Arena(200, 200, 15, (), Pose(100, 50, 0), props=(ball,))
     simulation = mecanum.simulation(arena, lambda: now_s, mecanum.ARM_MODEL)
@@ -102,7 +102,7 @@ def test_prop_just_taken_or_put_down_is_seen_so_at_once():
         return json.loads(vision.colour_answer(simulation, mecanum.CAMERA))
 
     simulation.move_clamp(close=False)
-    simulation.turn_joints_to({1: -20, 2: -50}, 1)
+    simulation.turn_joints_to({1: -35, 2: -35}, 1)
     now_s += 1
     simulation.move_clamp(close=True)
     assert seen()

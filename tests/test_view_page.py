@@ -3273,7 +3273,7 @@ _PROPS_ARE_AT = """(places) => {
 @pytest.mark.parametrize("served", ["engineer"], indirect=True)
 def test_props_are_drawn_in_the_jaws_and_where_theyre_put_down(page: Page, served):
     server, simulation, clock, _ = served
-    reaching = (0, -20, -50)
+    reaching = (0, -35, -35)
     lifted = (90, 45, -45)
     _, ahead_cm, _ = mecanum.ARM.jaws_cm(reaching)
     arena = Arena(
