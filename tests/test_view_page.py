@@ -372,6 +372,7 @@ def expect_drawing_stops(page: Page) -> None:
     assert page.evaluate(_STOPS_DRAWING, TIMEOUT_S * 1000)
 
 
+@pytest.mark.ci_seconds(10)
 def test_view_is_drawn_when_what_it_shows_changes_and_only_then(page: Page, served):
     server, simulation, clock, _ = served
     open_counting_draws(page)
@@ -804,6 +805,7 @@ _SET_HIDDEN = """window.setHidden = (hidden) => {
 }"""
 
 
+@pytest.mark.ci_seconds(10)
 def test_buttons_work_however_many_tabs_are_open(browser: Browser, served, monkeypatch):
     """Each tab opened in front of the last, after going back round those
     already open.
@@ -3754,6 +3756,7 @@ def test_name_tag_box_is_offered_while_the_robot_has_a_name(page: Page):
     expect(box).to_be_hidden()
 
 
+@pytest.mark.ci_seconds(35)
 def test_every_look_is_built_without_giving_way(page: Page):
     """Every choice of each field, and a name both on the robot and above
     it, on the top and on the spoiler. A part that fails gives way to
@@ -3986,6 +3989,7 @@ _COUNT_PROGRAMS = """(() => {
 })();"""
 
 
+@pytest.mark.ci_seconds(20)
 def test_garage_compiles_no_shader_program(page: Page):
     """Compiling one stops the view for a while on Windows
     (`View.keepPrograms`). Opening the garage compiles none, nor does
@@ -4025,6 +4029,7 @@ def test_garage_compiles_no_shader_program(page: Page):
     assert linked() == once
 
 
+@pytest.mark.ci_seconds(10)
 def test_robot_look_is_kept_after_a_reload(page: Page):
     open_garage(page)
     choose(page, "scheme", "lava")
@@ -4100,6 +4105,7 @@ _LOG_PICTURES = """(() => {
 })();"""
 
 
+@pytest.mark.ci_seconds(10)
 def test_a_tabs_pictures_change_with_the_look_as_it_is_pointed_at(page: Page):
     """A tab then shows the change from the start, rather than picture by
     picture. Each picture draws a robot: two in a frame would hold the
@@ -4134,6 +4140,7 @@ def test_a_tabs_pictures_change_with_the_look_as_it_is_pointed_at(page: Page):
     assert len({frame for frame, _ in drawn}) == count
 
 
+@pytest.mark.ci_seconds(25)
 def test_a_part_changed_leaves_the_other_tabs_pictures_as_they_are(page: Page):
     """A picture shows its own choice on a robot otherwise plain
     (`Garage._pictureLook`): with the look's other parts on it, changing
