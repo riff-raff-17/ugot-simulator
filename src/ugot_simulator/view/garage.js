@@ -109,8 +109,16 @@ export const PICTURE_VIEWS = {
   },
 };
 
+// Behind the robot on the turntable, and darker towards the edges under
+// index.html's `#garage-vignette`, rather than a gradient here, which
+// would need a shader program of its own (`View.keepPrograms`).
+const BACKDROP = new THREE.Color(0x7f97b2);
+// Behind the robot in the pictures: light, so dark colour schemes show at
+// their size.
+const PICTURE_BACKGROUND = new THREE.Color(0xdde3ea);
+
 const ids = [
-  'garage', 'garage-parts', 'garage-tiles', 'garage-trying', 'garage-custom', 'garage-body',
+  'garage', 'garage-vignette', 'garage-parts', 'garage-tiles', 'garage-trying', 'garage-custom', 'garage-body',
   'garage-accent', 'garage-number-field', 'garage-number',
   'garage-name', 'garage-name-on-robot', 'garage-random',
   'garage-reset', 'garage-done',
@@ -203,7 +211,6 @@ export class Garage {
     this._pictureCamera = new THREE.PerspectiveCamera(20, PICTURE_ASPECT, 1, 500);
 
     this._scene = new THREE.Scene();
-    this._scene.background = new THREE.Color(0xdde3ea);
     this._scene.add(new THREE.HemisphereLight(0xffffff, 0xb4bcc6, 1.8));
     const sun = new THREE.DirectionalLight(0xffffff, 2.2);
     sun.position.set(-30, 80, 45);
@@ -273,6 +280,7 @@ export class Garage {
     this._view.setControlsOn(false);
     this._showLook();
     this._elements.garage.hidden = false;
+    this._elements['garage-vignette'].hidden = false;
     this._build();
     this._aimCamera();
   }
@@ -312,6 +320,7 @@ export class Garage {
     this._tryingOn = null;
     this._elements['garage-trying'].hidden = true;
     this._elements.garage.hidden = true;
+    this._elements['garage-vignette'].hidden = true;
     this._controls.enabled = false;
     this._view.setControlsOn(true);
     this._dropRobot();
@@ -340,6 +349,7 @@ export class Garage {
     this._drawPictures(nowS);
     const renderer = this._view.renderer;
     renderer.shadowMap.needsUpdate = true;
+    this._scene.background = BACKDROP;
     renderer.render(this._scene, this._camera);
     this._view.keepPrograms();
   }
@@ -428,6 +438,7 @@ export class Garage {
     renderer.setViewport(0, 0, width / ratio, height / ratio);
     renderer.setScissor(0, 0, width / ratio, height / ratio);
     renderer.shadowMap.needsUpdate = true;
+    this._scene.background = PICTURE_BACKGROUND;
     renderer.render(this._scene, camera);
     // Before the robot is freed, so trying the picture on compiles none.
     this._view.keepPrograms();
