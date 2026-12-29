@@ -119,8 +119,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # `--part` deals the tests out in turn, and dealt between four, the
-        # three slowest would all be in one part.
         part: [1, 2, 3, 4, 5]
     runs-on: ubuntu-latest
     env:
