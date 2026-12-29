@@ -39,11 +39,10 @@ for the last.
   `engineer`, as the robot does. It lists the mecanum's devices, then
   the arm's three servos and its clamp.
 - The view draws the arm on the mecanum
-  ([0040](0040-a-detailed-3d-robot.md)), from simple shapes, its joints
-  and jaws where the measured lengths put them (see
-  [Arm lengths](../robot-behaviour.md#arm-lengths)). The sizes of its
-  parts are read off photos, scaled by the wheels' measured size, until
-  they're measured.
+  ([0040](0040-a-detailed-3d-robot.md)), its joints and jaws where the
+  measured lengths put them (see
+  [Arm lengths](../robot-behaviour.md#arm-lengths)), and its parts at
+  their measured sizes (see [Arm parts](../robot-behaviour.md#arm-parts)).
 - The column stands where it was measured on a robot (see
   [Arm lengths](../robot-behaviour.md#arm-lengths)): it places the jaws
   when joint 1 is turned. With the arm facing forward it makes no

@@ -3584,12 +3584,13 @@ def test_jaws_are_drawn_where_the_simulation_has_them(page: Page, served, arm_de
     assert jaws["apart"] == pytest.approx(5, abs=1e-3)
 
 
-# Resolves to whether, with the clamp closed, each jaw of the robot of
+# Resolves to whether, with the clamp at `openCm`, each jaw of the robot of
 # `shape`, the `arena` event's `robot`, reaches its finger.
-_JAWS_REACH_FINGERS = """async (shape) => {
+_JAWS_REACH_FINGERS = """async ([shape, openCm]) => {
   const THREE = await import('three');
   const { Robot } = await import('./robot.js');
   const robot = new Robot(shape);
+  robot.setClamp(openCm);
   robot.object.updateMatrixWorld(true);
   const box = (object) => new THREE.Box3().setFromObject(object, true);
   const reach = robot._fingers.map(({ finger, jaw }) => box(finger).intersectsBox(box(jaw)));
@@ -3599,10 +3600,11 @@ _JAWS_REACH_FINGERS = """async (shape) => {
 
 
 @pytest.mark.parametrize("served", ["engineer"], indirect=True)
-def test_closed_jaws_are_drawn_on_the_fingers(page: Page, served):
+@pytest.mark.parametrize("open_cm", [0, mecanum.ARM.clamp_open_cm])
+def test_jaws_are_drawn_on_the_fingers(page: Page, served, open_cm):
     _, simulation, *_ = served
     shape = view_server.arena_message(simulation)["robot"]
-    assert page.evaluate(_JAWS_REACH_FINGERS, shape) == [True, True]
+    assert page.evaluate(_JAWS_REACH_FINGERS, [shape, open_cm]) == [True, True]
 
 
 def test_panel_hides_and_shows_with_the_view_taking_its_place(page: Page):
