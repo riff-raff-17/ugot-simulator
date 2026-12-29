@@ -2987,6 +2987,52 @@ def test_arena_files_are_used_saved_as_and_deleted_from_the_page(
     assert simulation.arena == default_arena()
 
 
+def test_arena_chosen_stays_chosen_when_use_is_the_click_back_to_the_window(
+    page: Page, served, tmp_path
+):
+    for name in ("chosen.json", "other.json"):
+        (tmp_path / name).write_text(json.dumps(default_arena_json()), encoding="utf-8")
+    choice = page.locator("#arena-file")
+    choice.focus()
+    expect(choice.locator("option")).to_have_count(3)
+    use_arena_file(page, "other.json")
+    choice.select_option("chosen.json")
+    # Shows when the page has listed the files again.
+    (tmp_path / "new.json").write_text(
+        json.dumps(default_arena_json()), encoding="utf-8"
+    )
+
+    # The press gives the window the focus, and the button; the list comes
+    # before the button is let go.
+    page.locator("#use-arena").hover()
+    page.mouse.down()
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(choice.locator("option")).to_have_count(4)
+    expect(choice).to_have_value("chosen.json")
+    page.mouse.up()
+    expect(page.locator("#arena-status")).to_have_text("Using chosen.json.")
+
+
+def test_arena_saved_as_a_new_file_replaces_one_chosen_but_not_used(
+    page: Page, served, tmp_path
+):
+    for name in ("chosen.json", "other.json"):
+        (tmp_path / name).write_text(json.dumps(default_arena_json()), encoding="utf-8")
+    choice = page.locator("#arena-file")
+    choice.focus()
+    expect(choice.locator("option")).to_have_count(3)
+    use_arena_file(page, "other.json")
+    choice.select_option("chosen.json")
+
+    start_editing(page)
+    page.locator("#editor-save-as").click()
+    page.locator("#editor-name").fill("copy")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved to copy.json")
+    page.locator("#editor-done").click()
+    expect(choice).to_have_value("copy.json")
+
+
 # looks.js's `STORAGE_KEY`: where it keeps the robot's look, in
 # `localStorage`.
 LOOK_KEY = "ugot-simulator.robot-look"

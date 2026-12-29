@@ -252,12 +252,20 @@ function setPanelShown(shown) {
 // `null` before it arrives or where it's refused.
 let arenaFiles = null;
 
+// Whether the student has chosen in the list, and hasn't used or deleted
+// what they chose. Not whether the list has the focus: a click on Use
+// takes it away before the click counts.
+let arenaChosen = false;
+
 function listenToArenaFiles() {
   const select = elements['arena-file'];
   // The files may have changed on disk since the list was filled.
   select.addEventListener('focus', refreshArenaFiles);
   window.addEventListener('focus', refreshArenaFiles);
-  select.addEventListener('change', showArenaFileButtons);
+  select.addEventListener('change', () => {
+    arenaChosen = true;
+    showArenaFileButtons();
+  });
   elements['use-arena'].addEventListener('click', () => changeArenaFile('use'));
   elements['delete-arena'].addEventListener('click', () => {
     elements['delete-arena-question'].textContent =
@@ -272,13 +280,17 @@ function listenToArenaFiles() {
   });
 }
 
-// Lists the arena files, choosing the one in use; hides the list where
-// the server refuses it, on another computer.
+// Lists the arena files, choosing the one in use, or keeping what the
+// student chose (`arenaChosen`); hides the list where the server refuses
+// it, on another computer.
 async function refreshArenaFiles() {
+  let usedBefore;
   try {
     const response = await fetch('arenas');
     if (!response.ok) throw new Error(response.statusText);
-    arenaFiles = await response.json();
+    const listing = await response.json();
+    usedBefore = arenaFiles?.current;
+    arenaFiles = listing;
   } catch {
     arenaFiles = null;
   }
@@ -292,11 +304,10 @@ async function refreshArenaFiles() {
     new Option('Default', ''),
     ...arenaFiles.files.map((file) => new Option(file, file)),
   );
-  // What the student is choosing stays chosen, if it's still there;
-  // otherwise, the one in use.
-  const choosing = document.activeElement === select
+  // Until its file is gone, or another arena is used, as after Save as.
+  arenaChosen &&= arenaFiles.current === usedBefore
     && (chosen === '' || arenaFiles.files.includes(chosen));
-  select.value = choosing ? chosen : (arenaFiles.current ?? '');
+  select.value = arenaChosen ? chosen : (arenaFiles.current ?? '');
   showArenaFileButtons();
 }
 
@@ -335,6 +346,7 @@ async function changeArenaFile(action) {
     status.textContent = 'Can\'t reach the simulator. Is it running?';
     status.classList.add('failed');
   }
+  arenaChosen = false;
   await refreshArenaFiles();
 }
 
