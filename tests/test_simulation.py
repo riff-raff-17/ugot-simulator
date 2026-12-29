@@ -591,9 +591,7 @@ def test_clamp_misses_a_prop_wider_than_it_is_open():
     close_clamp(wide, clock)
     assert wide.snapshot().held_prop is None
 
-    half_open, clock = reaching_in(with_props(prop_at_jaws(size_cm=5)))
-    close_clamp(half_open, clock)
-    half_open.reset()
+    half_open, clock = simulation_in(with_props(prop_at_jaws(size_cm=5)))
     half_open.turn_joints_to(dict(enumerate(REACHING)), 1)
     clock.now_s += 1
     half_open.move_clamp(close=False)
@@ -708,9 +706,8 @@ def test_clamp_with_nowhere_to_put_a_prop_down_stays_closed_on_it():
     # The robot, with the prop ahead of it, just fits between the walls.
     # Once it has driven up to where the prop was, no room is left.
     length_cm, width_cm = mecanum.OUTLINE_CM
-    prop = Prop("cube", "red", 0, 0, 5)
     start = Pose(width_cm / 2 + 0.5, length_cm / 2 + 0.1, 0)
-    prop = replace(prop, x_cm=start.x_cm, y_cm=start.y_cm + JAWS_AHEAD_CM)
+    prop = Prop("cube", "red", start.x_cm, start.y_cm + JAWS_AHEAD_CM, 5)
     arena = Arena(
         width_cm=width_cm + 1,
         depth_cm=prop.y_cm + prop.size_cm / 2 + 0.1,

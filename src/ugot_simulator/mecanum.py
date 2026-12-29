@@ -2,8 +2,8 @@
 velocity and its wheels' speeds, its distance sensor and camera, and
 the handlers for its requests, its wheel motors', distance sensor's,
 camera's, vision models' and controller's gyro and attitude included,
-for the list of its devices, and for the joints and the clamp of the
-Engineer's arm.
+for the list of its devices, and for the joints, their servos and the
+clamp of the Engineer's arm.
 
 Sizes and directions are the robot's: docs/robot-behaviour.md ›
 Mecanum robot.
@@ -23,6 +23,7 @@ from ugot_simulator import camera, vision
 from ugot_simulator.arena import Beam
 from ugot_simulator.camera import Camera
 from ugot_simulator.simulation import (
+    DEG_S_PER_RPM,
     STOPPED,
     Arm,
     ArmShape,
@@ -68,6 +69,15 @@ ARM = ArmShape(
     clamp_open_cm=7.5,
     clamp_s=0.5,
 )
+# How far each joint turns: the SDK's limits, in `mechanical_joint_control`.
+# Whether a servo turns its joint past them isn't known, so it stops there.
+_JOINT_RANGES_DEG = ((-90, 90), (-80, 110), (-90, 90))
+# Where `mechanical_arms_restory` puts the arm, and how long it takes.
+_RESET_DEG = Arm(0, -51, 50)
+_RESET_S = 0.5
+# How far behind the shoulder's axis `mechanical_move_axis` measures `r`
+# from, in cm (docs/robot-behaviour.md › Positions).
+_AXIS_BEHIND_SHOULDER_CM = 6.7
 WHEEL_DIAMETER_CM = 8.0
 WHEEL_WIDTH_CM = 3.0
 # Between wheel centres: side to side, and front to back.
@@ -111,6 +121,10 @@ _ARM_DEVICES = (
     ("servo", 53, "V2.1.9_T_20231110"),
     ("Clamp", 51, "V1.2.7"),
 )
+# The servo that turns each joint, by its ID: the joint's index in `Arm`,
+# what the servo reads with the joint at 0, and which way it counts
+# (docs/robot-behaviour.md › Servos).
+_JOINT_SERVOS = {"51": (0, 90, -1), "52": (1, -80, -1), "53": (2, 0, 1)}
 
 # Standard gravity, in m/s², which the controller's accelerometer reads
 # flat and still (ADR-0012).
@@ -119,8 +133,9 @@ _GRAVITY_M_S2 = 9.80665
 # robot forward, and likewise its angle.
 _MOTOR_SIGNS = Wheels(lf=-1, rf=1, lb=-1, rb=1)
 _WHEEL_BY_ID = {str(device_id): wheel for wheel, device_id in enumerate(WHEEL_IDS)}
-# The `dev` the SDK sends for a motor, rather than a servo.
+# The `dev` the SDK sends for a motor, and for a servo.
 MOTOR_DEV = 4
+_SERVO_DEV = 3
 # The SDK sends `turn_motor_angle`'s and the arm's joints' durations in
 # steps of this.
 _ANGLE_DURATION_STEP_S = 0.02
@@ -141,19 +156,19 @@ _SERVICE = "/ModelPackage.ModelServiceGrpc"
 _SERVO_SERVICE = "/ServoPackage.ServoServiceGrpc"
 _SENSOR_SERVICE = "/SensorPackage.SensorServiceGrpc"
 _DEVICE_SERVICE = "/DevicePackage.DeviceServiceGrpc"
-# The arm's requests, which a model without one can't answer.
+# The motors' and servos' requests.
+_TURN_AT_PATH = f"{_SERVO_SERVICE}/setServoRotateBySpeed"
+_TURN_TO_PATH = f"{_SERVO_SERVICE}/setServoRotateByAngle"
+_STOP_PATH = f"{_SERVO_SERVICE}/stopServoRotate"
+_ANGLE_PATH = f"{_SERVO_SERVICE}/getServoAngle"
+# The arm's requests.
 _JOINTS_PATH = f"{_SERVO_SERVICE}/roboticArmSetJointPosition"
 _CLAMP_PATH = f"{_SERVO_SERVICE}/controlSingleClamp"
 _CLAMP_STATUS_PATH = f"{_SERVO_SERVICE}/getClampStatus"
-ARM_PATHS = frozenset(
-    {
-        _JOINTS_PATH,
-        _CLAMP_PATH,
-        _CLAMP_STATUS_PATH,
-        # Not simulated for `ARM_MODEL` either yet (ADR-0033).
-        f"{_SERVO_SERVICE}/roboticArmRestory",
-        f"{_SERVO_SERVICE}/roboticArmMoveToTargetPostion",
-    }
+_RESET_PATH = f"{_SERVO_SERVICE}/roboticArmRestory"
+_MOVE_AXIS_PATH = f"{_SERVO_SERVICE}/roboticArmMoveToTargetPostion"
+_ARM_PATHS = frozenset(
+    {_JOINTS_PATH, _CLAMP_PATH, _CLAMP_STATUS_PATH, _RESET_PATH, _MOVE_AXIS_PATH}
 )
 # What the SDK sends to open and close the clamp, and reads its status as.
 _CLAMP_OPEN, _CLAMP_CLOSED = 0, 1
@@ -229,14 +244,16 @@ def handlers(
         f"{_SERVICE}/mecanumXYZControl": mecanum.xyz_control,
         f"{_SERVICE}/mecanumMotorControl": mecanum.motor_control,
         f"{_SERVICE}/mecanumStop": mecanum.stop,
-        f"{_SERVO_SERVICE}/setServoRotateBySpeed": mecanum.turn_motor_speed,
-        f"{_SERVO_SERVICE}/setServoRotateByAngle": mecanum.turn_motor_angle,
-        f"{_SERVO_SERVICE}/stopServoRotate": mecanum.stop_motors,
+        _TURN_AT_PATH: _first(mecanum.turn_motor_speed, mecanum.turn_servo_speed),
+        _TURN_TO_PATH: _first(mecanum.turn_motor_angle, mecanum.turn_servo_angle),
+        _STOP_PATH: _first(mecanum.stop_motors, mecanum.stop_servos),
         f"{_SERVO_SERVICE}/getMotionInfo": mecanum.read_motor_speed,
-        f"{_SERVO_SERVICE}/getServoAngle": mecanum.read_motor_angle,
+        _ANGLE_PATH: _first(mecanum.read_motor_angle, mecanum.read_servo_angle),
         _JOINTS_PATH: mecanum.turn_joints,
         _CLAMP_PATH: mecanum.move_clamp,
         _CLAMP_STATUS_PATH: mecanum.read_clamp,
+        _RESET_PATH: mecanum.reset_arm,
+        _MOVE_AXIS_PATH: mecanum.move_axis,
         f"{_SENSOR_SERVICE}/getDistanceSensorValue": mecanum.read_distance,
         f"{_SENSOR_SERVICE}/getIMUSensorValue": mecanum.read_imu,
         f"{_SENSOR_SERVICE}/getAttitudeTilt": mecanum.read_attitude,
@@ -244,6 +261,59 @@ def handlers(
         **camera.handlers(simulation, CAMERA, pace, faces),
         **vision.handlers(simulation, CAMERA, pace, faces),
     }
+
+
+def _first(*handlers: Handler) -> Handler:
+    """Returns a handler that answers with the first of `handlers` that
+    answers a request, or `None` when none does.
+    """
+
+    def handle(request: Message, context) -> Message | None:
+        for handler in handlers:
+            response = handler(request, context)
+            if response is not None:
+                return response
+        return None
+
+    return handle
+
+
+def needs_arm(path: str, request: Message) -> bool:
+    """Returns whether `request`, sent to `path`, is to the Engineer's arm,
+    which a robot built as another model hasn't got.
+    """
+    if path in (_TURN_AT_PATH, _TURN_TO_PATH):
+        return _joints(request.servo_rotate) is not None
+    if path == _STOP_PATH:
+        return _joints(request.servo_list) is not None
+    if path == _ANGLE_PATH:
+        return _joints(request.angle_info) is not None
+    return path in _ARM_PATHS
+
+
+def _joints_at(r_cm: float, h_cm: float, theta_deg: float) -> Arm | None:
+    """Returns the joints' angles that `mechanical_move_axis` turns the arm
+    to, its elbow bent up, or `None` for a position the robot's arm stays
+    still for, as it's out of its joints' reach (docs/robot-behaviour.md ›
+    Positions).
+    """
+    upper_cm, forearm_cm = ARM.upper_arm_cm, ARM.forearm_cm
+    ahead_cm = r_cm - _AXIS_BEHIND_SHOULDER_CM
+    bend_cos = (ahead_cm**2 + h_cm**2 - upper_cm**2 - forearm_cm**2) / (
+        2 * upper_cm * forearm_cm
+    )
+    if abs(bend_cos) > 1:
+        return None
+    elbow = math.acos(bend_cos)
+    shoulder = math.atan2(h_cm, ahead_cm) - math.atan2(
+        forearm_cm * math.sin(elbow), upper_cm + forearm_cm * bend_cos
+    )
+    arm_deg = Arm(theta_deg, math.degrees(shoulder), math.degrees(elbow))
+    in_range = (
+        least <= deg <= most
+        for deg, (least, most) in zip(arm_deg, _JOINT_RANGES_DEG, strict=True)
+    )
+    return arm_deg if all(in_range) else None
 
 
 def _duration_s(params: Message) -> float | None:
@@ -273,6 +343,18 @@ def _wheels(devices) -> list[int] | None:
     if not wheels or None in wheels:
         return None
     return wheels
+
+
+def _joints(devices) -> list[int] | None:
+    """Returns the index in `Arm` of the joint each of `devices` turns, or
+    `None` unless they're all servos of the arm.
+    """
+    if not devices or any(
+        device.dev != _SERVO_DEV or device.deviceId not in _JOINT_SERVOS
+        for device in devices
+    ):
+        return None
+    return [_JOINT_SERVOS[device.deviceId][0] for device in devices]
 
 
 class _Handlers:
@@ -379,8 +461,8 @@ class _Handlers:
 
     def stop_motors(self, request: Message, context) -> Message | None:
         # `is_all`, which the SDK also sends as a program ends, stops the
-        # arm's joints too, but not its clamp, as whether the robot's stops
-        # isn't known (ADR-0033). No other servos are simulated.
+        # arm's joints too, but not its clamp (docs/robot-behaviour.md ›
+        # Clamp).
         wheels = (
             range(len(WHEEL_IDS)) if request.is_all else _wheels(request.servo_list)
         )
@@ -441,6 +523,94 @@ class _Handlers:
         for steps, joint_deg in by_duration.items():
             self._simulation.turn_joints_to(joint_deg, steps * _ANGLE_DURATION_STEP_S)
         return servo_pb2.ServoCommonResponse()
+
+    def reset_arm(self, request: Message, context) -> Message | None:
+        if self._simulation.model != ARM_MODEL:
+            return None
+        self._simulation.turn_joints_to(dict(enumerate(_RESET_DEG)), _RESET_S)
+        return servo_pb2.ServoCommonResponse()
+
+    def move_axis(self, request: Message, context) -> Message | None:
+        if self._simulation.model != ARM_MODEL:
+            return None
+        params = request.params
+        # The SDK sends `r` and `h` in millimetres.
+        r_cm, h_cm = params.r / 10, params.h / 10
+        arm_deg = _joints_at(r_cm, h_cm, math.degrees(params.theta))
+        if arm_deg is None:
+            self._warn(
+                "arm out of reach",
+                f"mechanical_move_axis: the arm can't reach r {r_cm:g}, h {h_cm:g}, "
+                "so it stayed where it was, as the robot's does without saying "
+                "so. Try a position nearer or further out.",
+            )
+        else:
+            self._simulation.turn_joints_to(
+                dict(enumerate(arm_deg)), params.time * _ANGLE_DURATION_STEP_S
+            )
+        return servo_pb2.ServoCommonResponse()
+
+    # The requests to the joints' servos, which turn them as
+    # docs/robot-behaviour.md › Servos says, but at exactly the speed asked
+    # for (ADR-0003).
+
+    def _servo_joints(self, devices) -> list[int] | None:
+        return _joints(devices) if self._simulation.model == ARM_MODEL else None
+
+    def turn_servo_speed(self, request: Message, context) -> Message | None:
+        joints = self._servo_joints(request.servo_rotate)
+        if joints is None:
+            return None
+        arm_deg = self._simulation.snapshot().arm_deg
+        for joint, info in zip(joints, request.servo_rotate, strict=True):
+            deg_s = info.speed * DEG_S_PER_RPM * _JOINT_SERVOS[info.deviceId][2]
+            if deg_s == 0:
+                self._simulation.stop_joints([joint])
+                continue
+            # To the end of its range, at that speed.
+            end_deg = _JOINT_RANGES_DEG[joint][deg_s > 0]
+            self._simulation.turn_joints_to(
+                {joint: end_deg}, (end_deg - arm_deg[joint]) / deg_s
+            )
+        return servo_pb2.ServoRotateResponse()
+
+    def turn_servo_angle(self, request: Message, context) -> Message | None:
+        joints = self._servo_joints(request.servo_rotate)
+        if joints is None:
+            return None
+        for joint, info in zip(joints, request.servo_rotate, strict=True):
+            _, at_zero_deg, way = _JOINT_SERVOS[info.deviceId]
+            least, most = _JOINT_RANGES_DEG[joint]
+            self._simulation.turn_joints_to(
+                {joint: min(max((info.angle - at_zero_deg) * way, least), most)},
+                info.duration * _ANGLE_DURATION_STEP_S,
+            )
+        return servo_pb2.ServoRotateResponse()
+
+    def stop_servos(self, request: Message, context) -> Message | None:
+        joints = self._servo_joints(request.servo_list)
+        if joints is None:
+            return None
+        self._simulation.stop_joints(joints)
+        return servo_pb2.ServoCommonResponse()
+
+    def read_servo_angle(self, request: Message, context) -> Message | None:
+        joints = self._servo_joints(request.angle_info)
+        if joints is None:
+            return None
+        # Reading a servo's angle stops it, as a motor's.
+        self._simulation.stop_joints(joints)
+        arm_deg = self._simulation.snapshot().arm_deg
+        angles = []
+        for joint, info in zip(joints, request.angle_info, strict=True):
+            _, at_zero_deg, way = _JOINT_SERVOS[info.deviceId]
+            angles.append(
+                servo_pb2.ServoAngleInfo(
+                    deviceId=info.deviceId,
+                    angle=round(at_zero_deg + way * arm_deg[joint]),
+                )
+            )
+        return servo_pb2.ServoGetAngleResponse(angle_list=angles)
 
     def move_clamp(self, request: Message, context) -> Message | None:
         if self._simulation.model != ARM_MODEL:
