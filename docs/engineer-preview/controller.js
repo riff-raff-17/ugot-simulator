@@ -44,6 +44,8 @@ export function makeController(layout) {
     camera: { height_cm: 7.5 },
     distance_sensor: { height_cm: 3, ahead_cm: 11 },
   });
+  // The unlit halos add alpha over the preview's transparent background.
+  for (const halo of Object.values(unit._halos)) halo.visible = false;
   const drives = [];
   const radius = 40,
     reach = 105 - 34.5,
