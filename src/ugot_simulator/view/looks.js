@@ -11,6 +11,7 @@ import {
   STAND_OFF,
   TEXT_PX_PER_CM,
   canvasColour,
+  luminance,
   mesh,
   mixed,
   textMaterial,
@@ -275,8 +276,7 @@ function schemeColours(look) {
 
 // Returns a colour that shows on `colour`: `LIGHT_MARK` or `DARK_MARK`.
 function contrasting(colour) {
-  const { r, g, b } = new THREE.Color(colour);
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b < LIGHT_LUMINANCE ? LIGHT_MARK : DARK_MARK;
+  return luminance(colour) < LIGHT_LUMINANCE ? LIGHT_MARK : DARK_MARK;
 }
 
 // Returns `geometry`, drawn in x, y facing +z, laid flat facing up at
