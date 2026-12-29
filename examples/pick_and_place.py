@@ -8,7 +8,7 @@ robot instead, put your robot's address in `initialize()`, keep the
 space around the arm clear, and stand a 5 cm cube straight ahead,
 2.5 cm from its front wheels, and a 4 cm ball beside its front right
 wheel, 2 cm from it. If the clamp misses one, move it a little: the
-robot's arm can reach a few centimetres from where the simulator's does.
+robot's arm can reach a centimetre or two from where the simulator's does.
 
 The clamp takes hold of a cube or a ball when it closes with its jaws
 around it, and lets go when it opens. Like the arm's commands, the
@@ -45,7 +45,7 @@ def pick_up(turn):
     """
     open_clamp()
     move_arm(turn, 30, -90, 1.5)
-    move_arm(turn, -20, -50, 1)
+    move_arm(turn, -35, -35, 1)
     close_clamp()
     move_arm(turn, 45, -45, 1)
 
@@ -53,7 +53,7 @@ def pick_up(turn):
 def put_down(turn):
     """Puts down what the clamp holds, with the arm turned to `turn`."""
     move_arm(turn, 45, -45, 1)
-    move_arm(turn, -20, -50, 1)
+    move_arm(turn, -35, -35, 1)
     open_clamp()
     move_arm(turn, 45, -45, 1)
 

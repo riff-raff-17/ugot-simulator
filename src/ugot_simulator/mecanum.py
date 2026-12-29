@@ -56,16 +56,14 @@ FASTEST_TURN_DEG_S = 280
 OUTLINE_CM = (29.0, 21.0)
 HEIGHT_CM = 12.0
 # The Engineer's arm: docs/robot-behaviour.md › Engineer.
-# `column_ahead_cm` is read off photos of one robot, against the wheels'
-# measured size, until it's measured: where the jaws are with joint 1
-# turned rests on it (ADR-0033). `clamp_open_cm` is the narrower of two
-# robots', so a prop that fits here fits both.
+# `clamp_open_cm` is the narrower of two robots', so a prop that fits
+# here fits both.
 ARM = ArmShape(
     column_ahead_cm=2.5,
-    shoulder_ahead_cm=6.6,
-    shoulder_height_cm=17.2,
-    upper_arm_cm=9.5,
-    forearm_cm=11.7,
+    shoulder_ahead_cm=9.8,
+    shoulder_height_cm=17.4,
+    upper_arm_cm=7.1,
+    forearm_cm=11.1,
     clamp_right_cm=0,
     clamp_open_cm=7.5,
     clamp_s=0.5,

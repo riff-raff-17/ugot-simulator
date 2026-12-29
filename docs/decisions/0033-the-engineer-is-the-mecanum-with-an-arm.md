@@ -44,9 +44,10 @@ for the last.
   [Arm lengths](../robot-behaviour.md#arm-lengths)). The sizes of its
   parts are read off photos, scaled by the wheels' measured size, until
   they're measured.
-- Where the column stands is read off photos too, until it's measured,
-  though the simulation uses it: it places the jaws when joint 1 is
-  turned. With the arm facing forward it makes no difference.
+- The column stands where it was measured on a robot (see
+  [Arm lengths](../robot-behaviour.md#arm-lengths)): it places the jaws
+  when joint 1 is turned. With the arm facing forward it makes no
+  difference.
 - `mechanical_joint_control` and `mechanical_single_joint_control` turn
   the arm's joints, each steadily from where it is to its angle over the
   request's time, ideally
@@ -114,10 +115,10 @@ for the last.
   none, and the screen's background colour
   ([0035](0035-the-view-shows-the-robots-screen-and-lights.md)) shows in
   the panel alone.
-- A program that picks something up with the arm turned to one side can
-  need its angles or its place tuned on the robot, by a few centimetres.
+- A program that picks something up can need its angles or its place
+  tuned on the robot, by a centimetre or two.
 - Lowered all the way, the arm is drawn through the floor, and level, it
-  reaches about 14 cm past the robot's front.
+  reaches about 13 cm past the robot's front.
 - A program must wait for its last arm movement, as with `time.sleep()`,
   or it ends with the arm stopped partway, as on the robot.
 - The simulator always starts as the mecanum: a student with an
@@ -128,7 +129,7 @@ for the last.
 
 ## Revisit if
 
-- A robot test shows what the arm's other requests do, what
-  `stop_all_servos` does to the clamp, or where the column stands.
+- A robot test shows what the arm's other requests do, or what
+  `stop_all_servos` does to the clamp.
 - Students miss the arm being blocked, or showing in the camera's view.
 - Students with an Engineer find choosing it after each start a chore.

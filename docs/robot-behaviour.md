@@ -238,25 +238,58 @@ included, and 0 open.
 
 ### Arm lengths
 
+Read off the arm with a ruler, between the points its joints turn about:
+7 cm from the shoulder to the elbow, and 11 from there to where the jaws
+meet, the middle of their pads. The shoulder's axis was 17 above the
+surface it stood on, and 3.2 behind the front wheels' tips, where the
+jaws' positions below put it 4.7 behind.
+
 Where the jaws were, by a ruler, in centimetres ahead of the front
 wheels' tips, which are 14.5 ahead of the robot's centre, and above the
-surface it stood on, with the joints at each of these angles; and where
-the lengths below put them:
+surface, with the clamp closed and the joints at each of these angles;
+and where the lengths below put them:
 
 | Joints 1, 2, 3 | Ahead, measured | Up, measured | Ahead, worked out | Up, worked out |
 |----------------|-----------------|--------------|-------------------|----------------|
-| 0, 90, 0       | -9.5            | 37           | -7.9              | 38.4           |
-| 0, 0, 0        | 14.5            | 19           | 13.3              | 17.2           |
-| 0, 45, -45     | 10              | 24           | 10.5              | 23.9           |
-| 0, 30, -90     | 7               | 11.5         | 6.2               | 11.8           |
+| 0, 90, 0       | -6.5            | 36           | -4.7              | 35.6           |
+| 0, 0, 0        | 14              | not read     | 13.5              | 17.4           |
+| 0, 7, 49       | 8.5             | 28           | 8.6               | 27.5           |
+| 0, -17, 58     | 10.5            | 22           | 10.5              | 22.6           |
+| 0, 0, -70      | 6.5             | 7            | 6.2               | 7.0            |
+| 0, -20, -50    | 6.5             | 4.5          | 5.8               | 4.5            |
+| 0, -30, -40    | 5.5             | 3            | 5.2               | 3.4            |
+| 0, -35, -35    | 5               | 3            | 4.9               | 2.9            |
+| 0, -40, -30    | 4.5             | 2            | 4.5               | 2.4            |
+| 0, -45, -25    | 4               | 2            | 4.1               | 1.9            |
 
-The lengths that fit them best: the shoulder's axis 6.6 ahead of the
-robot's centre and 17.2 above the floor, 9.5 from it to the elbow's, and
-11.7 from there to where the jaws meet. They put the jaws within 2 cm of
-each reading, about as close as the ruler was read.
+And with another arm, on the same robot:
 
-Not measured: where the column stands. With joint 1 at 0, as in every
-reading above, the jaws are in the same place wherever it is.
+| Joints 1, 2, 3 | Ahead, measured | Up, measured | Ahead, worked out | Up, worked out |
+|----------------|-----------------|--------------|-------------------|----------------|
+| 0, 90, 0       | -9.5            | 37           | -4.7              | 35.6           |
+| 0, 0, 0        | 14.5            | 19           | 13.5              | 17.4           |
+| 0, 45, -45     | 10              | 24           | 11.4              | 22.4           |
+| 0, 30, -90     | 7               | 11.5         | 7.0               | 11.3           |
+
+The lengths that fit them best: the shoulder's axis 9.8 ahead of the
+robot's centre and 17.4 above the floor, 7.1 from it to the elbow's, and
+11.1 from there to where the jaws meet. They put the jaws within 1 cm of
+the first arm's readings, but 2 with it straight up, and within 2 of the
+other's, but 5 with it straight up.
+
+Open, the jaws' pads are nearer the arm: at 0, 0 and -70 and at 0, -20
+and -50, they were 0.5 to 1 higher than closed.
+
+The column's middle stands 2.5 ahead of the robot's centre, on its
+middle line. By a ruler, the column's edges were 10 and 14.5 behind the
+front wheels' tips. With joints 2 and 3 at 0 and -70, the jaws were 12
+behind the tips with joint 1 at 90 and 11.5 with it at -90, where that
+column puts them at 12. On both sides they were 7.5 out from the wheels
+and 6 up, where it puts them at 7.7 and 7.
+
+To pick up, with joints 2 and 3 at -35 and -35, the clamp held a 4 cm
+ball, by about a third of the way down it, and a 5 cm cube. At -20 and
+-50 it closed above the ball.
 
 ### Arm devices
 
