@@ -39,6 +39,13 @@ export function lighter(colour, share) {
   return `#${light.getHexString()}`;
 }
 
+// Returns how light `colour` looks, from 0 for black to 1 for white: its
+// share of full light, in linear terms.
+export function luminance(colour) {
+  const { r, g, b } = new THREE.Color(colour);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
 export function mesh(geometry, material, x = 0, y = 0, z = 0) {
   const part = new THREE.Mesh(geometry, material);
   part.position.set(x, y, z);

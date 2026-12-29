@@ -18,6 +18,7 @@ import {
   fillCircle,
   fillShape,
   lighter,
+  luminance,
   mesh,
   mixed,
   paintedCanvas,
@@ -93,8 +94,8 @@ export const DECAL_BUILDERS = {
     });
   },
 
-  // Forked lightning, pale-cored in the trim and edged in the accent
-  // colour: across the front over its light strip, down each corner and
+  // Forked lightning, edged in the accent colour round its `boltGlow` and
+  // a pale core: across the front over its light strip, down each corner and
   // along over the ports, down each arm, and out from the middle of each
   // cap.
   flash({ robot, colours }) {
@@ -330,13 +331,21 @@ function lightning(from, to, { width, seed, forks = 4, breaks = 4, sway = 0.2 })
   return bolts;
 }
 
+// Returns the colour a bolt glows inside its accent edge: the trim, or a
+// lighter accent where the trim is darker than the accent, as the bolt
+// would look dull with its middle darker than its edge.
+function boltGlow({ accent, trim }) {
+  return luminance(trim) < luminance(accent) ? lighter(accent, 0.45) : trim;
+}
+
 // Paints `bolts`, as `lightning` returns them, each narrowing to its tip:
-// on a dark edge, the accent colour, the trim, and a pale core.
+// on a dark edge, the accent colour, its `boltGlow`, and a pale core.
 function paintLightning(context, bolts, colours) {
+  const glow = boltGlow(colours);
   // Each layer's colour, its share of a bolt's width, and its width more.
   const layers = [
     [colours.panel, 1, 0.16], [colours.accent, 1, 0],
-    [colours.trim, 0.52, 0], [lighter(colours.trim, 0.8), 0.22, 0],
+    [glow, 0.52, 0], [lighter(glow, 0.8), 0.22, 0],
   ];
   // The edge in proportion on a cap, where bolts are in shares of it.
   const thickest = Math.max(...bolts.map(({ width }) => width));
@@ -370,7 +379,7 @@ function paintSpark(context, x, y, radius, colours) {
     return [x + dx, y + dy];
   });
   fillShape(context, star(radius), colours.accent);
-  fillShape(context, star(0.6 * radius), lighter(colours.trim, 0.8));
+  fillShape(context, star(0.6 * radius), lighter(boltGlow(colours), 0.8));
 }
 
 // Returns a flame for `paintFire`, from `from` to its tip at `to`, each
