@@ -27,11 +27,14 @@ MOVE_TIMEOUT_S = 5
 @pytest.fixture
 def simulator(start_simulation, connect_sdk):
     """Returns a function that starts a simulation in an arena, default
-    `OPEN_ARENA`, and returns it and an SDK connected to it.
+    `OPEN_ARENA`, of a robot built as `model`, and returns it and an SDK
+    connected to it.
     """
 
-    def start(arena: Arena = OPEN_ARENA) -> tuple[Simulation, ugot.UGOT]:
-        return start_simulation(arena), connect_sdk()
+    def start(
+        arena: Arena = OPEN_ARENA, model: str = mecanum.MODELS[0]
+    ) -> tuple[Simulation, ugot.UGOT]:
+        return start_simulation(arena, model=model), connect_sdk()
 
     return start
 
@@ -530,11 +533,8 @@ def wait_for_arm(simulation: Simulation, arm_deg: tuple[float, ...]) -> None:
         time.sleep(0.005)
 
 
-def test_joints_turn_over_their_time_while_the_program_goes_on(
-    start_simulation, connect_sdk
-):
-    simulation = start_simulation(OPEN_ARENA, model="engineer")
-    got = connect_sdk()
+def test_joints_turn_over_their_time_while_the_program_goes_on(simulator):
+    simulation, got = simulator(model="engineer")
     # The simulation's clock, as `Simulation` says.
     started = time.perf_counter()
     got.mechanical_joint_control(-90, 0, 45, 1000)
@@ -546,11 +546,8 @@ def test_joints_turn_over_their_time_while_the_program_goes_on(
     assert time.perf_counter() - started >= 1
 
 
-def test_single_joint_turns_alone_within_its_range(
-    start_simulation, connect_sdk, caplog
-):
-    simulation = start_simulation(OPEN_ARENA, model="engineer")
-    got = connect_sdk()
+def test_single_joint_turns_alone_within_its_range(simulator, caplog):
+    simulation, got = simulator(model="engineer")
     got.mechanical_single_joint_control(2, 200, 20)
     wait_for_arm(simulation, (0, 110, 0))
     got.mechanical_single_joint_control(2, -200, 20)
@@ -559,10 +556,9 @@ def test_single_joint_turns_alone_within_its_range(
     assert not [r for r in caplog.records if r.levelno == logging.WARNING]
 
 
-def test_a_program_ending_stops_the_arm_where_it_is(start_simulation, connect_sdk):
+def test_a_program_ending_stops_the_arm_where_it_is(simulator):
     """Its cleanup sends what `stop_all_servos` does. The clamp carries on."""
-    simulation = start_simulation(OPEN_ARENA, model="engineer")
-    got = connect_sdk()
+    simulation, got = simulator(model="engineer")
     # The longest the SDK sends, so it's still turning when it's stopped.
     got.mechanical_joint_control(90, 0, 0, 5000)
     got.mechanical_clamp_release()
@@ -575,9 +571,8 @@ def test_a_program_ending_stops_the_arm_where_it_is(start_simulation, connect_sd
     assert snapshot.clamp_cm == mecanum.ARM.clamp_open_cm
 
 
-def test_stopping_one_motor_leaves_the_arm_turning(start_simulation, connect_sdk):
-    simulation = start_simulation(OPEN_ARENA, model="engineer")
-    got = connect_sdk()
+def test_stopping_one_motor_leaves_the_arm_turning(simulator):
+    simulation, got = simulator(model="engineer")
     got.mechanical_joint_control(30, 0, 0, 200)
     got.stop_motor(11)
     wait_for_arm(simulation, (30, 0, 0))
@@ -589,6 +584,8 @@ def test_stopping_one_motor_leaves_the_arm_turning(start_simulation, connect_sdk
         ("mechanical_joint_control", (0, 0, 0, 20)),
         ("mechanical_arms_restory", ()),
         ("mechanical_move_axis", (0, 0, 0, 20)),
+        ("mechanical_clamp_release", ()),
+        ("mechanical_get_clamp_status", ()),
     ],
 )
 def test_arm_of_a_robot_with_none_says_how_to_give_it_one(
@@ -602,13 +599,13 @@ def test_arm_of_a_robot_with_none_says_how_to_give_it_one(
     assert "choose Engineer in the Model list" in warning.getMessage()
     assert warning.from_program
     assert simulation.snapshot().arm_deg == ARM_UPRIGHT
+    assert simulation.clamp_closes()
 
 
-def test_clamp_picks_a_prop_up_while_the_program_goes_on(start_simulation, connect_sdk):
+def test_clamp_picks_a_prop_up_while_the_program_goes_on(simulator):
     right_cm, ahead_cm, _ = mecanum.ARM.jaws_cm((0, -35, -35))
     ball = Prop("ball", "red", START.x_cm + right_cm, START.y_cm + ahead_cm, 4)
-    simulation = start_simulation(replace(OPEN_ARENA, props=(ball,)), model="engineer")
-    got = connect_sdk()
+    simulation, got = simulator(replace(OPEN_ARENA, props=(ball,)), model="engineer")
     assert got.mechanical_get_clamp_status() == 1
     # The simulation's clock, as `Simulation` says.
     started = time.perf_counter()
@@ -629,14 +626,3 @@ def test_clamp_picks_a_prop_up_while_the_program_goes_on(start_simulation, conne
     assert got.mechanical_get_clamp_status() == 1
     # In the clamp, the camera doesn't show it.
     assert got.get_color_total_info()[0] == ""
-
-
-def test_clamp_of_a_robot_with_no_arm_says_how_to_give_it_one(simulator, caplog):
-    simulation, got = simulator()
-    got.mechanical_clamp_release()
-    got.mechanical_get_clamp_status()
-
-    warned = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-    assert len(warned) == 2
-    assert all("choose Engineer in the Model list" in warning for warning in warned)
-    assert simulation.clamp_closes()
