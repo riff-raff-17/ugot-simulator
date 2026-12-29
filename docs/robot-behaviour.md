@@ -284,6 +284,13 @@ own.
 - `stop_servo`, sent partway up, stopped the arm, and it held its place,
   sinking 1° at most in 3 s, with `lock` on or off. With it off, one
   joint was loose to the hand.
+- A failing servo doesn't say so. With one, joint 1 now and then stayed
+  still or stopped partway, though the move was answered as usual, with
+  code 0, and the servo's fault code read 0. On another arm,
+  `read_servo_angle` gave `{}` at times, and `mechanical_move_axis` was
+  once answered with code -102, `Robotic Arm does not exist`, which the
+  SDK doesn't pass on. Where the joints are a moment after a move shows
+  it.
 - Not tested: a servo turned past its joint's range.
 
 ### Arm lengths
