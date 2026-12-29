@@ -306,9 +306,10 @@
     padding: 8px 12px; border-radius: 10px;
     background: rgba(255, 255, 255, 0.94); box-shadow: 0 2px 12px rgba(0, 0, 0, 0.22);
   }
-  #drive-bar[hidden], #drive-controls[hidden] { display: none; }
+  #drive-bar[hidden], #drive-controls[hidden], #drive-controls .row[hidden] { display: none; }
   #drive-bar p { margin: 0; }
-  #drive-controls {
+  #drive-controls { display: grid; gap: 8px; }
+  #drive-controls .row {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
     gap: 8px 16px;
   }
@@ -318,11 +319,12 @@
     border: 1px solid #c4ccd6; border-radius: 5px; background: #f5f7fa;
     font: inherit; font-size: 12px; font-weight: 600;
   }
+  #drive-controls kbd[data-key="Space"] { width: auto; padding: 0 8px; }
   #drive-controls kbd.held { background: var(--accent); border-color: var(--accent); color: #fff; }
   #drive-controls .keys span { margin-left: 2px; }
-  #drive-speed { width: 100px; margin: 0 2px; }
+  #drive-controls input { width: 100px; margin: 0 2px; }
   /* As wide whatever the speed, so the bar keeps its size. */
-  #drive-speed-shown { min-width: 4em; font-variant-numeric: tabular-nums; }
+  #drive-controls .speed { min-width: 4em; font-variant-numeric: tabular-nums; }
   #drive-status { color: #a12622; text-align: center; }
   .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
   .note.failed { color: #a12622; }
@@ -426,13 +428,24 @@
        may drive, or else that someone is. -->
   <div id="drive-bar" role="group" aria-label="Driving" hidden>
     <div id="drive-controls">
-      <span class="keys"><kbd data-key="KeyW">W</kbd><kbd data-key="KeyA">A</kbd><kbd
-        data-key="KeyS">S</kbd><kbd data-key="KeyD">D</kbd><span>Move</span></span>
-      <span class="keys"><kbd data-key="KeyQ">Q</kbd><kbd data-key="KeyE">E</kbd><span>Turn</span></span>
-      <!-- From the least the SDK's docs give to `mecanum.FASTEST_CM_S`. -->
-      <label>Speed <input type="range" id="drive-speed" min="5" max="80" step="5" value="30"
-        autocomplete="off"><span id="drive-speed-shown"></span></label>
-      <button type="button" id="drive-stop">Stop driving</button>
+      <div class="row">
+        <span class="keys"><kbd data-key="KeyW">W</kbd><kbd data-key="KeyA">A</kbd><kbd
+          data-key="KeyS">S</kbd><kbd data-key="KeyD">D</kbd><span>Move</span></span>
+        <span class="keys"><kbd data-key="KeyQ">Q</kbd><kbd data-key="KeyE">E</kbd><span>Turn</span></span>
+        <!-- From the least the SDK's docs give to `mecanum.FASTEST_CM_S`. -->
+        <label>Speed <input type="range" id="drive-speed" min="5" max="80" step="5" value="30"
+          autocomplete="off"><span id="drive-speed-shown" class="speed"></span></label>
+        <button type="button" id="drive-stop">Stop driving</button>
+      </div>
+      <!-- For a robot with an arm. -->
+      <div class="row" id="arm-controls" hidden>
+        <span class="keys"><kbd data-key="KeyI">I</kbd><kbd data-key="KeyJ">J</kbd><kbd
+          data-key="KeyK">K</kbd><kbd data-key="KeyL">L</kbd><span>Arm</span></span>
+        <span class="keys"><kbd data-key="Space">Space</kbd><span>Clamp</span></span>
+        <!-- Up to `mecanum.FASTEST_ARM_DEG_S`. -->
+        <label>Arm speed <input type="range" id="arm-speed" min="10" max="120" step="10" value="60"
+          autocomplete="off"><span id="arm-speed-shown" class="speed"></span></label>
+      </div>
     </div>
     <p id="drive-watching" hidden>Someone is driving the robot from the keyboard.</p>
     <p id="drive-status" hidden>Can't reach the simulator. Is it running?</p>

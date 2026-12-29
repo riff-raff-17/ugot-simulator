@@ -115,8 +115,9 @@ track to follow, and cards with AprilTags, drawn faces, drawn hands,
 drawn people or text, shown in 3D in your browser.
 There you can also:
 
-- drive the robot with the keyboard: click the gamepad at the top of the
-  view. A program can't move it meanwhile, and starting one takes over;
+- drive the robot with the keyboard, and move the Engineer's arm and
+  clamp: click the gamepad at the top of the view. A program can't move
+  the robot meanwhile, and starting one takes over;
 - put the robot and the arena back as they started: click the round
   arrow beside the gamepad;
 - design arenas of your own, and keep them as files;

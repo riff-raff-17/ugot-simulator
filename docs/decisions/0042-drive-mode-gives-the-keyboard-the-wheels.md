@@ -1,6 +1,6 @@
 # 0042: Drive mode gives the keyboard the wheels, and a program starting takes them back
 
-Status: Accepted
+Status: Superseded by 0047
 
 ## Context
 

@@ -4328,7 +4328,7 @@ def test_view_works_without_the_garage_when_it_fails_to_load(page: Page):
     assert any("garage could not be loaded" in warning for warning in warnings)
 
 
-# Driving from the keyboard (ADR-0042). The simulation's clock stands
+# Driving from the keyboard (ADR-0047). The simulation's clock stands
 # still, so a motion steered once is kept until another.
 
 
@@ -4448,6 +4448,93 @@ def test_drive_keys_dont_choose_from_a_list_with_the_focus(page: Page, served):
     page.keyboard.down("e")
     wait_for_motion(simulation, mecanum.motion(0, 0, -90))
     expect(models).to_have_value("mecanum")
+
+
+@pytest.mark.parametrize("served", ["engineer"], indirect=True)
+def test_keys_move_the_engineers_arm(page: Page, served):
+    _, simulation, clock, _ = served
+    start_driving(page)
+    steps = {
+        "k": lambda now, was: now.joint2 < was.joint2,
+        "i": lambda now, was: now.joint2 > was.joint2,
+        "j": lambda now, was: now.joint1 > was.joint1,
+        "l": lambda now, was: now.joint1 < was.joint1,
+    }
+    for key, moved in steps.items():
+        was = simulation.snapshot().arm_deg
+        with page.expect_response("**/steer"):
+            page.keyboard.down(key)
+        expect(page.locator(f'[data-key="Key{key.upper()}"]')).to_contain_class("held")
+        clock.now_s += view_server.STEER_HOLD_S / 2
+        now = simulation.snapshot().arm_deg
+        assert moved(now, was), f"{key}: from {was} to {now}"
+        with page.expect_response("**/steer"):
+            page.keyboard.up(key)
+        expect(page.locator(".held")).to_have_count(0)
+
+
+@pytest.mark.parametrize("served", ["engineer"], indirect=True)
+def test_arm_moves_at_its_own_sliders_speed(page: Page, served):
+    _, simulation, clock, _ = served
+    start_driving(page)
+    speed = page.locator("#arm-speed")
+    expect(speed).to_have_attribute("max", str(mecanum.FASTEST_ARM_DEG_S))
+    # The simulator takes its fastest, and its slowest.
+    for end in ("max", "min"):
+        speed.press("End" if end == "max" else "Home")
+        deg_s = int(speed.get_attribute(end))
+        expect(page.locator("#arm-speed-shown")).to_have_text(f"{deg_s}°/s")
+        before = simulation.snapshot().arm_deg.joint2
+        with page.expect_response("**/steer") as answer:
+            page.keyboard.down("k")
+        assert answer.value.ok
+        clock.now_s += 0.1
+        lowered = before - simulation.snapshot().arm_deg.joint2
+        assert lowered == pytest.approx(deg_s * 0.1)
+        with page.expect_response("**/steer"):
+            page.keyboard.up("k")
+        expect(page.locator(".held")).to_have_count(0)
+
+
+@pytest.mark.parametrize("served", ["engineer"], indirect=True)
+def test_space_switches_the_clamp_once_a_press_and_presses_no_button(
+    page: Page, served
+):
+    _, simulation, *_ = served
+    start_driving(page)
+    page.locator("#drive-stop").focus()
+    for closes in (False, True):
+        with page.expect_response("**/clamp"):
+            page.keyboard.down(" ")
+        # Held, a key is pressed again and again.
+        page.keyboard.down(" ")
+        page.keyboard.up(" ")
+        page.evaluate(_TWO_FRAMES)
+        assert simulation.clamp_closes() == closes
+    assert simulation.drive_mode
+    expect(page.locator("#drive-bar")).to_be_visible()
+
+
+def test_arm_keys_come_and_go_with_the_engineer(page: Page, served):
+    server, simulation, *_ = served
+    start_driving(page)
+    arm_controls = page.locator("#arm-controls")
+    expect(arm_controls).to_be_hidden()
+    steered = steering_sent(page)
+    page.keyboard.press("k")
+    page.keyboard.press(" ")
+    page.evaluate(_TWO_FRAMES)
+    assert steered == []
+
+    server.set_model("engineer")
+    expect(arm_controls).to_be_visible()
+    page.keyboard.down("w")
+    page.keyboard.down("k")
+    expect(page.locator(".held")).to_have_count(2)
+    # Let go of the arm's key alone.
+    server.set_model("mecanum")
+    expect(page.locator(".held")).to_have_count(1)
+    wait_for_motion(simulation, mecanum.motion(0, 30, 0))
 
 
 @pytest.mark.parametrize("button", ["#edit-arena", "#open-garage"])

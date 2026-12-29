@@ -21,16 +21,18 @@ turned one by one move the robot at the motion their speeds drive,
 which the simulation's `Kinematics` gives.
 
 In drive mode (`Simulation.set_drive_mode`), only `Simulation.steer`
-moves the chassis, and programs' commands leave it alone (ADR-0042).
+and `Simulation.switch_clamp` move the robot, its arm included, and
+programs' commands leave it alone (ADR-0047).
 """
 
 import math
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from enum import Enum, auto
+from itertools import pairwise
 from typing import NamedTuple
 
 from ugot_simulator.arena import Arena, Beam, DistanceReading, Pose, robot_overlaps
@@ -222,6 +224,64 @@ class ArmShape:
         )
 
 
+# How near its path an arm counts as on it, in degrees, and how near one
+# of the path's pairs as at it, as a share of the way between two: more
+# than rounding puts it out.
+_ON_PATH_DEG = 1e-3
+_AT_PAIR = 1e-4
+
+
+@dataclass(frozen=True)
+class ArmSteering:
+    """How `Simulation.steer` moves an arm (ADR-0047)."""
+
+    # Joint 2's and 3's angles along the path the arm is raised and
+    # lowered on, in degrees, from its top to its bottom. Both turn
+    # steadily from each pair to the next.
+    path_deg: tuple[tuple[float, float], ...]
+    # How far joint 1 turns either way from facing forward.
+    most_turn_deg: float
+
+    def next_deg(
+        self, joints_deg: tuple[float, float], up: bool
+    ) -> tuple[float, float]:
+        """Returns the angles joints 2 and 3 turn to next, from
+        `joints_deg`, to raise the arm, or lower it: the path's next pair,
+        or the nearest point on the path when they're off it. At the
+        path's end, returns that end.
+        """
+        nearest_deg, place = min(
+            (
+                _nearest_between(joints_deg, start, end, index)
+                for index, (start, end) in enumerate(pairwise(self.path_deg))
+            ),
+            key=lambda found: math.dist(joints_deg, found[0]),
+        )
+        if math.dist(joints_deg, nearest_deg) > _ON_PATH_DEG:
+            return nearest_deg
+        if up:
+            return self.path_deg[max(math.ceil(place - _AT_PAIR) - 1, 0)]
+        last = len(self.path_deg) - 1
+        return self.path_deg[min(math.floor(place + _AT_PAIR) + 1, last)]
+
+
+def _nearest_between(
+    joints_deg: tuple[float, float],
+    start: tuple[float, float],
+    end: tuple[float, float],
+    index: int,
+) -> tuple[tuple[float, float], float]:
+    """Returns the point nearest `joints_deg` on the straight line from
+    `start` to `end`, a path's pairs `index` and the next, and its place on
+    the path: `index` at `start`, and 1 more at `end`.
+    """
+    way1, way2 = end[0] - start[0], end[1] - start[1]
+    along = (joints_deg[0] - start[0]) * way1 + (joints_deg[1] - start[1]) * way2
+    share = min(max(along / (way1**2 + way2**2), 0.0), 1.0)
+    nearest = (start[0] + share * way1, start[1] + share * way2)
+    return nearest, index + share
+
+
 class MovedProp(NamedTuple):
     """A prop the robot has put down: its index in `Arena.props`, and where
     its centre is now.
@@ -309,6 +369,7 @@ class Simulation:
         distance_sensor: DistanceSensor | None = None,
         model: str = "mecanum",
         arm: ArmShape | None = None,
+        arm_steering: ArmSteering | None = None,
     ) -> None:
         """`outline_cm` is the robot's length and width. `kinematics`
         gives the motion the wheels drive when they're turned one by one.
@@ -316,8 +377,9 @@ class Simulation:
         `time.perf_counter`, as `camera.Pace`'s, which says why.
         `distance_sensor` is the robot's, if it has one. `model` is the
         robot's build, as `getDeviceModel` names it. `arm` is the shape of
-        the arm it has as a model with one; without it, `move_clamp`
-        mustn't be called.
+        the arm it has as a model with one; without it, `move_clamp` and
+        `switch_clamp` mustn't be called. `arm_steering` is how `steer`
+        moves that arm; without it, `steer` mustn't be asked to.
 
         Raises `ValueError` when `blocks_start`.
         """
@@ -329,6 +391,7 @@ class Simulation:
         # Read without the lock: `use_model` replaces it whole.
         self.model = model
         self._arm = arm
+        self._arm_steering = arm_steering
         self._kinematics = kinematics
         self._clock = clock
         self._distance_sensor = distance_sensor
@@ -369,8 +432,14 @@ class Simulation:
         # The move `start_move` was last given in drive mode, which moves
         # nothing, and the clock time its request has waited long enough.
         self._skipped_move: tuple[int, float] | None = None
-        # The clock time `steer`'s motion ends, unless it's renewed.
+        # The clock time `steer`'s motion ends, unless it's renewed, and
+        # how it's moving the arm: its `arm_up_deg_s` and `arm_left_deg_s`.
         self._steered_until_s: float | None = None
+        self._arm_up_deg_s = 0.0
+        self._arm_left_deg_s = 0.0
+        # The clock time the arm, raised or lowered by `steer`, gets to its
+        # `ArmSteering.next_deg`, and goes on from there.
+        self._lift_until_s: float | None = None
         # Each joint's last turn, in the order of `Arm`.
         self._joint_turns = [
             _JointTurn(deg, deg, self._start_s, self._start_s) for deg in ARM_UPRIGHT
@@ -454,11 +523,12 @@ class Simulation:
             self.model = model
 
     def set_drive_mode(self, on: bool) -> None:
-        """Turns drive mode on or off (ADR-0042), which stops the chassis.
-        Turning it on ends the moves waiting. While it's on, only `steer`
-        moves the chassis: programs' commands to it and to its wheels
-        change nothing, and a move they start waits out its time. The arm
-        isn't part of it. Does nothing when it already is.
+        """Turns drive mode on or off (ADR-0047), which stops the chassis
+        and the arm's joints, but not a clamp opening or closing. Turning
+        it on ends the moves waiting. While it's on, only `steer` and
+        `switch_clamp` move the robot: programs' commands to its chassis,
+        wheels, arm and clamp change nothing, and a move they start waits
+        out its time. Does nothing when it already is.
         """
         with self._changed:
             if on == self.drive_mode:
@@ -473,11 +543,24 @@ class Simulation:
             self._chassis = _Chassis.FREE
             self._wheel_turns.clear()
             self._motion = STOPPED
+            self._steer_arm(0, 0)
+            self._stop_joints(range(len(Arm._fields)))
 
-    def steer(self, motion: Motion, hold_s: float) -> bool:
-        """Keeps to `motion` for `hold_s`, unless steered again sooner,
-        then stops. Returns whether drive mode is on; when it isn't,
-        changes nothing.
+    def steer(
+        self,
+        motion: Motion,
+        hold_s: float,
+        arm_up_deg_s: float = 0.0,
+        arm_left_deg_s: float = 0.0,
+    ) -> bool:
+        """Keeps to `motion` for `hold_s`, and moves the arm meanwhile, as
+        its `ArmSteering` says, unless steered again sooner, then stops
+        both. `arm_up_deg_s` is how fast to raise the arm, or below 0 to
+        lower it: the speed of whichever of joints 2 and 3 has further to
+        go. `arm_left_deg_s` is how fast to turn it left, or below 0
+        right. Turned towards facing forward, the arm stops there until
+        it's steered the other way or not at all. Returns whether drive
+        mode is on; when it isn't, changes nothing.
         """
         with self._changed:
             if not self.drive_mode:
@@ -485,6 +568,19 @@ class Simulation:
             self._advance_to(self._clock())
             self._motion = motion
             self._steered_until_s = self._time_s + hold_s
+            self._steer_arm(arm_up_deg_s, arm_left_deg_s)
+            return True
+
+    def switch_clamp(self) -> bool:
+        """Opens the clamp if it's closed or closing, and closes it
+        otherwise, as `move_clamp` does out of drive mode. Returns whether
+        drive mode is on; when it isn't, changes nothing.
+        """
+        with self._changed:
+            if not self.drive_mode:
+                return False
+            self._advance_to(self._clock())
+            self._set_clamp(close=not self._clamp_closes)
             return True
 
     def drive(self, motion: Motion) -> None:
@@ -586,32 +682,24 @@ class Simulation:
         """Turns each joint of the arm in `joint_deg`, by its index in
         `Arm`, from where it is to its angle, steadily, over
         `duration_s`. The other joints carry on as they were, and so does
-        the chassis.
+        the chassis. Does nothing in drive mode.
         """
         with self._changed:
+            if self.drive_mode:
+                return
             self._advance_to(self._clock())
-            duration_s = max(duration_s, 0.0)
-            for joint, to_deg in joint_deg.items():
-                self._joint_turns[joint] = _JointTurn(
-                    self._joint_turns[joint].deg_at(self._time_s),
-                    to_deg,
-                    self._time_s,
-                    self._time_s + duration_s,
-                )
+            self._turn_joints_to(joint_deg, max(duration_s, 0.0))
 
     def stop_joints(self, joints: list[int] | None = None) -> None:
         """Stops the arm's `joints`, by their index in `Arm`, or all of
         them without it, where they are. The other joints, the clamp and
-        the chassis carry on as they were.
+        the chassis carry on as they were. Does nothing in drive mode.
         """
         with self._changed:
+            if self.drive_mode:
+                return
             self._advance_to(self._clock())
-            arm_deg = self._arm_deg()
-            for joint in range(len(arm_deg)) if joints is None else joints:
-                deg = arm_deg[joint]
-                self._joint_turns[joint] = _JointTurn(
-                    deg, deg, self._time_s, self._time_s
-                )
+            self._stop_joints(range(len(Arm._fields)) if joints is None else joints)
 
     def move_clamp(self, close: bool) -> None:
         """Closes or opens the clamp, over up to `ArmShape.clamp_s`, as the
@@ -619,13 +707,14 @@ class Simulation:
         the point where its jaws meet is inside, once they reach the
         prop's sides; opening, it lets go at once, and the prop stands on
         the floor under it, or at the nearest place with room (ADR-0034).
-        With no room anywhere, it stays closed on the prop.
+        With no room anywhere, it stays closed on the prop. Does nothing in
+        drive mode.
         """
         with self._changed:
+            if self.drive_mode:
+                return
             self._advance_to(self._clock())
-            if not close:
-                self._let_go()
-            self._clamp_closes = close or self._held is not None
+            self._set_clamp(close)
 
     def clamp_closes(self) -> bool:
         """Returns whether the clamp is closed or closing, as it is when the
@@ -751,6 +840,9 @@ class Simulation:
                 self._steered_until_s = None
                 self._motion = STOPPED
                 self._blocked = False
+                self._steer_arm(0, 0)
+            if self._lift_until_s is not None and self._lift_until_s <= self._time_s:
+                self._lift_arm()
             self._end_wheel_turns()
             if self._time_s >= now_s:
                 return
@@ -763,6 +855,7 @@ class Simulation:
                         if self._steered_until_s is None
                         else (self._steered_until_s,)
                     ),
+                    *(() if self._lift_until_s is None else (self._lift_until_s,)),
                     *(end_s for end_s, _ in self._wheel_turns.values()),
                     *(
                         (self._time_s + MAX_CLAMP_STEP_S,)
@@ -783,6 +876,66 @@ class Simulation:
 
     def _arm_deg(self) -> Arm:
         return Arm(*(turn.deg_at(self._time_s) for turn in self._joint_turns))
+
+    def _turn_joints_to(self, joint_deg: dict[int, float], duration_s: float) -> None:
+        for joint, to_deg in joint_deg.items():
+            self._joint_turns[joint] = _JointTurn(
+                self._joint_turns[joint].deg_at(self._time_s),
+                to_deg,
+                self._time_s,
+                self._time_s + duration_s,
+            )
+
+    def _stop_joints(self, joints: Iterable[int]) -> None:
+        arm_deg = self._arm_deg()
+        self._turn_joints_to({joint: arm_deg[joint] for joint in joints}, 0.0)
+
+    def _steer_arm(self, up_deg_s: float, left_deg_s: float) -> None:
+        """Moves the arm as `steer`'s `arm_up_deg_s` and `arm_left_deg_s`
+        say. Leaves joints already steered so to carry on.
+        """
+        if up_deg_s != self._arm_up_deg_s:
+            self._arm_up_deg_s = up_deg_s
+            self._lift_until_s = None
+            self._stop_joints((1, 2))
+            if up_deg_s:
+                self._lift_arm()
+        if left_deg_s != self._arm_left_deg_s:
+            same_way = left_deg_s * self._arm_left_deg_s > 0
+            self._arm_left_deg_s = left_deg_s
+            from_deg = self._arm_deg().joint1
+            if not left_deg_s:
+                to_deg = from_deg
+            elif same_way:
+                # At another speed, to where it was going.
+                to_deg = self._joint_turns[0].to_deg
+            elif from_deg * left_deg_s < 0:
+                to_deg = 0.0
+            else:
+                to_deg = math.copysign(self._arm_steering.most_turn_deg, left_deg_s)
+            turn_s = abs(to_deg - from_deg) / abs(left_deg_s) if left_deg_s else 0.0
+            self._turn_joints_to({0: to_deg}, turn_s)
+
+    def _lift_arm(self) -> None:
+        """Turns joints 2 and 3 on to the next place `_arm_up_deg_s` takes
+        them. Requires it not to be 0.
+        """
+        _, *from_deg = self._arm_deg()
+        to_deg = self._arm_steering.next_deg(tuple(from_deg), up=self._arm_up_deg_s > 0)
+        furthest_deg = max(
+            abs(to - at) for at, to in zip(from_deg, to_deg, strict=True)
+        )
+        if furthest_deg == 0:
+            self._lift_until_s = None
+            return
+        duration_s = furthest_deg / abs(self._arm_up_deg_s)
+        self._turn_joints_to(dict(enumerate(to_deg, start=1)), duration_s)
+        self._lift_until_s = self._time_s + duration_s
+
+    def _set_clamp(self, close: bool) -> None:
+        if not close:
+            self._let_go()
+        self._clamp_closes = close or self._held is not None
 
     def _clamp_closing(self) -> bool:
         return self._clamp_closes and self._held is None and self._clamp_cm > 0

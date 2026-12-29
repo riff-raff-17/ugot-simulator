@@ -27,6 +27,7 @@ from ugot_simulator.simulation import (
     STOPPED,
     Arm,
     ArmShape,
+    ArmSteering,
     DistanceSensor,
     Motion,
     Simulation,
@@ -69,6 +70,17 @@ ARM = ArmShape(
     clamp_open_cm=7.5,
     clamp_s=0.5,
 )
+# How driving from the keyboard moves it: from upright, through a place to
+# carry a prop, and one above what's in front, down to where the jaws
+# close on a ball or cube on the floor that the robot has driven up
+# against (ADR-0047).
+ARM_STEERING = ArmSteering(
+    path_deg=((90, 0), (45, -45), (30, -90), (-50, -20)),
+    most_turn_deg=90,
+)
+# The fastest driving turns a joint: as fast as the robot's elbow was
+# measured turning (docs/robot-behaviour.md › Servos).
+FASTEST_ARM_DEG_S = 120
 # How far each joint turns: the SDK's limits, in `mechanical_joint_control`.
 # Whether a servo turns its joint past them isn't known, so it stops there.
 _JOINT_RANGES_DEG = ((-90, 90), (-80, 110), (-90, 90))
@@ -193,6 +205,7 @@ def simulation(
         distance_sensor=DISTANCE_SENSOR,
         model=model,
         arm=ARM,
+        arm_steering=ARM_STEERING,
     )
 
 
@@ -234,7 +247,7 @@ def handlers(
     """Returns the handlers for the mecanum's requests, by gRPC path, with
     its camera's and vision models' answers at `pace`, faces registered
     in `faces`, and warnings, for a request to move the robot in drive
-    mode (ADR-0042), by `warn`. Each returns `None`
+    mode (ADR-0047), by `warn`. Each returns `None`
     for a request to another model, to a device `simulation` has none
     of, or to a vision model `vision` doesn't simulate.
     """
@@ -367,9 +380,11 @@ class _Handlers:
         that's turned on.
         """
         if self._simulation.drive_mode:
+            has_arm = self._simulation.model == ARM_MODEL
+            robot = "the robot or its arm" if has_arm else "the robot"
             self._warn(
                 f"drive mode {self._simulation.drive_mode_changes}",
-                "Your program can't move the robot while it's driven from the "
+                f"Your program can't move {robot} while it's driven from the "
                 "keyboard. To let it, click Stop driving in the view.",
             )
 
@@ -520,6 +535,7 @@ class _Handlers:
             if param.type != _JOINT_ANGLE or not 1 <= param.joint <= len(Arm._fields):
                 return None
             by_duration.setdefault(param.time, {})[param.joint - 1] = param.position
+        self._warn_in_drive_mode()
         for steps, joint_deg in by_duration.items():
             self._simulation.turn_joints_to(joint_deg, steps * _ANGLE_DURATION_STEP_S)
         return servo_pb2.ServoCommonResponse()
@@ -527,12 +543,14 @@ class _Handlers:
     def reset_arm(self, request: Message, context) -> Message | None:
         if self._simulation.model != ARM_MODEL:
             return None
+        self._warn_in_drive_mode()
         self._simulation.turn_joints_to(dict(enumerate(_RESET_DEG)), _RESET_S)
         return servo_pb2.ServoCommonResponse()
 
     def move_axis(self, request: Message, context) -> Message | None:
         if self._simulation.model != ARM_MODEL:
             return None
+        self._warn_in_drive_mode()
         params = request.params
         # The SDK sends `r` and `h` in millimetres.
         r_cm, h_cm = params.r / 10, params.h / 10
@@ -561,6 +579,8 @@ class _Handlers:
         joints = self._servo_joints(request.servo_rotate)
         if joints is None:
             return None
+        if any(info.speed for info in request.servo_rotate):
+            self._warn_in_drive_mode()
         arm_deg = self._simulation.snapshot().arm_deg
         for joint, info in zip(joints, request.servo_rotate, strict=True):
             deg_s = info.speed * DEG_S_PER_RPM * _JOINT_SERVOS[info.deviceId][2]
@@ -578,6 +598,7 @@ class _Handlers:
         joints = self._servo_joints(request.servo_rotate)
         if joints is None:
             return None
+        self._warn_in_drive_mode()
         for joint, info in zip(joints, request.servo_rotate, strict=True):
             _, at_zero_deg, way = _JOINT_SERVOS[info.deviceId]
             least, most = _JOINT_RANGES_DEG[joint]
@@ -617,6 +638,7 @@ class _Handlers:
             return None
         if request.status not in (_CLAMP_OPEN, _CLAMP_CLOSED):
             return None
+        self._warn_in_drive_mode()
         self._simulation.move_clamp(close=request.status == _CLAMP_CLOSED)
         return servo_pb2.ServoCommonResponse()
 

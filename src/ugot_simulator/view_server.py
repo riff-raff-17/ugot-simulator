@@ -7,7 +7,7 @@ or uses or deletes an arena file (ADR-0026), whether a program
 starting leaves the robot where it is (`keep_position`, ADR-0021), the
 robot's model (ADR-0033), the screen, when a page touches it
 (`Controller.touch`, ADR-0035), and, in drive mode, how the robot moves
-(ADR-0042), apart from starting it again when a page asks
+(ADR-0047), apart from starting it again when a page asks
 (`Simulation.reset`).
 Each page holds one `/state` stream, or none while it's hidden behind
 others (`connectInTurn` in view.js), which sends, in this order:
@@ -62,9 +62,15 @@ computer (invariant: edits-from-this-computer):
 - `POST /drive-mode`, with `{"on": true}` or `false`:
   `Simulation.set_drive_mode`, answered with it.
 - `POST /steer`, with `{"right_cm_s": 0, "forward_cm_s": 30,
-  "left_turn_deg_s": 0}`, `Motion`'s, up to `mecanum.FASTEST_CM_S` and
-  `mecanum.FASTEST_TURN_DEG_S` either way: `Simulation.steer`, for
-  `STEER_HOLD_S`, answered with whether drive mode is on, `{"on": true}`.
+  "left_turn_deg_s": 0, "arm_up_deg_s": 0, "arm_left_deg_s": 0}`: the
+  first three are `Motion`'s, up to `mecanum.FASTEST_CM_S` and
+  `mecanum.FASTEST_TURN_DEG_S` either way, and the others, up to
+  `mecanum.FASTEST_ARM_DEG_S`, `Simulation.steer`'s, which a model
+  without an arm ignores.
+  `Simulation.steer`, for `STEER_HOLD_S`, answered with whether drive
+  mode is on, `{"on": true}`.
+- `POST /clamp`, with `{}`: `Simulation.switch_clamp`, unless the model
+  has no arm, answered with whether drive mode is on, `{"on": true}`.
 - `POST /start-again`, with `{}`: `Simulation.reset`, answered with
   `{}`.
 
@@ -799,9 +805,10 @@ def _is_from_here(connection: socket.socket, client_address) -> bool:
         return False
 
 
-def _steered_motion(request: Any) -> Motion | None:
-    """Returns the motion a `/steer` request's JSON asks for, or `None`
-    when it isn't three numbers no faster than the SDK lets a program go.
+def _steered(request: Any) -> tuple[Motion, float, float] | None:
+    """Returns what a `/steer` request's JSON asks for, as
+    `Simulation.steer`'s `motion`, `arm_up_deg_s` and `arm_left_deg_s`, or
+    `None` when it isn't five numbers, each no faster than its limit.
     """
     if not isinstance(request, dict):
         return None
@@ -810,6 +817,8 @@ def _steered_motion(request: Any) -> Motion | None:
         ("right_cm_s", mecanum.FASTEST_CM_S),
         ("forward_cm_s", mecanum.FASTEST_CM_S),
         ("left_turn_deg_s", mecanum.FASTEST_TURN_DEG_S),
+        ("arm_up_deg_s", mecanum.FASTEST_ARM_DEG_S),
+        ("arm_left_deg_s", mecanum.FASTEST_ARM_DEG_S),
     ):
         speed = request.get(name)
         # `bool` is an `int`. NaN, which `json.loads` takes, fails the range.
@@ -818,7 +827,8 @@ def _steered_motion(request: Any) -> Motion | None:
         if not -fastest <= speed <= fastest:
             return None
         speeds.append(speed)
-    return mecanum.motion(*speeds)
+    *moving, arm_up, arm_left = speeds
+    return mecanum.motion(*moving), arm_up, arm_left
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -894,6 +904,7 @@ class _Handler(BaseHTTPRequestHandler):
             "/touch-screen",
             "/drive-mode",
             "/steer",
+            "/clamp",
             "/start-again",
         ):
             self.send_error(404)
@@ -924,12 +935,21 @@ class _Handler(BaseHTTPRequestHandler):
             self.server.simulation.set_drive_mode(on)
             self._send_json(200, {"on": on})
         elif path == "/steer":
-            motion = _steered_motion(request)
-            if motion is None:
+            steered = _steered(request)
+            if steered is None:
                 self._send_json(400, {"error": "The robot can't be driven like that."})
                 return
-            on = self.server.simulation.steer(motion, STEER_HOLD_S)
+            simulation = self.server.simulation
+            motion, *arm = steered
+            if simulation.model != mecanum.ARM_MODEL:
+                arm = []
+            on = simulation.steer(motion, STEER_HOLD_S, *arm)
             self._send_json(200, {"on": on})
+        elif path == "/clamp":
+            simulation = self.server.simulation
+            if simulation.model == mecanum.ARM_MODEL:
+                simulation.switch_clamp()
+            self._send_json(200, {"on": simulation.drive_mode})
         elif path == "/start-again":
             self.server.simulation.reset()
             self._send_json(200, {})
