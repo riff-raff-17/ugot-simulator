@@ -69,7 +69,7 @@ const LIGHT_STRIP = { halfDepth: 0.2, unlit: 0x2a2d32, glow: 1.6 };
 const GLOW_PX_PER_CM = 24;
 
 // The `robot`'s `model` that has an arm: `ARM_MODEL` in mecanum.py.
-const ARM_MODEL = 'engineer';
+export const ARM_MODEL = 'engineer';
 // The mount on the controller's top that the Engineer's arm turns in: its
 // width and length, its corners' radius, how far up it goes from inside the
 // lid's opening, and the socket in each side.

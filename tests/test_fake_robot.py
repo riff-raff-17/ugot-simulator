@@ -21,7 +21,7 @@ from ugot.grpc_pb import device_pb2, device_pb2_grpc
 from ugot_simulator import fake_robot
 from ugot_simulator.arena_file import default_arena
 from ugot_simulator.registered_faces import RegisteredFaces
-from ugot_simulator.simulation import WHEELS_STILL
+from ugot_simulator.simulation import ARM_UPRIGHT, STOPPED, WHEELS_STILL
 
 
 def warnings(caplog) -> list[str]:
@@ -295,7 +295,7 @@ def test_keep_position_still_gives_warnings_again(
 def test_program_in_drive_mode_runs_without_moving_the_robot(
     start_simulation, connect_sdk, caplog
 ):
-    """ADR-0042."""
+    """ADR-0047."""
     simulation = start_simulation()
     got = connect_sdk()
     simulation.set_drive_mode(True)
@@ -319,6 +319,49 @@ def test_program_in_drive_mode_runs_without_moving_the_robot(
     simulation.set_drive_mode(True)
     got.mecanum_move_xyz(0, 10, 0)
     assert len(drive_warnings()) == 2
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        lambda got: got.mechanical_joint_control(30, 0, 0, 20),
+        lambda got: got.mechanical_single_joint_control(1, 30, 20),
+        lambda got: got.mechanical_arms_restory(),
+        lambda got: got.mechanical_move_axis(20, 10, 0, 20),
+        lambda got: got.turn_servo_angle(51, 30, 20),
+        lambda got: got.turn_servo_speed(51, 20),
+        lambda got: got.mechanical_clamp_release(),
+    ],
+)
+def test_program_in_drive_mode_doesnt_move_the_arm(
+    start_simulation, connect_sdk, caplog, command
+):
+    simulation = start_simulation(model="engineer")
+    got = connect_sdk()
+    simulation.set_drive_mode(True)
+    command(got)
+    time.sleep(0.1)
+    snapshot = simulation.snapshot()
+    assert (snapshot.arm_deg, snapshot.clamp_cm) == (ARM_UPRIGHT, 0)
+    [warning] = warnings(caplog)
+    assert "can't move the robot or its arm" in warning
+
+
+def test_reading_and_stopping_the_arm_in_drive_mode_leave_it_steered(
+    start_simulation, connect_sdk, caplog
+):
+    simulation = start_simulation(model="engineer")
+    got = connect_sdk()
+    simulation.set_drive_mode(True)
+    simulation.steer(STOPPED, 60, arm_left_deg_s=60)
+    assert got.mechanical_get_clamp_status() == 1
+    got.read_servo_angle(51)
+    got.stop_servo(51)
+    got.stop_all_servos()
+    before = simulation.snapshot().arm_deg.joint1
+    time.sleep(0.1)
+    assert simulation.snapshot().arm_deg.joint1 > before
+    assert not warnings(caplog)
 
 
 def test_stopping_in_drive_mode_draws_no_warning(start_simulation, connect_sdk, caplog):

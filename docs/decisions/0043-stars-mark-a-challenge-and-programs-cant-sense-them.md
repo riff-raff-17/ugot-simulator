@@ -20,7 +20,7 @@ tracks, and cards. The SDK has no request for a score.
 - An arena can have stars: round markers flat on the floor. The robot
   collects one by covering all of it, which driving across it does, or
   driving with the keyboard
-  ([0042](0042-drive-mode-gives-the-keyboard-the-wheels.md)).
+  ([0047](0047-drive-mode-gives-the-keyboard-the-arm-too.md)).
 - So a star's size sets how exactly the robot has to drive: a larger one
   leaves it less room to either side. It's kept smaller than the robot
   is wide.

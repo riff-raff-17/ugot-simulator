@@ -11,7 +11,7 @@ import {
 } from './arena.js';
 import { Driving, dropMouseFocus } from './drive.js';
 import { Editor } from './editor.js';
-import { Robot } from './robot.js';
+import { ARM_MODEL, Robot } from './robot.js';
 import { ScreenAndLights } from './screen.js';
 import { Sound, SoundMarks, soundLabel } from './sound.js';
 import { Trail } from './trails.js';
@@ -540,6 +540,7 @@ function onArena(message) {
   elements['keep-position'].disabled = !message.editing.allowed;
   touchAllowed = message.editing.allowed;
   driving.setAllowed(message.editing.allowed);
+  driving.setArm(message.robot.model === ARM_MODEL);
   showViewButtons();
   elements.screen.classList.toggle('touchable', touchAllowed);
   elements.screen.title = touchAllowed ? 'Click to reset the screen' : '';
@@ -558,6 +559,7 @@ function onModel({ model }) {
   elements['robot-model'].value = model;
   const robot = { ...arenaMessage.robot, model };
   arenaMessage = { ...arenaMessage, robot };
+  driving.setArm(model === ARM_MODEL);
   // Another page may change the model while this one's garage is open.
   if (garage?.open) garage.changeShape(robot);
   // While editing, drawn when the editor stops.

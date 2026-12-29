@@ -432,7 +432,7 @@ class FakeRobot(grpc.GenericRpcHandler):
     Responses that stream end with no messages.
 
     A `getLanguage` request is taken as a program starting: it turns
-    drive mode off (ADR-0042), starts the simulation again, unless
+    drive mode off (ADR-0047), starts the simulation again, unless
     `keep_position` is set when it comes (ADR-0021), and calls
     `on_program_start`.
 

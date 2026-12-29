@@ -4,13 +4,24 @@ import inspect
 import math
 import time
 from dataclasses import replace
+from itertools import pairwise
 
 import pytest
 
 from ugot_simulator import camera, mecanum
-from ugot_simulator.arena import MAX_STAR_CM, Arena, Obstacle, Pose, Prop, Star
+from ugot_simulator.arena import (
+    BALL_CM,
+    CUBE_CM,
+    MAX_STAR_CM,
+    Arena,
+    Obstacle,
+    Pose,
+    Prop,
+    Star,
+)
 from ugot_simulator.simulation import (
     ARM_UPRIGHT,
+    STOPPED,
     WHEELS_STILL,
     Simulation,
     Wheels,
@@ -752,7 +763,7 @@ def test_clock_is_precise_on_every_system(takes_a_clock):
     assert clock.default is time.perf_counter
 
 
-# Drive mode (ADR-0042).
+# Drive mode (ADR-0047).
 
 
 def test_steering_keeps_going_while_renewed_then_stops():
@@ -839,6 +850,180 @@ def test_turning_drive_mode_off_stops_the_robot_and_lets_commands_move_it():
     # A wheel command too, which a chassis command would hold off.
     simulation.turn_wheels({0: 20})
     assert simulation.snapshot().motion.wheel_rpm == Wheels(20, 0, 0, 0)
+
+
+PATH_DEG = mecanum.ARM_STEERING.path_deg
+
+
+def driven_in(arena: Arena) -> tuple[Simulation, Clock]:
+    simulation, clock = simulation_in(arena)
+    simulation.set_drive_mode(True)
+    return simulation, clock
+
+
+# How fast the tests steer the arm.
+ARM_DEG_S = 60
+
+
+def steer_arm(simulation: Simulation, up: float = 0, left: float = 0) -> None:
+    """Steers the arm alone, until steered again, at up to `ARM_DEG_S`
+    each way, for `up` and `left` from -1 to 1.
+    """
+    simulation.steer(STOPPED, 60, up * ARM_DEG_S, left * ARM_DEG_S)
+
+
+def test_arm_is_lowered_and_raised_along_its_whole_path():
+    simulation, clock = driven_in(empty_arena())
+    for up, path in ((-1, PATH_DEG), (1, PATH_DEG[::-1])):
+        steer_arm(simulation, up)
+        for start, end in pairwise(path):
+            furthest = max(abs(to - at) for at, to in zip(start, end, strict=True))
+            took_s = furthest / ARM_DEG_S
+            clock.now_s += took_s / 2
+            halfway = [(at + to) / 2 for at, to in zip(start, end, strict=True)]
+            assert simulation.snapshot().arm_deg == pytest.approx((0, *halfway))
+            clock.now_s += took_s / 2
+        # It stays at the path's end.
+        clock.now_s += 5
+        assert simulation.snapshot().arm_deg == (0, *path[-1])
+
+
+def test_arm_stops_when_let_go_of_or_not_steered_again():
+    simulation, clock = driven_in(empty_arena())
+    simulation.steer(STOPPED, 0.5, arm_up_deg_s=-ARM_DEG_S)
+    clock.now_s += 0.25
+    # Steered again the same way, it carries on as it was.
+    simulation.steer(STOPPED, 0.5, arm_up_deg_s=-ARM_DEG_S)
+    clock.now_s += 5
+    lowered = 0.75 * ARM_DEG_S
+    assert simulation.snapshot().arm_deg == pytest.approx((0, 90 - lowered, -lowered))
+
+    simulation.steer(STOPPED, 0.5, arm_up_deg_s=ARM_DEG_S)
+    clock.now_s += 0.25
+    simulation.steer(STOPPED, 0.5)
+    clock.now_s += 5
+    lowered = 0.5 * ARM_DEG_S
+    assert simulation.snapshot().arm_deg == pytest.approx((0, 90 - lowered, -lowered))
+
+
+@pytest.mark.parametrize("up", [1, -1])
+def test_arm_off_its_path_first_goes_to_the_nearest_of_it_still_turned(up):
+    simulation, clock = simulation_in(empty_arena())
+    # Off the middle of the path's first part, square to it.
+    simulation.turn_joints_to({0: 60, 1: 67.5 + 10, 2: -22.5 - 10}, 0)
+    simulation.set_drive_mode(True)
+    steer_arm(simulation, up)
+    clock.now_s += 10 / ARM_DEG_S
+    assert simulation.snapshot().arm_deg == pytest.approx((60, 67.5, -22.5))
+    clock.now_s += 10
+    end = PATH_DEG[0 if up > 0 else -1]
+    assert simulation.snapshot().arm_deg == pytest.approx((60, *end))
+
+
+def test_arm_turned_back_stops_facing_forward_until_let_go_of():
+    simulation, clock = driven_in(empty_arena())
+    most_deg = mecanum.ARM_STEERING.most_turn_deg
+    steer_arm(simulation, left=1)
+    clock.now_s += 1
+    assert simulation.snapshot().arm_deg == pytest.approx((ARM_DEG_S, 90, 0))
+    clock.now_s += 10
+    assert simulation.snapshot().arm_deg == (most_deg, 90, 0)
+
+    for _ in range(2):
+        steer_arm(simulation, left=-1)
+        clock.now_s += 5
+        assert simulation.snapshot().arm_deg == ARM_UPRIGHT
+    steer_arm(simulation)
+    steer_arm(simulation, left=-1)
+    clock.now_s += 5
+    assert simulation.snapshot().arm_deg == (-most_deg, 90, 0)
+
+
+def test_arm_steered_at_another_speed_goes_on_from_where_it_is():
+    simulation, clock = driven_in(empty_arena())
+    steer_arm(simulation, up=-1, left=1)
+    clock.now_s += 0.5
+    steer_arm(simulation, up=-0.5, left=0.5)
+    clock.now_s += 0.5
+    moved = 0.75 * ARM_DEG_S
+    assert simulation.snapshot().arm_deg == pytest.approx((moved, 90 - moved, -moved))
+
+    # Not on past facing forward, where a change of speed finds it.
+    for share in (1, 0.5):
+        steer_arm(simulation, left=-share)
+        clock.now_s += 5
+        assert simulation.snapshot().arm_deg.joint1 == 0
+
+
+def test_only_steering_moves_the_arm_and_clamp_in_drive_mode():
+    simulation, clock = driven_in(empty_arena())
+    steer_arm(simulation, left=1)
+    for command in (
+        lambda: simulation.turn_joints_to({0: -90, 1: 0}, 0),
+        lambda: simulation.move_clamp(close=False),
+        # As the SDK's cleanup sends when a program ends.
+        simulation.stop_joints,
+    ):
+        command()
+    clock.now_s += 1
+
+    snapshot = simulation.snapshot()
+    assert snapshot.arm_deg == pytest.approx((ARM_DEG_S, 90, 0))
+    assert snapshot.clamp_cm == 0
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_turning_drive_mode_on_or_off_stops_the_arm_but_not_the_clamp(on):
+    simulation, clock = simulation_in(empty_arena())
+    if on:
+        simulation.turn_joints_to({1: 0}, 2)
+        simulation.move_clamp(close=False)
+    else:
+        simulation.set_drive_mode(True)
+        steer_arm(simulation, up=-1, left=1)
+        simulation.switch_clamp()
+    clock.now_s += mecanum.ARM.clamp_s / 2
+    before = simulation.snapshot()
+    simulation.set_drive_mode(on)
+    clock.now_s += 5
+
+    after = simulation.snapshot()
+    assert before.arm_deg != ARM_UPRIGHT
+    assert after.arm_deg == before.arm_deg
+    assert before.clamp_cm < after.clamp_cm == mecanum.ARM.clamp_open_cm
+
+
+def test_clamp_is_switched_only_in_drive_mode():
+    simulation, _ = simulation_in(empty_arena())
+    assert not simulation.switch_clamp()
+    assert simulation.clamp_closes()
+
+    simulation.set_drive_mode(True)
+    for closes in (False, True, False):
+        assert simulation.switch_clamp()
+        assert simulation.clamp_closes() == closes
+
+
+@pytest.mark.parametrize(("shape", "size_cm"), [("ball", BALL_CM), ("cube", CUBE_CM)])
+def test_lowered_arm_picks_up_a_prop_the_robot_has_driven_up_against(shape, size_cm):
+    prop = Prop(shape, "red", CENTRE.x_cm, CENTRE.y_cm + 40, size_cm)
+    simulation, clock = driven_in(with_props(prop))
+    simulation.switch_clamp()
+    simulation.steer(mecanum.motion(0, 20, 0), 5, arm_up_deg_s=-ARM_DEG_S)
+    clock.now_s += 5
+    assert simulation.snapshot().pose.y_cm < prop.y_cm - HALF_LENGTH_CM
+    simulation.switch_clamp()
+    clock.now_s += mecanum.ARM.clamp_s
+    assert simulation.snapshot().held_prop == 0
+
+    # Carried, with the arm stopped partway, then put down.
+    simulation.steer(mecanum.motion(0, -20, 0), 1, arm_up_deg_s=ARM_DEG_S)
+    clock.now_s += 5
+    assert simulation.snapshot().held_prop == 0
+    simulation.switch_clamp()
+    snapshot = simulation.snapshot()
+    assert snapshot.held_prop is None
+    assert snapshot.moved_props[0].y_cm < prop.y_cm
 
 
 def test_a_wait_for_a_move_in_drive_mode_returns_on_a_real_clock():

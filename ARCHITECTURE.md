@@ -95,8 +95,8 @@ robot's model
 ([0033](docs/decisions/0033-the-engineer-is-the-mecanum-with-an-arm.md)),
 the robot's screen, which a click on the panel's touches
 ([0035](docs/decisions/0035-the-view-shows-the-robots-screen-and-lights.md)),
-and, in drive mode, how the robot moves
-([0042](docs/decisions/0042-drive-mode-gives-the-keyboard-the-wheels.md)),
+and, in drive mode, how the robot and its arm move
+([0047](docs/decisions/0047-drive-mode-gives-the-keyboard-the-arm-too.md)),
 apart from its Start again button, which starts the simulation again,
 so it can change without changing the rest of the simulation.
 
@@ -155,9 +155,10 @@ so it can change without changing the rest of the simulation.
   Most SDK methods send one.
 - **Move**: a movement that ends on its own, after a time, a distance
   or an angle. One that keeps going is a continuous move.
-- **Drive mode**: while it's on, the view's keys move the robot, and
-  programs' commands to its wheels do nothing
-  ([0042](docs/decisions/0042-drive-mode-gives-the-keyboard-the-wheels.md)).
+- **Drive mode**: while it's on, the view's keys move the robot, the
+  Engineer's arm and clamp included, and programs' commands to move
+  them do nothing
+  ([0047](docs/decisions/0047-drive-mode-gives-the-keyboard-the-arm-too.md)).
 - **Model**: the robot's build as the SDK names it (`mecanum`,
   `balance`, ...), which the `getDeviceModel` request reports. The
   view's Model list chooses among those simulated.
@@ -264,8 +265,9 @@ so it can change without changing the rest of the simulation.
 - [0039: Whole bodies are cards, reported joint by joint](docs/decisions/0039-bodies-are-cards-with-joints-reported-where-they-show.md)
 - [0040: A detailed 3D robot, in a view drawn with three.js](docs/decisions/0040-a-detailed-3d-robot.md)
 - [0041: The distance sensor sees things a little off its line](docs/decisions/0041-the-distance-sensor-sees-a-little-off-its-line.md) (superseded by 0046)
-- [0042: Drive mode gives the keyboard the wheels, and a program starting takes them back](docs/decisions/0042-drive-mode-gives-the-keyboard-the-wheels.md)
+- [0042: Drive mode gives the keyboard the wheels, and a program starting takes them back](docs/decisions/0042-drive-mode-gives-the-keyboard-the-wheels.md) (superseded by 0047)
 - [0043: Stars mark a challenge's places, and programs can't sense them](docs/decisions/0043-stars-mark-a-challenge-and-programs-cant-sense-them.md)
 - [0044: Line following measures tracks from a picture of their own, and looks past a bar across the line's way](docs/decisions/0044-line-following-looks-past-a-bar-across-the-lines-way.md)
 - [0045: A model just loaded waits to answer only when none was loaded](docs/decisions/0045-models-wait-only-when-none-was-loaded.md)
 - [0046: The distance sensor sees a little off its line only what's well in front](docs/decisions/0046-the-distance-sensor-sees-off-its-line-whats-well-in-front.md)
+- [0047: Drive mode gives the keyboard the wheels, arm and clamp, and a program starting takes them back](docs/decisions/0047-drive-mode-gives-the-keyboard-the-arm-too.md)

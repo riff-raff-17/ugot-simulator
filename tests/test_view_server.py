@@ -1141,7 +1141,13 @@ def test_a_touch_from_another_web_page_is_refused(served):
     assert server.controller.message()[1]["screen"]["menu"] is False
 
 
-FORWARD = {"right_cm_s": 0, "forward_cm_s": 30, "left_turn_deg_s": 0}
+FORWARD = {
+    "right_cm_s": 0,
+    "forward_cm_s": 30,
+    "left_turn_deg_s": 0,
+    "arm_up_deg_s": 0,
+    "arm_left_deg_s": 0,
+}
 
 
 def test_drive_mode_is_turned_on_and_off_and_every_page_told(served):
@@ -1189,14 +1195,34 @@ def test_steering_moves_the_robot_in_drive_mode_until_not_renewed(served):
         FORWARD | {"forward_cm_s": float("nan")},
         FORWARD | {"forward_cm_s": mecanum.FASTEST_CM_S + 1},
         FORWARD | {"left_turn_deg_s": -mecanum.FASTEST_TURN_DEG_S - 1},
+        {name: way for name, way in FORWARD.items() if name != "arm_up_deg_s"},
+        FORWARD | {"arm_up_deg_s": mecanum.FASTEST_ARM_DEG_S + 1},
+        FORWARD | {"arm_left_deg_s": -mecanum.FASTEST_ARM_DEG_S - 1},
     ],
 )
-def test_steering_that_isnt_a_motion_the_sdk_allows_is_refused(served, request_):
+def test_steering_past_what_the_robot_can_do_is_refused(served, request_):
     server, simulation, *_ = served
     simulation.set_drive_mode(True)
     status, _ = edit(server, "POST", "/steer", request_)
     assert status == 400
     assert simulation.snapshot().motion.wheel_rpm == WHEELS_STILL
+
+
+@pytest.mark.parametrize("model", mecanum.MODELS)
+def test_arm_and_clamp_are_driven_on_the_model_with_an_arm_alone(served, model):
+    server, simulation, clock, _ = served
+    simulation.use_model(model)
+    assert edit(server, "POST", "/clamp", {}) == (200, {"on": False})
+    simulation.set_drive_mode(True)
+    before = simulation.snapshot()
+    lower = FORWARD | {"arm_up_deg_s": -60, "arm_left_deg_s": 45.5}
+    assert edit(server, "POST", "/steer", lower) == (200, {"on": True})
+    assert edit(server, "POST", "/clamp", {}) == (200, {"on": True})
+    clock.now_s += 10
+    after = simulation.snapshot()
+    has_arm = model == mecanum.ARM_MODEL
+    assert (after.arm_deg != before.arm_deg) == has_arm
+    assert (after.clamp_cm > 0) == has_arm
 
 
 # invariant: edits-from-this-computer
@@ -1210,6 +1236,10 @@ def test_driving_from_another_web_page_is_refused(served):
     simulation.set_drive_mode(True)
     status, _ = edit(server, "POST", "/steer", FORWARD, origin=origin)
     assert status == 403
+    simulation.use_model(mecanum.ARM_MODEL)
+    status, _ = edit(server, "POST", "/clamp", {}, origin=origin)
+    assert status == 403
+    assert simulation.clamp_closes()
     assert simulation.snapshot().motion.wheel_rpm == WHEELS_STILL
 
 
