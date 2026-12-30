@@ -223,27 +223,51 @@ export const RIM_BUILDERS = {
   // one of them in the trim, which shows it turning. The sun, the gear and
   // the planets each turn at a speed of their own.
   orrery(parts, wheel, face) {
-    const { robot } = parts;
-    // The four wheels share its shapes.
-    parts.orrery ??= orreryParts(parts);
-    const { still, ...turning } = parts.orrery;
-    const rim = new THREE.Group();
-    rim.position.x = face.x;
-    rim.rotation.y = (face.side * Math.PI) / 2;
-    // A left wheel's is a right wheel's mirrored, so its x is towards the
-    // robot's front on either side.
-    rim.scale.x = face.side;
-    rim.add(still.clone());
-    for (const [name, part] of Object.entries(turning)) {
-      const object = part.clone();
-      rim.add(object);
-      robot.spinners.push({
-        object, ratio: ORRERY.turns[name], wheel: robot.wheels.indexOf(wheel),
-      });
-    }
-    wheel.add(rim);
+    addTurningRim(parts, wheel, face, ORRERY.turns, orreryParts);
+  },
+
+  // A neural network: nodes and the links between them, in two layers sunk
+  // into the wheel that turn against each other, the front one growing
+  // from a node in the middle; and an edge of binary, with a block in the
+  // trim, which shows it turning.
+  neural(parts, wheel, face) {
+    addTurningRim(parts, wheel, face, NEURAL.turns, neuralParts);
+  },
+
+  // An open hard drive: a shiny platter with data written round it, which
+  // spins faster than the wheel, under an arm that stays as it is, as the
+  // platter's shine does; and a case with screws, one in the trim, which
+  // shows it turning.
+  harddrive(parts, wheel, face) {
+    addTurningRim(parts, wheel, face, HARD_DRIVE.turns, hardDriveParts);
   },
 };
+
+// Adds a rim whose parts turn at speeds of their own to `wheel`, on `face`,
+// as `RIM_BUILDERS` takes them. `build(parts)` returns its groups, each in
+// x, y facing +z from the middle of the face of a wheel on the robot's
+// right: `still`, which turns with the wheel, and one for each of `turns`,
+// which turns that far for each turn of the wheel, against it where
+// positive: one that turns 1 stays upright.
+function addTurningRim(parts, wheel, face, turns, build) {
+  const { robot } = parts;
+  // The four wheels share its shapes.
+  parts.rimGroups ??= build(parts);
+  const { still, ...turning } = parts.rimGroups;
+  const rim = new THREE.Group();
+  rim.position.x = face.x;
+  rim.rotation.y = (face.side * Math.PI) / 2;
+  // A left wheel's is a right wheel's mirrored, so its x is towards the
+  // robot's front on either side.
+  rim.scale.x = face.side;
+  rim.add(still.clone());
+  for (const [name, part] of Object.entries(turning)) {
+    const object = part.clone();
+    rim.add(object);
+    robot.spinners.push({ object, ratio: turns[name], wheel: robot.wheels.indexOf(wheel) });
+  }
+  wheel.add(rim);
+}
 
 // How far out a rim covers a wheel's face, in shares of the wheel's radius.
 const FACE_SHARE = 0.88;
@@ -296,14 +320,14 @@ const HYPNO = {
 const DRAGON = { middle: 0.65, thickness: 0.37, length: 0.88 * 2 * Math.PI, taper: 0.78 };
 
 // The `orrery` rim, its sizes across the face in shares of the wheel's
-// radius: the well's edge; how far each part turns for each turn of the
-// wheel, against it where positive; the colours of its sky and of the
-// well's wall, the same in every scheme; its edge's teeth; its gear; its
-// sun, whose rays reach out from the jewel's `setting`, every other one
-// `short`; the fine line round its sky, beyond the planets' middles; and
-// its planets, each of radius `size` and `out` from the wheel's centre at
-// angle `at`: `ringed`, whose rings are turned by `tilt`, and `rocky` turn
-// together, and `moon` with the gear.
+// radius: the well's edge; how far each part turns, as `addTurningRim`
+// takes it; the colours of its sky and of the well's wall, the same in
+// every scheme; its edge's teeth; its gear; its sun, whose rays reach out
+// from the jewel's `setting`, every other one `short`; the fine line round
+// its sky, beyond the planets' middles; and its planets, each of radius
+// `size` and `out` from the wheel's centre at angle `at`: `ringed`, whose
+// rings are turned by `tilt`, and `rocky` turn together, and `moon` with
+// the gear.
 const ORRERY = {
   wall: 0.648,
   turns: { sun: 0.6, gear: -0.7, planets: 0.45 },
@@ -321,6 +345,93 @@ const ORRERY = {
   // from what they pass over.
   ink: 0.012,
 };
+
+// The `neural` rim, its sizes across the face in shares of the wheel's
+// radius: the well's edge; how far each layer turns, as `addTurningRim`
+// takes it; the colour behind it, the same in every scheme; half a link's
+// width; the layers, each `out` cm from the face, with its nodes' radius,
+// its two rings of nodes from the middle out, and the `seed` of
+// `scattered` that places them; its middle: half the width of the links to
+// it, its node and the ring round that; and its binary, in two rows of
+// `count` digits.
+const NEURAL = {
+  wall: 0.65,
+  turns: { back: -0.35, front: 0.6 },
+  ground: '#0b0e1a',
+  link: 0.0055,
+  layers: {
+    back: { out: -0.68, node: 0.02, rings: [{ count: 9, radius: 0.4 }, { count: 14, radius: 0.58 }], seed: 5 },
+    front: { out: -0.5, node: 0.03, rings: [{ count: 7, radius: 0.37 }, { count: 11, radius: 0.59 }], seed: 90 },
+  },
+  middle: { link: 0.007, node: 0.052, ring: { inner: 0.08, outer: 0.098 } },
+  binary: [{ count: 40, radius: 0.745, height: 0.045 }, { count: 60, radius: 0.82, height: 0.03 }],
+};
+
+// The `harddrive` rim, its sizes across the face in shares of the wheel's
+// radius: the well's edge; how far each part turns, as `addTurningRim`
+// takes it; its case's screws and the vents between each two; its platter;
+// the tracks of data on that, how far out each is; its spindle; and its
+// arm: where it turns, the angle it points at, in radians, and how far it
+// reaches.
+const HARD_DRIVE = {
+  wall: 0.65,
+  turns: { upright: 1, platter: -1.6 },
+  screws: 6, vents: 5,
+  platter: 0.62,
+  tracks: [0.265, 0.315, 0.365, 0.415, 0.465, 0.515, 0.565], trackWidth: 0.03,
+  spindle: { radius: 0.215, cap: 0.15, screws: 6 },
+  arm: { x: 0.355, y: -0.37, angle: 1.78, reach: 0.68 },
+};
+
+// Returns a number from 0 up to 1, all over the place from one `i` to the
+// next. Not `Math.random`, so a rim is the same each time it's built.
+function scattered(i) {
+  const x = Math.sin(i * 127.1 + 11.7) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+// Returns what a rim built in groups (`addTurningRim`) makes its parts
+// with, for a wheel of `radius` cm:
+// - `add(group, geometry, material)` adds `geometry` to `group`.
+// - `inCm(points)` returns `points`, `[x, y]`s in shares of `radius`, in cm.
+// - `circle(r, x, y, sides)` returns a circle's outline in cm, `r` its
+//   radius and `x`, `y` its middle, in shares of `radius`; `sides` is even.
+// - `solid(group, outer, hole, from, to, material, bevel)` adds the outline
+//   `outer` less `hole`, both in cm, from `from` to `to` cm out from the
+//   face, its front edge cut off by `bevel` cm.
+// - `dome(group, x, y, r, from, high, material)` adds a dome `high` cm high
+//   from `from` cm out, lit as a whole ball, with `x`, `y` and `r` as
+//   `circle` takes them.
+function groupTools(radius) {
+  const add = (group, geometry, material) => {
+    const part = mesh(geometry, material);
+    part.castShadow = false;
+    group.add(part);
+  };
+  const inCm = (points) => points.map(([x, y]) => new THREE.Vector2(x * radius, y * radius));
+  // `getPoints` takes two steps round an arc for each it's asked for.
+  const circle = (r, x = 0, y = 0, sides = 2 * SEGMENTS) =>
+    new THREE.Path().absarc(x * radius, y * radius, r * radius, 0, 2 * Math.PI).getPoints(sides / 2);
+  const solid = (group, outer, hole, from, to, material, bevel = 0) => {
+    const outline = new THREE.Shape(outer);
+    if (hole) outline.holes.push(new THREE.Path(hole));
+    add(group, new THREE.ExtrudeGeometry(outline, {
+      depth: to - from - bevel, bevelEnabled: bevel > 0, bevelSegments: 1,
+      bevelSize: bevel, bevelOffset: -bevel, bevelThickness: bevel,
+    }).translate(0, 0, from), material);
+  };
+  const dome = (group, x, y, r, from, high, material) => {
+    // Rounder the larger it is: a node takes few sides.
+    const sides = Math.min(SEGMENTS, Math.round(6 + 80 * r));
+    const ball = new THREE.SphereGeometry(
+      r * radius, sides, Math.max(2, Math.round(sides / 4)), 0, 2 * Math.PI, 0, Math.PI / 2,
+    ).rotateX(Math.PI / 2);
+    const points = ball.getAttribute('position');
+    for (let i = 0; i < points.count; i++) points.setZ(i, (points.getZ(i) * high) / (r * radius));
+    add(group, ball.translate(x * radius, y * radius, from), material);
+  };
+  return { add, inCm, circle, solid, dome };
+}
 
 // Returns a gear's outline: `count` trapezoid teeth, roots at radius
 // `root` and tips at `tip`, in cm, a tooth's middle at angle 0. A
@@ -340,9 +451,7 @@ function gearOutline(count, root, tip) {
   return points;
 }
 
-// Returns the `orrery` rim's groups, each in x, y facing +z from the
-// middle of the face of a wheel on the robot's right: `still`, which turns
-// with the wheel, and one for each of `ORRERY.turns`.
+// Returns the `orrery` rim's groups, as `addTurningRim`'s `build`.
 function orreryParts(parts) {
   const { shape, colours } = parts;
   const radius = shape.wheel_diameter_cm / 2;
@@ -356,26 +465,9 @@ function orreryParts(parts) {
   const deep = partMaterial('accent', darker(colours.accent, 0.45));
   const wallMaterial = partMaterial('panel', ORRERY.wallColour);
 
-  const add = (group, geometry, material) => {
-    const part = mesh(geometry, material);
-    part.castShadow = false;
-    group.add(part);
-  };
-  // `points`, `[x, y]`s in shares of the wheel's radius, in cm.
-  const inCm = (points) => points.map(([x, y]) => new THREE.Vector2(x * radius, y * radius));
-  const circle = (r) => new THREE.Path().absarc(0, 0, r * radius, 0, 2 * Math.PI).getPoints(SEGMENTS);
+  const { add, inCm, circle, solid } = groupTools(radius);
   const teeth = ({ teeth: count, root, tip }, grow = 0) =>
     gearOutline(count, (root + grow) * radius, (tip + grow) * radius);
-  // The outline `outer` less `hole`, from `from` to `to` cm out from the
-  // face, its front edge cut off by `bevel` cm.
-  const solid = (group, outer, hole, from, to, material, bevel = 0) => {
-    const outline = new THREE.Shape(outer);
-    if (hole) outline.holes.push(new THREE.Path(hole));
-    add(group, new THREE.ExtrudeGeometry(outline, {
-      depth: to - from - bevel, bevelEnabled: bevel > 0, bevelSegments: 1,
-      bevelSize: bevel, bevelOffset: -bevel, bevelThickness: bevel,
-    }).translate(0, 0, from), material);
-  };
   // The planet `name`: a dome `high` cm high from `from` cm out, lit as a
   // whole ball, showing its part of `paintPlanets`.
   const names = Object.keys(planets);
@@ -469,6 +561,169 @@ function orreryParts(parts) {
   return groups;
 }
 
+// Returns the `neural` rim's groups, as `addTurningRim`'s `build`.
+function neuralParts(parts) {
+  const { shape, colours } = parts;
+  const { accent, trim } = parts.materials;
+  const radius = shape.wheel_diameter_cm / 2;
+  const { wall, layers, middle } = NEURAL;
+  const { add, inCm, circle, solid, dome } = groupTools(radius);
+  const [still, back, front] = [new THREE.Group(), new THREE.Group(), new THREE.Group()];
+  const ground = partMaterial('panel', NEURAL.ground);
+  const wallMaterial = partMaterial('trim', darker(colours.trim, 0.6));
+  const pale = partMaterial('accent', lighter(colours.accent, 0.3));
+  const ivory = partMaterial('accent', IVORY);
+  const looks = {
+    back: {
+      link: partMaterial('trim', mixed(NEURAL.ground, colours.trim, 0.4)),
+      node: partMaterial('trim', mixed(NEURAL.ground, colours.trim, 0.7)),
+    },
+    front: { link: trim, node: partMaterial('trim', lighter(colours.trim, 0.4)) },
+  };
+
+  // The well, and round it the binary, between two thin rings.
+  add(still, new THREE.CircleGeometry(wall * radius, 2 * SEGMENTS).translate(0, 0, -WELL_DEPTH), ground);
+  add(still, wellWall(wall * radius, 0.03), wallMaterial);
+  add(
+    still,
+    overPainting(new THREE.RingGeometry(wall * radius, FACE_SHARE * radius, 2 * SEGMENTS), shape, 1)
+      .translate(0, 0, 0.03),
+    paintedFace(parts, (context) => paintBinary(context, colours)),
+  );
+  for (const [inner, outer, to] of [[wall, wall + 0.025, 0.1], [FACE_SHARE - 0.015, FACE_SHARE, 0.09]]) {
+    solid(still, circle(outer), circle(inner), 0.02, to, accent);
+  }
+  solid(still, inCm([
+    polar(wall + 0.025, 1.45), polar(FACE_SHARE, 1.47), polar(FACE_SHARE, 1.67), polar(wall + 0.025, 1.69),
+  ]), null, 0.03, 0.125, trim, 0.02);
+
+  for (const [name, group] of Object.entries({ back, front })) {
+    const { out, node, rings, seed } = layers[name];
+    const [near, far] = rings.map(({ count, radius: r }, ring) => Array.from({ length: count }, (_, i) => polar(
+      r + 0.03 * (scattered(i + seed + 20 * ring) - 0.5),
+      ((i + 0.5 * ring + 0.3 * scattered(i + seed + 40)) / count) * 2 * Math.PI,
+    )));
+    const links = near.map((from, i) => [from, near[(i + 1) % near.length], NEURAL.link]);
+    // Each of the far ring's to the three nearest it.
+    for (const to of far) {
+      const apart = ([x, y]) => Math.hypot(x - to[0], y - to[1]);
+      const nearest = [...near].sort((a, b) => apart(a) - apart(b)).slice(0, 3);
+      for (const from of nearest) links.push([from, to, NEURAL.link]);
+    }
+    if (group === front) for (const to of near) links.push([[0, 0], to, middle.link]);
+    add(group, facets(links.map(([from, to, half]) => {
+      const [x, y] = polar(half, Math.atan2(to[1] - from[1], to[0] - from[0]) + Math.PI / 2);
+      return [
+        [from[0] - x, from[1] - y], [to[0] - x, to[1] - y], [to[0] + x, to[1] + y], [from[0] + x, from[1] + y],
+      ].map(([across, up]) => [across * radius, up * radius, out]);
+    }), 1), looks[name].link);
+    [...near, ...far].forEach(([x, y], i) => {
+      dome(group, x, y, node, out + 0.005, 0.07, i % 4 ? looks[name].node : pale);
+    });
+  }
+
+  // The middle one, in its ring.
+  const { out } = layers.front;
+  const { inner, outer } = middle.ring;
+  solid(front, circle(outer, 0, 0, SEGMENTS), circle(inner, 0, 0, SEGMENTS), out - 0.02, out + 0.05, accent);
+  add(front, new THREE.CircleGeometry(inner * radius, SEGMENTS).translate(0, 0, out + 0.01), ground);
+  dome(front, 0, 0, middle.node, out + 0.02, 0.12, ivory);
+
+  const plain = new Set([
+    accent, trim, ground, wallMaterial, pale, ivory, ...Object.values(looks).flatMap(Object.values),
+  ]);
+  for (const group of [still, back, front]) mergeMeshes(group, plain);
+  return { still, back, front };
+}
+
+// Returns the `harddrive` rim's groups, as `addTurningRim`'s `build`.
+function hardDriveParts(parts) {
+  const { shape, colours } = parts;
+  const { accent, trim } = parts.materials;
+  const radius = shape.wheel_diameter_cm / 2;
+  const { wall, screws, vents, spindle, arm } = HARD_DRIVE;
+  const { add, inCm, circle, solid, dome } = groupTools(radius);
+  const [still, upright, platter] = [new THREE.Group(), new THREE.Group(), new THREE.Group()];
+  const black = partMaterial('panel', BLACK);
+  const steel = partMaterial('accent', STEEL);
+  const dullSteel = partMaterial('accent', darker(STEEL, 0.25));
+  const deep = partMaterial('accent', darker(colours.accent, 0.6));
+  const written = partMaterial('trim', darker(colours.trim, 0.15));
+
+  // The case: its well, then its screws and vents.
+  add(still, new THREE.CircleGeometry(wall * radius, 2 * SEGMENTS).translate(0, 0, -WELL_DEPTH), black);
+  add(still, wellWall(wall * radius, 0.03), deep);
+  solid(still, circle(FACE_SHARE), circle(wall), 0.02, 0.09, accent, 0.03);
+  for (let i = 0; i < screws; i++) {
+    const turn = Math.PI / 2 + (i / screws) * 2 * Math.PI;
+    const [x, y] = polar(0.795, turn);
+    solid(still, circle(0.057, x, y, 12), null, 0.075, 0.086, black);
+    dome(still, x, y, 0.045, 0.086, 0.03, i === 0 ? trim : steel);
+    solid(still, inCm(Array.from({ length: 12 }, (_, k) => {
+      const [across, up] = polar(k % 2 ? 0.014 : 0.026, turn + (k / 12) * 2 * Math.PI);
+      return [x + across, y + up];
+    })), null, 0.1, 0.12, black);
+    for (let k = 0; k < vents; k++) {
+      const at = turn + Math.PI / screws + 0.084 * (k - (vents - 1) / 2);
+      solid(still, inCm([
+        polar(0.745, at - 0.016), polar(0.845, at - 0.016), polar(0.845, at + 0.016), polar(0.745, at + 0.016),
+      ]), null, 0.08, 0.1, deep);
+    }
+  }
+
+  // The platter's shine, which stays put as a reflection does, and the data
+  // on it, which turns, a hair in front.
+  add(
+    upright,
+    overPainting(new THREE.CircleGeometry(HARD_DRIVE.platter * radius, 2 * SEGMENTS), shape, 1)
+      .translate(0, 0, -0.36),
+    paintedFace(parts, (context) => paintPlatter(context, colours)),
+  );
+  HARD_DRIVE.tracks.forEach((r, track) => {
+    let at = 6 * scattered(track);
+    const end = at + 2 * Math.PI * (0.45 + 0.35 * scattered(track + 5));
+    while (at < end) {
+      const long = 0.05 + 0.4 * scattered(13 * at + track);
+      if (scattered(7 * at + track) > 0.35) {
+        add(platter, new THREE.RingGeometry(
+          r * radius, (r + HARD_DRIVE.trackWidth) * radius, Math.max(3, Math.round(9 * long)), 1, at, long,
+        ).translate(0, 0, -0.35), scattered(3 * at + track) > 0.68 ? accent : written);
+      }
+      at += long + 0.05;
+    }
+  });
+  solid(platter, circle(spindle.radius, 0, 0, SEGMENTS), null, -0.36, -0.17, steel, 0.03);
+  solid(platter, circle(spindle.cap, 0, 0, SEGMENTS), null, -0.18, -0.12, accent, 0.02);
+  for (let i = 0; i < spindle.screws; i++) {
+    dome(platter, ...polar(0.18, (i / spindle.screws) * 2 * Math.PI), 0.018, -0.17, 0.03, black);
+  }
+  solid(platter, inCm(hexagon(0.06)), null, -0.13, -0.09, black);
+
+  // The arm, each point `[along, across]` it, in shares of its reach.
+  const onArm = (points) => inCm(points.map(([along, across]) => {
+    const [x, y] = polar(arm.reach * along, arm.angle);
+    const [dx, dy] = polar(arm.reach * across, arm.angle + Math.PI / 2);
+    return [arm.x + x + dx, arm.y + y + dy];
+  }));
+  solid(upright, onArm([
+    [-0.03, -0.225], [0.13, -0.185], [0.77, -0.04], [0.77, 0.04], [0.13, 0.185], [-0.03, 0.225],
+  ]), null, -0.3, -0.25, black);
+  solid(upright, onArm([
+    [0, -0.19], [0.13, -0.16], [0.77, -0.027], [0.77, 0.027], [0.13, 0.16], [0, 0.19],
+  ]), onArm([[0.26, -0.066], [0.26, 0.066], [0.54, 0.02], [0.54, -0.02]]), -0.25, -0.08, steel, 0.03);
+  solid(upright, onArm([[0.74, -0.029], [0.96, -0.016], [0.96, 0.016], [0.74, 0.029]]), null, -0.26, -0.17, accent);
+  // Its head, over the platter.
+  solid(upright, onArm([[0.91, -0.045], [1, -0.045], [1, 0.045], [0.91, 0.045]]), null, -0.33, -0.2, black, 0.02);
+  solid(upright, circle(0.149, arm.x, arm.y, 24), null, -0.14, -0.12, black);
+  dome(upright, arm.x, arm.y, 0.135, -0.12, 0.14, dullSteel);
+  solid(upright, circle(0.08, arm.x, arm.y, 24), null, -0.02, 0.05, trim, 0.02);
+  solid(upright, inCm(hexagon(0.04).map(([x, y]) => [arm.x + x, arm.y + y])), null, 0.04, 0.065, black);
+
+  const plain = new Set([accent, trim, black, steel, dullSteel, deep, written]);
+  for (const group of [still, upright, platter]) mergeMeshes(group, plain);
+  return { still, upright, platter };
+}
+
 // Returns a material showing a wheel's face as `paint(context)` paints it,
 // in shares of the face's radius from its middle: x towards the robot's
 // front and y up, on either side of the robot. `parts`, `dressedRobot`'s,
@@ -501,9 +756,10 @@ function overPainting(geometry, shape, side) {
   return geometry.setAttribute('uv', uv);
 }
 
-// Returns flat facets for `onFace`, on the wheels on `side`: `quads`, each
-// four corners `[x, y, out]` in cm, x towards the robot's front, y up and
-// `out` from the face, counterclockwise as seen from the robot's right.
+// Returns flat facets for `onFace`, on the wheels on `side`, or for
+// `addTurningRim`'s groups where `side` is 1: `quads`, each four corners
+// `[x, y, out]` in cm, x towards the robot's front, y up and `out` from
+// the face, counterclockwise as seen from the robot's right.
 function facets(quads, side) {
   const positions = quads.flatMap((quad) => {
     const [a, b, c, d] = (side > 0 ? quad : [...quad].reverse())
@@ -776,6 +1032,49 @@ function paintSky(context, { trim }) {
     strokeLine(context, stars, 0.005, faint);
     stars.forEach(([x, y], i) => fillCircle(context, x, y, i % 2 ? 0.008 : 0.012, PAPER));
   }
+}
+
+// Paints the `neural` rim's edge of binary, in `paintedFace`'s space.
+function paintBinary(context, { accent, trim }) {
+  const { ground, binary } = NEURAL;
+  // In shares of the wheel's radius.
+  context.scale(1 / FACE_SHARE, 1 / FACE_SHARE);
+  fillCircle(context, 0, 0, 1, ground);
+  for (const { count, radius, height } of binary) {
+    for (let i = 0; i < count; i++) {
+      const colour = i % 10 === 0 ? accent : i % 3 ? mixed(ground, trim, 0.55) : trim;
+      // A block across `from` to `to` of the digit's place.
+      const block = (from, to, high, filled) => fillArc(
+        context, radius - high / 2, radius + high / 2, (i + from) / count, (i + to) / count, filled,
+      );
+      if (scattered(i + count) > 0.5) {
+        block(0.35, 0.6, height, colour);
+      } else {
+        block(0.15, 0.8, height, colour);
+        block(0.35, 0.6, 0.4 * height, ground);
+      }
+    }
+  }
+}
+
+// Paints the `harddrive` rim's platter, in `paintedFace`'s space: grooved
+// metal, tinted by the trim, with a broad shine across it and a fainter
+// one.
+function paintPlatter(context, { trim }) {
+  context.scale(1 / FACE_SHARE, 1 / FACE_SHARE);
+  const metal = mixed('#8d98a8', trim, 0.22);
+  const wedges = 120;
+  for (let i = 0; i < wedges; i++) {
+    const angle = ((i + 0.5) / wedges) * 2 * Math.PI;
+    const shine = Math.max(0, Math.cos(2 * (angle - 1))) ** 5
+      + 0.55 * Math.max(0, Math.cos(3 * (angle - 2.6))) ** 9;
+    // Each a little over the next, so no gap shows between them.
+    fillArc(
+      context, 0, 0.7, i / wedges - 0.0006, (i + 1) / wedges + 0.0006,
+      mixed(darker(metal, 0.45), '#ffffff', Math.min(0.92, shine)),
+    );
+  }
+  for (let r = 0.24; r < 0.65; r += 0.018) fillArc(context, r, r + 0.003, 0, 1, darker(metal, 0.5));
 }
 
 // Paints the `orrery` rim's planets side by side in the order of
