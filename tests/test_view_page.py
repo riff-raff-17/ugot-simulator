@@ -687,6 +687,9 @@ def test_card_picture_that_failed_to_load_is_asked_for_again(page: Page, served)
             route.continue_()
 
     page.route("**/card-picture*", answer)
+    # Set on a page just opened, the route can miss a request made soon
+    # after (#199).
+    page.reload()
     arena = arena_from_json(
         {
             "width_cm": 100,
@@ -700,17 +703,7 @@ def test_card_picture_that_failed_to_load_is_asked_for_again(page: Page, served)
         "performance.getEntriesByType('resource').some((e) => e.name.includes('card-picture'))",
         timeout=TIMEOUT_S * 1000,
     )
-    # Which requests the page made, for #199, where `asked` was empty.
-    # `asked` is read again after them, in case the route was only late.
-    assert len(asked) == 1, (
-        page.evaluate(
-            """performance.getEntriesByType('resource')
-              .filter((e) => e.name.includes('card-picture'))
-              .map((e) => [e.name, e.initiatorType, e.startTime, e.duration,
-                e.responseStatus, e.encodedBodySize])"""
-        ),
-        asked,
-    )
+    assert len(asked) == 1
     # The same arena again, as when it's saved.
     simulation.use_arena(replace(arena))
     page.wait_for_function(
