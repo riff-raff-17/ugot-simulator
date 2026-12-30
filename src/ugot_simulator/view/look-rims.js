@@ -399,6 +399,9 @@ function scattered(i) {
 // - `solid(group, outer, hole, from, to, material, bevel)` adds the outline
 //   `outer` less `hole`, both in cm, from `from` to `to` cm out from the
 //   face, its front edge cut off by `bevel` cm.
+// - `flat(group, outer, hole, out, material)` adds the front of what
+//   `solid` would, alone, `out` cm out from the face: for a part too thin
+//   for its sides to show.
 // - `dome(group, x, y, r, from, high, material)` adds a dome `high` cm high
 //   from `from` cm out, lit as a whole ball, with `x`, `y` and `r` as
 //   `circle` takes them.
@@ -412,13 +415,19 @@ function groupTools(radius) {
   // `getPoints` takes two steps round an arc for each it's asked for.
   const circle = (r, x = 0, y = 0, sides = 2 * SEGMENTS) =>
     new THREE.Path().absarc(x * radius, y * radius, r * radius, 0, 2 * Math.PI).getPoints(sides / 2);
-  const solid = (group, outer, hole, from, to, material, bevel = 0) => {
+  const shapeOf = (outer, hole) => {
     const outline = new THREE.Shape(outer);
     if (hole) outline.holes.push(new THREE.Path(hole));
-    add(group, new THREE.ExtrudeGeometry(outline, {
+    return outline;
+  };
+  const solid = (group, outer, hole, from, to, material, bevel = 0) => {
+    add(group, new THREE.ExtrudeGeometry(shapeOf(outer, hole), {
       depth: to - from - bevel, bevelEnabled: bevel > 0, bevelSegments: 1,
       bevelSize: bevel, bevelOffset: -bevel, bevelThickness: bevel,
     }).translate(0, 0, from), material);
+  };
+  const flat = (group, outer, hole, out, material) => {
+    add(group, new THREE.ShapeGeometry(shapeOf(outer, hole)).translate(0, 0, out), material);
   };
   const dome = (group, x, y, r, from, high, material) => {
     // Rounder the larger it is: a node takes few sides.
@@ -430,7 +439,7 @@ function groupTools(radius) {
     for (let i = 0; i < points.count; i++) points.setZ(i, (points.getZ(i) * high) / (r * radius));
     add(group, ball.translate(x * radius, y * radius, from), material);
   };
-  return { add, inCm, circle, solid, dome };
+  return { add, inCm, circle, solid, flat, dome };
 }
 
 // Returns a gear's outline: `count` trapezoid teeth, roots at radius
@@ -465,7 +474,7 @@ function orreryParts(parts) {
   const deep = partMaterial('accent', darker(colours.accent, 0.45));
   const wallMaterial = partMaterial('panel', ORRERY.wallColour);
 
-  const { add, inCm, circle, solid } = groupTools(radius);
+  const { add, inCm, circle, solid, flat } = groupTools(radius);
   const teeth = ({ teeth: count, root, tip }, grow = 0) =>
     gearOutline(count, (root + grow) * radius, (tip + grow) * radius);
   // The planet `name`: a dome `high` cm high from `from` cm out, lit as a
@@ -500,8 +509,7 @@ function orreryParts(parts) {
   ]) {
     add(groups.still, overPainting(geometry, shape, 1).translate(0, 0, out), painting);
   }
-  const rim = new THREE.Path().absarc(0, 0, FACE_SHARE * radius, 0, 2 * Math.PI).getPoints(2 * SEGMENTS);
-  solid(groups.still, rim, teeth(edge), 0.03, 0.12, accent, 0.03);
+  solid(groups.still, circle(FACE_SHARE), teeth(edge), 0.03, 0.12, accent, 0.03);
   solid(groups.still, inCm([
     [-0.085, 0.872], [-0.034, 0.74], [0.034, 0.74], [0.085, 0.872],
   ]), null, 0.03, 0.135, trim, 0.02);
@@ -510,9 +518,11 @@ function orreryParts(parts) {
     (ORRERY.track - 0.004) * radius, (ORRERY.track + 0.004) * radius, 2 * SEGMENTS,
   ).translate(0, 0, 0.03), deep);
 
-  solid(groups.gear, teeth(gear, ink), circle(gear.inner - ink), -0.42, -0.36, black);
-  solid(groups.gear, teeth(gear), circle(gear.inner + 0.02), -0.4, -0.27, deep, 0.03);
-  solid(groups.gear, circle(gear.inner + 0.045), circle(gear.inner), -0.3, -0.25, accent, 0.02);
+  flat(groups.gear, teeth(gear, ink), circle(gear.inner - ink, 0, 0, SEGMENTS), -0.36, black);
+  solid(groups.gear, teeth(gear), circle(gear.inner + 0.02, 0, 0, SEGMENTS), -0.4, -0.27, deep, 0.03);
+  // Rounder than the rest, as its corners would show close up.
+  const [outside, inside] = [gear.inner + 0.045, gear.inner].map((r) => circle(r, 0, 0, 1.5 * SEGMENTS));
+  solid(groups.gear, outside, inside, -0.3, -0.25, accent, 0.02);
   planet(groups.gear, 'moon', -0.22, 0.2);
 
   // Each ray in two halves, one lit and one not, as if it had a ridge.
@@ -527,7 +537,8 @@ function orreryParts(parts) {
       solid(groups.sun, inCm(half > 0 ? corners : corners.reverse()), null, from, from + 0.05, material);
     }
   }
-  solid(groups.sun, circle(sun.setting), circle(sun.jewel - 0.01), -0.14, -0.06, bright, 0.025);
+  const [setting, hole] = [sun.setting, sun.jewel - 0.01].map((r) => circle(r, 0, 0, SEGMENTS));
+  solid(groups.sun, setting, hole, -0.14, -0.06, bright, 0.025);
   // Cut flat on top, and lit as flat facets.
   const jewel = new THREE.CylinderGeometry(0.5 * sun.jewel * radius, sun.jewel * radius, 0.16, 8)
     .rotateX(Math.PI / 2).toNonIndexed();
@@ -549,15 +560,15 @@ function orreryParts(parts) {
     ]));
   };
   for (const [from, out] of [[0, 0.03], [Math.PI, 0.118]]) {
-    solid(groups.planets, halfRing(from, 0.188, 0.284), null, out, out + 0.004, black);
-    solid(groups.planets, halfRing(from, 0.196, 0.228), null, out + 0.005, out + 0.012, accent);
-    solid(groups.planets, halfRing(from, 0.237, 0.276), null, out + 0.005, out + 0.012, bright);
+    flat(groups.planets, halfRing(from, 0.188, 0.284), null, out + 0.004, black);
+    flat(groups.planets, halfRing(from, 0.196, 0.228), null, out + 0.012, accent);
+    flat(groups.planets, halfRing(from, 0.237, 0.276), null, out + 0.012, bright);
   }
   planet(groups.planets, 'ringed', 0.055, 0.06);
   planet(groups.planets, 'rocky', 0.045, 0.085);
 
-  const plain = new Set([accent, trim, black, bright, deep, wallMaterial]);
-  for (const group of Object.values(groups)) mergeMeshes(group, plain);
+  const materials = new Set([accent, trim, black, bright, deep, wallMaterial, painting, painted]);
+  for (const group of Object.values(groups)) mergeMeshes(group, materials);
   return groups;
 }
 
