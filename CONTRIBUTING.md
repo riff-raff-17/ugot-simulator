@@ -84,7 +84,9 @@ of what CI can't check: the view, for any change to it, and stopping
 with Ctrl+C on Windows, for a change to startup or shutdown. To try a
 branch on Windows without a checkout, use
 [`scripts/try-branch.ps1`](scripts/try-branch.ps1) (usage in its
-header).
+header). For a change to the garage or a look, which have lagged there,
+[`scripts/garage-lag-check.py`](scripts/garage-lag-check.py) says whether
+it's slower than the last release (how to run it is at its top).
 
 ### The view
 
