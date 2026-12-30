@@ -257,15 +257,16 @@ function buildCard(arena, card, onPicture) {
 
 // Returns a label above a card naming its tag's ID, the person on a face
 // card, a hand card's gesture, a body card's pose or a text card's text,
-// the same size on screen however far away, and never hidden. The view's
-// alone: the robot's camera doesn't see it.
+// as the editor's `cardName` does, the same size on screen however far
+// away, and never hidden. The view's alone: the robot's camera doesn't
+// see it.
 function buildCardLabel(arena, card) {
   const { picture } = card;
   let text;
   if ('tag_id' in picture) text = `ID ${picture.tag_id}`;
   else if ('gesture' in picture) text = `Hand ${gestureName(picture.gesture)}`;
-  else if ('posture' in picture) text = `Body ${picture.posture}`;
-  else if ('lines' in picture) text = `Text ${textName(picture.lines)}`;
+  else if ('posture' in picture) text = picture.posture;
+  else if ('lines' in picture) text = textName(picture.lines);
   else text = `Face ${picture.person}`;
   const [leastWidth, height] = LABEL_PX;
   const font = `600 ${Math.round(height * 0.6)}px system-ui, sans-serif`;
