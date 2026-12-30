@@ -82,6 +82,8 @@ export const RIMS = {
   hypno: 'Hypno',
   ouroboros: 'Ouroboros',
   orrery: 'Orrery',
+  neural: 'Neural net',
+  harddrive: 'Hard drive',
 };
 
 // On the controller block, the arms and the motors' caps; all but `none`
