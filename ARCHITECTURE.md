@@ -126,9 +126,9 @@ so it can change without changing the rest of the simulation.
   unless the SDK sent it on its own, as its cleanup does when a program
   ends.
 - **real-time**: Simulated time runs at wall-clock speed, because the
-  SDK and students' programs wait with real `time.sleep()`. It stops
-  while the computer sleeps, as `time.sleep()` does, if that's for
-  longer than `MAX_GAP_S`.
+  SDK and students' programs wait with real `time.sleep()`. While the
+  computer sleeps, it counts only the time `time.sleep()` does, by the
+  clock in `clock.py`.
 - **moves-answer-when-done**: A timed or distance move's request is
   answered only when the move has ended, as on the real robot (see
   [Robot behaviour](docs/robot-behaviour.md)).

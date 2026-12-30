@@ -46,14 +46,6 @@ _MOST_WHEEL_DEG = 180 - 1e-6
 # How often the ticker brings the state up to date, in seconds.
 TICK_S = 0.02
 
-# The longest gap between two readings of the clock that's simulated, in
-# seconds. `Simulation._now` leaves out a longer one, as when the computer
-# has slept: Windows' `time.perf_counter` counts that time, which a
-# program's `time.sleep` doesn't, and catching up on it would hold the
-# lock, with every request waiting. Long enough that a slow computer's
-# stalls are simulated, so the robot keeps up with programs.
-MAX_GAP_S = 10.0
-
 # The most time a step of the clamp closing takes, in seconds, so it
 # takes hold of what's between its jaws as they reach it, however the
 # arm and the robot move meanwhile.
@@ -305,8 +297,7 @@ class Snapshot:
     """The simulation's state at one moment."""
 
     # Since the simulation was made, or last started again by
-    # `Simulation.reset` or `Simulation.use_arena`, without the gaps
-    # longer than `MAX_GAP_S`.
+    # `Simulation.reset` or `Simulation.use_arena`.
     time_s: float
     # Which start `time_s` counts from: new and random at each, so it
     # differs from every other start's, a restarted simulator's too.
@@ -421,9 +412,6 @@ class Simulation:
         is made. Requires the lock, once another thread can reach the
         simulation.
         """
-        # How much of the clock's time `_now` has left out. The clock times
-        # below are without it.
-        self._skipped_s = 0.0
         self._start_s = self._clock()
         self._start_id = uuid.uuid4().hex
         # The clock time the state below is at.
@@ -525,7 +513,7 @@ class Simulation:
         with self._changed:
             if model == self.model:
                 return
-            self._advance_to(self._now())
+            self._advance_to(self._clock())
             self._let_go()
             # Closed, as it starts, not still closing: a model with no arm
             # has no request to open it again.
@@ -545,7 +533,7 @@ class Simulation:
         with self._changed:
             if on == self.drive_mode:
                 return
-            self._advance_to(self._now())
+            self._advance_to(self._clock())
             if on:
                 self._end_moves()
             self.drive_mode = on
@@ -577,7 +565,7 @@ class Simulation:
         with self._changed:
             if not self.drive_mode:
                 return False
-            self._advance_to(self._now())
+            self._advance_to(self._clock())
             self._motion = motion
             self._steered_until_s = self._time_s + hold_s
             self._steer_arm(arm_up_deg_s, arm_left_deg_s)
@@ -591,7 +579,7 @@ class Simulation:
         with self._changed:
             if not self.drive_mode:
                 return False
-            self._advance_to(self._now())
+            self._advance_to(self._clock())
             self._set_clamp(close=not self._clamp_closes)
             return True
 
@@ -603,7 +591,7 @@ class Simulation:
         with self._changed:
             if self.drive_mode:
                 return
-            self._advance_to(self._now())
+            self._advance_to(self._clock())
             self._motion = motion
             self._timed = None
             self._chassis_takes_wheels()
@@ -614,7 +602,7 @@ class Simulation:
         mode the robot doesn't move, and the move ends at the same time.
         """
         with self._changed:
-            self._advance_to(self._now())
+            self._advance_to(self._clock())
             self._end_moves()
             move = self._next_move
             self._next_move += 1
@@ -635,7 +623,7 @@ class Simulation:
         mode, that's all it does.
         """
         with self._changed:
-            self._advance_to(self._now())
+            self._advance_to(self._clock())
             self._end_moves()
             if self.drive_mode:
                 return
@@ -651,7 +639,7 @@ class Simulation:
         while a chassis command holds the wheels.
         """
         with self._changed:
-            self._advance_to(self._now())
+            self._advance_to(self._clock())
             if self.drive_mode or self._chassis is _Chassis.MOVE:
                 return
             speeds = list(self._motion.wheel_rpm)
@@ -670,7 +658,7 @@ class Simulation:
         command holds the wheels.
         """
         with self._changed:
-            self._advance_to(self._now())
+            self._advance_to(self._clock())
             if self.drive_mode or self._chassis is _Chassis.MOVE:
                 return
             duration_s = max(duration_s, 0.0)
@@ -699,7 +687,7 @@ class Simulation:
         with self._changed:
             if self.drive_mode:
                 return
-            self._advance_to(self._now())
+            self._advance_to(self._clock())
             self._turn_joints_to(joint_deg, max(duration_s, 0.0))
 
     def stop_joints(self, joints: list[int] | None = None) -> None:
@@ -710,7 +698,7 @@ class Simulation:
         with self._changed:
             if self.drive_mode:
                 return
-            self._advance_to(self._now())
+            self._advance_to(self._clock())
             self._stop_joints(range(len(Arm._fields)) if joints is None else joints)
 
     def move_clamp(self, close: bool) -> None:
@@ -725,7 +713,7 @@ class Simulation:
         with self._changed:
             if self.drive_mode:
                 return
-            self._advance_to(self._now())
+            self._advance_to(self._clock())
             self._set_clamp(close)
 
     def clamp_closes(self) -> bool:
@@ -742,7 +730,7 @@ class Simulation:
         moves waiting.
         """
         with self._changed:
-            self._advance_to(self._now())
+            self._advance_to(self._clock())
             self._end_moves()
             if self.drive_mode:
                 return
@@ -759,7 +747,7 @@ class Simulation:
         deadline = time.monotonic() + timeout_s
         with self._changed:
             while True:
-                self._advance_to(self._now())
+                self._advance_to(self._clock())
                 if move not in self._waiting or self._closed:
                     return True
                 left_s = deadline - time.monotonic()
@@ -773,7 +761,7 @@ class Simulation:
     def snapshot(self) -> Snapshot:
         """Returns the state at the clock's time now."""
         with self._changed:
-            self._advance_to(self._now())
+            self._advance_to(self._clock())
             reading = self._distance_reading()
             return Snapshot(
                 time_s=self._time_s - self._start_s,
@@ -810,13 +798,13 @@ class Simulation:
         robot has put them, without the one in the clamp.
         """
         with self._changed:
-            self._advance_to(self._now())
+            self._advance_to(self._clock())
             return self._arena_now, self._pose
 
     def _tick(self) -> None:
         with self._changed:
             while not self._closed:
-                self._advance_to(self._now())
+                self._advance_to(self._clock())
                 self._changed.wait(TICK_S)
 
     # The methods below require the lock.
@@ -830,18 +818,6 @@ class Simulation:
     def _chassis_takes_wheels(self) -> None:
         self._chassis = _Chassis.MOVE
         self._wheel_turns.clear()
-
-    def _now(self) -> float:
-        """Returns the clock's time for `_advance_to`, leaving out the time
-        since the state was last brought up to date if that's longer than
-        `MAX_GAP_S`, so what's in progress carries on from there.
-        """
-        now_s = self._clock() - self._skipped_s
-        gap_s = now_s - self._time_s
-        if gap_s <= MAX_GAP_S:
-            return now_s
-        self._skipped_s += gap_s
-        return self._time_s
 
     def _advance_to(self, now_s: float) -> None:
         while True:
