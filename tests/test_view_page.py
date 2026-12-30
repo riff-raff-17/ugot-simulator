@@ -4213,8 +4213,8 @@ def test_trying_a_painted_choice_on_sends_no_picture_again(page: Page):
             f"#3040{blue:x}",
         )
         page.evaluate(_TWO_FRAMES)
-    # Two sets of the decal's at most: seven each.
-    assert count("textures") <= kept + 7
+    # Two sets of the decal's at most: three each.
+    assert count("textures") <= kept + 3
     choose(page, "decal", "none")
     page.locator("#garage-done").click()
     assert count("textures") == before
