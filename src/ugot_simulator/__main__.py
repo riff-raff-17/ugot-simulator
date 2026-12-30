@@ -181,7 +181,8 @@ def main() -> None:
     except OSError:
         sys.exit(
             f"Can't start the simulator: port {fake_robot.PORT} on {args.host} "
-            "is in use or not available. Is another simulator already running?"
+            "is in use or not available. Is another simulator already running? "
+            "If not, restart your computer and try again."
         )
     # Only the view is opened to the network: the fake robot and the
     # picture port stay at `--host`, or anyone on the network could run

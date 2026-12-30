@@ -69,6 +69,40 @@ jobs:
         run: |
           netsh int ipv4 set dynamicport tcp start=50052 num=15484
           netsh int ipv6 set dynamicport tcp start=50052 num=15484
+      # That range is only for connections made after it's set: a Windows
+      # service's from before can hold 50051 for the whole job (#79).
+      # Restarting the service closes it, and its next one gets another
+      # port. Whether the port is free is tried by listening on it, as the
+      # tests do.
+      - if: runner.os == 'Windows'
+        timeout-minutes: 3
+        run: |
+          function Test-PortFree {
+            $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Any, 50051)
+            try { $listener.Start(); $true } catch { $false } finally { $listener.Stop() }
+          }
+          if (Test-PortFree) { 'Port 50051 is free.'; exit 0 }
+          $held = @(Get-NetTCPConnection -LocalPort 50051 -ErrorAction SilentlyContinue)
+          $held | Format-Table LocalAddress, RemoteAddress, RemotePort, State, OwningProcess | Out-String
+          # Not process 0, which closing connections are listed under, and
+          # every stopped service.
+          foreach ($id in $held.OwningProcess | Where-Object { $_ -ne 0 } | Sort-Object -Unique) {
+            $name = (Get-Process -Id $id -ErrorAction SilentlyContinue).ProcessName
+            $services = @(Get-CimInstance Win32_Service -Filter "ProcessId = $id")
+            "Port 50051 is held by process ${id}, ${name}, with services: $($services.Name -join ', ')"
+            foreach ($service in $services) {
+              try {
+                Restart-Service -Name $service.Name -Force -ErrorAction Stop
+                "Restarted $($service.Name)."
+              } catch { "Couldn't restart $($service.Name): $_" }
+            }
+          }
+          foreach ($try in 1..10) {
+            if (Test-PortFree) { 'Port 50051 is free now.'; exit 0 }
+            Start-Sleep -Seconds 1
+          }
+          Write-Output '::error::Another program holds port 50051, so the tests cannot run (#79). It is not a failure of the code: rerun this job.'
+          exit 1
       - if: runner.os == 'macOS'
         run: sudo sysctl -w net.inet.ip.portrange.first=50052 net.inet.ip.portrange.hifirst=50052
       - if: runner.os == 'Linux'
