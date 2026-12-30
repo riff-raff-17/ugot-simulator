@@ -31,9 +31,11 @@ import { mergeMeshes, partMaterial } from './robot.js';
 const MARGIN = 0.35;
 
 // Each topper adds its parts to the robot; `parts` is `dressedRobot`'s.
-// Each leaves the light strips (`Robot`'s `places.lights`) in view, and
-// the name in view from behind, with or without an arm
-// (`test_name_on_the_robot_shows_from_behind`).
+// Each leaves the light strips (`Robot`'s `places.lights`) in view; the
+// name in view from behind, with or without an arm
+// (`test_name_on_the_robot_shows_from_behind`); and the heading arrow in
+// view from the Follow camera
+// (`test_no_topper_hides_the_heading_arrow_from_the_follow_camera`).
 // A topper with somewhere to write the name sets `parts.nameBoard` to
 // `{ y, z, width, depth, colour }`: a flat top at height `y`, centred at
 // `z`, of that colour.
@@ -364,6 +366,157 @@ export const TOPPER_BUILDERS = {
     }
     addMerged(robot, group);
   },
+
+  // A processor's cooler, far too big for it: a tower of fins behind the
+  // controller block, on heat pipes out of a cold plate on the lid, with
+  // coolant hoses down to the lid's sides, and a fan on its front and its
+  // back, which spin as the robot drives. The name goes on top.
+  cooler(parts) {
+    const { robot, materials, colours } = parts;
+    const { top } = robot.places;
+    const { z, fins, fan, pipes } = COOLER;
+    const { black } = schemeShades(colours);
+    const steel = partMaterial('accent', STEEL);
+    const group = new THREE.Group();
+    const add = (geometry, material, x, up, along) => group.add(mesh(geometry, material, x, top.y + up, along));
+    // Flat, its corners cut off, and `inset` cm smaller than the top plate.
+    const plate = (inset, thick) => {
+      const [x, along, cut] = [4.1 - inset, 1.7 - inset, 0.6];
+      const corners = [[x, along - cut], [x - cut, along], [cut - x, along], [-x, along - cut]];
+      return new THREE.ExtrudeGeometry(
+        outline([...corners, ...corners.map(([a, b]) => [-a, -b])]), { depth: thick, bevelEnabled: false },
+      ).rotateX(-Math.PI / 2);
+    };
+    for (let i = 0; i < fins.count; i++) {
+      add(plate(0.2, 0.2), i % 3 === 2 ? materials.accent : steel, 0, fins.from + i * fins.apart, z);
+    }
+    add(plate(0, 0.3), black, 0, fins.from - 0.55, z);
+    add(plate(0, 0.35), materials.accent, 0, COOLER.high - 0.35, z);
+
+    add(new THREE.BoxGeometry(6, 0.9, 1.9), black, 0, -0.1, 5.4);
+    for (const x of pipes) {
+      // Up to the lowest fin, and its end out of the top plate.
+      const pipe = new THREE.CatmullRomCurve3([
+        point(0.8 * x, top.y - 0.2, 5), point(0.85 * x, top.y + 0.3, 7.2),
+        point(x, top.y + 1.2, 9.8), point(x, top.y + fins.from, z + 0.85),
+      ]);
+      const material = Math.abs(x) > 2 ? materials.accent : materials.trim;
+      group.add(mesh(tube(pipe, () => 0.36, 6, 5, true), material));
+      add(new THREE.CylinderGeometry(0.22, 0.42, 0.4, 7), materials.trim, x, COOLER.high + 0.15, z + 0.85);
+    }
+    for (const side of [-1, 1]) {
+      const hose = new THREE.CatmullRomCurve3([
+        [3.8, 8.4, z], [6, 8.2, 10.4], [6.6, 4, 7.6], [5.3, 0.6, 4.4], [3.9, -0.4, 3.4],
+      ].map(([x, up, along]) => point(side * x, top.y + up, along)));
+      group.add(mesh(tube(hose, () => 0.5, 9, 6, true), side > 0 ? materials.trim : materials.accent));
+      for (const t of [0.03, 0.93]) {
+        const collar = turnedTo(new THREE.CylinderGeometry(0.75, 0.75, 0.6, 6), hose.getTangentAt(t));
+        group.add(mesh(collar, black, ...hose.getPointAt(t).toArray()));
+      }
+    }
+
+    // Each fan's frame, the ring round its hole, its screws and its hub,
+    // which is round, so needn't turn.
+    const circle = (radius) => Array.from({ length: fan.sides }, (_, i) => (
+      polar(radius, (i / fan.sides) * 2 * Math.PI)
+    ));
+    const [wide, cut] = [fan.half, fan.half - 0.8];
+    const frame = outline([
+      [-wide, -cut], [-cut, -wide], [cut, -wide], [wide, -cut], [wide, cut], [cut, wide], [-cut, wide], [-wide, cut],
+    ]);
+    frame.holes.push(outline(circle(fan.radius)));
+    const fans = [-1, 1].map((way) => {
+      const at = z + way * fan.out;
+      const facing = (geometry) => (way > 0 ? geometry : geometry.rotateY(Math.PI));
+      add(
+        new THREE.ExtrudeGeometry(frame, { depth: 0.9, bevelEnabled: false }).translate(0, 0, -0.45),
+        black, 0, fan.up, at,
+      );
+      add(
+        facing(new THREE.RingGeometry(fan.radius - 0.1, fan.radius + 0.24, fan.sides)),
+        materials.accent, 0, fan.up, at + way * 0.48,
+      );
+      const corner = fan.half - 0.55;
+      for (const [x, y] of [[-corner, -corner], [corner, -corner], [-corner, corner], [corner, corner]]) {
+        add(facing(new THREE.CircleGeometry(0.25, 6)), materials.trim, x, fan.up + y, at + way * 0.48);
+      }
+      add(new THREE.CylinderGeometry(0.85, 0.85, 0.8, 10).rotateX(Math.PI / 2), black, 0, fan.up, at + way * 0.05);
+      add(facing(new THREE.CircleGeometry(0.5, 3, Math.PI / 2)), materials.accent, 0, fan.up, at + way * 0.46);
+
+      const blades = new THREE.Group();
+      blades.position.set(0, top.y + fan.up, at);
+      blades.add(mesh(
+        fanBlades(9, 0.3, 1.32, 0.6).scale(fan.blade, fan.blade, 1.3), materials.trim,
+      ));
+      group.add(blades);
+      robot.spinners.push({ object: blades, ratio: way * fan.turns });
+      return blades;
+    });
+    addMerged(robot, group, fans);
+    parts.nameBoard = {
+      y: top.y + COOLER.high, z: z - 0.5, width: 6.2, depth: 1.9, colour: colours.accent,
+    };
+  },
+
+  // A scorpion's tail from the middle of the lid's back, in armour plates
+  // edged in the scheme's colours, with spines: out to the left, up, and
+  // forward over the robot, clear of the name, to its sting, a USB plug.
+  scorpion({ robot, materials, colours }) {
+    const { top } = robot.places;
+    const { path, plates, bare, thick, section } = SCORPION;
+    const { black, pale } = schemeShades(colours);
+    const steel = partMaterial('accent', STEEL);
+    const group = new THREE.Group();
+    const add = (geometry, material) => group.add(mesh(geometry, material));
+    const tail = new THREE.CatmullRomCurve3(path.map(([x, up, z]) => point(x, top.y + up, z)));
+    // The ways across a part pointing along `direction`: level, and out to
+    // the tail's back.
+    const ways = (direction) => {
+      const across = point(1, 0, 0).projectOnPlane(direction).normalize();
+      return [across, across.clone().cross(direction)];
+    };
+    add(tube(tail, (t) => 1.05 - 0.45 * t, 12, 5, true), black);
+    // The ball at its root, sunk into the lid, which fills the first plate's
+    // end.
+    group.add(mesh(new THREE.SphereGeometry(1.2, 10, 6), black, ...tail.getPoint(0).toArray()));
+    for (let i = 0; i < plates; i++) {
+      const [start, end] = [tail.getPointAt(i / plates), tail.getPointAt((i + 0.86) / plates)];
+      const direction = end.clone().sub(start).normalize();
+      const [across, back] = ways(direction);
+      const size = thick.from + ((thick.to - thick.from) * i) / (plates - 1);
+      const ring = (at, share) => section.map(([x, y]) => (
+        at.clone().addScaledVector(across, share * size * x).addScaledVector(back, share * size * y)
+      ));
+      const middle = start.clone().lerp(end, 0.55);
+      add(loft([ring(start, 0.72), ring(middle, 1), ring(end, 0.93)], { open: true }), materials.body);
+      const edge = [-0.12, 0.16].map((past) => end.clone().addScaledVector(direction, past));
+      add(loft([ring(edge[0], 1), ring(edge[1], 0.96)]), i % 3 === 2 ? materials.trim : materials.accent);
+      if (i < bare) continue;
+      const root = middle.addScaledVector(back, 0.85 * size);
+      add(cone(
+        root, root.clone().addScaledVector(back, 0.95 * size).addScaledVector(direction, 0.9), 0.36 * size,
+      ), pale);
+    }
+
+    // The plug, from the tail's end: each box from `from` to `to` cm along
+    // it, `x` by `y` cm either side of its middle, and `taper` times that at
+    // its end.
+    const direction = point(0, -0.62, -0.78).normalize();
+    const [across, back] = ways(direction);
+    for (const [from, to, x, y, material, taper = 1] of [
+      [-0.6, 0.5, 1.15, 0.8, black, 1.25], [0.5, 2.3, 1.5, 1.02, materials.accent, 0.92],
+      [0.9, 1.9, 1.6, 0.5, black], [1.2, 1.6, 0.8, 1.12, materials.trim],
+      [2.3, 4.3, 1, 0.5, steel], [4.2, 4.33, 0.86, 0.37, black], [4.2, 4.36, 0.8, 0.12, pale],
+    ]) {
+      add(loft([[from, 1], [to, taper]].map(([along, share]) => (
+        [[-x, -y], [x, -y], [x, y], [-x, y]].map(([a, b]) => tail.getPoint(1)
+          .addScaledVector(direction, along)
+          .addScaledVector(across, share * a)
+          .addScaledVector(back, share * b))
+      ))), material);
+    }
+    addMerged(robot, group);
+  },
 };
 
 // The `spoiler` topper: how far out its tips are, and its flat middle's
@@ -463,6 +616,36 @@ const WINGS = {
   upperArm: { plates: 3, from: 1.12, to: 0.7 },
   forearm: { plates: 4, from: 0.78, to: 0.38 },
   painting: { length: 1, height: 1 },
+};
+
+// The `cooler` topper, in cm, heights above the robot's top: its tower's
+// middle along z, and how high it is, far enough back and low enough for
+// the Follow camera to see the heading arrow over it; its fins; its fans'
+// middles, how far from the tower's, half their frames' width, their
+// frames' holes and the sides on those, how many times `fanBlades`' size
+// their blades are, and how far they turn for each turn of the wheels; and
+// how far across each of its pipes is.
+const COOLER = {
+  z: 11.1, high: 10.5,
+  fins: { count: 9, from: 3.1, apart: 0.78 },
+  fan: { up: 6.4, out: 2, half: 3.5, radius: 3.05, sides: 20, blade: 2.17, turns: 3 },
+  pipes: [-2.9, -1, 1, 2.9],
+};
+
+// The `scorpion` topper, in cm: the tail's path, `[x, up, z]`, `up` from
+// the robot's top; its plates, how many of the first have no spine, as it
+// would hide the back light strip, how thick the first and last are, and an
+// outline across one, `[x, y]` in shares of that, y out to the tail's back.
+const SCORPION = {
+  path: [
+    [0, -0.5, 5.9], [-2.5, 0.4, 7.3], [-5.2, 2.7, 9.8], [-6.2, 7.2, 11.2],
+    [-5.6, 10.6, 9], [-5.1, 11, 5.8], [-4.9, 9.4, 3.6],
+  ],
+  plates: 9, bare: 2, thick: { from: 1.4, to: 1.07 },
+  section: [
+    [-0.5, -0.75], [-1, -0.35], [-1.05, 0.25], [-0.55, 0.85], [0, 1.08],
+    [0.55, 0.85], [1.05, 0.25], [1, -0.35], [0.5, -0.75],
+  ],
 };
 
 function point(x, y, z) {

@@ -3927,15 +3927,16 @@ def test_name_on_the_robot_shows_from_behind(page: Page, served, model: str):
             });
             if (written.length !== 1) return `${written.length} names`;
             const box = new THREE.Box3().setFromObject(written[0]);
-            const eye = new THREE.Vector3(0, 45, 60);
+            // From behind, and from the Follow camera (`View._follow`).
+            const eyes = [new THREE.Vector3(0, 45, 60), new THREE.Vector3(0, 75, 45)];
             const at = (from, to, share) => from + (to - from) * share;
-            return [0.1, 0.5, 0.9].flatMap((x) => [0.1, 0.5, 0.9].map((z) => {
+            return eyes.flatMap((eye) => [0.1, 0.5, 0.9].flatMap((x) => [0.1, 0.5, 0.9].map((z) => {
               const point = new THREE.Vector3(
                 at(box.min.x, box.max.x, x), box.max.y, at(box.min.z, box.max.z, z),
               );
               const ray = new THREE.Raycaster(eye, point.sub(eye).normalize());
               return ray.intersectObject(robot.object)[0]?.object === written[0];
-            }));
+            })));
           };
           return Object.fromEntries(
             Object.keys(looks.TOPPERS).map((topper) => [topper, shows(topper)]),
@@ -3943,7 +3944,47 @@ def test_name_on_the_robot_shows_from_behind(page: Page, served, model: str):
         }""",
         shape,
     )
-    assert shown == dict.fromkeys(shown, [True] * 9)
+    assert shown == dict.fromkeys(shown, [True] * 18)
+
+
+def test_no_topper_hides_the_heading_arrow_from_the_follow_camera(page: Page, served):
+    """The arrow stays in view (ADR-0038). The Engineer has none."""
+    _, simulation, *_ = served
+    shape = view_server.arena_message(simulation)["robot"]
+    shown = page.evaluate(
+        """async (shape) => {
+          const THREE = await import('three');
+          const looks = await import('./looks.js');
+          const shows = (topper) => {
+            const robot = looks.dressedRobot(shape, { ...looks.DEFAULT_LOOK, topper });
+            robot.object.updateMatrixWorld(true);
+            let arrow;
+            robot.object.traverse((part) => {
+              if (part.material === robot._arrow) arrow = part;
+            });
+            // Where `View._follow` puts the camera.
+            const eye = new THREE.Vector3(0, 75, 45);
+            const { index, attributes: { position } } = arrow.geometry;
+            // The middle of each of its triangles, and a point near each corner.
+            return Array.from({ length: index.count / 3 }, (_, i) => {
+              const corners = [0, 1, 2].map((j) => arrow.localToWorld(
+                new THREE.Vector3().fromBufferAttribute(position, index.getX(3 * i + j)),
+              ));
+              const middle = new THREE.Triangle(...corners).getMidpoint(new THREE.Vector3());
+              return [middle, ...corners.map((corner) => corner.lerp(middle, 0.1))].map((point) => {
+                const ray = new THREE.Raycaster(eye, point.sub(eye).normalize());
+                return ray.intersectObject(robot.object)[0]?.object === arrow;
+              });
+            }).flat();
+          };
+          return Object.fromEntries(
+            Object.keys(looks.TOPPERS).map((topper) => [topper, shows(topper)]),
+          );
+        }""",
+        shape,
+    )
+    assert shown["none"]
+    assert shown == dict.fromkeys(shown, [True] * len(shown["none"]))
 
 
 def test_no_look_reaches_outside_the_robots_outline(page: Page, served):
