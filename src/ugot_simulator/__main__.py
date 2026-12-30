@@ -22,6 +22,7 @@ from ugot_simulator.arena_file import (
     load_arena,
 )
 from ugot_simulator.audio import Audio
+from ugot_simulator.clock import time_sleep_clock
 from ugot_simulator.controller import Controller
 from ugot_simulator.registered_faces import RegisteredFaces
 
@@ -149,7 +150,7 @@ def main() -> None:
         else:
             arena = default_arena()
             arena_value = default_arena_json()
-        simulation = mecanum.simulation(arena)
+        simulation = mecanum.simulation(arena, time_sleep_clock())
     except ArenaFileError as error:
         sys.exit(f"Can't start the simulator: {error}")
     except ValueError as error:
