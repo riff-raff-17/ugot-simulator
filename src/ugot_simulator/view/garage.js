@@ -24,6 +24,7 @@ import {
   saveLook,
   shownName,
 } from './looks.js';
+import { forgetPaintings } from './look-drawing.js';
 import { Robot } from './robot.js';
 import { TRAILS, Trail } from './trails.js';
 
@@ -324,6 +325,8 @@ export class Garage {
     this._controls.enabled = false;
     this._view.setControlsOn(true);
     this._dropRobot();
+    // Those it tried on. The arena's robot, built next, paints its own.
+    forgetPaintings();
     this._onStop();
   }
 

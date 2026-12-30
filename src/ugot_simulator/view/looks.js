@@ -11,6 +11,7 @@ import {
   STAND_OFF,
   TEXT_PX_PER_CM,
   canvasColour,
+  keepPaintings,
   luminance,
   mesh,
   mixed,
@@ -236,14 +237,22 @@ export function dressedRobot(shape, look) {
       Object.entries(all).map(([name, color]) => [name, partMaterial(name, color)]),
     );
     const parts = { robot, shape, look, colours: all, materials };
+    // All that a choice's paintings depend on, but for the number, which
+    // `stripes` alone shows.
+    const shows = JSON.stringify([shape, all]);
     if (look.rim !== 'classic') {
-      robot.wheelFaces.forEach((face, i) => {
+      keepPaintings(`rim ${look.rim}`, shows, () => robot.wheelFaces.forEach((face, i) => {
         face.group.visible = false;
         RIM_BUILDERS[look.rim](parts, robot.wheels[i], face);
-      });
+      }));
     }
-    if (look.decal !== 'none') DECAL_BUILDERS[look.decal](parts);
-    if (look.topper !== 'none') TOPPER_BUILDERS[look.topper](parts);
+    if (look.decal !== 'none') {
+      const number = look.decal === 'stripes' ? look.number : '';
+      keepPaintings(`decal ${look.decal}`, shows + number, () => DECAL_BUILDERS[look.decal](parts));
+    }
+    if (look.topper !== 'none') {
+      keepPaintings(`topper ${look.topper}`, shows, () => TOPPER_BUILDERS[look.topper](parts));
+    }
     const name = shownName(look);
     if (name && look.nameOnRobot) writeName(parts, name);
     if (name) {
