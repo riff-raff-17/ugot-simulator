@@ -39,6 +39,7 @@ from ugot_simulator.arena import (
     MAX_SIDE_CM,
     POINT_DECIMALS,
     QUARTER_PIECES,
+    TRACK_CM,
     Arena,
     Body,
     Face,
@@ -1003,7 +1004,12 @@ def test_trail_drawn_again_in_another_look_is_as_if_driven_in_it(page: Page, ser
             const again = new Trail();
             drive(again);
             again.setLook(name, shape);
-            const [live, redrawn] = [trail, again].map((drawn) => JSON.stringify(corners(drawn)));
+            // Where each mark is, and which part of the picture it shows.
+            const [live, redrawn] = [trail, again].map((drawn) => {{
+              const {{ attributes, drawRange }} = drawn.object.children[0].geometry;
+              const uvs = attributes.uv.array.slice(0, (drawRange.count / 6) * 8);
+              return JSON.stringify([corners(drawn), [...uvs]]);
+            }});
             again.dispose();
             return live.length > 1000 && live === redrawn;
           }});
@@ -1096,29 +1102,38 @@ def test_garages_rolling_road_always_has_its_trail_to_the_end(page: Page, served
     assert all(back > end - 2 for back in shortest.values()), (shortest, end)
 
 
-def test_fire_burns_out_once_the_robot_stops(page: Page, served):
+def test_lively_trails_die_down_once_the_robot_stops(page: Page, served):
+    """To the marks that stay, which are drawn first, with nothing left to
+    draw again (ADR-0038).
+    """
     _, simulation, *_ = served
     shape = view_server.arena_message(simulation)["robot"]
-    flames, after = page.evaluate(
+    result = page.evaluate(
         f"""async (shape) => {{
           {_TRAILS}
-          const trail = new Trail();
-          trail.setLook('fire', shape);
-          for (let i = 0; i <= 40; i++) {{
-            trail.follow({{ x: 0, z: -i, heading: 0 }}, 10 + i / 40, camera);
-          }}
-          const flames = () => trail.object.children.slice(1)
-            .map(({{ geometry }}) => geometry.drawRange.count);
-          const burning = flames();
-          trail.follow({{ x: 0, z: -40, heading: 0 }}, 13, camera);
-          const after = flames();
-          trail.dispose();
-          return [burning, after];
+          return each((trail, name) => {{
+            trail.setLook(name, shape);
+            for (let i = 0; i <= 40; i++) {{
+              trail.follow({{ x: 0, z: -i, heading: 0 }}, 10 + i / 40, camera);
+            }}
+            const lively = () => trail.object.children.slice(1)
+              .map(({{ geometry }}) => geometry.drawRange.count);
+            const driven = lively();
+            trail.follow({{ x: 0, z: -40, heading: 0 }}, 13, camera);
+            const after = lively();
+            trail.changed = false;
+            trail.follow({{ x: 0, z: -40, heading: 0 }}, 13.1, camera);
+            return {{ driven, after, changed: trail.changed }};
+          }});
         }}""",
         shape,
     )
-    assert all(count > 0 for count in flames)
-    assert after == [0, 0]
+    lively = {name for name, trail in result.items() if trail["driven"]}
+    assert lively == {"fire", "afterimage", "hex"}
+    for name, trail in result.items():
+        assert all(count > 0 for count in trail["driven"]), name
+        assert not any(trail["after"]), name
+        assert not trail["changed"], name
 
 
 @pytest.mark.parametrize("motion", ["no-preference", "reduce"])
@@ -1147,6 +1162,114 @@ def test_fire_flickers_unless_less_motion_is_asked_for(page: Page, served, motio
         shape,
     )
     assert flickers == (motion == "no-preference")
+
+
+@pytest.mark.parametrize("motion", ["no-preference", "reduce"])
+def test_afterimage_and_hex_floor_are_calm_when_less_motion_is_asked_for(
+    page: Page, served, motion: str
+):
+    """The ghosts don't crumble, nor the tiles jump as they light."""
+    _, simulation, *_ = served
+    shape = view_server.arena_message(simulation)["robot"]
+    page.emulate_media(reduced_motion=motion)
+    moving = page.evaluate(
+        f"""async (shape) => {{
+          {_TRAILS}
+          // Whether `attribute` of the marks that don't stay differs
+          // between `ages`, in seconds since the robot stopped.
+          const differs = (name, attribute, ages) => {{
+            const trail = new Trail();
+            trail.setLook(name, shape);
+            for (let i = 0; i <= 30; i++) {{
+              trail.follow({{ x: 0, z: -i, heading: 0 }}, 10 + i / 300, camera);
+            }}
+            const [before, after] = ages.map((ageS) => {{
+              trail.follow({{ x: 0, z: -30, heading: 0 }}, 10.1 + ageS, camera);
+              const {{ attributes, drawRange }} = trail.object.children[1].geometry;
+              const {{ array, itemSize }} = attributes[attribute];
+              return String(array.slice(0, (drawRange.count / 6) * 4 * itemSize));
+            }});
+            trail.dispose();
+            if (!before) throw new Error(`${{name}} shows nothing`);
+            return before !== after;
+          }};
+          return {{
+            afterimage: differs('afterimage', 'uv', [0.05, 0.8]),
+            hex: differs('hex', 'position', [0.02, 0.5]),
+          }};
+        }}""",
+        shape,
+    )
+    assert moving == dict.fromkeys(moving, motion == "no-preference")
+
+
+def test_no_trail_could_be_taken_for_a_tracks_tape(page: Page, served):
+    """None has a patch near black and nearly as wide as tape, as it's
+    driven or once it has died down (ADR-0038).
+    """
+    _, simulation, *_ = served
+    shape = view_server.arena_message(simulation)["robot"]
+    widest = page.evaluate(
+        f"""async (shape) => {{
+          {_TRAILS}
+          const [side, pxPerCm] = [70, 8];
+          const above = new THREE.OrthographicCamera(-side / 2, side / 2, side / 2, -side / 2, 1, 100);
+          above.position.set(0, 50, 0);
+          above.up.set(0, 0, -1);
+          above.lookAt(0, 0, 0);
+          const px = side * pxPerCm;
+          const renderer = new THREE.WebGLRenderer();
+          renderer.setSize(px, px, false);
+          const scene = new THREE.Scene();
+          scene.background = new THREE.Color('#f4f1e8');
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = px;
+          const context = canvas.getContext('2d', {{ willReadFrequently: true }});
+          // Returns how wide, in cm, the largest square near black is.
+          const widestDark = () => {{
+            renderer.render(scene, above);
+            context.drawImage(renderer.domElement, 0, 0);
+            const {{ data }} = context.getImageData(0, 0, px, px);
+            let widest = 0;
+            // For each pixel, the largest dark square that ends there.
+            let last = new Array(px + 1).fill(0);
+            for (let y = 0; y < px; y++) {{
+              const row = [0];
+              for (let x = 0; x < px; x++) {{
+                const at = 4 * (y * px + x);
+                const dark = Math.max(data[at], data[at + 1], data[at + 2]) < 100;
+                row.push(dark ? 1 + Math.min(row[x], last[x], last[x + 1]) : 0);
+                widest = Math.max(widest, row[x + 1]);
+              }}
+              last = row;
+            }}
+            return widest / pxPerCm;
+          }};
+          const result = each((trail, name) => {{
+            trail.setLook(name, shape);
+            scene.add(trail.object);
+            for (let i = 0; i <= 50; i++) {{
+              trail.follow({{ x: 0, z: 25 - i, heading: 0 }}, 10 + i / 40, above);
+            }}
+            const driven = widestDark();
+            trail.follow({{ x: 0, z: -25, heading: 0 }}, 14, above);
+            const after = widestDark();
+            scene.remove(trail.object);
+            return [driven, after];
+          }});
+          // What it would find, had a trail tape in it.
+          const tape = new THREE.Mesh(
+            new THREE.PlaneGeometry(2, 40), new THREE.MeshBasicMaterial({{ color: '#222222' }}));
+          tape.rotation.x = -Math.PI / 2;
+          scene.add(tape);
+          result.tape = [widestDark()];
+          renderer.dispose();
+          return result;
+        }}""",
+        shape,
+    )
+    assert widest.pop("tape") == [pytest.approx(TRACK_CM, abs=0.3)]
+    assert all(width < 1 for each in widest.values() for width in each), widest
 
 
 def test_trail_that_fails_gives_way_to_the_classic_one(page: Page, served):
