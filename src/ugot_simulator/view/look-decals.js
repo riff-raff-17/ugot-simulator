@@ -21,10 +21,9 @@ import {
   luminance,
   mesh,
   mixed,
-  paintedCanvas,
+  paintedInk,
   polar,
   ribbon,
-  textMaterial,
 } from './look-drawing.js';
 import { share } from './robot.js';
 
@@ -684,14 +683,14 @@ function paintBody(robot, paint) {
       shown: (normal, point) => normal.dot(outward(point)) > 0.2
         || (point.y > widest && normal.y > 0.1),
     }));
-    robot.object.add(painted(shape, textMaterial(paintedCanvas(size, (context) => {
+    robot.object.add(painted(shape, paintedInk(size, (context) => {
       paint(context, size, side);
       const half = lights.length / 2 + LIGHT_CLEARANCE;
       const from = lights.bottom - LIGHT_CLEARANCE - bottom;
       const high = lights.top - lights.bottom + 2 * LIGHT_CLEARANCE;
       context.clearRect(0, from, half, high);
       context.clearRect(length - half, from, half, high);
-    }))));
+    })));
   }
 }
 
@@ -700,11 +699,11 @@ function paintBody(robot, paint) {
 function paintCaps(robot, paint) {
   const { motorCaps } = robot.places;
   const { radius } = motorCaps[0];
-  const material = textMaterial(paintedCanvas({ length: 2 * radius, height: 2 * radius }, (context) => {
+  const material = paintedInk({ length: 2 * radius, height: 2 * radius }, (context) => {
     context.translate(radius, radius);
     context.scale(radius, radius);
     paint(context);
-  }));
+  });
   const geometry = new THREE.CircleGeometry(radius, SEGMENTS);
   for (const { side, x, y, z } of motorCaps) {
     const cap = painted(geometry, material);
@@ -731,12 +730,12 @@ function paintArms(robot, paint) {
         shown: () => true,
       });
     });
-    group.add(painted(shape, textMaterial(paintedCanvas(size, (context) => {
+    group.add(painted(shape, paintedInk(size, (context) => {
       context.beginPath();
       context.roundRect(0, 0, size.length, size.height, strip.radius);
       context.clip();
       paint(context, size);
-    }))));
+    })));
   }
 }
 

@@ -139,13 +139,20 @@ function robotMaterials(colours) {
 }
 
 // Geometries and textures more than one robot uses, which
-// `Robot.dispose` leaves: kept for as long as the page is open.
+// `Robot.dispose` leaves: kept for as long as the page is open, or until
+// `unshare`.
 const shared = new WeakSet();
 
 // Has robots share `resource`, a geometry or a texture. Returns it.
 export function share(resource) {
   shared.add(resource);
   return resource;
+}
+
+// Leaves `resource`, which robots shared, to the next `Robot.dispose` of
+// one that uses it.
+export function unshare(resource) {
+  shared.delete(resource);
 }
 
 // A robot of each shape asked for, by the shape as JSON, never drawn.

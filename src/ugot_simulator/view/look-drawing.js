@@ -2,6 +2,7 @@
 // mixing colours and painting on canvases.
 
 import * as THREE from 'three';
+import { share, unshare } from './robot.js';
 
 // Sides on a look's larger round parts.
 export const SEGMENTS = 32;
@@ -151,24 +152,93 @@ export function paintedCanvas(size, paint, pxPerUnit = TEXT_PX_PER_CM) {
   return canvas;
 }
 
+// The most `keepPaintings` keeps of a choice's paintings: those in the
+// look's colours, and those in the colours it's trying on.
+const MOST_KEPT = 2;
+// What `keepPaintings` keeps, by choice: each `{ shows, textures }`, the
+// last used last.
+const kept = new Map();
+// The one of those being built with, and how many of its textures have
+// been used so far; or `null` outside `keepPaintings`.
+let using = null;
+
+// Calls `build`, with the paintings it makes kept, so that the next call
+// for the same `choice` and `shows` paints none and sends none to the
+// graphics card, which makes the garage stutter on Windows. `shows` is all
+// that the choice's paintings depend on, as a string; `build` must make
+// the same ones in the same order each time.
+export function keepPaintings(choice, shows, build) {
+  if (!kept.has(choice)) kept.set(choice, []);
+  const all = kept.get(choice);
+  const at = all.findIndex((one) => one.shows === shows);
+  const [paintings] = at < 0 ? [{ shows, textures: [] }] : all.splice(at, 1);
+  all.push(paintings);
+  if (all.length > MOST_KEPT) free(all.shift());
+  using = { textures: paintings.textures, count: 0 };
+  try {
+    build();
+  } finally {
+    using = null;
+  }
+}
+
+// Frees all that `keepPaintings` keeps. A robot still showing some goes on
+// doing so, and frees them itself (`Robot.dispose`).
+export function forgetPaintings() {
+  for (const all of kept.values()) all.forEach(free);
+  kept.clear();
+}
+
+function free({ textures }) {
+  for (const texture of textures) {
+    unshare(texture);
+    // three.js sends it again if a robot still shows it.
+    texture.dispose();
+  }
+}
+
+// Returns a texture showing what `paint(context)` paints, as
+// `paintedCanvas` takes its arguments: in `keepPaintings`, the one kept.
+function paintedTexture(size, paint, pxPerUnit) {
+  const texture = using?.textures[using.count]
+    ?? canvasTexture(paintedCanvas(size, paint, pxPerUnit));
+  if (using) {
+    using.textures[using.count] = share(texture);
+    using.count += 1;
+  }
+  return texture;
+}
+
+function canvasTexture(canvas) {
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
 // Returns a material showing the painting `paint(context)` makes, as
 // `paintedCanvas` takes its arguments. Of the kind arena.js's `buildCard`
 // gives a card's face, so that a look compiles no shader program for it.
 export function paintedMaterial(size, paint, pxPerUnit) {
-  const texture = new THREE.CanvasTexture(paintedCanvas(size, paint, pxPerUnit));
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
-  return new THREE.MeshLambertMaterial({ map: texture });
+  return new THREE.MeshLambertMaterial({ map: paintedTexture(size, paint, pxPerUnit) });
 }
 
-// A see-through material showing `canvas`. It writes no depth, so that
+// Returns a see-through material showing the painting `paint(context)`
+// makes, as `paintedMaterial` does, but of `textMaterial`'s kind.
+export function paintedInk(size, paint) {
+  return inkMaterial(paintedTexture(size, paint));
+}
+
+// A see-through material showing `canvas`.
+export function textMaterial(canvas) {
+  return inkMaterial(canvasTexture(canvas));
+}
+
+// A see-through material showing `texture`. It writes no depth, so that
 // where two paintings meet on one surface they don't flicker. Of the kind
 // `Robot._wheelInk` is, which every robot has, so that a look compiles no
 // shader program for it.
-export function textMaterial(canvas) {
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
+function inkMaterial(texture) {
   return new THREE.MeshStandardMaterial({
     map: texture, roughness: 1, transparent: true, depthWrite: false,
   });

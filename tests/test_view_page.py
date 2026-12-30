@@ -4155,6 +4155,78 @@ def test_garage_compiles_no_shader_program(page: Page):
     assert linked() == once
 
 
+# Run in the page before its own scripts: counts, in `window.uploads`, the
+# pictures sent to the graphics card, and in `window.textures`, the
+# textures it has.
+_COUNT_TEXTURES = """(() => {
+  window.uploads = 0;
+  window.textures = 0;
+  const gl = WebGL2RenderingContext.prototype;
+  const count = (name, add) => {
+    const own = gl[name];
+    gl[name] = function (...args) {
+      add(args);
+      return own.apply(this, args);
+    };
+  };
+  const sent = (args) => { window.uploads += args.at(-1) instanceof HTMLCanvasElement; };
+  count('texImage2D', sent);
+  count('texSubImage2D', sent);
+  count('createTexture', () => { window.textures += 1; });
+  count('deleteTexture', () => { window.textures -= 1; });
+})();"""
+
+
+@pytest.mark.ci_seconds(15)
+def test_trying_a_painted_choice_on_sends_no_picture_again(page: Page):
+    """Sending them makes the garage stutter on Windows (`keepPaintings`).
+    They're sent as the choices' pictures are drawn, and freed as the
+    garage closes.
+    """
+    page.add_init_script(_COUNT_TEXTURES)
+    page.reload()
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+
+    def count(name: str) -> int:
+        page.evaluate(_TWO_FRAMES)
+        return page.evaluate(f"window.{name}")
+
+    # The garage keeps its shadow once it has opened.
+    open_garage(page)
+    page.locator("#garage-done").click()
+    before = count("textures")
+    open_garage(page)
+    for part in ("rim", "decal", "topper"):
+        show_part(page, part)
+        wait_for_pictures(page, part)
+        sent = count("uploads")
+        assert sent > 0
+        for picture in page.locator(
+            f'#garage-tiles [data-part="{part}"] [data-value]'
+        ).all():
+            picture.hover()
+            assert count("uploads") == sent, part
+    # Its colours changed again and again, as while a colour is picked.
+    choose(page, "decal", "flash")
+    choose(page, "scheme", "custom")
+    page.evaluate(_TWO_FRAMES)
+    kept = count("textures")
+    for blue in range(16, 26):
+        page.locator("#garage-body").evaluate(
+            """(field, colour) => {
+              field.value = colour;
+              field.dispatchEvent(new Event('input'));
+            }""",
+            f"#3040{blue:x}",
+        )
+        page.evaluate(_TWO_FRAMES)
+    # Two sets of the decal's at most: seven each.
+    assert count("textures") <= kept + 7
+    choose(page, "decal", "none")
+    page.locator("#garage-done").click()
+    assert count("textures") == before
+
+
 @pytest.mark.ci_seconds(10)
 def test_robot_look_is_kept_after_a_reload(page: Page):
     open_garage(page)
