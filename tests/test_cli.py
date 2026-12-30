@@ -255,7 +255,8 @@ def test_reports_a_port_in_use():
     [line] = stderr_lines(result.stderr)
     assert line == (
         f"Can't start the simulator: port {fake_robot.PORT} on 127.0.0.1 is in "
-        "use or not available. Is another simulator already running?"
+        "use or not available. Is another simulator already running? If not, "
+        "restart your computer and try again."
     )
 
 
