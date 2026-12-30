@@ -24,6 +24,7 @@ import {
   paintedInk,
   polar,
   ribbon,
+  strokeLine,
 } from './look-drawing.js';
 import { share } from './robot.js';
 
@@ -162,7 +163,7 @@ export const DECAL_BUILDERS = {
           context.fillRect(column * square, topEdge - (row + 1) * square, square + 0.01, square + 0.01);
         }
       }
-    });
+    }, { sidesDiffer: true });
     paintArms(robot, (context, { height }) => {
       const square = height / 3;
       for (let column = 0; column < 4; column++) {
@@ -266,7 +267,369 @@ export const DECAL_BUILDERS = {
       paintBlot(context, 0.05, 0.03, 0.2, trim, 9);
     });
   },
+
+  // A picture that's come through broken: in slices that have slipped
+  // sideways, its colours apart, with stray blocks in it. Of arrows
+  // streaming back from the nose, large on the corners and smaller over the
+  // ports; bars down each arm; and a smile on each cap.
+  glitch({ robot, colours }) {
+    const { accent, trim } = colours;
+    const fringes = [[-1, trim], [1, PAPER]];
+    paintBody(robot, (context, { length }) => {
+      // Ink behind the corners, its edges ragged, and over the ports.
+      const row = 0.2;
+      for (let i = 0; i < 22; i++) {
+        const [from, to] = [0.9 * scatter(i, 71), 0.9 * scatter(i, 72)];
+        for (const x of [1.2, length - 6.6]) {
+          paintBox(context, x + from, (i - 2) * row, 5.3 + to - from, row + 0.02, INK);
+        }
+      }
+      paintBox(context, 6, 2.75, length - 12, 1.1, INK);
+      paintBroken(context, {
+        left: -0.5, right: length + 0.5, bottom: -0.4, top: 5.2, slice: 0.55, slip: 0.8, seed: 8,
+      }, fringes, (fringe) => {
+        for (const [x, y, half, reach, thick] of [
+          [1.5, 1.75, 2.3, 1.2, 1.55], [4.25, 1.75, 2.3, 1.2, 1.55],
+          [7.2, 4.05, 1.35, 0.7, 0.85], [8.95, 4.05, 1.35, 0.7, 0.85],
+          [10.7, 4.05, 1.35, 0.7, 0.85], [12.45, 4.05, 1.35, 0.7, 0.85],
+          [length - 6.1, 1.75, 2.2, 1.1, 1.4], [length - 3.6, 1.75, 2.2, 1.1, 1.4],
+          [0.5, 4.4, 0.45, 0.3, 0.3], [length - 1.6, 4.4, 0.45, 0.3, 0.3],
+        ]) {
+          fillShape(context, [
+            [x, y + half], [x + thick, y + half], [x + thick + reach, y],
+            [x + thick, y - half], [x, y - half], [x + reach, y],
+          ], fringe ?? accent);
+        }
+      });
+      // Patches of it stuck, each `[x, y, columns, rows, seed]`.
+      const block = 0.36;
+      for (const [x, y, columns, rows, seed] of [
+        [2.1, 0.1, 3, 3, 3], [5.3, 3.3, 5, 2, 7], [12.6, 4.3, 5, 2, 12],
+        [length - 5.4, 0.3, 4, 2, 15], [length - 3.4, 3.1, 4, 2, 22],
+      ]) {
+        for (let i = 0; i < columns * rows; i++) {
+          const pick = scatter(i, seed);
+          if (pick < 0.35) continue;
+          const colour = pick < 0.5 ? INK : pick < 0.7 ? trim : pick < 0.85 ? PAPER : accent;
+          paintBox(
+            context, x + (i % columns) * block, y + Math.floor(i / columns) * block,
+            block + 0.01, block + 0.01, colour,
+          );
+        }
+      }
+      // And blocks that have come loose, on a grid.
+      const cell = 0.22;
+      for (let i = 0; i < 26; i++) {
+        const [x, y] = [0.4 + (length - 0.8) * scatter(i, 61), 5.5 * scatter(i, 62)];
+        paintBox(
+          context, Math.round(x / cell) * cell, Math.round(y / cell) * cell,
+          cell * (1 + Math.floor(6 * scatter(i, 63) ** 2)), cell * (scatter(i, 64) > 0.8 ? 2 : 1),
+          [accent, trim, PAPER, INK][i % 4],
+        );
+      }
+    });
+    paintArms(robot, (context, { length, height }) => {
+      paintBox(context, 0, 0, length, height, INK);
+      paintBroken(context, {
+        left: 0, right: length, bottom: 0, top: height, slice: 0.36, slip: 0.6, seed: 9,
+      }, fringes, (fringe) => {
+        for (let i = 0; i < 4; i++) paintBox(context, -0.2 + 1.6 * i, 0, 0.9, height, fringe ?? accent);
+      });
+    });
+    paintCaps(robot, (context) => {
+      fillCircle(context, 0, 0, 1, INK);
+      context.beginPath();
+      context.arc(0, 0, 0.97, 0, 2 * Math.PI);
+      context.clip();
+      paintBroken(context, {
+        left: -1, right: 1, bottom: -1, top: 1, slice: 0.17, slip: 0.085, spread: 0.2, seed: 33,
+      }, fringes, (fringe) => {
+        const radius = 0.76;
+        fillCircle(context, 0, 0, radius, fringe ?? accent);
+        if (fringe) return;
+        for (const side of [-1, 1]) {
+          paintBox(context, (0.355 * side - 0.11) * radius, 0.1 * radius, 0.22 * radius, 0.46 * radius, INK);
+        }
+        const mouth = Array.from({ length: 17 }, (_, i) => (
+          polar(0.61 * radius, Math.PI * (1.08 + (0.84 * i) / 16))
+        ));
+        strokeLine(context, mouth, 0.16 * radius, INK);
+      });
+    });
+  },
+
+  // Great waves, as a woodblock print's, that are data: circuit traces for
+  // stripes, and foam that breaks into pixels, ones and noughts among its
+  // spray. One rears over the nose and one over the back corner, with a
+  // swell between them over the ports; traces run down each arm; and a wave
+  // breaks on each cap.
+  wave({ robot, colours }) {
+    const shades = waterShades(colours);
+    paintBody(robot, (context, { length }) => {
+      const [from, to] = [5, length - 4];
+      const crest = (x, y, phase) => y + 0.72 * (1 - Math.abs(Math.sin(1.05 * x + phase)) ** 0.7);
+      for (const [y, phase, colour] of [
+        [3.55, 0.3, shades.edge], [3.45, 0.3, PAPER], [3.3, 0.3, shades.mid],
+        [3.02, 1.2, shades.edge], [2.94, 1.2, shades.deep],
+      ]) {
+        const line = Array.from({ length: 45 }, (_, i) => from + ((to - from) * i) / 44);
+        fillShape(context, [...line.map((x) => [x, crest(x, y, phase)]), [to, 0], [from, 0]], colour);
+      }
+      paintTraces(context, (across, along) => {
+        const x = 5.6 + (length - 10.4) * along;
+        return [x, crest(x, 2.74, 1.2) - 0.75 * across];
+      }, { count: 3, width: 0.07, seed: 3 }, shades);
+      paintWave(context, { x: length - 3.1, y: 2.3, size: 2.35, traces: 7, seed: 30 }, shades);
+      paintWave(context, { x: 10.4, y: 3.7, size: 1.25, traces: 4, seed: 20 }, shades);
+      paintWave(context, { x: 4.3, y: 2.55, size: 2.7, traces: 8, seed: 10 }, shades);
+    });
+    paintArms(robot, (context, { length, height }) => {
+      paintBox(context, 0, 0, length, height, shades.deep);
+      const at = (across, along) => [
+        length * (0.03 + 0.95 * along), height * (0.14 + 0.72 * across + 0.09 * Math.sin(5 * along)),
+      ];
+      for (const across of [0.12, 0.72]) {
+        const stripe = Array.from({ length: 16 }, (_, i) => at(across, i / 14 - 0.05));
+        fillShape(context, ribbon(stripe, () => 0.24 * height), shades.mid);
+      }
+      paintTraces(context, at, { count: 5, width: 0.055, seed: 61 }, shades);
+    });
+    paintCaps(robot, (context) => {
+      fillCircle(context, 0, 0, 1, shades.edge);
+      context.beginPath();
+      context.arc(0, 0, 0.95, 0, 2 * Math.PI);
+      context.clip();
+      paintBox(context, -1, -1, 2, 2, shades.deep);
+      // Traces running in from the edge all round.
+      paintTraces(context, (across, along) => polar(
+        1 - (0.25 + 0.12 * Math.sin(40 * across)) * along, 2 * Math.PI * across,
+      ), { count: 16, width: 0.026, seed: 5, whole: true }, shades);
+      paintWave(context, { x: 0.02, y: -0.2, size: 0.68, traces: 6, seed: 41 }, shades);
+    });
+  },
 };
+
+// Fills a rectangle whose bottom left corner is at `x`, `y`.
+function paintBox(context, x, y, width, height, colour) {
+  context.fillStyle = canvasColour(colour);
+  context.fillRect(x, y, width, height);
+}
+
+// Paints a picture by `paint(fringe)` in slices that have slipped sideways,
+// from `bottom` to `top`: about `slice` high each, and up to 1.2 `slip`
+// aside. Behind it in each are its `fringes`, each `[way, colour]`: `paint`
+// is called for one with its colour, and for the picture itself with `null`,
+// and a fringe is moved `way` times a share of `spread` along. `seed`
+// chooses the slices.
+function paintBroken(context, area, fringes, paint) {
+  const { left, right, bottom, top, slice, slip, spread = slip, seed } = area;
+  // Whole rows of pixels, so that no line shows where two slices meet.
+  const { d, f } = context.getTransform();
+  const row = 1 / Math.abs(d);
+  let y = (Math.ceil(f + d * bottom) - f) / d;
+  for (let i = 0; y < top; i++) {
+    const high = Math.max(2, Math.round((slice * (0.25 + 1.5 * scatter(i, seed) ** 2)) / row)) * row;
+    const slips = scatter(i, seed + 1) > 0.3;
+    const aside = slips ? (i % 2 ? 1 : -1) * slip * (0.4 + 0.8 * scatter(i, seed + 2)) : 0;
+    const apart = spread * (0.3 + 0.45 * scatter(i, seed + 3) ** 2);
+    context.save();
+    context.beginPath();
+    context.rect(left, y, right - left, high);
+    context.clip();
+    context.translate(aside, 0);
+    for (const [way, colour] of fringes) {
+      context.save();
+      context.translate(way * apart, 0);
+      paint(colour);
+      context.restore();
+    }
+    paint(null);
+    context.restore();
+    y += high;
+  }
+}
+
+// Returns the `wave` decal's shades of whichever of the accent colour and
+// the trim is nearer the sea's.
+function waterShades({ accent, trim }) {
+  const SEA_HUE = 0.57;
+  const [far, near] = [trim, accent].map((colour) => {
+    const off = Math.abs(new THREE.Color(colour).getHSL({}).h - SEA_HUE);
+    return Math.min(off, 1 - off);
+  });
+  const water = far < near ? trim : accent;
+  return {
+    edge: darker(water, 0.78), deep: darker(water, 0.6), mid: darker(water, 0.12), pale: lighter(water, 0.5),
+  };
+}
+
+// Paints `count` circuit traces, `width` thick, each with a pad at its end
+// and every other one at its start too. `at(across, along)`, each from 0 to
+// 1, is the point that far across them all and along one: each runs from
+// near 0 to near 1, stepping aside once on the way, or, if `whole`, from 0
+// to 1 without a pad at its start. `seed` chooses where.
+function paintTraces(context, at, { count, width, seed, whole = false }, { deep, pale }) {
+  const lines = Array.from({ length: count }, (_, i) => {
+    const from = whole ? 0 : 0.02 + 0.22 * scatter(i, seed);
+    const to = whole ? 1 : 0.97 - 0.3 * scatter(i, seed + 1);
+    const step = from + (to - from) * (0.35 + 0.35 * scatter(i, seed + 2));
+    const before = [0, 0.25, 0.5, 0.75, 1].map((t) => from + (step - from) * t);
+    const after = [0, 0.25, 0.5, 0.75, 1].map((t) => step + 0.06 + (to - step - 0.06) * t);
+    return [
+      ...before.map((along) => at(i / count, along)), ...after.map((along) => at((i + 0.75) / count, along)),
+    ];
+  });
+  // Those of a colour in one stroke.
+  [pale, PAPER].forEach((colour, which) => {
+    const chosen = lines.filter((_, i) => (i % 3 === 1) === (which === 1));
+    context.strokeStyle = colour;
+    context.lineWidth = width;
+    context.lineJoin = 'round';
+    context.beginPath();
+    for (const line of chosen) line.forEach(([x, y], i) => (i ? context.lineTo(x, y) : context.moveTo(x, y)));
+    context.stroke();
+    const pads = lines.flatMap((line, i) => (
+      chosen.includes(line) ? [line.at(-1), ...(i % 2 && !whole ? [line[0]] : [])] : []
+    ));
+    fillCircles(context, pads.map(([x, y]) => [x, y, 1.8 * width]), colour);
+    fillCircles(context, pads.map(([x, y]) => [x, y, 0.8 * width]), deep);
+  });
+}
+
+// Fills `circles`, each `[x, y, radius]`, in one path.
+function fillCircles(context, circles, colour) {
+  context.fillStyle = colour;
+  context.beginPath();
+  for (const [x, y, radius] of circles) {
+    context.moveTo(x + radius, y);
+    context.arc(x, y, radius, 0, 2 * Math.PI);
+  }
+  context.fill();
+}
+
+// Returns `steps` + 1 points along the curve of four `points`, each
+// `[x, y]`, from `from` of the way along it.
+function curved(points, steps, from = 0) {
+  const curve = new THREE.CubicBezierCurve(...points.map(([x, y]) => new THREE.Vector2(x, y)));
+  return Array.from({ length: steps + 1 }, (_, i) => curve.getPoint(from + ((1 - from) * i) / steps).toArray());
+}
+
+// A breaking wave's outline, as four curves in turn, in shares of its
+// size from its middle: up its back, over its lip to the tip, back under
+// that, and down its face.
+const WAVE = {
+  back: [[-2.6, -1.1], [-1.5, -0.9], [-1.1, 0.75], [-0.05, 1.02]],
+  lip: [[-0.05, 1.02], [0.6, 1.18], [1.2, 0.85], [1.28, 0.2]],
+  under: [[1.28, 0.2], [1.02, 0.52], [0.72, 0.6], [0.48, 0.42]],
+  face: [[0.48, 0.42], [0, 0.05], [0, -0.7], [0.75, -1.1]],
+  // Where its stripes end across from its back: up inside its face.
+  inside: [[0.6, -1.1], [0.02, -0.65], [0.02, 0.1], [0.62, 0.72]],
+  // A pixel of its foam and spray.
+  pixel: 0.095,
+};
+
+// Paints a wave breaking towards the painting's left, its middle at `x`,
+// `y`, with `traces` circuit traces up it. `seed` chooses its foam.
+function paintWave(context, { x, y, size, traces, seed }, shades) {
+  const { back, lip, under, face, inside, pixel } = WAVE;
+  const at = ([alongX, up]) => [x - size * alongX, y + size * up];
+  const outline = [...curved(back, 14), ...curved(lip, 8), ...curved(under, 6), ...curved(face, 10)];
+  fillShape(context, outline.map(at), shades.deep);
+  const stripe = (across) => back.map(([backX, backY], i) => [
+    backX + (inside[i][0] - backX) * across, backY + (inside[i][1] - backY) * across,
+  ]);
+  for (const across of [0.16, 0.5, 0.84]) {
+    const width = (t) => 0.24 * (0.35 + 1.1 * Math.sin(0.85 * Math.PI * t));
+    fillShape(context, ribbon(curved(stripe(across), 12), width).map(at), shades.mid);
+  }
+  paintTraces(context, (across, along) => {
+    const curve = new THREE.CubicBezierCurve(
+      ...stripe(0.06 + 0.9 * across).map((point) => new THREE.Vector2(...point)),
+    );
+    return at(curve.getPoint(along).toArray());
+  }, { count: traces, width: 0.036 * size, seed }, shades);
+  paintFoam(context, at, size, seed, shades);
+
+  // Spray over its lip and ahead of it: noughts and ones, each alone in a
+  // square of 4 by 4 pixels, then pixels clear of those.
+  const unit = pixel * size;
+  const digits = [
+    [[0, 0, 2.4, 0.8], [0, 2.4, 2.4, 0.8], [0, 0, 0.8, 3.2], [1.6, 0, 0.8, 3.2]],
+    [[0, 0, 0.8, 3.2]],
+  ];
+  const taken = new Set();
+  for (let i = 0; i < 30; i++) {
+    let [column, row] = [0.1 + 1.9 * scatter(i, seed + 5), 0.1 + 1.45 * scatter(i, seed + 6)]
+      .map((share) => Math.round(share / pixel));
+    if (row * pixel < 1.12 && column * pixel < 1.4) continue;
+    const square = `${Math.floor(column / 4)},${Math.floor(row / 4)}`;
+    if (taken.has(square)) continue;
+    const digit = i < 12 ? digits[i % 2] : null;
+    if (digit) {
+      taken.add(square);
+      [column, row] = [4 * Math.floor(column / 4) + 3, 4 * Math.floor(row / 4)];
+    }
+    const [left, bottom] = at([column * pixel, row * pixel]);
+    for (const [right, above, width, height] of digit ?? [[0, 0, 1, 1]]) {
+      paintBox(
+        context, left + right * unit, bottom + above * unit, width * unit, height * unit,
+        i % 3 ? PAPER : shades.pale,
+      );
+    }
+  }
+}
+
+// Paints the foam along a wave's lip (`paintWave`, whose `at` maps its
+// shares to the painting): round on its back, and in pixels, with fingers
+// reaching down, towards its tip.
+function paintFoam(context, at, size, seed, shades) {
+  const { back, lip, under, pixel } = WAVE;
+  const rim = [...curved(back, 7, 0.55), ...curved(lip, 9).slice(1), ...curved(under, 4).slice(1, 3)];
+  const round = rim.slice(0, 9).map(([alongX, up], i) => (
+    [...at([alongX, up]), size * Math.min(1, 0.35 + i / 8) * (0.09 + 0.055 * scatter(i, seed + 2))]
+  ));
+  // The columns filled in each row, by the row's place up the grid.
+  const rows = new Map();
+  const fill = (column, row) => {
+    if (!rows.has(row)) rows.set(row, new Set());
+    rows.get(row).add(column);
+  };
+  rim.forEach(([alongX, up], i) => {
+    const [column, row] = [Math.round(alongX / pixel), Math.round(up / pixel)];
+    if (i >= 8) for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) fill(column + dx, row + dy);
+    if (i < 6 || i > rim.length - 2) return;
+    const angle = -0.55 - 1.5 * ((i - 5) / rim.length) - 0.5 * scatter(i, seed);
+    const long = 0.22 + 0.24 * scatter(i, seed + 1);
+    for (let step = 0; step <= 5; step++) {
+      const [dx, dy] = polar((long * step) / 5, angle - (step > 3 ? 0.5 : 0));
+      const [fingerColumn, fingerRow] = [Math.round((alongX + dx) / pixel), Math.round((up + dy) / pixel)];
+      fill(fingerColumn, fingerRow);
+      if (step < 3) fill(fingerColumn + 1, fingerRow);
+    }
+  });
+  // A row's neighbours as one box.
+  const runs = [...rows].flatMap(([row, columns]) => {
+    const found = [];
+    for (const column of [...columns].sort((a, b) => a - b)) {
+      const last = found.at(-1);
+      if (last && last.to === column - 1) last.to = column;
+      else found.push({ row, from: column, to: column });
+    }
+    return found;
+  });
+  const cell = pixel * size;
+  for (const [more, colour] of [[0.035 * size, shades.edge], [0.005, PAPER]]) {
+    fillCircles(context, round.map(([x, y, radius]) => [x, y, radius + more]), colour);
+    for (const { row, from, to } of runs) {
+      // `at` runs right to left, so the last column is the leftmost.
+      const [left, middle] = at([to * pixel, row * pixel]);
+      paintBox(
+        context, left - cell / 2 - more, middle - cell / 2 - more,
+        (to - from + 1) * cell + 2 * more, cell + 2 * more, colour,
+      );
+    }
+  }
+}
 
 // Writes `text`, a race number, slanted, on a cap (`paintCaps`): a little
 // right of its middle, between the `stripes` decal's slashes.
@@ -664,10 +1027,12 @@ function clipped(corners, within) {
 // `size.length` by `size.height` cm, x back from the front and y up from
 // the block's bottom, then on over the lid, in towards its opening;
 // `side` is -1 for left and 1 for right. Openings in the sides stay open,
-// and the light strips on the front and back clear.
-function paintBody(robot, paint) {
+// and the light strips on the front and back clear. Both halves show one
+// painting, the left's, unless `sidesDiffer`.
+function paintBody(robot, paint, { sidesDiffer = false } = {}) {
   const { controller, lights, top } = robot.places;
   const { bottom, widest } = controller;
+  let material = null;
   for (const side of [-1, 1]) {
     const { length, at, inset, outward } = controllerSide(controller, side);
     // Room to spare: past the edge, a painting's last row is drawn on.
@@ -683,14 +1048,17 @@ function paintBody(robot, paint) {
       shown: (normal, point) => normal.dot(outward(point)) > 0.2
         || (point.y > widest && normal.y > 0.1),
     }));
-    robot.object.add(painted(shape, paintedInk(size, (context) => {
-      paint(context, size, side);
-      const half = lights.length / 2 + LIGHT_CLEARANCE;
-      const from = lights.bottom - LIGHT_CLEARANCE - bottom;
-      const high = lights.top - lights.bottom + 2 * LIGHT_CLEARANCE;
-      context.clearRect(0, from, half, high);
-      context.clearRect(length - half, from, half, high);
-    })));
+    if (material === null || sidesDiffer) {
+      material = paintedInk(size, (context) => {
+        paint(context, size, side);
+        const half = lights.length / 2 + LIGHT_CLEARANCE;
+        const from = lights.bottom - LIGHT_CLEARANCE - bottom;
+        const high = lights.top - lights.bottom + 2 * LIGHT_CLEARANCE;
+        context.clearRect(0, from, half, high);
+        context.clearRect(length - half, from, half, high);
+      });
+    }
+    robot.object.add(painted(shape, material));
   }
 }
 
@@ -713,12 +1081,20 @@ function paintCaps(robot, paint) {
   }
 }
 
-// Paints the dark strip along each arm's top by `paint(context, size)`:
-// `paintedCanvas`'s `paint`, on a space `size.length` by `size.height`
-// cm, x back from the strip's front end and y across it.
+// Paints the dark strip along each arm's top, all four alike, by
+// `paint(context, size)`: `paintedCanvas`'s `paint`, on a space
+// `size.length` by `size.height` cm, x back from the strip's front end and
+// y across it.
 function paintArms(robot, paint) {
-  for (const { group, strip, backward } of robot.places.arms) {
-    const size = { length: strip.to - strip.from, height: strip.width };
+  const { arms } = robot.places;
+  const size = { length: arms[0].strip.to - arms[0].strip.from, height: arms[0].strip.width };
+  const material = paintedInk(size, (context) => {
+    context.beginPath();
+    context.rect(0, 0, size.length, size.height);
+    context.clip();
+    paint(context, size);
+  });
+  for (const { group, strip, backward } of arms) {
     const middle = (strip.from + strip.to) / 2;
     const shape = keptShape(strip, 'strip', () => {
       const surface = new THREE.PlaneGeometry(size.height, size.length)
@@ -730,12 +1106,7 @@ function paintArms(robot, paint) {
         shown: () => true,
       });
     });
-    group.add(painted(shape, paintedInk(size, (context) => {
-      context.beginPath();
-      context.rect(0, 0, size.length, size.height);
-      context.clip();
-      paint(context, size);
-    })));
+    group.add(painted(shape, material));
   }
 }
 

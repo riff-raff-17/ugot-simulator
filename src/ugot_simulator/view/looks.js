@@ -95,6 +95,8 @@ export const DECALS = {
   chequered: 'Chequered',
   hotrod: 'Hot rod flames',
   paint: 'Thrown paint',
+  glitch: 'Glitch',
+  wave: 'Data wave',
 };
 
 // Choices a kept look may name that others have taken the place of, by
