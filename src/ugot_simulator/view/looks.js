@@ -111,6 +111,8 @@ export const TOPPERS = {
   exhausts: 'Exhausts',
   afterburner: 'Afterburner',
   wings: 'Dragon wings',
+  cooler: 'Overclocked',
+  scorpion: 'Scorpion',
 };
 
 // The most characters a name can have.
