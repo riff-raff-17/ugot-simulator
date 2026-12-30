@@ -17,6 +17,8 @@ export const TRAILS = {
   tyres: 'Tyre tracks',
   circuit: 'Circuit',
   fire: 'Fire',
+  afterimage: 'Afterimage',
+  hex: 'Hex floor',
 };
 
 // The most quads a trail's marks have, unless it's given another number,
@@ -259,6 +261,10 @@ const TRAIL_BUILDERS = {
   },
 
   fire: (shape, most) => new Fire(shape, most),
+
+  afterimage: (shape, most) => new Afterimage(shape, most),
+
+  hex: (shape, most) => new HexFloor(shape, most),
 };
 
 // Quads with one picture, drawn as one mesh: `length` of them, each
@@ -415,6 +421,39 @@ class Walker {
       this._left += this._stepCm;
     }
     this._left -= length;
+  }
+}
+
+// Calls `onStep(pose)` at even steps as the robot moves, turning on the
+// spot too: each time it has gone `stepCm`, turned `stepRad`, or some of
+// each that adds up to one step.
+class Paces {
+  constructor(stepCm, stepRad, onStep) {
+    this._stepCm = stepCm;
+    this._stepRad = stepRad;
+    this._onStep = onStep;
+    this.clear();
+  }
+
+  clear() {
+    // How far it is to the next step, as a share of one.
+    this._left = 0;
+  }
+
+  move(from, to) {
+    const turn = to.heading - from.heading;
+    const steps = lengthBetween(from, to) / this._stepCm + Math.abs(turn) / this._stepRad;
+    if (steps === 0) return;
+    while (this._left <= steps) {
+      const share = this._left / steps;
+      this._onStep({
+        x: from.x + share * (to.x - from.x),
+        z: from.z + share * (to.z - from.z),
+        heading: from.heading + share * turn,
+      });
+      this._left += 1;
+    }
+    this._left -= steps;
   }
 }
 
@@ -701,10 +740,249 @@ class Fire {
   }
 }
 
+// How long each ghost lasts, in seconds; how far the robot goes, in cm, or
+// turns, in radians, from one to the next; and the most there are at once.
+const GHOST_S = 1.1;
+const GHOST_STEP = { cm: 9, rad: 0.5 };
+const MOST_GHOSTS = 60;
+// A ghost's colours as it ages.
+const GHOST_COLOURS = ['#12c9e8', '#2f9bf5', '#6f6cf5', '#b352ef', '#ee4bb5', '#f58acb'];
+// The one it keeps for someone whose computer asks for less motion.
+const CALM_GHOST = 1;
+// Pixels per cm in a ghost's picture, whose cells are 1 cm.
+const GHOST_PX_PER_CM = 3;
+// The pixels each wheel leaves: a mark's size, in cm, its colours, and what
+// each of the marks in the picture has, as `[x, y, side, colour]`, from its
+// middle.
+const DUST = { width: 4, length: 6 };
+const DUST_PX_PER_CM = 8;
+const DUST_COLOURS = ['#a99cf0', '#74cfe4', '#ee9ccf'];
+const DUST_MARKS = [
+  [[-0.9, -2.2, 1.3, 0], [0.5, -0.9, 1.1, 1], [-0.4, 0.8, 1.3, 2], [1.1, 1.9, 0.8, 0]],
+  [[0.6, -2.1, 1.2, 1], [-0.6, -0.5, 1.4, 0], [0.7, 0.9, 1, 2], [-1.2, 2.1, 0.7, 1]],
+  [[-0.3, -1.9, 1.1, 2], [1.3, -1.2, 0.7, 0], [0.1, 0.3, 1.4, 1], [-0.7, 1.9, 1.1, 0]],
+];
+
+// Flat copies of the robot, seen from above in large pixels, that change
+// colour and crumble, and pixels where each wheel went, which stay.
+class Afterimage {
+  constructor(shape, most) {
+    const map = picture(DUST.width * DUST_MARKS.length, DUST.length, paintDust, DUST_PX_PER_CM);
+    this.laid = new Quads({ map, most, order: -3 });
+    const cells = ghostCells(shape);
+    this._size = { width: cells[0].length, length: cells.length };
+    this._live = new Quads({
+      map: picture(
+        this._size.width * GHOST_COLOURS.length,
+        this._size.length,
+        (context) => paintGhosts(context, cells),
+        GHOST_PX_PER_CM,
+      ),
+      most: MOST_GHOSTS,
+      order: -2,
+    });
+    this.meshes = [this.laid.mesh, this._live.mesh];
+    // Those showing, oldest first: `{ x, z, heading, leftS }`, by the
+    // page's time.
+    this._ghosts = [];
+    this._still = window.matchMedia('(prefers-reduced-motion: reduce)');
+    this._nowS = -Infinity;
+    this._walkers = [-1, 1].flatMap((end) => [-1, 1].map((side) => new Walker(
+      DUST.length,
+      (pose) => wheelPlace(shape, side, end, pose),
+      ({ x, z, way, count }) => {
+        // Unlike the other wheels' beside it.
+        const which = (count + side + end + 2) % DUST_MARKS.length;
+        this.laid.makeRoom(1);
+        this.laid.add(
+          flatCorners(x, z, way, DUST),
+          frameUvs(which, DUST_MARKS.length, count % 2 === 0),
+        );
+      },
+    )));
+    this._paces = new Paces(GHOST_STEP.cm, GHOST_STEP.rad, (pose) => this._leave(pose));
+  }
+
+  move(from, to, nowS) {
+    this._nowS = nowS;
+    for (const walker of this._walkers) walker.move(from, to);
+    this._paces.move(from, to);
+  }
+
+  animate(nowS) {
+    // The last ghost going is a change too.
+    const showing = this._ghosts.length > 0;
+    this._ghosts = this._ghosts.filter(({ leftS }) => nowS - leftS < GHOST_S);
+    this._live.cut(0);
+    for (const { x, z, heading, leftS } of this._ghosts) {
+      const age = this._still.matches
+        ? CALM_GHOST
+        : Math.floor(((nowS - leftS) / GHOST_S) * GHOST_COLOURS.length);
+      this._live.add(flatCorners(x, z, heading, this._size), frameUvs(age, GHOST_COLOURS.length));
+    }
+    return showing;
+  }
+
+  clear() {
+    this._ghosts = [];
+    for (const quads of [this.laid, this._live]) quads.cut(0);
+    for (const walker of this._walkers) walker.clear();
+    this._paces.clear();
+  }
+
+  dispose() {
+    for (const quads of [this.laid, this._live]) quads.dispose();
+  }
+
+  _leave({ x, z, heading }) {
+    if (this._nowS === -Infinity) return;
+    if (this._ghosts.length === MOST_GHOSTS) this._ghosts.shift();
+    this._ghosts.push({ x, z, heading, leftS: this._nowS });
+  }
+}
+
+// A tile, in cm: a hexagon with a corner at its front. They lie in rows,
+// each row half a tile along from the last.
+const TILE = { width: 6.6, length: 6.6 / Math.cos(Math.PI / 6) };
+const TILE_ROW_CM = 0.75 * TILE.length;
+const TILE_PX_PER_CM = 11;
+// How long a tile burns once the robot is off it, in seconds; how long it
+// starts out larger, and by how much; and the most that burn at once.
+const FLARE_OUT_S = 1.5;
+const FLARE_POP = { s: 0.2, share: 0.16 };
+const MOST_FLARES = 160;
+// Half the width and length, in cm, of what tiles' middles are under: the
+// robot, and the middle of its way, where their outlines stay.
+const TILES_UNDER = { across: 9.6, along: 13 };
+const TILES_KEPT = { across: 4, along: 4 };
+// How far the robot goes, in cm, or turns, in radians, between looks at
+// which tiles it's on.
+const TILE_STEP = { cm: 1.5, rad: 0.12 };
+// A burning tile as it ages: its colour, its edge's, and how far out its
+// hole and its inner ring are, in cm, or `null` for none.
+const FLARES = [
+  { colour: '#ffe14a', edge: '#fff6c2', hole: null, ring: 1.21 },
+  { colour: '#ffc53a', edge: '#fff0b8', hole: 0.6, ring: 1.71 },
+  { colour: '#ff8a5c', edge: '#ffd9c4', hole: 1.15, ring: 2.11 },
+  { colour: '#ff4f93', edge: '#ffc9de', hole: 1.75, ring: 2.51 },
+  { colour: '#b04fe8', edge: null, hole: 2.35, ring: null },
+  { colour: '#7d5cf0', edge: null, hole: 2.9, ring: null },
+];
+const TILE_COLOURS = ['#efc352', '#ee93b8', '#ab95ec'];
+
+// The mat as hexagon tiles, always in the same places, that burn once the
+// robot is off them. The outlines of those along the middle of its way
+// stay.
+class HexFloor {
+  constructor(shape, most) {
+    const tiles = (count, paint) => picture(TILE.width * count, TILE.length, paint, TILE_PX_PER_CM);
+    this.laid = new Quads({ map: tiles(TILE_COLOURS.length, paintTiles), most, order: -3 });
+    // Apart from `laid`: burning again where the robot crosses its old
+    // way, tiles there would have all those laid since sent to the GPU
+    // again (`changed`).
+    this._live = new Quads({ map: tiles(FLARES.length, paintFlares), most: MOST_FLARES, order: -2 });
+    this.meshes = [this.laid.mesh, this._live.mesh];
+    this._still = window.matchMedia('(prefers-reduced-motion: reduce)');
+    this._paces = new Paces(TILE_STEP.cm, TILE_STEP.rad, (pose) => this._step(pose));
+    this.clear();
+  }
+
+  move(from, to, nowS) {
+    this._nowS = nowS;
+    this._paces.move(from, to);
+  }
+
+  animate(nowS) {
+    // The last one going out is a change too.
+    const burning = this._flares.size > 0;
+    this._live.cut(0);
+    for (const [key, { x, z, offS }] of this._flares) {
+      const ageS = nowS - offS;
+      if (ageS >= FLARE_OUT_S) {
+        this._flares.delete(key);
+        continue;
+      }
+      const pop = this._still.matches ? 0 : FLARE_POP.share * Math.max(0, 1 - ageS / FLARE_POP.s);
+      const size = { width: TILE.width * (1 + pop), length: TILE.length * (1 + pop) };
+      this._live.add(
+        flatCorners(x, z, 0, size),
+        frameUvs(Math.floor((ageS / FLARE_OUT_S) * FLARES.length), FLARES.length),
+      );
+    }
+    return burning;
+  }
+
+  clear() {
+    this._nowS = -Infinity;
+    // The keys of the tiles laid, oldest first; the tiles under the robot;
+    // and those burning, `{ x, z, offS }`, with the page's time the robot
+    // went off each, oldest first: all by `tilesUnder`'s keys.
+    this._kept = new Set();
+    this._under = new Map();
+    this._flares = new Map();
+    for (const quads of [this.laid, this._live]) quads.cut(0);
+    this._paces.clear();
+  }
+
+  dispose() {
+    for (const quads of [this.laid, this._live]) quads.dispose();
+  }
+
+  _step(pose) {
+    for (const [key, tile] of tilesUnder(pose, TILES_KEPT)) this._keep(key, tile);
+    if (this._nowS === -Infinity) return;
+    const under = tilesUnder(pose, TILES_UNDER);
+    for (const [key, { x, z }] of this._under) {
+      if (under.has(key)) continue;
+      if (this._flares.size === MOST_FLARES) this._flares.delete(this._flares.keys().next().value);
+      this._flares.set(key, { x, z, offS: this._nowS });
+    }
+    for (const key of under.keys()) this._flares.delete(key);
+    this._under = under;
+  }
+
+  // Lays the tile's outline, unless it's there.
+  _keep(key, { x, z, seed }) {
+    if (this._kept.has(key)) return;
+    const dropped = this.laid.makeRoom(1);
+    for (const old of [...this._kept].slice(0, dropped)) this._kept.delete(old);
+    this._kept.add(key);
+    const which = Math.floor((scatter(seed, 1) + 0.5) * TILE_COLOURS.length);
+    this.laid.add(flatCorners(x, z, 0, TILE), frameUvs(which, TILE_COLOURS.length));
+  }
+}
+
+// Returns the tiles whose middles are within `half.across` and
+// `half.along` of a robot at `pose`, by a key each tile keeps:
+// `{ x, z, seed }`, its middle, and a number for `scatter`.
+function tilesUnder(pose, half) {
+  const [sin, cos] = [Math.sin(pose.heading), Math.cos(pose.heading)];
+  const reach = Math.hypot(half.across, half.along);
+  const tiles = new Map();
+  for (let row = Math.ceil((pose.z - reach) / TILE_ROW_CM); row * TILE_ROW_CM <= pose.z + reach; row++) {
+    const shift = row % 2 === 0 ? 0 : 0.5;
+    const first = Math.ceil((pose.x - reach) / TILE.width - shift);
+    for (let column = first; (column + shift) * TILE.width <= pose.x + reach; column++) {
+      const [x, z] = [(column + shift) * TILE.width, row * TILE_ROW_CM];
+      const [right, back] = [x - pose.x, z - pose.z];
+      if (Math.abs(right * cos - back * sin) > half.across) continue;
+      if (Math.abs(right * sin + back * cos) > half.along) continue;
+      tiles.set(`${column},${row}`, { x, z, seed: 3 * column + 7 * row });
+    }
+  }
+  return tiles;
+}
+
 // The picture's corners for `flatCorners`', whole and with its left and
 // right swapped.
 const WHOLE = [[0, 0], [1, 0], [1, 1], [0, 1]];
 const MIRRORED = [[1, 0], [0, 0], [0, 1], [1, 1]];
+
+// Returns the same for the picture's `which`th part, of `count` side by
+// side, with its left and right swapped if `mirrored`.
+function frameUvs(which, count, mirrored = false) {
+  return (mirrored ? MIRRORED : WHOLE).map(([u, v]) => [(which + u) / count, v]);
+}
 
 // Returns the corners of a mark lying on the mat, `size.width` by
 // `size.length`, its middle at `x`, `z` and its front towards `heading`:
@@ -752,10 +1030,10 @@ function scatter(seed, which) {
 
 // Returns a picture `width` by `length` cm, painted by `paint` as
 // `Ribbon`'s is.
-function picture(width, length, paint) {
+function picture(width, length, paint, pxPerCm = MARK_PX_PER_CM) {
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(width * MARK_PX_PER_CM);
-  canvas.height = Math.round(length * MARK_PX_PER_CM);
+  canvas.width = Math.round(width * pxPerCm);
+  canvas.height = Math.round(length * pxPerCm);
   const context = canvas.getContext('2d');
   context.scale(canvas.width / width, canvas.height / length);
   paint(context);
@@ -832,6 +1110,117 @@ function paintFlames(context) {
       context.beginPath();
       context.ellipse(middle, base + 0.05, 1.45 * scale, 0.8 * scale, 0, 0, 2 * Math.PI);
       context.fill();
+    }
+  });
+}
+
+// `DUST_MARKS`' marks side by side.
+function paintDust(context) {
+  DUST_MARKS.forEach((pixels, which) => {
+    const middle = (which + 0.5) * DUST.width;
+    for (const [x, y, side, colour] of pixels) {
+      context.fillStyle = DUST_COLOURS[colour];
+      context.fillRect(middle + x - side / 2, DUST.length / 2 + y - side / 2, side, side);
+    }
+  });
+}
+
+// Returns a robot of `shape` from above, in cells of 1 cm with a row of
+// empty ones all round, as rows from its front, each cell `'wheel'`,
+// `'body'`, `'block'`, or `null` for none.
+function ghostCells(shape) {
+  const wheel = {
+    across: shape.track_cm / 2, along: shape.wheelbase_cm / 2,
+    width: shape.wheel_width_cm / 2, length: shape.wheel_diameter_cm / 2,
+  };
+  const partAt = (x, y) => {
+    const [across, along] = [Math.abs(x), Math.abs(y)];
+    if (Math.abs(across - wheel.across) <= wheel.width && Math.abs(along - wheel.along) < wheel.length) {
+      return 'wheel';
+    }
+    if (across < 4 && along < 8) return 'block';
+    // The plate, and the axles.
+    if ((across < 6 && along < 12) || (across < wheel.across && Math.abs(along - wheel.along) <= 1)) {
+      return 'body';
+    }
+    return null;
+  };
+  const halfWidth = Math.ceil(wheel.across + wheel.width) + 1;
+  const halfLength = Math.ceil(wheel.along + wheel.length);
+  return Array.from({ length: 2 * halfLength }, (_, row) => (
+    Array.from({ length: 2 * halfWidth }, (_, column) => (
+      partAt(column + 0.5 - halfWidth, row + 0.5 - halfLength)))));
+}
+
+// A ghost in each of `GHOST_COLOURS`, side by side, from `cells`,
+// `ghostCells`': pale round its edge, and with more of its cells gone in
+// each after the second.
+function paintGhosts(context, cells) {
+  const width = cells[0].length;
+  const mixed = (colour, other, share) => (
+    `#${new THREE.Color(colour).lerp(new THREE.Color(other), share).getHexString()}`);
+  GHOST_COLOURS.forEach((colour, age) => {
+    const colours = {
+      edge: mixed(colour, '#ffffff', 0.65), wheel: colour, body: colour, block: mixed(colour, '#1b1464', 0.3),
+    };
+    const gone = Math.max(0, (age - 1.5) / (GHOST_COLOURS.length - 1)) ** 1.2;
+    context.globalAlpha = 0.92;
+    cells.forEach((row, y) => row.forEach((part, x) => {
+      if (!part || scatter(7 * x + 131 * y, 1) + 0.5 < gone) return;
+      const inside = row[x - 1] && row[x + 1] && cells[y - 1][x] && cells[y + 1][x];
+      context.fillStyle = colours[inside ? part : 'edge'];
+      context.fillRect(age * width + x, y, 1, 1);
+    }));
+  });
+}
+
+// Traces a tile's outline `radius` out to its corners, the `which`th of
+// those side by side.
+function traceTile(context, which, radius) {
+  context.beginPath();
+  for (let corner = 0; corner < 6; corner++) {
+    const angle = ((corner + 0.5) / 6) * 2 * Math.PI;
+    context.lineTo(
+      (which + 0.5) * TILE.width + radius * Math.cos(angle),
+      TILE.length / 2 + radius * Math.sin(angle),
+    );
+  }
+  context.closePath();
+}
+
+// An outline with a dot in the middle, in each of `TILE_COLOURS`.
+function paintTiles(context) {
+  TILE_COLOURS.forEach((colour, which) => {
+    context.strokeStyle = colour;
+    context.fillStyle = colour;
+    context.lineWidth = 0.5;
+    traceTile(context, which, TILE.length / 2 - 0.5);
+    context.stroke();
+    traceTile(context, which, 0.75);
+    context.fill();
+  });
+}
+
+function paintFlares(context) {
+  const radius = TILE.length / 2 - 0.3;
+  FLARES.forEach(({ colour, edge, hole, ring }, which) => {
+    context.fillStyle = edge ?? colour;
+    traceTile(context, which, radius);
+    context.fill();
+    context.fillStyle = colour;
+    traceTile(context, which, radius - 0.38);
+    context.fill();
+    if (ring !== null) {
+      context.strokeStyle = edge;
+      context.lineWidth = 0.35;
+      traceTile(context, which, ring);
+      context.stroke();
+    }
+    if (hole !== null) {
+      context.globalCompositeOperation = 'destination-out';
+      traceTile(context, which, hole);
+      context.fill();
+      context.globalCompositeOperation = 'source-over';
     }
   });
 }
