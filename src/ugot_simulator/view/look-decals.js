@@ -732,7 +732,7 @@ function paintArms(robot, paint) {
     });
     group.add(painted(shape, paintedInk(size, (context) => {
       context.beginPath();
-      context.roundRect(0, 0, size.length, size.height, strip.radius);
+      context.rect(0, 0, size.length, size.height);
       context.clip();
       paint(context, size);
     })));

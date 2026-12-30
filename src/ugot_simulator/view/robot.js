@@ -11,7 +11,7 @@
 // without it.
 
 import * as THREE from 'three';
-import { buildArm, openJaws } from './robot-arm.js';
+import { buildArm, buildLink, openJaws } from './robot-arm.js';
 
 // The robot's colours, by the name its materials go by; a `Robot` made
 // with `colours` uses those in place of any of these.
@@ -37,9 +37,10 @@ export const COLOURS = {
 const BODY_BOTTOM = 4;
 const CONTROLLER = { length: 14, width: 9.5, radius: 3.5 };
 const LOWER_BODY = { length: 9, width: 6, height: 3.5 };
-const MOTOR_DIAMETER = 4;
-// How far each motor's centre is ahead of or behind the robot's.
-const MOTOR_OFFSET = 3.45;
+// The wheels' motors: how far each one's axis is ahead of or behind the
+// robot's centre, how high it is, and how far out from the middle its outer
+// face is.
+const MOTOR = { offset: 3.65, height: 6.15, out: 7.6 };
 // The camera and the distance sensor, stacked on the front, are each
 // `size` square across the front and `depth` deep, where the `robot`'s
 // `camera` and `distance_sensor` say.
@@ -207,11 +208,11 @@ export class Robot {
     // `arms`: one for each motor's arm, in the order of `wheels`, each
     // `{ group, strip, backward }`. In `group`, the dark strip along the
     // arm's top, facing +y, runs along z from `strip.from` to `strip.to`,
-    // `strip.width` across centred on x = 0, its corners rounded to
-    // `strip.radius`, and nothing on it is higher than `strip.y`;
-    // `backward`, -1 or 1, is the way along z towards the robot's back.
-    // `motorCaps`: the round outer face of each motor's arm, in the order
-    // of `wheels`, each `{ side, x, y, z, radius }`: `side` -1 for left
+    // `strip.width` across centred on x = 0, and nothing on it is higher
+    // than `strip.y`; `backward`, -1 or 1, is the way along z towards the
+    // robot's back.
+    // `motorCaps`: each motor's round outer face, in the order of
+    // `wheels`, each `{ side, x, y, z, radius }`: `side` -1 for left
     // and 1 for right, the way it faces, and `x` just off what's on it.
     // `lights`: the light strips on the controller's front and back, from
     // height `bottom` to `top`, centred, `length` long.
@@ -837,136 +838,74 @@ export class Robot {
   // to the wheel, and the hub the wheel turns on; `side` and `end` as
   // `_buildWheel`'s.
   _buildDrive(shape, side, end) {
-    const radius = MOTOR_DIAMETER / 2;
-    const motorY = BODY_BOTTOM + radius + 0.5;
-    const motorZ = end * MOTOR_OFFSET;
-    // The arm runs just inside the wheel.
-    const armWidth = 2.25;
-    const armOuter = (shape.track_cm - shape.wheel_width_cm) / 2 - 0.3;
-    const armX = side * (armOuter - armWidth / 2);
-    // How much further out than the rest of the arm its end over the
-    // motor is.
-    const overhang = 1.22;
-    this._buildMotor(side, motorY, motorZ, {
-      inner: armOuter - armWidth, outer: armOuter + overhang,
-    });
-
-    // The arm, from the motor's centre down to the wheel's axle and a
-    // little past it. `toward` turns the arm's +z towards the robot's
-    // end, keeping its +y up; `slope` tilts it down to the axle.
     const axleY = shape.wheel_diameter_cm / 2;
     const axleZ = (end * shape.wheelbase_cm) / 2;
-    const run = Math.abs(axleZ - motorZ);
-    const drop = motorY - axleY;
-    const span = Math.hypot(run, drop);
-    const length = span + 1.65;
-    this._buildHub(shape, side, armOuter, axleY, axleZ);
+    const run = shape.wheelbase_cm / 2 - MOTOR.offset;
+    const drop = MOTOR.height - axleY;
+    // The arm: the same piece as the link in the Engineer's.
+    const link = new THREE.Group();
+    const { left, right, housingRight, sleeve, face } = buildLink(
+      link, Math.hypot(run, drop), (...part) => this._mesh(...part),
+    );
+    // How far out from the robot's middle `x` in the link is.
+    const out = (x) => MOTOR.out - housingRight + x;
+
+    // `toward` turns the arm's +z towards the robot's end, keeping its +y
+    // up; `slope` tilts it down to the axle. Its x = 0 is the sleeve's
+    // middle.
     const toward = new THREE.Group();
-    toward.position.set(armX, motorY, motorZ);
+    toward.position.set(side * out(sleeve.x), MOTOR.height, end * MOTOR.offset);
     toward.rotation.y = end < 0 ? Math.PI : 0;
     const slope = new THREE.Group();
     slope.rotation.x = Math.atan2(drop, run);
     toward.add(slope);
-    // Two rails, one over the other, with a gap between them.
-    const thickness = 3.55;
-    const rail = 0.59;
-    const railShape = armRail(armWidth, rail, span, overhang);
-    for (const sign of [-1, 1]) {
-      const beam = this._mesh(railShape, 'body', 0, sign * (thickness - rail) / 2, span / 2);
-      // Mirrored where need be, for its overhang to be on the outside.
-      beam.scale.x = side * end;
-      slope.add(beam);
-    }
-    const axleEnd = this._mesh(roundEnd(thickness / 2, armWidth, 0.2), 'body', 0, 0, span);
-    axleEnd.rotation.z = Math.PI / 2;
-    slope.add(axleEnd);
-    // The slot in the arm's tip.
-    for (const [width, height, offset, material] of [
-      [1.28, 2.05, 0, 'dark'], [1, 1.78, 0.04, 'panel'], [0.24, 0.95, 0.06, 'body'],
-    ]) {
-      const slot = roundedBlock(width, 0.36, height, width / 2 - 0.01);
-      slope.add(this._mesh(
-        slot.rotateX(Math.PI / 2), material, 0, 0, span + thickness / 2 - 0.08 + offset,
-      ));
-    }
-    // A dark strip along its top, with an accent-coloured line down the
-    // middle.
-    const stripFrom = 0.08;
-    const stripLength = length * 0.62;
-    const stripWidth = armWidth - 0.88;
-    const stripRadius = 0.5;
-    slope.add(this._mesh(
-      roundedBlock(stripWidth, 0.48, stripLength, stripRadius),
-      'dark', 0, thickness / 2, stripFrom + stripLength / 2,
-    ));
-    const lineHeight = 0.09;
-    slope.add(this._mesh(
-      roundedBlock(0.32, lineHeight, stripLength * 0.88, 0.15),
-      'accent', 0, thickness / 2 + 0.18 + lineHeight / 2, stripFrom + stripLength / 2,
-    ));
+    // The link is built towards -z with the motor's face on its +x: turned
+    // over or round, whichever leaves the face on the outside.
+    const outward = side * end;
+    link.rotation[outward > 0 ? 'x' : 'y'] = Math.PI;
+    link.position.x = -outward * sleeve.x;
+    slope.add(link);
     this.object.add(toward);
     this.places.arms.push({
       group: slope,
-      strip: {
-        from: stripFrom,
-        to: stripFrom + stripLength,
-        width: stripWidth,
-        radius: stripRadius,
-        y: thickness / 2 + 0.18 + lineHeight,
-      },
+      strip: { from: 0, to: sleeve.ahead, width: sleeve.width, y: sleeve.y },
       backward: end,
     });
-  }
 
-  // The motor on `side`, its axis at height `y` and `z`: its shaft from
-  // the body, and the arm's round end over it, from `reach.inner` to
-  // `reach.outer` cm out from the robot's middle, with rings on its outer
-  // face.
-  _buildMotor(side, y, z, reach) {
-    const radius = MOTOR_DIAMETER / 2;
-    // Round parts are built around y, then turned to the motor's axis, x.
-    const axial = (geometry, material, x) => {
-      const mesh = this._mesh(geometry, material, x, y, z);
-      mesh.rotation.z = Math.PI / 2;
-      this.object.add(mesh);
-    };
+    // The motor's shaft from the body, wide enough to close the housing's
+    // back.
     const shaftInner = LOWER_BODY.width / 2 - 0.65;
-    axial(
-      new THREE.CylinderGeometry(0.61, 0.61, reach.inner - shaftInner + 0.12, 16, 1, true),
-      'body', (side * (shaftInner + reach.inner)) / 2,
+    const shaft = this._mesh(
+      new THREE.CylinderGeometry(1.7, 1.7, out(left) - shaftInner + 0.05, 16, 1, true),
+      'body', (side * (shaftInner + out(left))) / 2, MOTOR.height, end * MOTOR.offset,
     );
-    const bevel = 0.22;
-    axial(
-      roundEnd(radius, reach.outer - reach.inner, bevel),
-      'body', (side * (reach.inner + reach.outer)) / 2,
-    );
-    for (const [inner, outer, offset, material] of [
-      [0, 1.74, 0.02, 'panel'], [1.47, 1.55, 0.04, 'body'],
-      [1.08, 1.23, 0.04, 'accent'], [0.44, 0.55, 0.04, 'accent'],
-    ]) {
-      const ring = this._ring(inner, outer, material, side, 0);
-      ring.position.set(side * (reach.outer + offset), y, z);
-      this.object.add(ring);
-    }
+    shaft.rotation.z = Math.PI / 2;
+    this.object.add(shaft);
+    // The small ring in the middle of the motor's face.
+    const ring = this._ring(0.44, 0.55, 'accent', side, side * out(face.x));
+    ring.position.y = MOTOR.height;
+    ring.position.z = end * MOTOR.offset;
+    this.object.add(ring);
     this.places.motorCaps.push({
-      side, x: side * (reach.outer + 0.04), y, z, radius: radius - bevel,
+      side,
+      x: side * out(face.x),
+      y: MOTOR.height,
+      z: end * MOTOR.offset,
+      radius: face.radius,
     });
-    // The accent-coloured band round it.
-    axial(
-      new THREE.CylinderGeometry(radius + 0.015, radius + 0.015, 0.24, 16),
-      'accent', side * (reach.inner + 1.125),
-    );
+    this._buildHub(shape, side, { inner: out(left), outer: out(right) }, axleY, axleZ);
   }
 
   // The hub a wheel on `side` turns on, its axle at height `y` and `z`: in
-  // steps from the arm, whose outer side is `armOuter` cm out from the
-  // robot's middle, to short of the wheel's outer face.
-  _buildHub(shape, side, armOuter, y, z) {
+  // steps from inside the arm, whose sides are `arm.inner` and `arm.outer`
+  // cm out from the robot's middle, to short of the wheel's outer face.
+  _buildHub(shape, side, arm, y, z) {
     const seat = (shape.track_cm + shape.wheel_width_cm) / 2 - 0.5;
-    const shoulder = armOuter + (seat - armOuter) * 0.45;
+    const shoulder = arm.outer + (seat - arm.outer) * 0.45;
     for (const [inner, outer, r, material] of [
-      [armOuter - 0.1, armOuter + 0.33, 1.72, 'dark'],
-      [armOuter + 0.33, shoulder, 1.75, 'body'],
+      [arm.inner + 0.6, arm.outer, 1.44, 'panel'],
+      [arm.outer - 0.1, arm.outer + 0.33, 1.72, 'dark'],
+      [arm.outer + 0.33, shoulder, 1.75, 'body'],
       [shoulder, seat - 0.6, 1.71, 'dark'],
       [seat - 0.6, seat - 0.4, 1.56, 'panel'],
     ]) {
@@ -1230,62 +1169,6 @@ function lidGeometry(sections) {
     return [x - Math.sign(x) * neck, y - fall, z];
   };
   return surfaceThrough(sections, 6, moved, () => false);
-}
-
-// Returns one of an arm's two rails, `width` across x, `height` tall and
-// `span` long along z, centred on the origin but for its -z end, over
-// the motor, which reaches `overhang` cm further towards +x. It's
-// narrower in the middle than at its ends.
-function armRail(width, height, span, overhang) {
-  const bevel = 0.14;
-  const outer = width / 2 - bevel;
-  const neck = outer - 0.23;
-  const outline = new THREE.Shape();
-  outline.moveTo(-outer, 0);
-  outline.lineTo(outer + overhang, 0);
-  outline.lineTo(outer + overhang, 0.94);
-  outline.bezierCurveTo(outer + overhang, 2.32, neck, 1.46, neck, 2.94);
-  outline.quadraticCurveTo(neck, span - 1, outer, span);
-  outline.lineTo(-outer, span);
-  outline.quadraticCurveTo(-neck, span - 1, -neck, span * 0.58);
-  outline.bezierCurveTo(-neck, 2, -outer, 2.2, -outer, 0);
-  return new THREE.ExtrudeGeometry(outline, {
-    depth: height - 2 * bevel, bevelSize: bevel, bevelThickness: bevel,
-    bevelSegments: 1, curveSegments: 2,
-  }).rotateX(Math.PI / 2).translate(0, height / 2, -span / 2);
-}
-
-// Returns a cylinder around y, `width` cm along it and of `radius`, its
-// ends' edges cut back by `bevel`.
-function roundEnd(radius, width, bevel) {
-  const half = width / 2;
-  return closedLathe([
-    new THREE.Vector2(0, -half),
-    new THREE.Vector2(radius - bevel, -half),
-    new THREE.Vector2(radius, -half + bevel),
-    new THREE.Vector2(radius, half - bevel),
-    new THREE.Vector2(radius - bevel, half),
-    new THREE.Vector2(0, half),
-  ], 16);
-}
-
-// Returns `profile` turned round y, as `THREE.LatheGeometry`, but without
-// the triangles at its ends that have no area. Requires a profile that
-// starts and ends on the axis.
-function closedLathe(profile, segments) {
-  const geometry = new THREE.LatheGeometry(profile, segments);
-  const stride = profile.length;
-  const indices = [];
-  for (let i = 0; i < segments; i++) {
-    for (let j = 0; j < stride - 1; j++) {
-      const a = i * stride + j;
-      const b = a + stride;
-      if (j > 0) indices.push(a, b, a + 1);
-      if (j < stride - 2) indices.push(b + 1, a + 1, b);
-    }
-  }
-  geometry.setIndex(indices);
-  return geometry;
 }
 
 // Returns the print on a wheel's outer face, in white on nothing: the

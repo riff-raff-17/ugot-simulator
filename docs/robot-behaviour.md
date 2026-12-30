@@ -188,15 +188,24 @@ Measurements, in centimetres: 29 long, 21 wide and 12 high overall,
 wheels 8 in diameter and 3 wide, wheel centres 18 apart side to side
 and 21 apart front to back. The controller block is 14 long, 9.5 wide
 and 7.5 high, 4 above the floor, centred between the wheel centres
-front to back, and the motors are 4 in diameter. The
-camera and the distance sensor, the same size, are stacked on the
-front; the two modules can swap places, and this build has the camera
-on top. Both faces are 18 ahead of the back of the controller block,
-the camera's centre 7.5 above the floor and the distance sensor's 3.
-The readings above were taken with the distance sensor on top.
+front to back. The camera and the distance sensor, the same size, are
+stacked on the front; the two modules can swap places, and this build
+has the camera on top. Both faces are 18 ahead of the back of the
+controller block, the camera's centre 7.5 above the floor and the
+distance sensor's 3. The readings above were taken with the distance
+sensor on top.
 
-Not measured: where the motors are, the sizes of the wheels' rollers and
-covers, and the controller's shape within the block above.
+The arms that hold the wheels are the same piece as the Engineer's link
+from the shoulder to the elbow ([Arm parts](#arm-parts)). Measured on an
+Engineer, with a ruler and calipers, to within a few millimetres: each
+is 11.7 long, 0.35 to 0.4 of it the raised socket on its tip, 4.8 high,
+and 2.4 across, or 3.4 round its motor. The motors' round ends are 4.7
+in diameter, their centres 7.3 apart front to back and 6.15 above the
+surface, and their outer faces 15.2 apart side to side. That puts a
+motor's axis 7.2 from its wheel's.
+
+Not measured: the sizes of the wheels' rollers and covers, and the
+controller's shape within the block above.
 
 ## Engineer
 
