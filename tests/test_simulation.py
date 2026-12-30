@@ -21,6 +21,7 @@ from ugot_simulator.arena import (
 )
 from ugot_simulator.simulation import (
     ARM_UPRIGHT,
+    MAX_GAP_S,
     STOPPED,
     WHEELS_STILL,
     Simulation,
@@ -761,6 +762,38 @@ def test_clock_is_precise_on_every_system(takes_a_clock):
     # on one system alone.
     clock = inspect.signature(takes_a_clock).parameters["clock"]
     assert clock.default is time.perf_counter
+
+
+def test_whats_in_progress_carries_on_after_the_computer_sleeps():
+    # invariant: real-time
+    simulation, clock = simulation_in(empty_arena())
+    move = simulation.start_move(mecanum.motion(0, 10, 0), 2)
+    simulation.turn_joints_to({0: 60}, 2)
+    clock.now_s += 1
+    before = simulation.snapshot()
+    for _ in range(2):  # As when it wakes for a moment in between.
+        clock.now_s += 8 * 60 * 60
+        assert simulation.snapshot() == before
+    assert not simulation.wait(move, 0)
+
+    clock.now_s += 1
+    snapshot = simulation.snapshot()
+    assert_pose(snapshot.pose, 100, 120, 0)
+    assert snapshot.arm_deg.joint1 == pytest.approx(60)
+    assert snapshot.time_s == pytest.approx(2)
+    clock.now_s += 1e-6  # Past what rounding the night away leaves.
+    assert simulation.wait(move, 0)
+
+
+def test_longest_gap_simulated_is_simulated_whole():
+    # invariant: real-time
+    simulation, clock = simulation_in(empty_arena())
+    simulation.drive(mecanum.motion(0, 5, 0))
+    clock.now_s += MAX_GAP_S
+
+    snapshot = simulation.snapshot()
+    assert_pose(snapshot.pose, 100, 100 + 5 * MAX_GAP_S, 0)
+    assert snapshot.time_s == MAX_GAP_S
 
 
 # Drive mode (ADR-0047).
