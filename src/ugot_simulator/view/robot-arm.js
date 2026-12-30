@@ -6,6 +6,9 @@
 // round the axis of the joint that moves it. Where the joints and jaws are
 // is the `robot`'s `arm`, `ArmShape` in simulation.py; the parts' sizes
 // (docs/robot-behaviour.md › Arm parts) fit round that.
+//
+// Its link is the same piece as the arms that hold the robot's wheels, so
+// robot.js draws those with `buildLink`.
 
 import * as THREE from 'three';
 
@@ -15,6 +18,8 @@ const SERVO = { base: 1.44, face: 1.6, rings: [[1.04, 1.1], [1.17, 1.42]] };
 // What a servo's face is set into, round it: its radius, that of the
 // opening the face shows through, and how far in the face is.
 const HOUSING = { radius: 2.42, opening: 1.6, recess: 0.22 };
+// How far a face's rings are drawn off its disc, or the two would flicker.
+const FACE_RINGS_OUT = 0.02;
 // The bar across a face that has one: its width, and its thickness.
 const BAR = { width: 0.36, thickness: 0.14 };
 
@@ -41,6 +46,10 @@ const LINK = {
 // The dark sleeve round the link's housing, and the stripe round that:
 // their middle along x, their widths, and how far each stands out.
 const SLEEVE = { x: 2.33, width: 1.42, stripe: 0.35, out: 0.03 };
+// The raised socket on the link's tip, round-ended: its width and height,
+// those of the opening in it, read off photos, and how far it stands out,
+// which makes the link as long as it was measured.
+const SOCKET = { width: 1.35, height: 2.15, opening: { width: 0.98, height: 1.76 }, out: 0.24 };
 
 // The elbow's servo and the clamp, which turn together about the elbow.
 // The servo's housing, from `housingLeft` to `housingRight` along x. The
@@ -184,7 +193,7 @@ function addFace(parent, top, turn, mesh) {
   };
   flat(new THREE.CircleGeometry(SERVO.face, SEGMENTS), 'panel', 0);
   for (const [inner, outer] of SERVO.rings) {
-    flat(new THREE.RingGeometry(inner, outer, SEGMENTS), 'accent', 0.02);
+    flat(new THREE.RingGeometry(inner, outer, SEGMENTS), 'accent', FACE_RINGS_OUT);
   }
 }
 
@@ -283,8 +292,15 @@ function stripsGeometry(strips) {
 }
 
 // The link from the shoulder, at `link`'s origin, to the elbow, `length`
-// ahead, with the shoulder's servo's face on its right.
-function buildLink(link, length, mesh) {
+// ahead, with the shoulder's servo's face on its right; or a wheel's arm,
+// from its motor to its axle in the same way. `mesh` is as `buildArm`'s.
+// Returns where its parts are, in `link`: `left` and `right`, its sides
+// along x; `housingRight`, the right side of the housing round the servo;
+// `sleeve`, the flat top of its dark sleeve, `{ x, width, ahead, y }`: from
+// the servo's axis to `ahead` of it, `width` across centred on `x`, with
+// nothing on it higher than `y`; and `face`, the servo's, `{ x, radius }`,
+// its `x` just off what's on it.
+export function buildLink(link, length, mesh) {
   const { left, right, housingRight, halfHeight, slotHalfHeight, past } = LINK;
   const { radius } = HOUSING;
   const tip = length + past;
@@ -312,8 +328,40 @@ function buildLink(link, length, mesh) {
     const from = SLEEVE.x - width / 2;
     link.add(mesh(acrossX(sleeveOutline(out, ahead), from, from + width), material));
   };
-  band(SLEEVE.width, SLEEVE.out, 4.6, 'dark');
+  const ahead = 4.6;
+  band(SLEEVE.width, SLEEVE.out, ahead, 'dark');
   band(SLEEVE.stripe, 2 * SLEEVE.out, 3.1, 'accent');
+
+  const middle = (left + right) / 2;
+  const { opening, out } = SOCKET;
+  // `sunk` into the tip, which curves away behind it.
+  const raised = ({ width, height }, sunk, above, material) => {
+    link.add(mesh(
+      extruded(roundEnded(width, height), sunk + above, 0)
+        .rotateY(Math.PI).translate(middle, 0, sunk - tip),
+      material,
+    ));
+  };
+  raised(SOCKET, 0.5, out, 'body');
+  raised(opening, 0.5, out + 0.01, 'panel');
+
+  return {
+    left, right, housingRight,
+    sleeve: { x: SLEEVE.x, width: SLEEVE.width, ahead, y: radius + 2 * SLEEVE.out },
+    face: { x: housingRight - HOUSING.recess + FACE_RINGS_OUT, radius: HOUSING.opening },
+  };
+}
+
+// Returns an upright outline `width` across and `height` tall, centred on
+// the origin, its ends half circles.
+function roundEnded(width, height) {
+  const radius = width / 2;
+  const straight = height / 2 - radius;
+  const outline = new THREE.Shape();
+  outline.absarc(0, straight, radius, 0, Math.PI);
+  outline.absarc(0, -straight, radius, Math.PI, 2 * Math.PI);
+  outline.closePath();
+  return outline;
 }
 
 // Returns the outline of a band round the back of the link's housing, `out`
