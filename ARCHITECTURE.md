@@ -146,9 +146,9 @@ is.
   uses or deletes arena files, changes Keep position or the robot's
   model, touches the screen, drives the robot, starts the simulation
   again, reads, runs or stops a block program, or lists, opens or saves
-  a block project, only for a request
-  from a page it served, on the computer it runs on. From another
-  computer or another web page, the view only watches.
+  a block project, only for a request from a page it served, on the
+  computer it runs on. From another computer or another web page, the
+  view only watches.
 - **only-addresses-at-loopback**: While the view server listens at
   this computer's loopback alone, it answers a request only when its
   `Host` is an address or `localhost`, not another name, which a web
@@ -184,8 +184,8 @@ is.
   reads and the view's editor saves
   ([0026](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)).
 - **Arena folder**: where the view lists, uses, saves and deletes arena
-  files, and the blocks page keeps its projects: the `--arena` file's folder, or the folder the simulator was
-  started in.
+  files, and the blocks page keeps its projects: the `--arena` file's
+  folder, or the folder the simulator was started in.
 - **Default arena**: the arena the simulator comes with,
   `default_arena`, used unless an arena file is.
 - **Prop**: a ball or cube in the arena, in one of the colours colour

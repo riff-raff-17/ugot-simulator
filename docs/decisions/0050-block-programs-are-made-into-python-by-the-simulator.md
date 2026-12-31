@@ -49,8 +49,9 @@ killed doesn't: its cleanup never runs
   simulator's making, never code.
 - That Python is an ordinary student program: it calls `initialize()`,
   uses the released SDK (invariant: sdk-unmodified), and runs in a
-  process of its own. The page shows it, to read only. A student can export it as a `.py`
-  file, and run that on a robot by changing the address.
+  process of its own. The page shows it, to read only. A student can
+  export it as a `.py` file, and run that on a robot by changing the
+  address.
 - The program runs as the page shows it, with nothing added. A thread
   beside it, in the same process, looks at which line it's at and at its
   variables, and prints them for the simulator, which knows the block
@@ -159,7 +160,7 @@ killed doesn't: its cleanup never runs
 ## Revisit if
 
 - Children can't manage two windows.
-- Lessons need events, several scripts or blocks students define.
+- Lessons need events, several scripts or functions with inputs.
 - UBTECH documents how uCode reaches a robot, or publishes
   `uexplore_interfaces`.
 - Blocks are needed on Chromebooks or tablets.
