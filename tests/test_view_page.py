@@ -59,6 +59,7 @@ from ugot_simulator.arena_file import (
     load_arena,
 )
 from ugot_simulator.arm_contact import ArmSolid
+from ugot_simulator.block_programs import BLOCKS, EXPRESSIONS, Program, program_for
 from ugot_simulator.simulation import STOPPED, Arm, Motion, Simulation, Snapshot
 
 # Drawing in software takes all the CPU there is, so beside other tests
@@ -5045,3 +5046,270 @@ def test_page_on_another_computer_only_says_the_robot_is_driven(
     page.keyboard.press("w")
     page.evaluate(_TWO_FRAMES)
     assert simulation.snapshot().motion == STOPPED
+
+
+@pytest.fixture
+def blocks_page(page: Page):
+    """Returns the blocks page, opened from the view's button. After the
+    test, fails it if the page logged an error or threw one.
+    """
+    with page.expect_popup() as opened:
+        page.locator("#open-blocks").click()
+    blocks = opened.value
+    errors: list[str] = []
+    blocks.on("console", lambda m: m.type == "error" and errors.append(m.text))
+    blocks.on("pageerror", lambda error: errors.append(f"uncaught: {error.stack}"))
+    expect(blocks.locator("#status")).to_have_text("Ready.")
+    yield blocks
+    blocks.close()
+    assert not errors, "\n".join(errors)
+
+
+# The blocks the page's lists offer, as Blockly saves blocks.
+_OFFERED = """() => {
+  const workspace = Blockly.getMainWorkspace();
+  const lists = workspace.options.languageTree.contents.flatMap((list) => (
+    list.custom ? workspace.getToolboxCategoryCallback(list.custom)(workspace)
+      : list.contents));
+  return lists.filter(({ kind }) => kind === 'block' || kind === 'BLOCK')
+    .map(({ type, fields, inputs }) => ({ type, fields, inputs }));
+}"""
+
+# Puts the block it's given, as Blockly saves it, after the last under the
+# start block.
+_ADD_BLOCK = """(saved) => {
+  const workspace = Blockly.getMainWorkspace();
+  const block = Blockly.serialization.blocks.append(saved, workspace);
+  let last = workspace.getBlocksByType('start')[0];
+  while (last.getNextBlock()) last = last.getNextBlock();
+  last.nextConnection.connect(block.previousConnection);
+}"""
+
+_STOP = {"type": "stop"}
+
+
+def _name_new(blocks: Page, category: str, button: str, name: str) -> None:
+    """Makes a variable or function, as a student does."""
+    blocks.get_by_role("treeitem", name=category).click()
+    blocks.locator(".blocklyFlyoutButton", has_text=button).click()
+    blocks.locator("#name").fill(name)
+    blocks.locator("#ok").click()
+    blocks.wait_for_function(
+        """(name) => Blockly.getMainWorkspace().getVariableMap().getAllVariables()
+          .some((each) => each.getName() === name)""",
+        arg=name,
+    )
+
+
+def test_every_block_on_the_page_has_its_python(blocks_page: Page):
+    types = blocks_page.evaluate("Object.keys(Blockly.Blocks)")
+    ours = {kind for kind in types if not kind.startswith("number ")}
+    assert ours == {*BLOCKS, *EXPRESSIONS, "start", "define"}
+    _name_new(blocks_page, "Variables", "Make a Variable", "x")
+    _name_new(blocks_page, "Functions", "Create a new function", "dance")
+
+    offered = {block["type"]: block for block in blocks_page.evaluate(_OFFERED)}
+    assert offered.keys() == BLOCKS.keys() | EXPRESSIONS.keys()
+    python = blocks_page.locator("#python")
+    expect(python).to_contain_text("def dance():")
+    without = python.text_content()
+
+    def filled(kind: str) -> dict:
+        """Returns the block, with a comparison in each gap that comes
+        empty.
+        """
+        known = BLOCKS.get(kind) or EXPRESSIONS[kind]
+        inputs = {
+            name: {"block": offered["compare"]}
+            for name, takes in known.values.items()
+            if takes == "truth"
+        }
+        return {**offered[kind], "inputs": {**offered[kind]["inputs"], **inputs}}
+
+    for kind in offered:
+        block = filled(kind)
+        if kind in EXPRESSIONS:
+            holder, gap = (
+                ("if", "test") if EXPRESSIONS[kind].truth else ("set", "value")
+            )
+            block = {**offered[holder], "inputs": {gap: {"block": block}}}
+        elif kind == "break_loop":
+            around = offered["repeat"]
+            inputs = {**around["inputs"], "body": {"block": block}}
+            block = {**around, "inputs": inputs}
+        blocks_page.evaluate(_ADD_BLOCK, block)
+        expect(python).not_to_have_text(without, use_inner_text=True)
+        # As it comes, it's within the simulator's limits.
+        expect(python).not_to_be_empty()
+        expect(blocks_page.locator("#status")).to_have_text("Ready.")
+        blocks_page.evaluate(
+            """() => {
+              const [start] = Blockly.getMainWorkspace().getBlocksByType('start');
+              start.getNextBlock().dispose();
+            }"""
+        )
+        expect(python).to_have_text(without, use_inner_text=True)
+
+
+def test_a_function_is_made_renamed_and_run(blocks_page: Page):
+    _name_new(blocks_page, "Functions", "Create a new function", "my dance")
+    python = blocks_page.locator("#python")
+    expect(python).to_contain_text("def my_dance():")
+    blocks_page.evaluate(
+        """() => {
+          const map = Blockly.getMainWorkspace().getVariableMap();
+          map.renameVariable(map.getVariablesOfType('function')[0], 'spin');
+        }"""
+    )
+    expect(python).to_contain_text("def spin():")
+
+
+def test_whats_wrong_with_the_blocks_is_said(blocks_page: Page):
+    blocks_page.evaluate(_ADD_BLOCK, {"type": "if"})
+    status = blocks_page.locator("#status")
+    expect(status).to_contain_text("empty gap")
+    expect(blocks_page.locator("#python")).to_be_empty()
+
+
+def test_the_values_are_shown_as_they_change(blocks_page: Page, served):
+    server, simulation, *_ = served
+    values = blocks_page.locator("#values")
+    distance = f"{simulation.snapshot().distance_cm:.1f} cm"
+    expect(values.locator("dt")).to_have_text(["Distance to obstacle"])
+    expect(values.locator("dd")).to_have_text([distance])
+    # As a student may call it.
+    server.block_runner._values = {"<b>laps</b>": "1"}
+    expect(values.locator("dt")).to_have_text(["Distance to obstacle", "<b>laps</b>"])
+    server.block_runner._values = {"<b>laps</b>": "2"}
+    expect(values.locator("dd")).to_have_text([distance, "2"])
+
+
+def test_the_block_thats_running_lights_up(blocks_page: Page, served):
+    server, *_ = served
+    blocks_page.evaluate(_ADD_BLOCK, {"type": "repeat", "id": "around"})
+    blocks_page.evaluate(_ADD_BLOCK, {"type": "stop", "id": "halt"})
+    lit = blocks_page.locator(".blocklyHighlighted")
+    expect(lit).to_have_count(0)
+    for block in ("around", "halt"):
+        server.block_runner._block = block
+        expect(lit).to_have_count(1)
+        expect(lit).to_have_attribute("data-id", block)
+    # One that has been deleted, or is on another page.
+    server.block_runner._block = "gone"
+    expect(lit).to_have_count(0)
+    server.block_runner._block = "halt"
+    expect(lit).to_have_count(1)
+    server.block_runner._block = None
+    expect(lit).to_have_count(0)
+
+
+def _block_count(blocks: Page) -> int:
+    return blocks.evaluate("Blockly.getMainWorkspace().getAllBlocks().length")
+
+
+def test_a_reload_keeps_blocks_that_arent_saved(blocks_page: Page):
+    expect(blocks_page.locator("#project")).to_have_text("New project")
+    _name_new(blocks_page, "Variables", "Make a Variable", "laps")
+    blocks_page.evaluate(_ADD_BLOCK, _STOP)
+    expect(blocks_page.locator("#project")).to_have_text("New project (not saved)")
+    blocks_page.reload()
+    expect(blocks_page.locator("#python")).to_contain_text("got.mecanum_stop()")
+    expect(blocks_page.locator("#project")).to_have_text("New project (not saved)")
+    assert _block_count(blocks_page) == 2
+    variables = "Blockly.getMainWorkspace().getVariableMap().getAllVariables().length"
+    assert blocks_page.evaluate(variables) == 1
+
+
+def test_a_project_is_saved_and_opened_again(blocks_page: Page, served):
+    server, *_ = served
+    name = blocks_page.locator("#project")
+    blocks_page.evaluate(_ADD_BLOCK, _STOP)
+    blocks_page.locator("#save").click()
+    blocks_page.locator("#name").fill("maze")
+    blocks_page.locator("#ok").click()
+    expect(name).to_have_text("maze.blocks")
+    expect(blocks_page.locator("#save")).to_be_disabled()
+    assert server.project_files() == ["maze.blocks"]
+
+    # Saved again to the same file, after a reload.
+    blocks_page.reload()
+    expect(name).to_have_text("maze.blocks")
+    blocks_page.evaluate(_ADD_BLOCK, _STOP)
+    expect(name).to_have_text("maze.blocks (not saved)")
+    blocks_page.keyboard.press("Control+s")
+    expect(name).to_have_text("maze.blocks")
+
+    blocks_page.locator("#new").click()
+    expect(name).to_have_text("New project")
+    assert _block_count(blocks_page) == 1
+    blocks_page.locator("#open").click()
+    blocks_page.get_by_role("button", name="maze.blocks").click()
+    expect(name).to_have_text("maze.blocks")
+    assert _block_count(blocks_page) == 3
+    expect(blocks_page.locator("#python")).to_contain_text("got.mecanum_stop()")
+
+
+def test_leaving_unsaved_blocks_asks_first(blocks_page: Page):
+    blocks_page.evaluate(_ADD_BLOCK, _STOP)
+    expect(blocks_page.locator("#project")).to_have_text("New project (not saved)")
+    blocks_page.locator("#new").click()
+    blocks_page.get_by_role("button", name="Stay").click()
+    assert _block_count(blocks_page) == 2
+    blocks_page.locator("#new").click()
+    blocks_page.get_by_role("button", name="Leave").click()
+    expect(blocks_page.locator("#project")).to_have_text("New project")
+    assert _block_count(blocks_page) == 1
+
+
+@pytest.mark.parametrize(
+    "blocks", [[{"type": "unheard_of"}], [], [{"type": "start"}, {"type": "start"}]]
+)
+def test_a_project_the_page_cant_read_changes_nothing(
+    blocks_page: Page, served, blocks
+):
+    server, *_ = served
+    workspace = {"blocks": {"languageVersion": 0, "blocks": blocks}}
+    (server.arena_folder / "odd.blocks").write_text(
+        json.dumps({"version": 1, "workspace": workspace}), encoding="utf-8"
+    )
+    blocks_page.evaluate(_ADD_BLOCK, _STOP)
+    blocks_page.locator("#open").click()
+    blocks_page.get_by_role("button", name="Leave").click()
+    blocks_page.get_by_role("button", name="odd.blocks").click()
+    expect(blocks_page.locator("#status")).to_contain_text("odd.blocks has blocks")
+    expect(blocks_page.locator("#project")).to_have_text("New project (not saved)")
+    assert _block_count(blocks_page) == 2
+
+
+def test_blocks_run_and_stop(blocks_page: Page, served, monkeypatch):
+    server, *_ = served
+    ran = []
+
+    def run(program: Program) -> None:
+        ran.append(program)
+        server.block_runner._set("running")
+
+    monkeypatch.setattr(server.block_runner, "run", run)
+    monkeypatch.setattr(
+        server.block_runner, "stop", lambda: server.block_runner._set("stopped")
+    )
+    start, stop = blocks_page.locator("#run"), blocks_page.locator("#stop")
+    expect(stop).to_be_disabled()
+    blocks_page.evaluate(_ADD_BLOCK, _STOP)
+    start.click()
+    expect(blocks_page.locator("#status")).to_have_text("Running…")
+    expect(start).to_be_disabled()
+    assert [program.python for program in ran] == [
+        program_for([{"type": "stop"}], "127.0.0.1").python
+    ]
+    stop.click()
+    expect(blocks_page.locator("#status")).to_have_text("Stopped.")
+    expect(start).to_be_enabled()
+
+
+def test_the_blocks_button_goes_back_to_the_blocks_page(page: Page, blocks_page: Page):
+    blocks_page.evaluate(_ADD_BLOCK, _STOP)
+    page.locator("#open-blocks").click()
+    page.evaluate(_TWO_FRAMES)
+    assert len(page.context.pages) == 2
+    assert blocks_page.evaluate("Blockly.getMainWorkspace().getAllBlocks().length") == 2

@@ -1259,3 +1259,221 @@ def test_only_this_servers_page_starts_the_simulation_again(served):
     again = simulation.snapshot()
     assert again.pose == simulation.arena.start != moved.pose
     assert again.start_id != moved.start_id
+
+
+DRIVE_20_CM = {
+    "type": "drive_for",
+    "fields": {"direction": "forward", "unit": "cm"},
+    "values": {"speed": 40, "amount": 20},
+}
+FOREVER = {"type": "forever", "fields": {}, "body": []}
+
+
+def test_blocks_are_answered_with_their_python_and_not_run(served):
+    server, *_ = served
+    script = {"script": [DRIVE_20_CM]}
+    status, answer = edit(server, "POST", "/blocks/python", script)
+    assert status == 200
+    assert "got.mecanum_move_speed_times(0, 40, 20, 1)" in answer["python"]
+    assert server.block_runner.message()[1]["state"] == "idle"
+
+
+@pytest.mark.parametrize("path", [("/blocks/python", 200), ("/blocks/run", 400)])
+@pytest.mark.parametrize("body", [[], {}, {"script": "import os"}])
+def test_blocks_that_cant_be_read_are_refused(served, path, body):
+    server, *_ = served
+    path, expected = path
+    status, answer = edit(server, "POST", path, body)
+    assert status == expected
+    assert answer.keys() == {"error"}
+    assert server.block_runner.message()[1]["state"] == "idle"
+
+
+def test_blocks_from_another_web_page_are_refused(served):
+    server, *_ = served
+    origin = "http://example.com"
+    for path in ("/blocks/python", "/blocks/run", "/blocks/stop"):
+        status, _ = edit(server, "POST", path, {"script": []}, origin=origin)
+        assert status == 403
+    assert get(server, "/blocks/state", host="example.com").status == 403
+    assert server.block_runner.message()[1]["state"] == "idle"
+
+
+def project(**workspace) -> dict:
+    return {"version": 1, "workspace": workspace}
+
+
+def save_project(server, value, **request) -> tuple[int, dict]:
+    return edit(server, "PUT", "/blocks/project", {"value": value, **request})
+
+
+def open_project(server, file) -> tuple[int, dict]:
+    return edit(server, "POST", "/blocks/open", {"file": file})
+
+
+def test_a_block_project_is_saved_and_opened(served):
+    server, *_ = served
+    first, second = project(blocks={"x": 1.5}), project(variables=[{"name": "速度"}])
+    assert save_project(server, first, name="my maze") == (
+        200,
+        {"name": "my maze.blocks"},
+    )
+    assert save_project(server, second, file="my maze.blocks", base=first)[0] == 200
+    listed = json.loads(get(server, "/blocks/projects").read())
+    assert listed == {"folder": str(server.arena_folder), "files": ["my maze.blocks"]}
+    assert open_project(server, "my maze.blocks") == (
+        200,
+        {"name": "my maze.blocks", "value": second},
+    )
+    # A project isn't an arena.
+    assert "my maze.blocks" not in server.arena_files()
+
+
+def test_saving_a_project_keeps_whats_there(served):
+    server, *_ = served
+    first, second = project(blocks={"a": 1}), project(blocks={"a": 2})
+    path = server.arena_folder / "maze.blocks"
+    save_project(server, first, name="maze")
+    status, answer = save_project(server, second, name="maze")
+    assert status == 400 and "already" in answer["error"]
+    status, answer = save_project(server, second, file="maze.blocks", base=second)
+    assert status == 409 and "changed" in answer["error"]
+    path.write_text("not JSON", encoding="utf-8")
+    assert save_project(server, second, file="maze.blocks", base=first)[0] == 409
+    assert path.read_text(encoding="utf-8") == "not JSON"
+    # One that's gone is written again.
+    path.unlink()
+    assert save_project(server, second, file="maze.blocks", base=first)[0] == 200
+    assert open_project(server, "maze.blocks")[1]["value"] == second
+
+
+def test_projects_stay_in_the_arena_folder(served):
+    server, *_ = served
+    outside = server.arena_folder.parent / "outside.blocks"
+    outside.write_text(json.dumps(project()), encoding="utf-8")
+    names = ("../outside", "..\\outside", "", "con", "a/b", str(outside)[:-7])
+    for name in names:
+        assert save_project(server, project(blocks={}), name=name)[0] == 400
+        assert save_project(server, project(), file=f"{name}.blocks")[0] == 400
+        assert open_project(server, f"{name}.blocks")[0] == 404
+    assert save_project(server, project(), name=3)[0] == 400
+    for file in (None, ["x"], "arena.json"):
+        assert save_project(server, project(), file=file)[0] == 400
+        assert open_project(server, file)[0] == 404
+    assert json.loads(outside.read_text(encoding="utf-8")) == project()
+    assert server.project_files() == []
+
+
+def test_only_block_projects_are_saved_and_opened(served):
+    server, *_ = served
+    for value in (None, [], {}, {"version": 2, "workspace": {}}, {"version": 1}):
+        assert save_project(server, value, name="odd")[0] == 400
+        path = server.arena_folder / "odd.blocks"
+        path.write_text(json.dumps(value), encoding="utf-8")
+        status, answer = open_project(server, "odd.blocks")
+        assert status == 409 and "isn't a block project" in answer["error"]
+        path.unlink()
+
+
+def test_projects_are_only_for_this_servers_pages(served):
+    server, *_ = served
+    request = {"value": project(), "name": "maze", "file": "maze.blocks"}
+    origin = "http://example.com"
+    assert edit(server, "PUT", "/blocks/project", request, origin=origin)[0] == 403
+    assert edit(server, "POST", "/blocks/open", request, origin=origin)[0] == 403
+    assert get(server, "/blocks/projects", host="example.com").status == 403
+    assert server.project_files() == []
+
+
+def test_a_block_program_drives_the_robot(
+    start_simulation, simulator_address, tmp_path
+):
+    simulation = start_simulation()
+    server = view_server.ViewServer(
+        "127.0.0.1",
+        0,
+        simulation,
+        view_server.WarningLog(),
+        default_arena_json(),
+        None,
+        tmp_path,
+        robot_address=simulator_address,
+    )
+    server.start()
+    try:
+        stream = get(server, "/blocks/state")
+        assert next_event(stream, "program")["state"] == "idle"
+        start = simulation.snapshot().pose
+
+        assert edit(server, "POST", "/blocks/run", {"script": [DRIVE_20_CM]})[0] == 200
+        assert next_event(stream, "program")["state"] == "running"
+        assert next_event(stream, "program") == {"state": "finished", "error": None}
+        end = simulation.snapshot().pose
+        forward_x, forward_y = start.forward()
+        assert end.x_cm == pytest.approx(start.x_cm + 20 * forward_x, abs=0.1)
+        assert end.y_cm == pytest.approx(start.y_cm + 20 * forward_y, abs=0.1)
+
+        # Up to the wall ahead, by the distance sensor, in a function.
+        approach = {
+            "name": "approach",
+            "body": [
+                {
+                    "type": "drive",
+                    "fields": {"direction": "forward"},
+                    "values": {"speed": 40},
+                },
+                {
+                    "type": "wait_until",
+                    "values": {
+                        "test": {
+                            "type": "distance_is",
+                            "fields": {"sensor": "21", "sign": "less"},
+                            "values": {"cm": 50},
+                        }
+                    },
+                },
+                {"type": "exit"},
+            ],
+        }
+        call = {"type": "call", "fields": {"name": "approach"}}
+        program = {"script": [call, FOREVER], "functions": [approach]}
+        assert simulation.snapshot().distance_cm > 60
+        assert edit(server, "POST", "/blocks/run", program)[0] == 200
+        assert next_event(stream, "program")["state"] == "running"
+        assert next_event(stream, "program") == {"state": "finished", "error": None}
+        assert 20 < simulation.snapshot().distance_cm < 50
+        assert simulation.snapshot().motion.forward_cm_s == 0
+
+        keeps_going = {
+            "type": "turn",
+            "fields": {"turn": "left"},
+            "values": {"speed": 90},
+        }
+        script = {"script": [keeps_going, FOREVER]}
+        assert edit(server, "POST", "/blocks/run", script)[0] == 200
+        assert next_event(stream, "program")["state"] == "running"
+        deadline = time.monotonic() + 20
+        while not simulation.snapshot().motion.left_turn_deg_s:
+            assert time.monotonic() < deadline, "the robot never turned"
+            time.sleep(0.02)
+        server.controller.set_lights({"front": 0xFF0000})
+
+        assert edit(server, "POST", "/blocks/stop", {}) == (200, {})
+        assert next_event(stream, "program")["state"] == "stopped"
+        assert simulation.snapshot().motion.left_turn_deg_s == 0
+        colours = server.controller.message()[1]["lights"]["colours"]
+        assert set(colours.values()) == {"#000000"}
+        stream.close()
+    finally:
+        server.close()
+
+
+def test_a_page_that_goes_is_no_longer_counted(served, monkeypatch):
+    monkeypatch.setattr(view_server, "_STILL_THERE_S", 0.05)
+    server, *_ = served
+    gone = threading.Event()
+    monkeypatch.setattr(server.block_runner, "page_closed", gone.set)
+    stream = get(server, "/blocks/state")
+    next_event(stream, "program")
+    stream.close()
+    assert gone.wait(TIMEOUT_S)

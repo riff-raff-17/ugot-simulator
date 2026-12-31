@@ -203,6 +203,7 @@ def main() -> None:
             keep_position,
             controller,
             audio,
+            _reached_at(args.host),
         )
     except OSError:
         server.stop(grace=None)

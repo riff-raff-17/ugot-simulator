@@ -121,6 +121,13 @@ There you can also:
   the robot meanwhile, and starting one takes over;
 - put the robot and the arena back as they started: click Start again,
   beside Drive;
+- program the robot with blocks, and see the Python they make: click
+  Blocks, at the top of the view. So far there are blocks for driving,
+  the distance sensor, loops and ifs, sums, variables and functions.
+  The page lights up the block that's running, and shows what the
+  sensor reads and the variables hold. Save keeps the blocks in a
+  `.blocks` file, in the folder you started the simulator in, or beside
+  your `--arena` file;
 - design arenas of your own, and keep them as files;
 - set a challenge with stars, which the robot collects by driving over
   them: the view counts them, and shows how long the robot took;
