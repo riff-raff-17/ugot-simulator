@@ -585,12 +585,17 @@ def _compact(value: Any) -> str:
 
 def save_arena(path: Path, value: Any, new: bool) -> None:
     """Writes `value`, an arena file's JSON, to `path`, laid out by
-    `arena_text`. A `new` file mustn't be there yet: `FileExistsError`
-    if it is. Otherwise the file is replaced whole, so one that can't be
-    written stays as it was. Raises `OSError` when it can't be written,
-    leaving no file it made.
+    `arena_text`, as `write_file` does.
     """
-    text = arena_text(value)
+    write_file(path, arena_text(value), new)
+
+
+def write_file(path: Path, text: str, new: bool) -> None:
+    """Writes `text` to `path`. A `new` file mustn't be there yet:
+    `FileExistsError` if it is. Otherwise the file is replaced whole, so
+    one that can't be written stays as it was. Raises `OSError` when it
+    can't be written, leaving no file it made.
+    """
     if new:
         file = path.open("x", encoding="utf-8", newline="\n")
         try:

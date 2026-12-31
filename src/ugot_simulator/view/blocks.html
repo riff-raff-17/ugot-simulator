@@ -1,0 +1,132 @@
+<!doctype html>
+<!-- The blocks page (ADR-0050), which the view's Blocks button opens.
+     blocks.js runs it. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blocks: UGOT Simulator</title>
+<!-- No icon, so browsers don't ask the server for one. -->
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --text: #1f2933;
+    --muted: #616e7c;
+    --line: #dde3ea;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 14px;
+    color: var(--text);
+  }
+  html, body { margin: 0; height: 100%; }
+  body { display: flex; flex-direction: column; background: #fff; }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  h1 { font-size: 18px; margin: 0 8px 0 0; }
+  h2 {
+    font-size: 12px; margin: 0 0 8px; color: var(--muted);
+    text-transform: uppercase; letter-spacing: 0.05em;
+  }
+  button {
+    font: inherit; font-weight: 600; padding: 7px 18px; border: none;
+    border-radius: 6px; cursor: pointer; color: #fff;
+  }
+  button:disabled { opacity: 0.4; cursor: default; }
+  #run { background: #1e7b45; }
+  #stop { background: #c0392b; }
+  #status { margin: 0; overflow-wrap: anywhere; }
+  #status.wrong { color: #a12a1e; }
+  main { flex: 1; display: flex; min-height: 0; }
+  #blocks { flex: 1; min-width: 0; }
+  .blocklyToolbox { padding-top: 8px; background: #f5f7fa; }
+  .blocklyToolboxCategory { height: auto; padding: 8px 14px 8px 8px; }
+  aside {
+    width: 340px; flex: none; box-sizing: border-box; overflow: auto;
+    padding: 16px; border-left: 1px solid var(--line); background: #f5f7fa;
+  }
+  @media (max-width: 900px) {
+    main { flex-direction: column; }
+    #blocks { min-height: 0; }
+    aside { width: auto; height: 30%; border: none; border-top: 1px solid var(--line); }
+  }
+  #files { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+  #files button { padding: 6px 12px; background: #eef1f6; color: inherit; }
+  #project { color: var(--muted); margin-right: 6px; overflow-wrap: anywhere; }
+  dialog { border: none; border-radius: 10px; padding: 20px; max-width: 420px; }
+  dialog::backdrop { background: rgb(31 41 51 / 40%); }
+  dialog h2 { font-size: 16px; color: inherit; text-transform: none; letter-spacing: 0; }
+  dialog p { margin: 8px 0 0; overflow-wrap: anywhere; }
+  dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  #projects { display: grid; gap: 6px; max-height: 50vh; overflow: auto; }
+  #projects button { background: #eef1f6; color: inherit; text-align: left; }
+  #name {
+    font: inherit; width: 260px; box-sizing: border-box; padding: 8px;
+    border: 1px solid var(--muted); border-radius: 6px;
+  }
+  #ok { background: #1e7b45; }
+  #leave { background: #c0392b; }
+  .quiet { background: #616e7c; }
+  #python {
+    margin: 0; font: 12px/1.6 ui-monospace, Consolas, Menlo, monospace;
+    white-space: pre;
+  }
+</style>
+<!-- Blockly is a script, not a module: it sets `Blockly` for blocks.js,
+     which, as a module, runs after both. -->
+<script src="./blockly/blockly_compressed.js"></script>
+<script src="./blockly/msg/en.js"></script>
+<script type="module" src="./blocks.js"></script>
+</head>
+<body>
+<header>
+  <h1>Blocks</h1>
+  <button type="button" id="run" disabled>Run</button>
+  <button type="button" id="stop" disabled>Stop</button>
+  <p id="status" role="status">Connecting to the simulator…</p>
+  <div id="files">
+    <span id="project"></span>
+    <button type="button" id="new">New</button>
+    <button type="button" id="open">Open</button>
+    <button type="button" id="save" title="Ctrl+S">Save</button>
+    <button type="button" id="save-as">Save as</button>
+  </div>
+</header>
+<main>
+  <div id="blocks"></div>
+  <aside>
+    <h2>Python</h2>
+    <pre id="python"></pre>
+  </aside>
+</main>
+<dialog id="naming" aria-labelledby="naming-title">
+  <form method="dialog">
+    <h2 id="naming-title"></h2>
+    <!-- As long as block_programs.py's `LONGEST_NAME`. -->
+    <input id="name" maxlength="40" autocomplete="off" aria-labelledby="naming-title">
+    <p class="buttons">
+      <button type="button" class="quiet" id="cancel">Cancel</button>
+      <button value="ok" id="ok">OK</button>
+    </p>
+  </form>
+</dialog>
+<dialog id="opening" aria-labelledby="opening-title">
+  <form method="dialog">
+    <h2 id="opening-title">Open a project</h2>
+    <p id="none"></p>
+    <div id="projects"></div>
+    <p class="buttons"><button class="quiet">Cancel</button></p>
+  </form>
+</dialog>
+<dialog id="leaving" aria-labelledby="leaving-title">
+  <form method="dialog">
+    <h2 id="leaving-title">Leave without saving?</h2>
+    <p>The changes you haven't saved will be lost.</p>
+    <p class="buttons">
+      <button class="quiet">Stay</button>
+      <button value="leave" id="leave">Leave</button>
+    </p>
+  </form>
+</dialog>
+</body>
+</html>

@@ -7,8 +7,18 @@ Status: Proposed
 Programs for the simulator are Python, which is a lot to ask of
 children of about 9 to 12: typing, indentation and the SDK's names, all
 before the robot moves. UBTECH has a block editor for the real robot,
-uCode, a website of its own. Its manual doesn't say how it talks to the
+[uCode](https://ucode4.ubtrobot.com/gl/), a website of its own, which
+looks and works like Scratch. Its manual doesn't say how it talks to the
 robot, so whether it could reach the simulator isn't known.
+
+Seen in uCode in December 2026: a UGOT project has blocks for every
+model, and for much the simulator doesn't simulate, such as speech
+recognition, pins and the gamepad. The mecanum's driving blocks keep
+going, or take a time in seconds; none takes a distance or an angle,
+which the SDK's calls do. Its “stop all” block is greyed out there, and
+“Exit program” does the same. It shows a project's Python, and an empty
+project's imports `uexplore_interfaces`, not the `ugot` SDK. Only an
+empty project's was looked at.
 
 Blockly, a library for block editors (Apache-2.0), is published as
 files a page loads as they are, about 1 MB with what's needed here. So
@@ -46,23 +56,38 @@ killed doesn't: its cleanup never runs
   only for a page it served, on the computer it runs on, as it does
   edits (invariant: edits-from-this-computer).
 - One block program runs at a time. Run starts as any program does
-  ([0021](0021-keep-position-box-in-the-view.md)). Stop ends the process,
-  and the simulator then stops the wheels and arm and turns off the
-  lights, as the SDK's cleanup would have. So does closing the page,
-  after a few seconds, so that reloading it doesn't.
-- A program is one script, under one "when started" block. Blocks
-  outside it don't run, and are greyed out.
-- A driving block says its direction, speed and distance, angle or time
-  together, as uCode's do, or keeps going until stopped. Arm and clamp
-  blocks wait until the movement is done, which the SDK's calls don't.
+  ([0021](0021-keep-position-box-in-the-view.md)), and takes the robot
+  back from drive mode
+  ([0047](0047-drive-mode-gives-the-keyboard-the-arm-too.md)). Stop ends
+  the process, and the simulator then stops the wheels and arm and turns
+  off the lights, as the SDK's cleanup would have. So does closing the
+  page, after a few seconds, so that reloading it doesn't.
+- The blocks follow uCode's, so students can move between the two: its
+  categories, their order and colours, and its blocks' wording, for what
+  the simulator simulates. The wording changes where uCode's is unclear
+  or the block does something else. No pictures or code are copied from
+  uCode.
+- A program is one script, under one "When the Run button is clicked"
+  block, as in uCode. Blocks outside it don't run, and are greyed out.
+- A driving block says its direction, speed and time together, or keeps
+  going until stopped, as uCode's do. It can take a distance or an angle
+  in place of the time, which uCode's can't. Arm and clamp blocks wait
+  until the movement is done, which the SDK's calls don't.
 - Every block is always offered. Arm blocks on the mecanum do what the
   SDK's calls do there: nothing moves, and the view says how to choose
-  the Engineer ([0033](0033-the-engineer-is-the-mecanum-with-an-arm.md)).
-- There is a block only for what the simulator simulates: none for the
-  arm's reset or `mechanical_move_axis` until it does.
+  the Engineer ([0048](0048-things-block-the-engineers-arm.md)).
+- There is a block only for what the simulator simulates.
+- Variables hold numbers, are 0 until they're set, and are shared by the
+  whole program. Functions have no inputs of their own, which uCode's
+  can. Lists and text have no blocks.
+- A sum in a driving block's gap is rounded, as the SDK's calls take
+  whole numbers. Only numbers typed in are kept within the calls'
+  ranges.
 - Projects are files in the arena folder, saved as arenas are, never
-  over a file the student didn't open. The browser keeps unsaved work,
-  to offer it back.
+  over a file the student didn't open, or one that has changed since.
+  They end in `.blocks`, and hold the blocks as Blockly saves them, which
+  the simulator doesn't run or check: Run still sends blocks it checks.
+  The browser keeps unsaved work, and the page opens with it.
 - Example projects come in the package, with the arena one of them
   needs.
 
@@ -81,9 +106,14 @@ killed doesn't: its cleanup never runs
   no Python.
 - uCode, connected to the simulator: its protocol isn't documented, and
   it needs the internet.
+- Running the Python uCode makes, with a `uexplore_interfaces` of the
+  simulator's own: a second SDK to copy, with nothing published to copy
+  it from, and programs that don't use the `ugot` SDK students go on to.
+- Blocks of our own design, unlike uCode's: students who use uCode with
+  the robot would learn two sets.
 - Blocks in the 3D view, beside the robot: one window rather than two,
-  but less room for each on a laptop, in a page that already has two
-  modes.
+  but less room for each on a laptop, in a page that already has
+  several modes.
 - Several scripts and events, as Scratch has: a driving block waits
   until its move ends, so scripts need threads, which make the Python
   hard to read, and two that drive at once fight over the wheels.
@@ -103,6 +133,10 @@ killed doesn't: its cleanup never runs
 - Each block is written twice: its shape in JavaScript, and its Python
   in the simulator, loops and sums included. A test checks that every
   block in the page has its Python.
+- A uCode project can't be opened here, nor one made here in uCode:
+  students build it again, from blocks that read alike.
+- When uCode changes its blocks, these are brought up to date by hand,
+  or drift from it.
 - The Python shown comes a round trip after a change, as the arena
   editor's problems do.
 - Students arrange two windows themselves. With one over the other,
@@ -121,6 +155,7 @@ killed doesn't: its cleanup never runs
 
 - Children can't manage two windows.
 - Lessons need events, several scripts or blocks students define.
-- UBTECH documents how uCode reaches a robot.
+- UBTECH documents how uCode reaches a robot, or publishes
+  `uexplore_interfaces`.
 - Blocks are needed on Chromebooks or tablets.
 - Students want to run blocks on a robot without exporting them.

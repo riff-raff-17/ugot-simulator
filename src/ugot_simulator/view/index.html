@@ -181,7 +181,8 @@
   /* Buttons over the 3D view's top right, beside the panel. */
   #view-buttons {
     position: absolute; top: 10px; right: 10px; z-index: 1;
-    display: flex; gap: 6px;
+    display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px;
+    max-width: calc(100% - 20px);
   }
   /* Over the 3D view's top left; what's between its parts takes the
      pointer through to the 3D view. */
@@ -423,6 +424,15 @@
         <path d="M8 9v3.4M6.3 10.7h3.4M14.7 11.8h.01M17.2 9.8h.01"/>
       </svg>
       <span>Drive</span>
+    </button>
+    <button type="button" id="open-blocks" class="icon worded"
+            title="Program the robot with blocks"
+            aria-label="Program the robot with blocks" hidden>
+      <!-- Two blocks, one under the other, joined by a notch. -->
+      <svg viewBox="0 0 24 24" aria-hidden="true" stroke-width="2">
+        <path d="M4 4h16v7h-8.5l-1.2 1.8H7.7L6.5 11H4zM4 11v8h16v-8"/>
+      </svg>
+      <span>Blocks</span>
     </button>
     <button type="button" id="start-again" class="icon worded"
             title="Start again: put the robot and arena back"

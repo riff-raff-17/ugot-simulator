@@ -2,7 +2,8 @@
 simulation's state to the page as server-sent events (ADR-0026).
 
 `ViewServer` reads the simulation, through `Simulation.snapshot` and
-`Simulation.arena`, and changes only its arena, when a page saves one,
+`Simulation.arena`, runs the blocks page's programs (ADR-0050), and
+changes only the simulation's arena, when a page saves one,
 or uses or deletes an arena file (ADR-0026), whether a program
 starting leaves the robot where it is (`keep_position`, ADR-0021), the
 robot's model (ADR-0048), the screen, when a page touches it
@@ -73,6 +74,22 @@ computer (invariant: edits-from-this-computer):
   has no arm, answered with whether drive mode is on, `{"on": true}`.
 - `POST /start-again`, with `{}`: `Simulation.reset`, answered with
   `{}`.
+- `POST /blocks/python`, with `{"script": [...], "functions": [...]}`, as
+  `block_programs` has them, functions optional: answered with its
+  Python, `{"python": "..."}`, or an `error` saying what's wrong with
+  it. Runs nothing.
+- `POST /blocks/run`, with the same: `BlockRunner.run`, answered the
+  same, with status 400 for an `error`.
+- `POST /blocks/stop`, with `{}`: `BlockRunner.stop`, answered with
+  `{}`.
+- `GET /blocks/projects`: the arena folder, and the block projects in it
+  (`ViewServer.project_files`).
+- `POST /blocks/open`, with `{"file": "..."}`: `ViewServer.open_project`.
+- `PUT /blocks/project`, with `{"value": JSON, "file": "...", "base":
+  JSON, "name": "..."}`: `ViewServer.save_project`.
+- `GET /blocks/state`: a stream the blocks page holds, which counts it as
+  a page for `BlockRunner.page_opened`, with a `program` event, as
+  `BlockRunner.message` gives it, then again each time it changes.
 
 Any page may also `GET /card-picture`, with a face card's `face`,
 `emotion` and `mask`, a hand card's `hand`, a body card's `body`, or a
@@ -153,9 +170,11 @@ from ugot_simulator.arena_file import (
     load_arena,
     save_arena,
     track_ends,
+    write_file,
 )
 from ugot_simulator.audio import Audio
-from ugot_simulator.controller import Controller
+from ugot_simulator.block_programs import BlockError, BlockRunner, python_for
+from ugot_simulator.controller import SIDES, Controller
 from ugot_simulator.simulation import START_BLOCKED, Motion, Simulation, Snapshot
 
 # The port the view is served on, unless the caller gives another.
@@ -168,6 +187,10 @@ SEND_INTERVAL_S = 0.05
 # How long the robot keeps to a `/steer` request, in seconds, unless
 # another comes: how long it drives on after its page has gone.
 STEER_HOLD_S = 0.5
+
+# How often the blocks page's stream sends something when nothing has
+# changed, in seconds: writing is how the server finds the page has gone.
+_STILL_THERE_S = 1.0
 
 # How long a page waits before reconnecting a stream that ended, in
 # milliseconds.
@@ -184,6 +207,9 @@ _CLOSE_CHECK_S = 0.05
 _CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
+    # Blockly's icons and pointers.
+    ".svg": "image/svg+xml",
+    ".cur": "image/x-icon",
 }
 
 # The largest request the view server reads, and arena file it lists,
@@ -217,6 +243,9 @@ _FILE_NAME = re.compile(r"\w([\w -]*[\w-])?")
 # Names Windows keeps for devices, whatever follows them.
 _WINDOWS_DEVICES = re.compile(r"(con|prn|aux|nul|com\d|lpt\d)", re.IGNORECASE)
 _LONGEST_FILE_NAME = 100
+
+# What a block project's file name ends in.
+_PROJECT_SUFFIX = ".blocks"
 
 
 class WarningLog(logging.Handler):
@@ -399,6 +428,7 @@ class ViewServer(ThreadingHTTPServer):
         keep_position: threading.Event | None = None,
         controller: Controller | None = None,
         audio: Audio | None = None,
+        robot_address: str = "127.0.0.1",
     ) -> None:
         """`arena_value` is the simulation's arena as an arena file's
         JSON, and `arena_path` the file it was read from, which `save`
@@ -409,7 +439,8 @@ class ViewServer(ThreadingHTTPServer):
         `FakeRobot` serving `simulation` reads, and `set_keep_position`
         changes; `None`, one of its own. `controller` is the screen and
         lights that `FakeRobot` changes too, and `audio` what it plays;
-        `None`, one of its own.
+        `None`, one of its own. `robot_address` is where block programs
+        connect to that `FakeRobot`.
 
         Raises `OSError` when the port can't be opened, such as when
         another program already listens on it.
@@ -439,6 +470,8 @@ class ViewServer(ThreadingHTTPServer):
         self._keep_position_lock = threading.Lock()
         self.controller = Controller() if controller is None else controller
         self.audio = Audio() if audio is None else audio
+        self.robot_address = robot_address
+        self.block_runner = BlockRunner(self._stop_robot)
         # Held while the arena, a file or the robot's model changes.
         self._changing = threading.Lock()
         # The connections from other computers open now: no more than
@@ -499,6 +532,15 @@ class ViewServer(ThreadingHTTPServer):
             daemon=True,
         )
         self._thread.start()
+
+    def _stop_robot(self) -> None:
+        """Stops the robot as the SDK's cleanup does when a program ends:
+        its wheels and arm, its sounds, and its lights.
+        """
+        self.simulation.stop()
+        self.simulation.stop_joints()
+        self.audio.stop()
+        self.controller.set_lights(dict.fromkeys(SIDES, 0))
 
     def check(self, value: Any) -> tuple[Arena | None, list[Problem]]:
         """Returns the arena `value`, an arena file's JSON, describes, and
@@ -586,7 +628,7 @@ class ViewServer(ThreadingHTTPServer):
                 return 409, {"problems": [asdict(p) for p in problems]}
             new = name is not None
             if new:
-                if error := _file_name_error(name):
+                if error := _file_name_error(name, "arena"):
                     return 400, {"error": error}
                 path = self.arena_folder / f"{name}.json"
             elif self.arena_path is None or file != self.arena_path.name:
@@ -673,6 +715,73 @@ class ViewServer(ThreadingHTTPServer):
         print(f"Deleted {path}.", flush=True)
         return 200, {"name": None if current is None else current.name}
 
+    def project_files(self) -> list[str]:
+        """Returns the names of the block projects in the arena folder,
+        in alphabetical order.
+        """
+        try:
+            paths = list(self.arena_folder.glob(f"*{_PROJECT_SUFFIX}"))
+        except OSError:
+            paths = []
+        return sorted((path.name for path in paths), key=str.casefold)
+
+    def open_project(self, file: Any) -> tuple[int, dict]:
+        """Returns the HTTP status and the answer: the file's `name` and
+        the block project it holds, as its `value`, or an `error` saying
+        what went wrong. `file` must be one of `project_files`.
+        """
+        folder = self.arena_folder
+        if not isinstance(file, str) or file not in self.project_files():
+            return 404, {
+                "error": f"There's no block project called {file} in {folder}."
+            }
+        try:
+            value = _read_project(folder / file)
+        except OSError as error:
+            return 500, {"error": f"Can't read {folder / file}: {error.strerror}"}
+        except ValueError:
+            return 409, {"error": f"{file} isn't a block project, or is damaged."}
+        return 200, {"name": file, "value": value}
+
+    def save_project(
+        self, value: Any, file: Any, name: Any, base: Any = None
+    ) -> tuple[int, dict]:
+        """Writes `value`, a block project. With a `name`, writes a new
+        file of that name and `.blocks` in the arena folder; otherwise the
+        one called `file`, which must still hold `base`, the project the
+        page opened or last saved, unless it's gone. Returns the HTTP
+        status and the answer: the file's `name`, or an `error` saying
+        what went wrong.
+        """
+        if not _is_project(value):
+            return 400, {"error": "The request has no block project."}
+        new = name is not None
+        if not new:
+            stem = file.removesuffix(_PROJECT_SUFFIX) if isinstance(file, str) else ""
+            if f"{stem}{_PROJECT_SUFFIX}" != file:
+                return 400, {"error": "The request names no block project."}
+            name = stem
+        if error := _file_name_error(name, "project"):
+            return 400, {"error": error}
+        path = self.arena_folder / f"{name}{_PROJECT_SUFFIX}"
+        with self._changing:
+            if not new and _project_changed_since(path, base):
+                return 409, {
+                    "error": f"{path.name} has changed since you opened it. To "
+                    "keep your blocks, click Save as."
+                }
+            try:
+                write_file(path, json.dumps(value, indent=1) + "\n", new)
+            except FileExistsError:
+                return 400, {
+                    "error": f"There's already a file called {path.name} in "
+                    f"{path.parent}. Give the project another name."
+                }
+            except OSError as error:
+                return 500, {"error": f"Can't save to {path}: {error.strerror}"}
+        print(f"Saved the blocks to {path}.", flush=True)
+        return 200, {"name": path.name}
+
     def _arena_file(self, file: Any) -> Path | None:
         """Returns the path of the arena file called `file`, if it's one
         of `arena_files`, or `None`.
@@ -691,8 +800,9 @@ class ViewServer(ThreadingHTTPServer):
         self.simulation.use_arena(arena)
 
     def close(self) -> None:
-        """Stops serving, and ends the streams."""
+        """Stops serving, and ends the streams and any block program."""
         self.closed.set()
+        self.block_runner.close()
         if self._thread is not None:
             self.shutdown()
             self._thread.join()
@@ -730,6 +840,43 @@ def _changed_since(path: Path, base: Any) -> bool:
         return True
 
 
+def _is_project(value: Any) -> bool:
+    """Returns whether `value` is a block project's JSON: `version`, 1,
+    and `workspace`, as Blockly saves one. What's in that is for the page
+    to check: the simulator runs none of it.
+    """
+    return (
+        isinstance(value, dict)
+        and value.get("version") == 1
+        and isinstance(value.get("workspace"), dict)
+    )
+
+
+def _read_project(path: Path) -> dict:
+    """Returns the block project in the file at `path`. Raises `OSError`
+    when it can't be read, and `ValueError` when it isn't one.
+    """
+    if path.stat().st_size > _MAX_REQUEST_BYTES:
+        raise ValueError
+    try:
+        value = json.loads(path.read_text(encoding="utf-8-sig"))
+    except RecursionError as error:
+        raise ValueError from error
+    if not _is_project(value):
+        raise ValueError
+    return value
+
+
+def _project_changed_since(path: Path, base: Any) -> bool:
+    """Returns whether the file at `path` no longer holds the project
+    `base`. Not when it's gone.
+    """
+    try:
+        return path.exists() and _read_project(path) != base
+    except (OSError, ValueError):
+        return True
+
+
 def _not_an_arena_file(file: Any, folder: Path) -> str:
     return f"There's no arena file called {file} in {folder}."
 
@@ -745,12 +892,12 @@ def _as_typed(path: Path) -> str:
     return f'"{typed}"' if " " in typed else typed
 
 
-def _file_name_error(name: Any) -> str | None:
-    """Returns what's wrong with `name` for a new arena file, in a
-    student's terms: `None` when nothing is.
+def _file_name_error(name: Any, thing: str) -> str | None:
+    """Returns what's wrong with `name` for a new file for `thing`, such
+    as an "arena", in a student's terms: `None` when nothing is.
     """
     if not isinstance(name, str) or not name:
-        return "Give the arena's file a name."
+        return f"Give the {thing}'s file a name."
     if len(name) > _LONGEST_FILE_NAME:
         return f"A file's name can be at most {_LONGEST_FILE_NAME} letters long."
     if not _FILE_NAME.fullmatch(name):
@@ -759,7 +906,9 @@ def _file_name_error(name: Any) -> str | None:
             "can't start with - or a space, or end with a space."
         )
     if _WINDOWS_DEVICES.fullmatch(name):
-        return f"Windows keeps the name {name} for itself. Give the arena another name."
+        return (
+            f"Windows keeps the name {name} for itself. Give the {thing} another name."
+        )
     return None
 
 
@@ -868,6 +1017,23 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/state":
             self._stream()
             return
+        if path == "/blocks/state":
+            # invariant: edits-from-this-computer
+            if not self._from_this_computer():
+                self._send_json(403, {"error": _ONLY_THIS_COMPUTER})
+                return
+            self._stream_block_program()
+            return
+        if path == "/blocks/projects":
+            if not self._from_this_computer():
+                self._send_json(403, {"error": _ONLY_THIS_COMPUTER})
+                return
+            answer = {
+                "folder": str(self.server.arena_folder),
+                "files": self.server.project_files(),
+            }
+            self._send_json(200, answer)
+            return
         if path == "/arenas":
             if not self._from_this_computer():
                 self._send_json(403, {"error": _ONLY_THIS_COMPUTER})
@@ -906,6 +1072,10 @@ class _Handler(BaseHTTPRequestHandler):
             "/steer",
             "/clamp",
             "/start-again",
+            "/blocks/python",
+            "/blocks/run",
+            "/blocks/stop",
+            "/blocks/open",
         ):
             self.send_error(404)
             return
@@ -953,6 +1123,26 @@ class _Handler(BaseHTTPRequestHandler):
         elif path == "/start-again":
             self.server.simulation.reset()
             self._send_json(200, {})
+        elif path == "/blocks/stop":
+            self.server.block_runner.stop()
+            self._send_json(200, {})
+        elif path in ("/blocks/python", "/blocks/run"):
+            sent = request if isinstance(request, dict) else {}
+            try:
+                python = python_for(
+                    sent.get("script"),
+                    self.server.robot_address,
+                    sent.get("functions", []),
+                )
+            except BlockError as error:
+                # Blocks still being put together are no mistake of the
+                # page's, until it asks to run them.
+                status = 400 if path == "/blocks/run" else 200
+                self._send_json(status, {"error": str(error)})
+                return
+            if path == "/blocks/run":
+                self.server.block_runner.run(python)
+            self._send_json(200, {"python": python})
         elif path == "/arena/check":
             arena, problems = self.server.check(request)
             answer = {
@@ -963,23 +1153,27 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json(200, answer)
         elif not isinstance(request, dict) or "file" not in request:
             self._send_json(400, {"error": "The request names no file."})
+        elif path == "/blocks/open":
+            self._send_json(*self.server.open_project(request["file"]))
         elif path == "/arena/use":
             self._send_json(*self.server.use(request["file"]))
         else:
             self._send_json(*self.server.delete(request["file"]))
 
     def do_PUT(self) -> None:
-        if urlsplit(self.path).path != "/arena":
+        path = urlsplit(self.path).path
+        if path not in ("/arena", "/blocks/project"):
             self.send_error(404)
             return
         request = self._read_edit()
         if request is _REFUSED:
             return
         if not isinstance(request, dict) or "value" not in request:
-            self._send_json(400, {"error": "The request has no arena."})
+            self._send_json(400, {"error": "The request has nothing to save."})
             return
+        save = self.server.save if path == "/arena" else self.server.save_project
         self._send_json(
-            *self.server.save(
+            *save(
                 request["value"],
                 request.get("file"),
                 request.get("name"),
@@ -1025,7 +1219,7 @@ class _Handler(BaseHTTPRequestHandler):
         except ValueError:
             length = -1
         if not 0 <= length <= _MAX_REQUEST_BYTES:
-            self._send_json(413, {"error": "The arena is too large to send."})
+            self._send_json(413, {"error": "That's too large to send."})
             return _REFUSED
         # Read before any refusal: a connection closed with the body
         # unread is reset, and Windows then drops the answer before the
@@ -1161,6 +1355,33 @@ class _Handler(BaseHTTPRequestHandler):
                 server.closed.wait(SEND_INTERVAL_S)
         except OSError:
             pass  # The page has closed, or took nothing for `_WRITE_TIMEOUT_S`.
+
+    def _stream_block_program(self) -> None:
+        server = self.server
+        runner = server.block_runner
+        runner.page_opened()
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(f"retry: {_RETRY_MS}\n\n".encode())
+            changes_sent = None
+            quiet_s = 0.0
+            while not server.closed.is_set():
+                if runner.changes != changes_sent:
+                    changes_sent, message = runner.message()
+                    self._send("program", message)
+                    quiet_s = 0.0
+                elif quiet_s >= _STILL_THERE_S:
+                    self.wfile.write(b":\n\n")
+                    quiet_s = 0.0
+                server.closed.wait(SEND_INTERVAL_S)
+                quiet_s += SEND_INTERVAL_S
+        except OSError:
+            pass  # As in `_stream`.
+        finally:
+            runner.page_closed()
 
     def _send(self, event: str, data: dict) -> None:
         self.wfile.write(f"event: {event}\ndata: {json.dumps(data)}\n\n".encode())

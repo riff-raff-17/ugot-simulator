@@ -57,7 +57,7 @@ const elements = Object.fromEntries(
     'delete-arena', 'delete-arena-check', 'delete-arena-question', 'delete-arena-yes',
     'delete-arena-no', 'arena-status', 'arena-file-buttons', 'keep-position', 'open-garage', 'toggle-panel', 'panel',
     'name-tag', 'robot-model', 'screen', 'sound', 'sound-name', 'sound-left',
-    'start-again', 'star-score', 'show-warnings', 'warnings-heading']
+    'open-blocks', 'start-again', 'star-score', 'show-warnings', 'warnings-heading']
     .map((id) => [id, document.getElementById(id)]),
 );
 const cameraButtons = document.querySelectorAll('[data-camera]');
@@ -131,6 +131,8 @@ function start() {
   elements['open-garage'].addEventListener('click', startGarage);
   elements['start-again'].addEventListener('click', startAgain);
   dropMouseFocus(elements['start-again']);
+  elements['open-blocks'].addEventListener('click', openBlocks);
+  dropMouseFocus(elements['open-blocks']);
   elements['show-warnings'].addEventListener('click', () => {
     setPanelShown(true);
     elements['warnings-heading'].scrollIntoView();
@@ -204,6 +206,15 @@ function leaveGarage() {
   showLookChoices();
 }
 
+// Opens the blocks page (ADR-0050), or goes to it where it's already open:
+// opened again, it would lose the blocks in it.
+function openBlocks() {
+  const page = window.open('', 'ugot-blocks');
+  if (!page) return;
+  if (page.location.href === 'about:blank') page.location.href = new URL('blocks.html', document.baseURI);
+  page.focus();
+}
+
 // Offers View's Name tag while the robot's look has a name, and the
 // garage's button.
 function showLookChoices() {
@@ -225,6 +236,7 @@ function showViewButtons() {
   const editing = Boolean(editor?.editing);
   // invariant: edits-from-this-computer
   elements['start-again'].hidden = !showsArena() || !arenaMessage?.editing.allowed;
+  elements['open-blocks'].hidden = elements['start-again'].hidden;
   elements['open-garage'].hidden = !garage || garage.open || editing;
   showStarScore();
   showWarningCount();

@@ -92,7 +92,9 @@ it's slower than the last release (how to run it is at its top).
 
 Don't edit `src/ugot_simulator/view/three/`: it's three.js copied
 unchanged, and [its README](src/ugot_simulator/view/three/README.md)
-says how to upgrade it. The rest of the view
+says how to upgrade it. Nor `src/ugot_simulator/view/blockly/`, which is
+Blockly's, [likewise](src/ugot_simulator/view/blockly/README.md). The
+rest of the view
 (`src/ugot_simulator/view/`) is plain ES modules served as they are,
 with no npm, bundler or `package.json`
 ([decision 0006](docs/decisions/0006-three-js-in-the-package-no-js-build.md)).

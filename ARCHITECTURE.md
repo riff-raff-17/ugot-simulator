@@ -103,6 +103,13 @@ and, in drive mode, how the robot and its arm move
 apart from its Start again button, which starts the simulation again,
 so it can change without changing the rest of the simulation.
 
+It also serves the blocks page, whose block programs it makes into
+Python and runs, each in a process of its own that connects to the fake
+robot as a student's program does
+([0050](docs/decisions/0050-block-programs-are-made-into-python-by-the-simulator.md)).
+The blocks are drawn with Blockly, copied into the package as three.js
+is.
+
 ## Platforms and SDK versions
 
 - Students run it on macOS and Windows; development also happens on
@@ -137,10 +144,11 @@ so it can change without changing the rest of the simulation.
   [Robot behaviour](docs/robot-behaviour.md)).
 - **edits-from-this-computer**: The view server lists, checks, saves,
   uses or deletes arena files, changes Keep position or the robot's
-  model, touches the screen, drives the robot, or starts the simulation
-  again, only for a request from a page it served, on the computer it
-  runs on. From another computer or another web page, the view only
-  watches.
+  model, touches the screen, drives the robot, starts the simulation
+  again, reads, runs or stops a block program, or lists, opens or saves
+  a block project, only for a request
+  from a page it served, on the computer it runs on. From another
+  computer or another web page, the view only watches.
 - **only-addresses-at-loopback**: While the view server listens at
   this computer's loopback alone, it answers a request only when its
   `Host` is an address or `localhost`, not another name, which a web
@@ -176,7 +184,7 @@ so it can change without changing the rest of the simulation.
   reads and the view's editor saves
   ([0026](docs/decisions/0026-other-computers-can-watch-the-view-alone-within-limits.md)).
 - **Arena folder**: where the view lists, uses, saves and deletes arena
-  files: the `--arena` file's folder, or the folder the simulator was
+  files, and the blocks page keeps its projects: the `--arena` file's folder, or the folder the simulator was
   started in.
 - **Default arena**: the arena the simulator comes with,
   `default_arena`, used unless an arena file is.
