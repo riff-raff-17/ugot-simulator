@@ -1129,7 +1129,7 @@ def test_lively_trails_die_down_once_the_robot_stops(page: Page, served):
         shape,
     )
     lively = {name for name, trail in result.items() if trail["driven"]}
-    assert lively == {"fire", "afterimage", "hex"}
+    assert lively == {"fire", "afterimage", "hex", "coolant"}
     for name, trail in result.items():
         assert all(count > 0 for count in trail["driven"]), name
         assert not any(trail["after"]), name
@@ -1165,10 +1165,12 @@ def test_fire_flickers_unless_less_motion_is_asked_for(page: Page, served, motio
 
 
 @pytest.mark.parametrize("motion", ["no-preference", "reduce"])
-def test_afterimage_and_hex_floor_are_calm_when_less_motion_is_asked_for(
+def test_other_lively_trails_are_calm_when_less_motion_is_asked_for(
     page: Page, served, motion: str
 ):
-    """The ghosts don't crumble, nor the tiles jump as they light."""
+    """The ghosts don't crumble, the tiles don't jump as they light, and the
+    coolant doesn't fly or shrink.
+    """
     _, simulation, *_ = served
     shape = view_server.arena_message(simulation)["robot"]
     page.emulate_media(reduced_motion=motion)
@@ -1196,6 +1198,7 @@ def test_afterimage_and_hex_floor_are_calm_when_less_motion_is_asked_for(
           return {{
             afterimage: differs('afterimage', 'uv', [0.05, 0.8]),
             hex: differs('hex', 'position', [0.02, 0.5]),
+            coolant: differs('coolant', 'position', [0.02, 0.5]),
           }};
         }}""",
         shape,
@@ -4421,12 +4424,14 @@ def test_robot_look_is_kept_after_a_reload(page: Page):
             CLASSIC_LOOK | {"rim": "reactor", "decal": "stripes"},
         ),
         (json.dumps({"rim": "clockwork"}), CLASSIC_LOOK | {"rim": "orrery"}),
+        (json.dumps({"trail": "circuit"}), CLASSIC_LOOK | {"trail": "coolant"}),
     ],
     ids=[
         "unreadable",
         "some-fields-wrong",
         "choices-since-replaced",
         "rim-since-replaced",
+        "trail-since-replaced",
     ],
 )
 def test_kept_look_is_shown_as_near_as_it_can_be(

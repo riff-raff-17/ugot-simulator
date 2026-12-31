@@ -15,10 +15,10 @@ export const TRAILS = {
   rainbow: 'Rainbow',
   paws: 'Paw prints',
   tyres: 'Tyre tracks',
-  circuit: 'Circuit',
   fire: 'Fire',
   afterimage: 'Afterimage',
   hex: 'Hex floor',
+  coolant: 'Coolant leak',
 };
 
 // The most quads a trail's marks have, unless it's given another number,
@@ -186,35 +186,6 @@ const TRAIL_BUILDERS = {
     },
   }),
 
-  // A trace along the robot's way, with branches that end in pads.
-  circuit: (shape, most) => new Ribbon({
-    most,
-    width: 6,
-    repeat: 24,
-    paint(context) {
-      context.strokeStyle = '#7bb39b';
-      context.lineWidth = 0.34;
-      context.lineJoin = 'round';
-      const trace = (...points) => {
-        context.beginPath();
-        for (const [x, y] of points) context.lineTo(x, y);
-        context.stroke();
-      };
-      const pad = (x, y) => {
-        context.beginPath();
-        context.arc(x, y, 0.42, 0, 2 * Math.PI);
-        context.stroke();
-      };
-      trace([3, 0], [3, 24]);
-      trace([3, 2], [1.4, 3.6], [1.4, 8]);
-      pad(1.4, 8.42);
-      trace([3, 9], [4.6, 10.6], [4.6, 15]);
-      pad(4.6, 15.42);
-      trace([3, 16], [1.4, 17.6], [1.4, 20.6]);
-      pad(1.4, 21.02);
-    },
-  }),
-
   // Prints left and right of the robot's way, each pointing as the robot
   // faces, so strafing leaves them sideways on.
   paws(shape, most) {
@@ -244,7 +215,7 @@ const TRAIL_BUILDERS = {
       size: { width, length: width },
       paint(context) {
         const [inset, slant] = [0.7, 0.8 * (width / 2 - 0.7)];
-        context.strokeStyle = '#958b7b';
+        context.strokeStyle = '#7288a8';
         context.lineCap = 'round';
         context.lineWidth = 0.65;
         context.beginPath();
@@ -265,6 +236,8 @@ const TRAIL_BUILDERS = {
   afterimage: (shape, most) => new Afterimage(shape, most),
 
   hex: (shape, most) => new HexFloor(shape, most),
+
+  coolant: (shape, most) => new Coolant(most),
 };
 
 // Quads with one picture, drawn as one mesh: `length` of them, each
@@ -952,6 +925,144 @@ class HexFloor {
   }
 }
 
+// How far the robot goes, in cm, or turns, in radians, from one splash to
+// the next, and from one stain to the next; how long a splash lasts, in
+// seconds; and the most blobs there are at once, drops included.
+const SPLASH_STEP = { cm: 4.4, rad: 0.6 };
+const STAIN_STEP = { cm: 8, rad: 2 };
+const SPLASH_S = 1.8;
+const MOST_BLOBS = 120;
+// The size of a blob's picture, in cm, and how far out the blob in it
+// reaches.
+const BLOB = { width: 8, length: 8 };
+const BLOB_RADIUS = 3.3;
+const BLOB_PX_PER_CM = 11;
+// The coolant's colours: most of it, then the rest.
+const COOLANT = [
+  { rim: '#0b86ad', fill: '#22cdea', ring: '#7fc9d8', stain: '#bfe8ee77' },
+  { rim: '#c4307f', fill: '#ff6fb5', ring: '#e9a4c6', stain: '#f7cfe166' },
+];
+// The shapes of blob and stain, by their `COOLANT` colour.
+const BLOB_SHAPES = [0, 0, 1];
+// Where the picture of blobs has each shape's rim, its inside, and the two
+// as one, and a glint.
+const BLOB_PARTS = { rim: 0, fill: 3, drop: 6, glint: 9, count: 10 };
+
+// Liquid that splashes out under the robot, runs together, shrinks, and
+// dries to ringed stains, which stay.
+class Coolant {
+  constructor(most) {
+    const blobs = (count, paint) => picture(BLOB.width * count, BLOB.length, paint, BLOB_PX_PER_CM);
+    this.laid = new Quads({ map: blobs(BLOB_SHAPES.length, paintStains), most, order: -3 });
+    // A blob is at most a rim, an inside and a glint.
+    this._live = new Quads({ map: blobs(BLOB_PARTS.count, paintBlobs), most: 3 * MOST_BLOBS, order: -2 });
+    this.meshes = [this.laid.mesh, this._live.mesh];
+    this._still = window.matchMedia('(prefers-reduced-motion: reduce)');
+    this._stains = new Paces(STAIN_STEP.cm, STAIN_STEP.rad, (pose) => this._stain(pose));
+    this._splashes = new Paces(SPLASH_STEP.cm, SPLASH_STEP.rad, (pose) => this._splash(pose));
+    this.clear();
+  }
+
+  move(from, to, nowS) {
+    this._nowS = nowS;
+    this._stains.move(from, to);
+    this._splashes.move(from, to);
+  }
+
+  animate(nowS) {
+    // The last blob drying is a change too.
+    const wet = this._blobs.length > 0;
+    this._blobs = this._blobs.filter(({ splashedS, lastsS }) => nowS - splashedS < lastsS);
+    this._live.cut(0);
+    const shown = this._blobs.map((blob) => this._blobAt(blob, (nowS - blob.splashedS) / blob.lastsS));
+    const drops = shown.filter(({ isDrop }) => isDrop);
+    const pools = shown.filter(({ isDrop }) => !isDrop);
+    const add = ({ x, z, turn, radius }, part) => {
+      const side = (radius / BLOB_RADIUS) * BLOB.width;
+      this._live.add(flatCorners(x, z, turn, { width: side, length: side }), frameUvs(part, BLOB_PARTS.count));
+    };
+    for (const drop of drops) add(drop, BLOB_PARTS.drop + drop.shape);
+    // All the rims before the insides, so that pools that touch run
+    // together, and the main colour's before the other's, which floats.
+    for (const pool of pools) add({ ...pool, radius: pool.radius + 0.38 }, BLOB_PARTS.rim + pool.shape);
+    for (const colour of COOLANT.keys()) {
+      for (const pool of pools) {
+        if (BLOB_SHAPES[pool.shape] === colour) add(pool, BLOB_PARTS.fill + pool.shape);
+      }
+    }
+    for (const pool of pools) {
+      if (pool.shape === 0 && pool.radius > 1.6) {
+        add({ ...pool, turn: 0, radius: 0.9 * pool.radius }, BLOB_PARTS.glint);
+      }
+    }
+    return wet;
+  }
+
+  clear() {
+    this._nowS = -Infinity;
+    // Those showing, oldest first: `{ x, z, right, back, radius, turn,
+    // shape, isDrop, splashedS, lastsS }`: where it came from, how far it
+    // flies from there, and the page's time it did.
+    this._blobs = [];
+    // How many stains and splashes there have been.
+    this._stained = 0;
+    this._splashed = 0;
+    for (const quads of [this.laid, this._live]) quads.cut(0);
+    this._stains.clear();
+    this._splashes.clear();
+  }
+
+  dispose() {
+    for (const quads of [this.laid, this._live]) quads.dispose();
+  }
+
+  // Returns `blob` where it is, and as large, `age` of the way through.
+  _blobAt(blob, age) {
+    const still = this._still.matches;
+    const out = still ? 1 : 1 - (1 - Math.min(1, age / 0.22)) ** 3;
+    const dried = Math.max(0, (age - 0.5) / 0.5) ** 1.8;
+    const size = still ? 1 : Math.min(1, 0.25 + age / 0.14) * (1 - dried);
+    return { ...blob, x: blob.x + blob.right * out, z: blob.z + blob.back * out, radius: blob.radius * size };
+  }
+
+  _stain({ x, z }) {
+    const count = this._stained;
+    this._stained += 1;
+    const side = BLOB.width * (0.95 + 0.5 * scatter(count, 11));
+    this.laid.makeRoom(1);
+    this.laid.add(
+      flatCorners(
+        x + 2.4 * scatter(count, 12), z + 2.4 * scatter(count, 13), 2 * Math.PI * scatter(count, 14),
+        { width: side, length: side },
+      ),
+      frameUvs(count % BLOB_SHAPES.length, BLOB_SHAPES.length),
+    );
+  }
+
+  // Lets out a pool, and drops that fly off it.
+  _splash({ x, z }) {
+    const count = this._splashed;
+    this._splashed += 1;
+    if (this._nowS === -Infinity) return;
+    const shape = count % BLOB_SHAPES.length;
+    // `which` makes each of a splash's blobs unlike its others.
+    const add = (which, isDrop, far, radius, lastsS) => {
+      if (this._blobs.length === MOST_BLOBS) this._blobs.shift();
+      const angle = 2 * Math.PI * scatter(count, which);
+      this._blobs.push({
+        x, z, right: far * Math.cos(angle), back: far * Math.sin(angle), radius, shape, isDrop,
+        turn: 2 * Math.PI * scatter(count, which + 40), splashedS: this._nowS, lastsS,
+      });
+    };
+    const large = BLOB_SHAPES[shape] === 0 ? 4.5 : 3.1;
+    add(20, false, 2, large + 1.4 * scatter(count, 21), SPLASH_S);
+    add(22, true, 6.8 + 4 * scatter(count, 23), 1.3 + 0.7 * scatter(count, 24), 0.8 * SPLASH_S);
+    if (count % 2 === 1) {
+      add(25, true, 8 + 4 * scatter(count, 26), 0.8 + 0.4 * scatter(count, 27), 0.6 * SPLASH_S);
+    }
+  }
+}
+
 // Returns the tiles whose middles are within `half.across` and
 // `half.along` of a robot at `pose`, by a key each tile keeps:
 // `{ x, z, seed }`, its middle, and a number for `scatter`.
@@ -1223,4 +1334,70 @@ function paintFlares(context) {
       context.globalCompositeOperation = 'source-over';
     }
   });
+}
+
+// Traces a lumpy blob, about `radius` out, in the `which`th of the pictures
+// side by side. `shape` is its place in `BLOB_SHAPES`.
+function traceBlob(context, which, radius, shape) {
+  context.beginPath();
+  const points = 48;
+  const seed = 2 * shape + 1;
+  for (let i = 0; i < points; i++) {
+    const angle = (i / points) * 2 * Math.PI;
+    const reach = radius * (1 + 0.13 * Math.sin(3 * angle + seed) + 0.08 * Math.sin(5 * angle + 2.3 * seed));
+    context.lineTo((which + 0.5) * BLOB.width + reach * Math.cos(angle), BLOB.length / 2 + reach * Math.sin(angle));
+  }
+  context.closePath();
+}
+
+// Fills a circle `radius` wide each way, `far` out at `angle` from the
+// middle of the `which`th of the pictures side by side.
+function fillSpot(context, which, angle, far, radius) {
+  context.beginPath();
+  context.arc(
+    (which + 0.5) * BLOB.width + far * Math.cos(angle), BLOB.length / 2 + far * Math.sin(angle),
+    radius, 0, 2 * Math.PI,
+  );
+  context.fill();
+}
+
+// A ringed stain of each of `BLOB_SHAPES`, with spots round it.
+function paintStains(context) {
+  BLOB_SHAPES.forEach((colour, shape) => {
+    const { ring, stain } = COOLANT[colour];
+    traceBlob(context, shape, 2.55, shape);
+    context.fillStyle = stain;
+    context.fill();
+    context.strokeStyle = ring;
+    context.lineWidth = 0.42;
+    context.stroke();
+    context.fillStyle = ring;
+    fillSpot(context, shape, 0.6 + shape, 3.45, 0.32);
+    fillSpot(context, shape, 2.9 + 2 * shape, 3.5, 0.24);
+    fillSpot(context, shape, 4.4 + shape, 3.35, 0.38);
+  });
+}
+
+// `BLOB_PARTS`' pictures side by side.
+function paintBlobs(context) {
+  const fill = (which, radius, shape, colour) => {
+    traceBlob(context, which, radius, shape);
+    context.fillStyle = colour;
+    context.fill();
+  };
+  BLOB_SHAPES.forEach((colour, shape) => {
+    const { rim, fill: inside } = COOLANT[colour];
+    fill(BLOB_PARTS.rim + shape, BLOB_RADIUS, shape, rim);
+    fill(BLOB_PARTS.fill + shape, BLOB_RADIUS, shape, inside);
+    fill(BLOB_PARTS.drop + shape, BLOB_RADIUS, shape, rim);
+    fill(BLOB_PARTS.drop + shape, 0.72 * BLOB_RADIUS, shape, inside);
+  });
+  context.strokeStyle = '#ffffff';
+  context.fillStyle = '#ffffff';
+  context.lineCap = 'round';
+  context.lineWidth = 0.6;
+  context.beginPath();
+  context.arc((BLOB_PARTS.glint + 0.5) * BLOB.width, BLOB.length / 2, 2.35, 1.08 * Math.PI, 1.45 * Math.PI);
+  context.stroke();
+  fillSpot(context, BLOB_PARTS.glint, 1.6 * Math.PI, 2.35, 0.32);
 }
