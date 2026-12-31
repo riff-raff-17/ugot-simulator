@@ -14,10 +14,12 @@ from ugot_simulator.arena import (
     CUBE_CM,
     MAX_STAR_CM,
     Arena,
+    Card,
     Obstacle,
     Pose,
     Prop,
     Star,
+    Tag,
 )
 from ugot_simulator.simulation import (
     ARM_UPRIGHT,
@@ -471,7 +473,7 @@ def test_reset_stands_the_arm_up_again():
     assert simulation.snapshot().arm_deg == ARM_UPRIGHT
 
 
-# Its clamp (ADR-0034). `REACHING` puts the jaws straight ahead, near the
+# Its clamp (ADR-0049). `REACHING` puts the jaws straight ahead, near the
 # floor and past the robot's outline.
 
 REACHING = (0, -35, -35)
@@ -1033,6 +1035,210 @@ def test_a_wait_for_a_move_in_drive_mode_returns_on_a_real_clock():
     move = simulation.start_move(mecanum.motion(0, 10, 0), 0.2)
     assert simulation.wait(move, 5)
     assert 0.15 < time.monotonic() - started_s < 4
+
+
+# What's in the arm's way (ADR-0048), which only the Engineer has.
+
+LOW_BOX = Obstacle(100, 130, 30, 20, 12)
+TALL_BOX = replace(LOW_BOX, height_cm=30)
+# Its whole path's bottom, in drive mode.
+LOWERED = mecanum.ARM_STEERING.path_deg[-1]
+
+
+def engineer_in(arena: Arena) -> tuple[Simulation, Clock]:
+    clock = Clock()
+    return mecanum.simulation(arena, clock, mecanum.ARM_MODEL), clock
+
+
+def turned(simulation: Simulation, clock: Clock, joint_deg, over_s: float = 1):
+    """Returns the state once the joints have had time to turn."""
+    simulation.turn_joints_to(joint_deg, over_s)
+    clock.now_s += over_s
+    return simulation.snapshot()
+
+
+@pytest.mark.parametrize("over_s", [1, 0])
+def test_arm_lowered_onto_a_box_stops_on_it_until_turned_again(over_s):
+    simulation, clock = engineer_in(replace(empty_arena(), obstacles=(LOW_BOX,)))
+    assert turned(simulation, clock, {1: 0}).arm_against is None
+    stopped = turned(simulation, clock, {1: -80}, over_s)
+    assert stopped.arm_against == "box"
+    assert -80 < stopped.arm_deg.joint2 < -5
+
+    # With its way clear, it stays, as a program that isn't told expects.
+    simulation.drive(mecanum.motion(0, -20, 0))
+    clock.now_s += 2
+    simulation.stop()
+    away = simulation.snapshot()
+    assert (away.arm_deg, away.arm_against) == (stopped.arm_deg, None)
+    assert turned(simulation, clock, {1: -80}).arm_deg.joint2 == -80
+
+
+def test_joint_1_turns_on_when_joints_2_and_3_are_stopped():
+    simulation, clock = engineer_in(replace(empty_arena(), obstacles=(LOW_BOX,)))
+    turned(simulation, clock, {1: 0})
+    arm_deg = turned(simulation, clock, {0: 10, 1: -80}).arm_deg
+    assert arm_deg.joint1 == 10
+    assert arm_deg.joint2 > -80
+
+
+def test_fast_arm_doesnt_pass_through_a_card():
+    card = Card(125, 105, 90, Tag(0, 30))
+    simulation, clock = engineer_in(replace(empty_arena(), cards=(card,)))
+    turned(simulation, clock, {0: 80, 1: 0})
+    # In one go, as when the ticker is held up.
+    stopped = turned(simulation, clock, {0: -90}, 0.05)
+    assert stopped.arm_against == "card"
+    assert -90 < stopped.arm_deg.joint1 < 0
+
+
+def test_robot_stops_where_its_arm_meets_a_box_but_goes_on_under_a_raised_one():
+    for box, arm_deg, against in (
+        (TALL_BOX, {1: 0}, "box"),
+        (LOW_BOX, {1: 0}, None),
+        (TALL_BOX, {}, None),
+    ):
+        simulation, clock = engineer_in(replace(empty_arena(), obstacles=(box,)))
+        turned(simulation, clock, {1: 90} | arm_deg, 0.01)
+        simulation.drive(mecanum.motion(0, -20, 0))
+        clock.now_s += 1.5
+        turned(simulation, clock, {1: 90} | arm_deg)
+        simulation.drive(mecanum.motion(0, 20, 0))
+        clock.now_s += 5
+        snapshot = simulation.snapshot()
+        assert snapshot.blocked
+        assert snapshot.arm_against == against
+        front_cm = snapshot.pose.y_cm + HALF_LENGTH_CM
+        box_cm = box.y_cm - box.depth_cm / 2
+        assert (front_cm < box_cm - 10) == (against is not None)
+
+
+def test_robot_without_an_arm_isnt_stopped_by_it():
+    simulation, clock = simulation_in(replace(empty_arena(), obstacles=(TALL_BOX,)))
+    snapshot = turned(simulation, clock, {1: 0})
+    assert (snapshot.arm_deg.joint2, snapshot.arm_against) == (0, None)
+
+
+@pytest.mark.parametrize(
+    "right_cm, opened, against",
+    [(0, False, "cube"), (0, True, None), (2, True, None), (4, True, "cube")],
+)
+def test_arm_goes_down_round_a_prop_only_open_and_lined_up(right_cm, opened, against):
+    arena = with_props(prop_at_jaws(right_cm=right_cm))
+    simulation, clock = engineer_in(arena)
+    # Without waiting for it to have opened.
+    simulation.move_clamp(close=not opened)
+    snapshot = turned(simulation, clock, dict(enumerate(REACHING)), 0.2)
+    assert snapshot.arm_against == against
+    assert (snapshot.arm_deg == REACHING) == (against is None)
+
+
+def test_robot_strafing_stops_with_a_finger_against_a_prop():
+    simulation, clock = engineer_in(with_props(prop_at_jaws("ball", 10, 4)))
+    simulation.move_clamp(close=False)
+    turned(simulation, clock, dict(enumerate(REACHING)))
+    simulation.drive(mecanum.motion(10, 0, 0))
+    clock.now_s += 2
+    snapshot = simulation.snapshot()
+    assert snapshot.arm_against == "ball"
+    # The jaw, then half the ball, short of it.
+    most_cm = 110 - mecanum.ARM.clamp_open_cm / 2 - 2
+    assert most_cm - 1 < snapshot.pose.x_cm < most_cm
+
+
+def test_clamp_takes_hold_of_a_prop_its_fingertips_close_on():
+    prop = replace(prop_at_jaws(), y_cm=prop_at_jaws().y_cm + 3)
+    for start, held in ((engineer_in, 0), (simulation_in, None)):
+        simulation, clock = start(with_props(prop))
+        simulation.move_clamp(close=False)
+        turned(simulation, clock, dict(enumerate(REACHING)))
+        close_clamp(simulation, clock)
+        assert simulation.snapshot().held_prop == held
+
+
+def holding(prop: Prop, **things) -> tuple[Simulation, Clock]:
+    """Returns the Engineer holding `prop`, picked up at `REACHING`."""
+    simulation, clock = engineer_in(replace(with_props(prop), **things))
+    simulation.move_clamp(close=False)
+    turned(simulation, clock, dict(enumerate(REACHING)))
+    close_clamp(simulation, clock)
+    assert simulation.snapshot().held_prop == 0
+    return simulation, clock
+
+
+def test_held_prop_is_stopped_by_a_box_and_put_down_in_front_of_it():
+    far = replace(TALL_BOX, y_cm=160)
+    simulation, clock = holding(prop_at_jaws(), obstacles=(far,))
+    turned(simulation, clock, {1: 45, 2: -45})
+    simulation.drive(mecanum.motion(0, 20, 0))
+    clock.now_s += 5
+    snapshot = simulation.snapshot()
+    assert snapshot.arm_against == "box"
+    simulation.stop()
+    ahead_cm = mecanum.ARM.jaws_cm(snapshot.arm_deg)[1]
+    side_cm = 160 - TALL_BOX.depth_cm / 2 - 2.5
+    assert snapshot.pose.y_cm + ahead_cm == pytest.approx(side_cm, abs=0.01)
+    simulation.move_clamp(close=False)
+    [moved] = simulation.snapshot().moved_props
+    assert moved.y_cm == pytest.approx(side_cm, abs=0.01)
+
+
+def test_prop_picked_up_against_a_wall_goes_no_further_in_but_comes_away():
+    """Tilted as the clamp is, it's in the wall as soon as it's held."""
+    ahead_cm = prop_at_jaws().y_cm - CENTRE.y_cm
+    start = Pose(100, 200 - 2.5 - ahead_cm, 0)
+    prop = Prop("cube", "red", 100, 197.5, 5)
+    # A wall low enough for the arm to come down beside it.
+    simulation, clock = holding(prop, start=start, wall_height_cm=5.1)
+    simulation.drive(mecanum.motion(0, 10, 0))
+    clock.now_s += 1
+    snapshot = simulation.snapshot()
+    assert snapshot.arm_against == "wall"
+    assert snapshot.pose.y_cm == pytest.approx(start.y_cm, abs=0.01)
+    simulation.drive(mecanum.motion(0, -10, 0))
+    clock.now_s += 1
+    assert simulation.snapshot().pose.y_cm == pytest.approx(snapshot.pose.y_cm - 10)
+
+
+def test_arm_rises_from_a_prop_just_put_down_beside_the_robot():
+    """Square to the walls, not to the clamp, so the fingers are in it."""
+    simulation, clock = holding(prop_at_jaws())
+    turned(simulation, clock, {0: 60})
+    simulation.move_clamp(close=False)
+    clock.now_s += 1
+    assert simulation.snapshot().held_prop is None
+    assert turned(simulation, clock, {1: 45, 2: -45}).arm_deg == (60, 45, -45)
+
+
+def test_clamp_opening_against_something_waits_for_room():
+    ahead_cm = mecanum.ARM.jaws_cm(REACHING)[1]
+    beside = Obstacle(107, 100 + ahead_cm, 10, 4, 30)
+    simulation, clock = engineer_in(replace(empty_arena(), obstacles=(beside,)))
+    turned(simulation, clock, dict(enumerate(REACHING)))
+    simulation.move_clamp(close=False)
+    clock.now_s += 1
+    assert 0 < simulation.snapshot().clamp_cm < mecanum.ARM.clamp_open_cm
+    simulation.drive(mecanum.motion(-10, 0, 0))
+    clock.now_s += 1
+    assert simulation.snapshot().clamp_cm == mecanum.ARM.clamp_open_cm
+
+
+def test_steered_arm_goes_on_once_its_way_is_clear_with_the_key_still_held():
+    simulation, clock = engineer_in(replace(empty_arena(), obstacles=(LOW_BOX,)))
+    simulation.set_drive_mode(True)
+
+    def steer(forward_cm_s: float, for_s: float) -> None:
+        # As often as the page does.
+        for _ in range(round(for_s / 0.15)):
+            motion = mecanum.motion(0, forward_cm_s, 0)
+            simulation.steer(motion, 0.5, arm_up_deg_s=-ARM_DEG_S)
+            clock.now_s += 0.15
+
+    steer(0, 6)
+    assert simulation.snapshot().arm_against == "box"
+    assert simulation.snapshot().arm_deg[1:] != LOWERED
+    steer(-20, 6)
+    assert simulation.snapshot().arm_deg[1:] == LOWERED
 
 
 def with_stars(*stars: Star, start: Pose = CENTRE) -> Arena:

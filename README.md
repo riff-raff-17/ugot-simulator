@@ -108,7 +108,8 @@ The Engineer also has:
 
 - **Its arm:** its three joints, turned by angle, by position
   (`mechanical_move_axis`) or as servos, its reset, and its clamp, which
-  picks up balls and cubes, carries them and puts them down.
+  picks up balls and cubes, carries them and puts them down. What's in
+  the arena stops the arm, and nothing it touches moves.
 
 It drives in an arena with walls, boxes, coloured balls and cubes, a
 track to follow, and cards with AprilTags, drawn faces, drawn hands,

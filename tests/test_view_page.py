@@ -45,6 +45,7 @@ from ugot_simulator.arena import (
     Face,
     Hand,
     Junction,
+    Obstacle,
     Pose,
     Prop,
     Star,
@@ -57,7 +58,8 @@ from ugot_simulator.arena_file import (
     default_arena_json,
     load_arena,
 )
-from ugot_simulator.simulation import STOPPED, Motion, Simulation, Snapshot
+from ugot_simulator.arm_contact import ArmSolid
+from ugot_simulator.simulation import STOPPED, Arm, Motion, Simulation, Snapshot
 
 # Drawing in software takes all the CPU there is, so beside other tests
 # these would gain nothing, and would delay tests that run in real time.
@@ -1324,6 +1326,25 @@ def test_panel_says_when_the_robot_is_blocked(page: Page, served):
     clock.now_s += 5
     assert simulation.snapshot().blocked
     expect(page.locator("#blocked")).to_be_visible()
+
+
+@pytest.mark.parametrize("served", ["engineer"], indirect=True)
+def test_panel_says_what_the_arm_is_against(page: Page, served):
+    _, simulation, clock, _ = served
+    box = Obstacle(100, 130, 30, 20, 12)
+    simulation.use_arena(Arena(200, 200, 15, (box,), Pose(100, 100, 0)))
+    simulation.turn_joints_to({1: -80}, 1)
+    clock.now_s += 1
+    blocked = page.locator("#blocked")
+    expect(blocked).to_have_text("The arm is against a box")
+    expect(blocked).to_be_visible()
+
+    simulation.turn_joints_to({1: 90}, 1)
+    clock.now_s += 1
+    expect(blocked).to_be_hidden()
+    simulation.drive(mecanum.motion(0, 50, 0))
+    clock.now_s += 5
+    expect(blocked).to_have_text("Pushing against a wall, a box, a ball or a cube")
 
 
 def test_warnings_are_listed_until_a_program_starts(page: Page, served):
@@ -3825,6 +3846,66 @@ def test_jaws_are_drawn_where_the_simulation_has_them(page: Page, served, arm_de
     jaws = page.evaluate(_JAWS, [shape, arm_deg, 5])
     assert jaws["at"] == pytest.approx(mecanum.ARM.jaws_cm(arm_deg), abs=1e-3)
     assert jaws["apart"] == pytest.approx(5, abs=1e-3)
+
+
+# Resolves to the corners of what's drawn of the arm from its shoulder on, for
+# the robot of `shape`, the `arena` event's `robot`, with its arm's joints
+# at `armDeg` and its clamp at `openCm`: `[right, ahead, up]` of its centre.
+_ARM_CORNERS = """async ([shape, armDeg, openCm]) => {
+  const THREE = await import('three');
+  const { Robot } = await import('./robot.js');
+  const robot = new Robot(shape);
+  robot.setArmAngles(armDeg);
+  robot.setClamp(openCm);
+  robot.object.updateMatrixWorld(true);
+  const corners = [];
+  const corner = new THREE.Vector3();
+  // The jaws' parent turns about the elbow, and its parent the shoulder.
+  robot.jaws.parent.parent.traverse((part) => {
+    if (!part.isMesh) return;
+    const { position } = part.geometry.attributes;
+    for (let i = 0; i < position.count; i++) {
+      corner.fromBufferAttribute(position, i).applyMatrix4(part.matrixWorld);
+      corners.push([corner.x, -corner.z, corner.y]);
+    }
+  });
+  robot.dispose();
+  return corners;
+}"""
+
+
+@pytest.mark.parametrize("served", ["engineer"], indirect=True)
+@pytest.mark.parametrize("open_cm", [0, 5, mecanum.ARM.clamp_open_cm])
+def test_arm_is_drawn_as_the_solid_parts_things_block(page: Page, served, open_cm):
+    """`mecanum.ARM_PARTS` has robot-arm.js's sizes (ADR-0048)."""
+    _, simulation, *_ = served
+    shape = view_server.arena_message(simulation)["robot"]
+    arm_deg = Arm(30, -20, -30)
+    corners = page.evaluate(_ARM_CORNERS, [shape, arm_deg, open_cm])
+    # Before a heading of 0, right is the arena's x, and ahead its y.
+    boxes = ArmSolid(mecanum.ARM, mecanum.ARM_PARTS).boxes(
+        Pose(0, 0, 0), arm_deg, open_cm
+    )
+
+    def past_cm(corner: list[float], box) -> list[float]:
+        """Returns how far past each pair of `box`'s sides `corner` is."""
+        offset = [a - b for a, b in zip(corner, box.middle, strict=True)]
+        return [
+            abs(sum(a * b for a, b in zip(offset, axis, strict=True))) - half
+            for axis, half in zip(box.axes, box.half, strict=True)
+        ]
+
+    half_length_cm, half_width_cm = (cm / 2 for cm in mecanum.OUTLINE_CM)
+    filled = [[-math.inf] * 3 for _ in boxes]
+    for corner in corners:
+        pasts = [past_cm(corner, box) for box in boxes]
+        inside = [i for i, past in enumerate(pasts) if max(past) < 0.15]
+        over_robot = abs(corner[0]) < half_width_cm and abs(corner[1]) < half_length_cm
+        assert inside or over_robot, corner
+        for i in inside:
+            filled[i] = [max(a, b) for a, b in zip(filled[i], pasts[i], strict=True)]
+    # And no box is much bigger than what's drawn in it.
+    assert all(min(sides) > -0.15 for sides in filled), filled
 
 
 # Resolves to whether, with the clamp at `openCm`, each jaw of the robot of

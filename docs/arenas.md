@@ -103,6 +103,9 @@ A ball or a cube, which colour recognition sees:
 diameter or a cube's side, can be left out: a ball is 4 cm, and a cube
 5 cm, as the robot was tested with.
 
+For the Engineer to pick one up by driving up to it and lowering its arm,
+leave about 6 cm between it and a wall or box behind it.
+
 ### Tracks
 
 Black tape on the floor, which line following follows: straight pieces

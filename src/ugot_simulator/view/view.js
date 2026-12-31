@@ -396,7 +396,7 @@ async function changeKeepPosition() {
 }
 
 // Has the simulator build the robot as the model the Model list now
-// says, where it is (ADR-0033). Every page's list follows the `model`
+// says, where it is (ADR-0048). Every page's list follows the `model`
 // event; this one's goes back if the change fails.
 async function changeModel() {
   const list = elements['robot-model'];
@@ -758,7 +758,10 @@ function showInPanel(state) {
   } else {
     elements['move-left'].textContent = moving ? 'Keeps going until the next command.' : '';
   }
-  elements.blocked.hidden = !state.blocked;
+  elements.blocked.hidden = !state.blocked && state.arm_against === null;
+  elements.blocked.textContent = state.arm_against === null
+    ? 'Pushing against a wall, a box, a ball or a cube'
+    : `The arm is against a ${state.arm_against}`;
   elements.time.textContent = `${format(state.time_s)} s`;
   elements.position.textContent = `x ${format(pose.x_cm)} cm, y ${format(pose.y_cm)} cm`;
   // Shown from -180° to 180°, positive turned left.

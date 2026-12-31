@@ -964,14 +964,19 @@ SAME_CM = 1e-6
 def numbered(kind: str, index: int) -> str:
     """Returns the name of the thing at `index`, from 0, in a list of
     things of `kind`, as the view's editor titles it: "Card 1" for 0. An
-    obstacle's kind there is "wall" or "box" (`WALL_THICKNESS_CM`).
+    obstacle's kind there is its `obstacle_kind`.
     """
     return f"{kind.capitalize()} {index + 1}"
 
 
-def _obstacle_name(index: int, obstacle: Obstacle) -> str:
+def obstacle_kind(obstacle: Obstacle) -> str:
+    """Returns "wall" or "box" (`WALL_THICKNESS_CM`)."""
     thick = WALL_THICKNESS_CM in (obstacle.width_cm, obstacle.depth_cm)
-    return numbered("wall" if thick else "box", index)
+    return "wall" if thick else "box"
+
+
+def _obstacle_name(index: int, obstacle: Obstacle) -> str:
+    return numbered(obstacle_kind(obstacle), index)
 
 
 def _inside(

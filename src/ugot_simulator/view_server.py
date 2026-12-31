@@ -5,7 +5,7 @@ simulation's state to the page as server-sent events (ADR-0026).
 `Simulation.arena`, and changes only its arena, when a page saves one,
 or uses or deletes an arena file (ADR-0026), whether a program
 starting leaves the robot where it is (`keep_position`, ADR-0021), the
-robot's model (ADR-0033), the screen, when a page touches it
+robot's model (ADR-0048), the screen, when a page touches it
 (`Controller.touch`, ADR-0035), and, in drive mode, how the robot moves
 (ADR-0047), apart from starting it again when a page asks
 (`Simulation.reset`).

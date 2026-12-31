@@ -12,7 +12,8 @@ Stepping on the tick alone would end moves up to a tick late, with
 distances that depend on thread scheduling.
 
 Motion is ideal (ADR-0003): walls, obstacles, props and cards cut
-short the part of a step that would go into them.
+short the part of a step that would go into them, or take the arm into
+them (ADR-0048).
 
 What wheel commands (`turn_wheels`, `turn_wheels_to`) and `stop` do
 to the wheels depends on what set them last, as on the robot
@@ -35,7 +36,15 @@ from enum import Enum, auto
 from itertools import pairwise
 from typing import NamedTuple
 
-from ugot_simulator.arena import Arena, Beam, DistanceReading, Pose, robot_overlaps
+from ugot_simulator.arena import (
+    SAME_CM,
+    Arena,
+    Beam,
+    DistanceReading,
+    Pose,
+    robot_overlaps,
+)
+from ugot_simulator.arm_contact import ArmSolid, Thing, things_in
 
 # The farthest from 0 a wheel stops when turned to 180 or -180, in degrees:
 # a hair short, as the robot's motors do (docs/robot-behaviour.md › Motors).
@@ -46,9 +55,9 @@ _MOST_WHEEL_DEG = 180 - 1e-6
 # How often the ticker brings the state up to date, in seconds.
 TICK_S = 0.02
 
-# The most time a step of the clamp closing takes, in seconds, so it
-# takes hold of what's between its jaws as they reach it, however the
-# arm and the robot move meanwhile.
+# The most time a step of the clamp opening or closing takes, in seconds,
+# so it takes hold of what's between its jaws as they reach it, however
+# the arm and the robot move meanwhile, and can't pass through a thing.
 MAX_CLAMP_STEP_S = 0.02
 
 # Where a prop let go of with no room under it lands: the nearest place
@@ -61,6 +70,11 @@ _LANDINGS_PER_CIRCLE = 24
 # a thin obstacle or turn through a corner in one step.
 MAX_STEP_CM = 1.0
 MAX_STEP_DEG = 2.0
+# The most a step moves any part of the arm, so it can't pass through a
+# thing: less than a finger and a card, the thinnest, are thick together.
+# And how far from what turns it, a joint or the robot, a part can be.
+_MAX_ARM_STEP_CM = 0.9
+_ARM_REACH_CM = 35.0
 
 DEG_S_PER_RPM = 360 / 60
 
@@ -95,7 +109,7 @@ class Arm(NamedTuple):
 
 
 # The arm's angles when the simulation starts, in degrees: standing
-# straight up, facing forward (ADR-0033).
+# straight up, facing forward (ADR-0048).
 ARM_UPRIGHT = Arm(0.0, 90.0, 0.0)
 
 
@@ -309,8 +323,12 @@ class Snapshot:
     # Seconds until the move in progress ends, or `None` when the motion
     # keeps going until another command, or is `Simulation.steer`'s.
     move_left_s: float | None
-    # A wall, obstacle, prop or card cut short the last step of motion.
+    # A wall, obstacle, prop or card cut short the last step of motion,
+    # by meeting the robot or its arm.
     blocked: bool
+    # What cut short the arm's last turn, or the robot's motion by meeting
+    # its arm, as `Thing.kind`, or `None`: until either next moves freely.
+    arm_against: str | None
     # How far each wheel has turned over `time_s`, in degrees, positive
     # rolling the robot forward, as `Motion.wheel_rpm`.
     wheel_deg: Wheels
@@ -358,6 +376,11 @@ class Simulation:
     too, but when its blocked moves end follows no rule we know
     (docs/robot-behaviour.md › Moving), so ideal motion (ADR-0003)
     keeps the time the move would take unblocked.
+
+    A turn of the arm's joints that would take the arm, or what its clamp
+    holds, into one of them ends there instead (ADR-0048). One the arm is
+    already in, as a prop it has just taken hold of can be, stops only
+    what would take it deeper.
     """
 
     def __init__(
@@ -370,6 +393,8 @@ class Simulation:
         model: str = "mecanum",
         arm: ArmShape | None = None,
         arm_steering: ArmSteering | None = None,
+        arm_solid: ArmSolid | None = None,
+        arm_model: str | None = None,
     ) -> None:
         """`outline_cm` is the robot's length and width. `kinematics`
         gives the motion the wheels drive when they're turned one by one.
@@ -380,6 +405,8 @@ class Simulation:
         the arm it has as a model with one; without it, `move_clamp` and
         `switch_clamp` mustn't be called. `arm_steering` is how `steer`
         moves that arm; without it, `steer` mustn't be asked to.
+        `arm_solid` is that arm as what's in the arena blocks it, while the
+        robot is built as `arm_model`; as any other, nothing does.
 
         Raises `ValueError` when `blocks_start`.
         """
@@ -392,6 +419,12 @@ class Simulation:
         self.model = model
         self._arm = arm
         self._arm_steering = arm_steering
+        self._arm_solid = arm_solid
+        self._arm_model = arm_model
+        # Called, unless it's `None`, when a program's turn of the arm is cut
+        # short, with the `Thing.kind` of what did it. Has the lock, so it
+        # mustn't call the simulation.
+        self.on_arm_stopped: Callable[[str], None] | None = None
         self._kinematics = kinematics
         self._clock = clock
         self._distance_sensor = distance_sensor
@@ -444,10 +477,15 @@ class Simulation:
         self._joint_turns = [
             _JointTurn(deg, deg, self._start_s, self._start_s) for deg in ARM_UPRIGHT
         ]
-        # Whether the clamp is closed or closing, and how far apart its jaws
-        # are.
+        # Where they are at `_time_s`.
+        self._arm_deg = ARM_UPRIGHT
+        # As in `Snapshot`.
+        self._arm_against: str | None = None
+        # Whether the clamp is closed or closing, how far apart its jaws
+        # are, and how far they were when it last started closing.
         self._clamp_closes = True
         self._clamp_cm = 0.0
+        self._closing_from_cm = 0.0
         # Every prop, where it last stood, and the index of the one in the
         # clamp.
         self._props = list(self.arena.props)
@@ -455,6 +493,7 @@ class Simulation:
         # The arena as `arena_and_pose` returns it. Each change replaces it
         # whole.
         self._arena_now = self.arena
+        self._things = things_in(self._arena_now)
         # As in `Snapshot`, but the second is the clock's time.
         self._collected_stars: list[int] = []
         self._stars_done_s: float | None = None
@@ -507,7 +546,7 @@ class Simulation:
 
     def use_model(self, model: str) -> None:
         """Builds the robot as `model`, as `getDeviceModel` names it, where
-        it is (ADR-0033). Lets go of a prop in the clamp, as the new model
+        it is (ADR-0048). Lets go of a prop in the clamp, as the new model
         may have none, and leaves the clamp closed.
         """
         with self._changed:
@@ -520,6 +559,7 @@ class Simulation:
             self._clamp_closes = True
             if self._held is None:
                 self._clamp_cm = 0.0
+            self._arm_against = None
             self.model = model
 
     def set_drive_mode(self, on: bool) -> None:
@@ -681,8 +721,9 @@ class Simulation:
     def turn_joints_to(self, joint_deg: dict[int, float], duration_s: float) -> None:
         """Turns each joint of the arm in `joint_deg`, by its index in
         `Arm`, from where it is to its angle, steadily, over
-        `duration_s`. The other joints carry on as they were, and so does
-        the chassis. Does nothing in drive mode.
+        `duration_s`, or until something is in the arm's way. The other
+        joints carry on as they were, and so does the chassis. Does nothing
+        in drive mode.
         """
         with self._changed:
             if self.drive_mode:
@@ -705,8 +746,8 @@ class Simulation:
         """Closes or opens the clamp, over up to `ArmShape.clamp_s`, as the
         arm and the robot carry on. Closing, it takes hold of a prop that
         the point where its jaws meet is inside, once they reach the
-        prop's sides; opening, it lets go at once, and the prop stands on
-        the floor under it, or at the nearest place with room (ADR-0034).
+        prop's sides, or that the clamp then touches; opening, it lets go at once, and the prop stands on
+        the floor under it, or at the nearest place with room (ADR-0049).
         With no room anywhere, it stays closed on the prop. Does nothing in
         drive mode.
         """
@@ -772,11 +813,12 @@ class Simulation:
                     None if self._timed is None else self._timed[1] - self._time_s
                 ),
                 blocked=self._blocked,
+                arm_against=self._arm_against,
                 wheel_deg=Wheels(*self._wheel_deg),
                 distance_cm=None if reading is None else reading.distance_cm,
                 beam_half_deg=None if reading is None else reading.half_deg,
                 turn_deg_s=self._turn_deg_s(),
-                arm_deg=self._arm_deg(),
+                arm_deg=self._arm_deg,
                 clamp_cm=self._clamp_cm,
                 held_prop=self._held,
                 moved_props=tuple(
@@ -859,14 +901,14 @@ class Simulation:
                     *(end_s for end_s, _ in self._wheel_turns.values()),
                     *(
                         (self._time_s + MAX_CLAMP_STEP_S,)
-                        if self._clamp_closing()
+                        if self._clamp_moving()
                         else ()
                     ),
                 ]
             )
             duration_s = end_s - self._time_s
             heading_deg = self._pose.heading_deg
-            self._move_for(duration_s)
+            self._move_until(end_s)
             turned_deg = self._pose.heading_deg - heading_deg
             self._turned = (self._motion, turned_deg / duration_s)
             for wheel, rpm in enumerate(self._motion.wheel_rpm):
@@ -874,21 +916,143 @@ class Simulation:
             self._time_s = end_s
             self._step_clamp(duration_s)
 
-    def _arm_deg(self) -> Arm:
-        return Arm(*(turn.deg_at(self._time_s) for turn in self._joint_turns))
-
     def _turn_joints_to(self, joint_deg: dict[int, float], duration_s: float) -> None:
         for joint, to_deg in joint_deg.items():
             self._joint_turns[joint] = _JointTurn(
-                self._joint_turns[joint].deg_at(self._time_s),
+                self._arm_deg[joint],
                 to_deg,
                 self._time_s,
                 self._time_s + duration_s,
             )
+        if duration_s == 0:
+            self._turn_arm_at_once()
+
+    def _turn_arm_at_once(self) -> None:
+        """Turns the arm to where `_joint_turns` have it at `_time_s`, by
+        steps, so what's in its way stops it.
+        """
+
+        def left_deg() -> list[float]:
+            # 0 for a joint a step has stopped.
+            return [
+                turn.deg_at(self._time_s) - at_deg
+                for turn, at_deg in zip(self._joint_turns, self._arm_deg, strict=True)
+            ]
+
+        for left in range(self._arm_steps(sum(map(abs, left_deg()))), 0, -1):
+            turns_deg = left_deg()
+            if not any(turns_deg):
+                return
+            self._arm_against = self._turn_arm(
+                Arm(
+                    *(
+                        at_deg + turn_deg / left
+                        for at_deg, turn_deg in zip(
+                            self._arm_deg, turns_deg, strict=True
+                        )
+                    )
+                )
+            )
+
+    def _arm_steps(self, turn_deg: float, move_cm: float = 0.0) -> int:
+        """Returns how many steps to take the arm through `turn_deg` in, all
+        that turns it added up, with the robot moving `move_cm`.
+        """
+        if not self._has_solid_arm():
+            return 1
+        arm_cm = math.radians(turn_deg) * _ARM_REACH_CM + move_cm
+        return max(1, math.ceil(arm_cm / _MAX_ARM_STEP_CM))
+
+    def _has_solid_arm(self) -> bool:
+        return self._arm_solid is not None and self.model == self._arm_model
+
+    def _arm_meets(
+        self,
+        pose: Pose | None = None,
+        arm_deg: Arm | None = None,
+        clamp_cm: float | None = None,
+    ) -> Thing | None:
+        """Returns what the arm would be in at `pose`, `arm_deg` and
+        `clamp_cm`, each as it is now without it, and isn't now, or not as
+        deep, or `None`. The one it would be deepest in, if there are several.
+        """
+        if not self._has_solid_arm():
+            return None
+
+        def depths_cm(pose: Pose, arm_deg: Arm, clamp_cm: float) -> dict[Thing, float]:
+            held = None if self._held is None else self._props[self._held]
+            # Opening, it's as good as open: a program needn't wait for it.
+            fits_cm = clamp_cm if self._clamp_closes else self._arm.clamp_open_cm
+            return self._arm_solid.depths_cm(
+                pose, arm_deg, clamp_cm, fits_cm, held, self._things
+            )
+
+        now = (self._pose, self._arm_deg, self._clamp_cm)
+        depths = depths_cm(
+            now[0] if pose is None else pose,
+            now[1] if arm_deg is None else arm_deg,
+            now[2] if clamp_cm is None else clamp_cm,
+        )
+        if not depths:
+            return None
+        depths_now = depths_cm(*now)
+        deeper = [
+            thing
+            for thing, depth_cm in depths.items()
+            if depth_cm > depths_now.get(thing, 0.0) + SAME_CM
+        ]
+        return max(deeper, key=depths.get, default=None)
+
+    def _turn_arm(self, to_deg: Arm) -> str | None:
+        """Turns the arm on to `to_deg`, a step from where it is, as far as
+        what's in its way lets joint 1, and joints 2 and 3 together. Ends
+        the turns of those it stops, and returns what stopped them, as
+        `Snapshot.arm_against`.
+        """
+        met = self._arm_meets(arm_deg=to_deg)
+        if met is None:
+            self._arm_deg = to_deg
+            return None
+        for joints in ((0,), (1, 2)):
+            from_deg = self._arm_deg
+
+            def turned(fraction: float, joints=joints, from_deg=from_deg) -> Arm:
+                return Arm(
+                    *(
+                        at_deg + fraction * (to_deg[joint] - at_deg)
+                        if joint in joints
+                        else at_deg
+                        for joint, at_deg in enumerate(from_deg)
+                    )
+                )
+
+            fits = _furthest_fitting(
+                lambda fraction, turned=turned: self._arm_meets(
+                    arm_deg=turned(fraction)
+                )
+            )
+            self._arm_deg = turned(fits)
+            if fits < 1:
+                self._end_blocked_turn(joints)
+        if not self.drive_mode and self.on_arm_stopped is not None:
+            self.on_arm_stopped(met.kind)
+        return met.kind
+
+    def _end_blocked_turn(self, joints: tuple[int, ...]) -> None:
+        for joint in joints:
+            at_deg = self._arm_deg[joint]
+            self._joint_turns[joint] = _JointTurn(
+                at_deg, at_deg, self._time_s, self._time_s
+            )
+        # So the next `steer`, with its key still held, tries again.
+        if joints == (0,):
+            self._arm_left_deg_s = 0.0
+        else:
+            self._arm_up_deg_s = 0.0
+            self._lift_until_s = None
 
     def _stop_joints(self, joints: Iterable[int]) -> None:
-        arm_deg = self._arm_deg()
-        self._turn_joints_to({joint: arm_deg[joint] for joint in joints}, 0.0)
+        self._turn_joints_to({joint: self._arm_deg[joint] for joint in joints}, 0.0)
 
     def _steer_arm(self, up_deg_s: float, left_deg_s: float) -> None:
         """Moves the arm as `steer`'s `arm_up_deg_s` and `arm_left_deg_s`
@@ -903,7 +1067,7 @@ class Simulation:
         if left_deg_s != self._arm_left_deg_s:
             same_way = left_deg_s * self._arm_left_deg_s > 0
             self._arm_left_deg_s = left_deg_s
-            from_deg = self._arm_deg().joint1
+            from_deg = self._arm_deg.joint1
             if not left_deg_s:
                 to_deg = from_deg
             elif same_way:
@@ -920,7 +1084,7 @@ class Simulation:
         """Turns joints 2 and 3 on to the next place `_arm_up_deg_s` takes
         them. Requires it not to be 0.
         """
-        _, *from_deg = self._arm_deg()
+        _, *from_deg = self._arm_deg
         to_deg = self._arm_steering.next_deg(tuple(from_deg), up=self._arm_up_deg_s > 0)
         furthest_deg = max(
             abs(to - at) for at, to in zip(from_deg, to_deg, strict=True)
@@ -935,32 +1099,46 @@ class Simulation:
     def _set_clamp(self, close: bool) -> None:
         if not close:
             self._let_go()
+        elif not self._clamp_closes:
+            self._closing_from_cm = self._clamp_cm
         self._clamp_closes = close or self._held is not None
 
     def _clamp_closing(self) -> bool:
         return self._clamp_closes and self._held is None and self._clamp_cm > 0
+
+    def _clamp_moving(self) -> bool:
+        return self._clamp_closing() or (
+            self._arm is not None
+            and not self._clamp_closes
+            and self._clamp_cm < self._arm.clamp_open_cm
+        )
 
     def _step_clamp(self, duration_s: float) -> None:
         arm = self._arm
         if arm is None:
             return
         step_cm = arm.clamp_open_cm / arm.clamp_s * duration_s
+        if not self._clamp_moving():
+            return
         if not self._clamp_closes:
-            self._clamp_cm = min(self._clamp_cm + step_cm, arm.clamp_open_cm)
-        elif self._clamp_closing():
-            before_cm = self._clamp_cm
-            self._clamp_cm = max(before_cm - step_cm, 0.0)
-            held = self._prop_reached(before_cm)
+            to_cm = min(self._clamp_cm + step_cm, arm.clamp_open_cm)
+        else:
+            to_cm = max(self._clamp_cm - step_cm, 0.0)
+            held = self._prop_reached(to_cm)
             if held is not None:
                 self._held = held
                 self._clamp_cm = self._props[held].size_cm
                 self._props_changed()
+                return
+        # Waits, open as it is, for what's in its way to be gone.
+        if self._arm_meets(clamp_cm=to_cm) is None:
+            self._clamp_cm = to_cm
 
     def _jaws(self) -> tuple[float, float, float]:
         """Returns where the clamp's jaws meet: x and y in the arena, and
         the height above the floor. Requires an arm.
         """
-        right_cm, ahead_cm, height_cm = self._arm.jaws_cm(self._arm_deg())
+        right_cm, ahead_cm, height_cm = self._arm.jaws_cm(self._arm_deg)
         forward_x, forward_y = self._pose.forward()
         right_x, right_y = self._pose.right()
         return (
@@ -969,19 +1147,26 @@ class Simulation:
             height_cm,
         )
 
-    def _prop_reached(self, before_cm: float) -> int | None:
-        """Returns the index of the prop whose sides the jaws have reached,
-        closing from `before_cm` apart, the one whose middle is nearest if
-        there are several, or `None`. One wider than that was never
-        between them.
+    def _prop_reached(self, to_cm: float) -> int | None:
+        """Returns the index of the prop the clamp takes hold of as its jaws
+        close on to `to_cm` apart, the one whose middle is nearest if there
+        are several, or `None`. One wider than they started closing from was
+        never between them.
         """
         jaws = self._jaws()
-        reached = [
-            (distance_cm, index)
-            for index, prop in enumerate(self._props)
-            if self._clamp_cm <= prop.size_cm <= before_cm
-            and (distance_cm := prop.distance_if_inside_cm(*jaws)) is not None
-        ]
+        reached = []
+        for index, prop in enumerate(self._props):
+            inside = (
+                to_cm <= prop.size_cm <= self._clamp_cm
+                and prop.distance_if_inside_cm(*jaws) is not None
+            )
+            if inside or (
+                to_cm <= prop.size_cm <= self._closing_from_cm
+                and self._has_solid_arm()
+                and self._arm_solid.closes_on(self._pose, self._arm_deg, to_cm, prop)
+            ):
+                middle = (prop.x_cm, prop.y_cm, prop.size_cm / 2)
+                reached.append((math.dist(jaws, middle), index))
         return min(reached)[1] if reached else None
 
     def _let_go(self) -> None:
@@ -1010,6 +1195,7 @@ class Simulation:
                 ):
                     self._props[self._held] = landed
                     self._held = None
+                    self._arm_against = None
                     self._props_changed()
                     return
 
@@ -1020,6 +1206,7 @@ class Simulation:
                 prop for index, prop in enumerate(self._props) if index != self._held
             ),
         )
+        self._things = things_in(self._arena_now)
 
     def _distance_reading(self) -> DistanceReading | None:
         sensor = self._distance_sensor
@@ -1056,20 +1243,37 @@ class Simulation:
             speeds[wheel] = 0.0
         self._motion = self._kinematics(Wheels(*speeds))
 
-    def _move_for(self, duration_s: float) -> None:
+    def _move_until(self, end_s: float) -> None:
+        """Moves the robot and turns the arm from `_time_s` to `end_s`."""
+        duration_s = end_s - self._time_s
         motion = self._motion
         speed = math.hypot(motion.right_cm_s, motion.forward_cm_s)
-        if speed == 0 and motion.left_turn_deg_s == 0:
+        turn_deg_s = abs(motion.left_turn_deg_s)
+        moving = speed > 0 or turn_deg_s > 0
+        if not moving:
             self._blocked = False
-            return
+        joints_deg = sum(
+            abs(turn.deg_at(end_s) - at_deg)
+            for turn, at_deg in zip(self._joint_turns, self._arm_deg, strict=True)
+        )
         steps = max(
             1,
             math.ceil(speed * duration_s / MAX_STEP_CM),
-            math.ceil(abs(motion.left_turn_deg_s) * duration_s / MAX_STEP_DEG),
+            math.ceil(turn_deg_s * duration_s / MAX_STEP_DEG),
+            self._arm_steps(joints_deg + turn_deg_s * duration_s, speed * duration_s),
         )
         for step in range(1, steps + 1):
-            self._step(motion, duration_s / steps)
-            self._collect_stars(self._time_s + duration_s * step / steps)
+            now_s = end_s if step == steps else self._time_s + duration_s * step / steps
+            to_deg = Arm(*(turn.deg_at(now_s) for turn in self._joint_turns))
+            # Not once it's been stopped, which would forget by what.
+            turning = to_deg != self._arm_deg
+            if not moving and not turning:
+                return
+            against = self._turn_arm(to_deg) if turning else None
+            if moving:
+                against = self._step(motion, duration_s / steps) or against
+                self._collect_stars(now_s)
+            self._arm_against = against
 
     def _collect_stars(self, now_s: float) -> None:
         """Collects the stars the robot covers at the clock time `now_s`."""
@@ -1084,7 +1288,10 @@ class Simulation:
         if len(self._collected_stars) == len(stars):
             self._stars_done_s = now_s
 
-    def _step(self, motion: Motion, duration_s: float) -> None:
+    def _step(self, motion: Motion, duration_s: float) -> str | None:
+        """Moves the robot at `motion`, as far as what's in the way lets it,
+        and returns what its arm met, as `Snapshot.arm_against`.
+        """
         pose = self._pose
         turn_deg = motion.left_turn_deg_s * duration_s
         # The heading halfway through the step, which keeps a turning
@@ -1103,12 +1310,14 @@ class Simulation:
         if not self._blocks(whole):
             self._pose = whole
             self._blocked = False
-            return
+            return None
         # Blocked: the robot slides along what blocks it, taking as much
         # of each part of the step as fits.
         self._blocked = True
+        met = self._arm_meets(pose=whole)
         for part in ((dx, 0.0, 0.0), (0.0, dy, 0.0), (0.0, 0.0, turn_deg)):
             self._pose = self._furthest(self._pose, part)
+        return None if met is None else met.kind
 
     def _furthest(self, pose: Pose, part: tuple[float, float, float]) -> Pose:
         def moved(fraction: float) -> Pose:
@@ -1117,16 +1326,26 @@ class Simulation:
 
         if not any(part):
             return pose
-        if not self._blocks(moved(1.0)):
-            return moved(1.0)
-        fits, blocked = 0.0, 1.0
-        for _ in range(_BISECTIONS):
-            middle = (fits + blocked) / 2
-            if self._blocks(moved(middle)):
-                blocked = middle
-            else:
-                fits = middle
-        return moved(fits)
+        return moved(_furthest_fitting(lambda fraction: self._blocks(moved(fraction))))
 
     def _blocks(self, pose: Pose) -> bool:
-        return self._arena_now.blocks(pose, self._length_cm, self._width_cm)
+        return (
+            self._arena_now.blocks(pose, self._length_cm, self._width_cm)
+            or self._arm_meets(pose=pose) is not None
+        )
+
+
+def _furthest_fitting(blocked_at: Callable[[float], object]) -> float:
+    """Returns how much of a step, from 0 to 1, fits before `blocked_at` a
+    share of it is true, to within `_BISECTIONS`.
+    """
+    if not blocked_at(1.0):
+        return 1.0
+    fits, blocked = 0.0, 1.0
+    for _ in range(_BISECTIONS):
+        middle = (fits + blocked) / 2
+        if blocked_at(middle):
+            blocked = middle
+        else:
+            fits = middle
+    return fits
