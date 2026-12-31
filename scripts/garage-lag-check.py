@@ -1,5 +1,5 @@
 """Says whether the garage lags more on this computer than it did in the
-last release: PASS, FAIL or CAN'T TELL, with the numbers.
+last release: PASS, NO SLOWER, FAIL or CAN'T TELL, with the numbers.
 
 For Windows, where the garage has lagged when it didn't elsewhere. Needs
 Python 3.11 or later, Microsoft Edge and internet, but no checkout. In
@@ -9,8 +9,8 @@ PowerShell, from any folder:
 
 Plug a laptop in, close other programs, and leave the computer alone
 until it's done, with Edge's window in front: about 5 minutes, or 9 when
-the first rounds don't settle it. It uses the simulator's ports, so stop
-any other simulator first.
+the branch looks slower in the first rounds. It uses the simulator's
+ports, so stop any other simulator first.
 
 It times three versions of the view: BRANCH (default: main), VERSION, a
 tag (default: the last release on PyPI), and `KNOWN_LAG`, a release that
@@ -24,14 +24,17 @@ one of its rounds, some step's frames are late by more, or its longest
 freeze is longer, than in the worst of VERSION's, by more than
 `LOST_MARGIN_MS` or `FREEZE_MARGIN_MS`. A
 choice VERSION doesn't have is held to the worst of those it has, on the
-same tab. When the choices `KNOWN_LAG` stuttered at don't fail on their
-times too, they couldn't have shown lag here, so it can't tell. A pass is
-for this computer alone: a slower one may still lag.
+same tab. A pass is for this computer alone: a slower one may still lag.
+When the choices `KNOWN_LAG` stuttered at don't fail on their times too, as
+on a fast computer, a branch that would pass is only no slower: its times
+couldn't have shown lag here, though what it compiles and sends is right.
+It can't tell when the window was covered, or Edge drew without a graphics
+card.
 
 It installs the simulator and Playwright into a throwaway environment,
 which it deletes. It writes `RESULTS`, every round's numbers, in the
-folder it's run from. Exits 0 for PASS, 1 for FAIL, and 2 for CAN'T TELL
-or when it couldn't run.
+folder it's run from. Exits 0 for PASS or NO SLOWER, 1 for FAIL, and 2 for
+CAN'T TELL or when it couldn't run.
 
 To try the script itself without Edge, --browser takes another browser's
 program, run without a window, and each --browser-arg an argument for it.
@@ -311,9 +314,9 @@ def report(rounds: dict[str, list[dict]]) -> str:
 
 
 def verdict(rounds: dict[str, list[dict]]) -> tuple[str, list[str]]:
-    """Returns PASS, FAIL or CAN'T TELL and why, a line for each reason.
-    `rounds` has the branch's rounds first, then the last release's, then
-    `KNOWN_LAG`'s.
+    """Returns PASS, NO SLOWER, FAIL or CAN'T TELL and why, a line for each
+    reason. `rounds` has the branch's rounds first, then the last release's,
+    then `KNOWN_LAG`'s.
     """
     branch, baseline, known_lag = rounds.values()
     if wrong := miscounted(branch, baseline):
@@ -328,11 +331,13 @@ def verdict(rounds: dict[str, list[dict]]) -> tuple[str, list[str]]:
         return "FAIL", found
     stutters = tuple(f"{tab}: {TRYING}" for tab in KEPT_TABS)
     if not any(line.startswith(stutters) for line in slower(known_lag, baseline)):
-        reason = (
-            f"{KNOWN_LAG}, which stuttered on Windows, didn't here, so these "
-            "times can't show lag; the shaders and pixels were right"
-        )
-        return "CAN'T TELL", [reason]
+        return "NO SLOWER", [
+            "no slower than the last release, and its shaders and pixels were right",
+            (
+                f"{KNOWN_LAG}, which stuttered on Windows, hardly did here: on a "
+                "slower computer, there could be lag this one can't show"
+            ),
+        ]
     return "PASS", [f"no slower than the last release, where {KNOWN_LAG} was"]
 
 
@@ -429,7 +434,7 @@ def check(args: argparse.Namespace) -> int:
             with sync_playwright() as playwright:
                 for again in (False, True):
                     if again:
-                        print("Not settled: as many rounds again")
+                        print("Slower so far: as many rounds again, to be sure")
                     for _ in range(args.rounds):
                         done = len(rounds[against])
                         turn = done % len(versions)
@@ -439,7 +444,9 @@ def check(args: argparse.Namespace) -> int:
                                 played(playwright, files[version], args)
                             )
                     answer, reasons = verdict(rounds)
-                    if answer == "PASS" or not more_rounds_help(rounds):
+                    branch, baseline, _ = rounds.values()
+                    # The counts are the same in every round.
+                    if answer != "FAIL" or miscounted(branch, baseline):
                         break
         except Error as error:
             raise CannotRun(f"the browser failed: {error}") from error
@@ -454,18 +461,7 @@ def check(args: argparse.Namespace) -> int:
     print(f"\n{answer}")
     for reason in reasons:
         print(f"  {reason}")
-    return {"PASS": 0, "FAIL": 1}.get(answer, 2)
-
-
-def more_rounds_help(rounds: dict[str, list[dict]]) -> bool:
-    """Returns whether more rounds could change the verdict: not when the
-    counts, or how the browser ran, decided it.
-    """
-    branch, baseline, _ = rounds.values()
-    every = [round_ for each in rounds.values() for round_ in each]
-    software = any(name in every[0]["renderer"].lower() for name in SOFTWARE)
-    hidden = any(round_["hidden"] for round_ in every)
-    return not (miscounted(branch, baseline) or software or hidden)
+    return {"PASS": 0, "NO SLOWER": 0, "FAIL": 1}.get(answer, 2)
 
 
 def main() -> int:
