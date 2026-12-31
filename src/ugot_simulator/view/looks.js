@@ -104,7 +104,7 @@ export const DECALS = {
 const REPLACED = {
   rim: { disc: 'reactor', clockwork: 'orrery' },
   decal: { number: 'stripes' },
-  trail: { circuit: 'coolant' },
+  trail: { circuit: 'coolant', rainbow: 'equaliser' },
 };
 
 // On top of the robot; all but `none` drawn by `TOPPER_BUILDERS`.
