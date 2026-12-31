@@ -1,6 +1,6 @@
 # 0033: The Engineer is the mecanum with an arm, chosen in the view
 
-Status: Accepted
+Status: Superseded by 0048
 
 ## Context
 

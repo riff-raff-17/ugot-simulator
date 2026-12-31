@@ -1,7 +1,7 @@
 // The mecanum robot in 3D, built at its measured size and in enough
 // detail to be recognised (ADR-0040). Only for show: nothing the
 // simulation works out depends on it. Built as the Engineer, it has an arm
-// on top (ADR-0033), robot-arm.js's.
+// on top (ADR-0048), robot-arm.js's.
 //
 // In the robot's own frame, as in the scene (arena.js): forward is -z,
 // right is +x and up is +y, with its centre on the floor at the origin.

@@ -21,6 +21,7 @@ from ugot.grpc_pb import device_pb2, model_pb2, sensor_pb2, servo_pb2
 
 from ugot_simulator import camera, vision
 from ugot_simulator.arena import Beam
+from ugot_simulator.arm_contact import ArmParts, ArmSolid, Block, Range
 from ugot_simulator.camera import Camera
 from ugot_simulator.simulation import (
     DEG_S_PER_RPM,
@@ -42,7 +43,7 @@ if TYPE_CHECKING:
     from ugot_simulator.registered_faces import RegisteredFaces
 
 # The builds on this chassis, as `getDeviceModel` names them: the
-# mecanum, and the Engineer, which drives as the mecanum does (ADR-0033).
+# mecanum, and the Engineer, which drives as the mecanum does (ADR-0048).
 # The first is `simulation`'s default.
 MODELS = ("mecanum", "engineer")
 # The one of `MODELS` with an arm.
@@ -54,7 +55,7 @@ FASTEST_CM_S = 80
 FASTEST_TURN_DEG_S = 280
 
 # The robot's length and width overall, without the Engineer's arm,
-# which can reach past it (ADR-0033).
+# which can reach past it (ADR-0048).
 OUTLINE_CM = (29.0, 21.0)
 HEIGHT_CM = 12.0
 # The Engineer's arm: docs/robot-behaviour.md › Engineer.
@@ -69,6 +70,23 @@ ARM = ArmShape(
     clamp_right_cm=0,
     clamp_open_cm=7.5,
     clamp_s=0.5,
+)
+# Its solid parts, as robot-arm.js draws them: its `LINK`, `CLAMP`, `BLOCK`,
+# `FINGER` and `JAW`, and the elbow's servo's `HOUSING`. Boxes round what's
+# rounded there. Without the shoulder's servo, which is over the robot's
+# outline, or within 3 mm of it, however the arm is turned.
+ARM_PARTS = ArmParts(
+    link=Block(Range(1.2, 3.51), Range(-2.42, 9.38), Range(-2.42, 2.42)),
+    clamp=(
+        Block(Range(-2.48, 1.08), Range(-2.42, 2.42), Range(-2.42, 2.42)),
+        Block(Range(-1.78, 1.78), Range(2.13, 7.3), Range(-1.505, 1.505)),
+        Block(Range(-1.2, 1.2), Range(2.33, 4.16), Range(1.505, 2.405)),
+    ),
+    finger=Block(Range(0.15, 0.88), Range(0.9, 7.08), Range(-0.605, 0.605)),
+    hinge_out_cm=0.37,
+    hinge_behind_cm=5.81,
+    jaw=Block(Range(0, 0.23), Range(-1.11, 1.11), Range(-0.605, 0.605)),
+    pin_cm=0.63,
 )
 # How driving from the keyboard moves it: from upright, through a place to
 # carry a prop, and one above what's in front, down to where the jaws
@@ -206,6 +224,8 @@ def simulation(
         model=model,
         arm=ARM,
         arm_steering=ARM_STEERING,
+        arm_solid=ArmSolid(ARM, ARM_PARTS),
+        arm_model=ARM_MODEL,
     )
 
 
@@ -247,7 +267,8 @@ def handlers(
     """Returns the handlers for the mecanum's requests, by gRPC path, with
     its camera's and vision models' answers at `pace`, faces registered
     in `faces`, and warnings, for a request to move the robot in drive
-    mode (ADR-0047), by `warn`. Each returns `None`
+    mode (ADR-0047) or a turn of the arm cut short (ADR-0048), by `warn`.
+    Takes `simulation`'s `on_arm_stopped`. Each returns `None`
     for a request to another model, to a device `simulation` has none
     of, or to a vision model `vision` doesn't simulate.
     """
@@ -374,6 +395,15 @@ class _Handlers:
     def __init__(self, simulation: Simulation, warn: Warn) -> None:
         self._simulation = simulation
         self._warn = warn
+        simulation.on_arm_stopped = self._warn_arm_stopped
+
+    def _warn_arm_stopped(self, kind: str) -> None:
+        self._warn(
+            "arm stopped",
+            f"The arm stopped partway, against a {kind}. Your program isn't "
+            "told, and carries on. To move the arm again, clear its way first: "
+            "raise it, or back the robot away.",
+        )
 
     def _warn_in_drive_mode(self) -> None:
         """Warns that the robot won't move, in drive mode, once each time

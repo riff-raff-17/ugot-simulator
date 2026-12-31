@@ -657,6 +657,19 @@ def test_move_axis_out_of_reach_leaves_the_arm_still_and_says_so(
     assert f"can't reach r {r_cm:g}, h {h_cm:g}" in warning.getMessage()
 
 
+def test_arm_stopped_by_something_says_so_once_and_reads_where_it_is(simulator, caplog):
+    box = Obstacle(START.x_cm, START.y_cm + 30, 30, 20, 12)
+    simulation, got = simulator(replace(OPEN_ARENA, obstacles=(box,)), model="engineer")
+    for _ in range(2):
+        got.mechanical_joint_control(0, -80, 0, 20)
+        time.sleep(0.1)
+    stopped_deg = simulation.snapshot().arm_deg.joint2
+    assert -80 < stopped_deg < 0
+    assert got.read_servo_angle(52) == {"52": round(-80 - stopped_deg)}
+    [warning] = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert "stopped partway, against a box" in warning.getMessage()
+
+
 def test_servos_turn_and_read_their_joints_in_their_own_angles(simulator, caplog):
     simulation, got = simulator(model="engineer")
     assert got.read_servo_angle([51, 52, 53]) == {"51": 90, "52": -170, "53": 0}

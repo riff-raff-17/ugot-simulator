@@ -1,4 +1,4 @@
-// The Engineer's arm in 3D (ADR-0033), from its column to its clamp.
+// The Engineer's arm in 3D (ADR-0048), from its column to its clamp.
 // `Robot` in robot.js stands it on the controller and turns its joints.
 //
 // Built in the robot's frame, robot.js's: forward is -z, right is +x and up

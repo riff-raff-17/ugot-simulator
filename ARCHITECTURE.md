@@ -64,7 +64,10 @@ and so do audio's, which are answered as late as the robot's
 
 Steps the robot and arena on a clock that keeps to wall-clock time
 (invariant: real-time). Motion is ideal: see
-[0003](docs/decisions/0003-ideal-motion-no-physics-engine.md). One
+[0003](docs/decisions/0003-ideal-motion-no-physics-engine.md). What's
+in the arena blocks the robot by a flat outline, and the Engineer's arm
+by its parts in 3D
+([0048](docs/decisions/0048-things-block-the-engineers-arm.md)). One
 lock guards its state, which commands change as they arrive rather
 than on a tick, and a move's request waits until the move ends
 (invariant: moves-answer-when-done); why is in `simulation.py`.
@@ -92,7 +95,7 @@ change through the view server
 the Keep position box
 ([0021](docs/decisions/0021-keep-position-box-in-the-view.md)), the
 robot's model
-([0033](docs/decisions/0033-the-engineer-is-the-mecanum-with-an-arm.md)),
+([0048](docs/decisions/0048-things-block-the-engineers-arm.md)),
 the robot's screen, which a click on the panel's touches
 ([0035](docs/decisions/0035-the-view-shows-the-robots-screen-and-lights.md)),
 and, in drive mode, how the robot and its arm move
@@ -166,7 +169,7 @@ so it can change without changing the rest of the simulation.
   view's Model list chooses among those simulated.
 - **Engineer**: the model `engineer`, the mecanum with an arm and a
   clamp on top
-  ([0033](docs/decisions/0033-the-engineer-is-the-mecanum-with-an-arm.md)).
+  ([0048](docs/decisions/0048-things-block-the-engineers-arm.md)).
 - **Arena**: the simulated floor with its walls, obstacles, props,
   tracks, cards and stars.
 - **Arena file**: an arena written as JSON, which `ugot-sim --arena`
@@ -182,7 +185,7 @@ so it can change without changing the rest of the simulation.
   ([0016](docs/decisions/0016-colour-recognition-measures-props-from-a-picture.md)),
   which blocks the robot as an obstacle does, and which the Engineer's
   clamp picks up
-  ([0034](docs/decisions/0034-the-clamp-holds-the-prop-its-jaws-close-on.md)).
+  ([0049](docs/decisions/0049-the-clamp-takes-what-it-closes-on.md)).
 - **Track**: black tape on the arena's floor, as straight pieces
   between points, which line following follows
   ([0044](docs/decisions/0044-line-following-looks-past-a-bar-across-the-lines-way.md)).
@@ -258,8 +261,8 @@ so it can change without changing the rest of the simulation.
 - [0030: A model just loaded is ready as late as the robot's](docs/decisions/0030-a-model-just-loaded-is-ready-as-late-as-the-robots.md) (superseded by 0045)
 - [0031: Line following measures tracks from a picture of their own, from the near row](docs/decisions/0031-line-following-sees-tracks-from-the-near-row.md) (superseded by 0044)
 - [0032: Faces, hands and text are cards reported whole; hands make the robot's thirteen gestures, with limits by gesture](docs/decisions/0032-hands-make-the-robots-gestures-with-limits-by-gesture.md)
-- [0033: The Engineer is the mecanum with an arm, chosen in the view](docs/decisions/0033-the-engineer-is-the-mecanum-with-an-arm.md)
-- [0034: The clamp holds the prop its jaws close on](docs/decisions/0034-the-clamp-holds-the-prop-its-jaws-close-on.md)
+- [0033: The Engineer is the mecanum with an arm, chosen in the view](docs/decisions/0033-the-engineer-is-the-mecanum-with-an-arm.md) (superseded by 0048)
+- [0034: The clamp holds the prop its jaws close on](docs/decisions/0034-the-clamp-holds-the-prop-its-jaws-close-on.md) (superseded by 0049)
 - [0035: The simulator keeps the robot's screen and lights, and the view shows them](docs/decisions/0035-the-view-shows-the-robots-screen-and-lights.md)
 - [0036: The view answers at a name other than `localhost` only when it's on the network](docs/decisions/0036-the-view-answers-names-only-when-on-the-network.md)
 - [0037: Sounds and speech play as long as the robot's, and the view shows what plays](docs/decisions/0037-sounds-and-speech-play-as-long-as-the-robots.md)
@@ -273,3 +276,5 @@ so it can change without changing the rest of the simulation.
 - [0045: A model just loaded waits to answer only when none was loaded](docs/decisions/0045-models-wait-only-when-none-was-loaded.md)
 - [0046: The distance sensor sees a little off its line only what's well in front](docs/decisions/0046-the-distance-sensor-sees-off-its-line-whats-well-in-front.md)
 - [0047: Drive mode gives the keyboard the wheels, arm and clamp, and a program starting takes them back](docs/decisions/0047-drive-mode-gives-the-keyboard-the-arm-too.md)
+- [0048: The Engineer is the mecanum with an arm, which things in the arena block](docs/decisions/0048-things-block-the-engineers-arm.md)
+- [0049: The clamp takes hold of what it closes on](docs/decisions/0049-the-clamp-takes-what-it-closes-on.md)
