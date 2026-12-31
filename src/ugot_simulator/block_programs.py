@@ -7,7 +7,8 @@ each is a number, or a block of `EXPRESSIONS`, in the same form. The
 blocks inside it are scripts too, as `"body"`, and as `"else"` for
 `if_else`. A function is `{"name": "dance", "body": [...]}`. `python_for`
 makes the Python, from values it has checked alone, so nothing a page
-sends is run as code.
+sends is run as code. A block in a script can have an `"id"`, the page's
+own, to be told by when it's running.
 """
 
 import builtins
@@ -425,6 +426,8 @@ class Program(NamedTuple):
     python: str
     # Each variable's name in the Python, by the student's name for it.
     variables: dict[str, str]
+    # The `id` of the block that made each line of the Python, or `None`.
+    blocks: tuple[str | None, ...] = ()
 
 
 def program_for(script: Any, address: str, functions: Any = ()) -> Program:
@@ -434,6 +437,18 @@ def program_for(script: Any, address: str, functions: Any = ()) -> Program:
     others.
     """
     return _Writer().program(script, address, functions)
+
+
+class _Line(str):
+    """A line of Python, with the `id` of the block that made it."""
+
+    block: str | None = None
+
+    @classmethod
+    def by(cls, block: str | None, text: str) -> "_Line":
+        line = cls(text)
+        line.block = block
+        return line
 
 
 class _Writer:
@@ -487,7 +502,8 @@ class _Writer:
         if modules:
             modules.append("")
         lines = [*modules, "from ugot import ugot", "", *start, *inside, *main]
-        return Program("\n".join(lines) + "\n", variables)
+        blocks = tuple(getattr(line, "block", None) for line in lines)
+        return Program("\n".join(lines) + "\n", variables, blocks)
 
     def _script(self, script: Any, nested: int, in_loop: bool) -> list[str]:
         """Returns the lines for `script`, indented `nested` times."""
@@ -509,14 +525,19 @@ class _Writer:
             read = self._parts(block, known, 0)
             if known.assigns:
                 self._assigned[read["name"]] = None
-            lines += [indent + line for line in known.python(read).split("\n")]
+            by = block.get("id")
+            if not (by is None or isinstance(by, str)):
+                raise BlockError("The simulator can't read these blocks.")
+            lines += [
+                _Line.by(by, indent + line) for line in known.python(read).split("\n")
+            ]
             for part in known.bodies:
                 if part == "else":
-                    lines.append(f"{indent}else:")
+                    lines.append(_Line.by(by, f"{indent}else:"))
                 inside = self._script(
                     block.get(part, []), nested + 1, in_loop or known.loops
                 )
-                lines += inside or [f"{indent}    {known.empty}"]
+                lines += inside or [_Line.by(by, f"{indent}    {known.empty}")]
         return lines
 
     def _parts(
@@ -610,6 +631,8 @@ class BlockRunner:
         self._state = "idle"
         self._error: str | None = None
         self._values: dict[str, str] = {}
+        # The `id` of the block that's running.
+        self._block: str | None = None
         self._pages = 0
         self._page_gone: threading.Timer | None = None
         self._closed = False
@@ -630,6 +653,11 @@ class BlockRunner:
         """
         with self._lock:
             return self._values
+
+    def block(self) -> str | None:
+        """Returns the `id` of the block that's running, if one is."""
+        with self._lock:
+            return self._block
 
     def run(self, program: Program) -> None:
         """Runs `program`, once any already running has been stopped. Does
@@ -659,13 +687,18 @@ class BlockRunner:
             with self._lock:
                 self._process = process
                 self._values = {}
+                self._block = None
             self._set("running")
             self._reader = threading.Thread(
-                target=self._read, args=(process,), name="block program", daemon=True
+                target=self._read,
+                args=(process, program.blocks),
+                name="block program",
+                daemon=True,
             )
             self._reader.start()
             try:
-                process.stdin.write(json.dumps(program._asdict()))
+                given = {"python": program.python, "variables": program.variables}
+                process.stdin.write(json.dumps(given))
                 process.stdin.close()
             except OSError:
                 pass  # It has already ended, as `_read` reports.
@@ -721,6 +754,7 @@ class BlockRunner:
         """Requires `_changing`."""
         with self._lock:
             process, self._process = self._process, None
+            self._block = None
         if process is None:
             return
         process.kill()
@@ -730,19 +764,25 @@ class BlockRunner:
         self._stop_robot()
         self._set("stopped")
 
-    def _read(self, process: subprocess.Popen[str]) -> None:
-        """Reads the output of `process`, and its variables' values from
-        it, until it ends, then says how it did, unless `_kill` ended it.
+    def _read(
+        self, process: subprocess.Popen[str], blocks: tuple[str | None, ...]
+    ) -> None:
+        """Reads the output of `process`, whose lines `blocks` made, and
+        from it where it is and its variables' values, until it ends,
+        then says how it did, unless `_kill` ended it.
         """
         kept: deque[str] = deque(maxlen=_LINES_KEPT)
         for line in process.stdout:
-            if not line.startswith(block_watch.VALUES):
+            if not line.startswith(block_watch.LOOK):
                 kept.append(line)
                 continue
-            values = json.loads(line.removeprefix(block_watch.VALUES))
+            look = json.loads(line.removeprefix(block_watch.LOOK))
+            at = look["line"]
             with self._lock:
                 if self._process is process:
-                    self._values = values
+                    self._values = look["variables"]
+                    known = at is not None and at <= len(blocks)
+                    self._block = blocks[at - 1] if known else None
         process.stdout.close()
         failed = process.wait() != 0
         said = [line.strip() for line in kept if line.strip()]
@@ -751,6 +791,7 @@ class BlockRunner:
             if self._process is not process:
                 return
             self._process = None
+            self._block = None
             self._state = "failed" if failed else "finished"
             self._error = None
             if failed:

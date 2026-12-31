@@ -366,7 +366,9 @@ const value = (block) => block.getFieldValue('number') ?? parts(block);
 // Returns `block` and those after it, as the simulator takes them.
 function script(block) {
   const blocks = [];
-  for (let next = block; next; next = next.getNextBlock()) blocks.push(parts(next));
+  for (let next = block; next; next = next.getNextBlock()) {
+    blocks.push({ id: next.id, ...parts(next) });
+  }
   return blocks;
 }
 
@@ -601,8 +603,13 @@ function listen() {
     showPython();
   });
   stream.addEventListener('values', (event) => showValues(JSON.parse(event.data)));
+  // Lights up the block that's running, if it's still on this page.
+  stream.addEventListener('block', (event) => {
+    workspace.highlightBlock(JSON.parse(event.data).id);
+  });
   stream.addEventListener('error', () => {
     state = null;
+    workspace.highlightBlock(null);
     elements.values.replaceChildren();
     showState();
   });

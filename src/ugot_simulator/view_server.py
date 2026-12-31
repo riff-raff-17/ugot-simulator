@@ -93,7 +93,9 @@ computer (invariant: edits-from-this-computer):
   `values` event, `{"distance_cm": 128.7, "variables": {"laps": "2"}}`,
   with what the distance sensor reads, `null` without one, and
   `BlockRunner.values`, then again when they've changed, at most once
-  each `_VALUES_INTERVAL_S`.
+  each `_VALUES_INTERVAL_S`; and a `block` event, `{"id": "..."}`, with
+  the block that's running, as `BlockRunner.block` gives it, each time
+  it has changed.
 
 Any page may also `GET /card-picture`, with a face card's `face`,
 `emotion` and `mask`, a hand card's `hand`, a body card's `body`, or a
@@ -1376,6 +1378,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(f"retry: {_RETRY_MS}\n\n".encode())
             changes_sent = None
             values_sent = None
+            block_sent = None
             quiet_s = 0.0
             values_s = _VALUES_INTERVAL_S
             while not server.closed.is_set():
@@ -1399,6 +1402,9 @@ class _Handler(BaseHTTPRequestHandler):
                 elif quiet_s >= _STILL_THERE_S:
                     self.wfile.write(b":\n\n")
                     quiet_s = 0.0
+                if (block := runner.block()) != block_sent:
+                    self._send("block", {"id": block})
+                    block_sent = block
                 server.closed.wait(SEND_INTERVAL_S)
                 quiet_s += SEND_INTERVAL_S
                 values_s += SEND_INTERVAL_S

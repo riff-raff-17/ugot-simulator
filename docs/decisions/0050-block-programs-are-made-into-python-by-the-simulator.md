@@ -49,13 +49,14 @@ killed doesn't: its cleanup never runs
   simulator's making, never code.
 - That Python is an ordinary student program: it calls `initialize()`,
   uses the released SDK (invariant: sdk-unmodified), and runs in a
-  process of its own. The page shows it, to read only, without what the
-  simulator adds to light up blocks. A student can export it as a `.py`
+  process of its own. The page shows it, to read only. A student can export it as a `.py`
   file, and run that on a robot by changing the address.
-- The program runs as the page shows it. A thread beside it, in the same
-  process, looks at its variables and prints them for the simulator, so
-  a value that's changed and changed back in between isn't seen. The
-  distance shown is the simulator's own, and needs no program.
+- The program runs as the page shows it, with nothing added. A thread
+  beside it, in the same process, looks at which line it's at and at its
+  variables, and prints them for the simulator, which knows the block
+  that made each line. So a block or a value that comes and goes between
+  two looks isn't seen. The distance shown is the simulator's own, and
+  needs no program.
 - The simulator takes blocks, and runs, stops, saves or exports them,
   only for a page it served, on the computer it runs on, as it does
   edits (invariant: edits-from-this-computer).

@@ -427,6 +427,67 @@ def test_a_programs_variables_are_seen_as_it_runs(runner):
     assert runner.values() == {}
 
 
+def test_each_line_knows_the_block_that_made_it():
+    script = [
+        {**block("repeat", [{**block("stop"), "id": "stop"}]), "id": "repeat"},
+        {**block("if_else"), "id": "if"},
+        {**block("wait_until"), "id": "until"},
+        {**block("call"), "id": "call"},
+    ]
+    dance = {"name": "dance", "body": [{**block("change"), "id": "change"}]}
+    program = program_for(script, ADDRESS, [dance])
+    lines = program.python.splitlines()
+    assert len(lines) == len(program.blocks)
+    made = [
+        (line.strip(), by) for line, by in zip(lines, program.blocks, strict=True) if by
+    ]
+    assert made == [
+        ("x += -1", "change"),
+        ("for _ in range(3):", "repeat"),
+        ("got.mecanum_stop()", "stop"),
+        ("if 1 > 2:", "if"),
+        ("pass", "if"),
+        ("else:", "if"),
+        ("pass", "if"),
+        ("while not 1 > 2:", "until"),
+        ("time.sleep(0.05)", "until"),
+        ("dance()", "call"),
+    ]
+    with pytest.raises(BlockError):
+        python_for([{**block("stop"), "id": 3}], ADDRESS)
+
+
+def test_the_block_thats_running_is_known(runner):
+    runner, _ = runner
+    pause = {**block("wait", seconds=0.4), "id": "in dance"}
+    dance = {"name": "dance", "body": [pause]}
+    first = {**block("wait", seconds=0.4), "id": "first"}
+    script = [first, {**block("call"), "id": "call"}, {**first, "id": "last"}]
+    program = program_for(script, ADDRESS, [dance])
+    # Without the robot, on lines of the same numbers.
+    python = program.python.replace("from ugot import ugot", "")
+    python = python.replace("got = ugot.UGOT()", "").replace(
+        f"got.initialize('{ADDRESS}')", ""
+    )
+    runner.run(program._replace(python=python))
+    seen: list[str | None] = []
+    while runner.message()[1]["state"] == "running":
+        if (at := runner.block()) not in seen[-1:]:
+            seen.append(at)
+        time.sleep(0.01)
+    assert [each for each in seen if each] == ["first", "in dance", "last"]
+    assert runner.message()[1]["state"] == "finished"
+    assert runner.block() is None
+
+    runner.run(program._replace(python=python))
+    deadline = time.monotonic() + TIMEOUT_S
+    while runner.block() is None:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    runner.stop()
+    assert runner.block() is None
+
+
 def test_a_program_that_fails_still_shows_its_variables(runner):
     runner, _ = runner
     runner.run(Program("x = 5\nx / 0", {"x": "x"}))

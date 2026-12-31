@@ -5180,6 +5180,25 @@ def test_the_values_are_shown_as_they_change(blocks_page: Page, served):
     expect(values.locator("dd")).to_have_text([distance, "2"])
 
 
+def test_the_block_thats_running_lights_up(blocks_page: Page, served):
+    server, *_ = served
+    blocks_page.evaluate(_ADD_BLOCK, {"type": "repeat", "id": "around"})
+    blocks_page.evaluate(_ADD_BLOCK, {"type": "stop", "id": "halt"})
+    lit = blocks_page.locator(".blocklyHighlighted")
+    expect(lit).to_have_count(0)
+    for block in ("around", "halt"):
+        server.block_runner._block = block
+        expect(lit).to_have_count(1)
+        expect(lit).to_have_attribute("data-id", block)
+    # One that has been deleted, or is on another page.
+    server.block_runner._block = "gone"
+    expect(lit).to_have_count(0)
+    server.block_runner._block = "halt"
+    expect(lit).to_have_count(1)
+    server.block_runner._block = None
+    expect(lit).to_have_count(0)
+
+
 def _block_count(blocks: Page) -> int:
     return blocks.evaluate("Blockly.getMainWorkspace().getAllBlocks().length")
 
@@ -5276,7 +5295,9 @@ def test_blocks_run_and_stop(blocks_page: Page, served, monkeypatch):
     start.click()
     expect(blocks_page.locator("#status")).to_have_text("Running…")
     expect(start).to_be_disabled()
-    assert ran == [program_for([{"type": "stop"}], "127.0.0.1")]
+    assert [program.python for program in ran] == [
+        program_for([{"type": "stop"}], "127.0.0.1").python
+    ]
     stop.click()
     expect(blocks_page.locator("#status")).to_have_text("Stopped.")
     expect(start).to_be_enabled()

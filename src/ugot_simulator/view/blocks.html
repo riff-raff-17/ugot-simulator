@@ -39,6 +39,12 @@
   #status.wrong { color: #a12a1e; }
   main { flex: 1; display: flex; min-height: 0; }
   #blocks { flex: 1; min-width: 0; }
+  /* The block that's running, over the colours Blockly gives each block,
+     and without its filter, which makes the words too pale to read. */
+  .blocklyHighlighted > .blocklyPath {
+    stroke: #ffe100 !important; stroke-width: 5px !important;
+    filter: none !important;
+  }
   .blocklyToolbox { padding-top: 8px; background: #f5f7fa; }
   .blocklyToolboxCategory { height: auto; padding: 8px 14px 8px 8px; }
   aside {
