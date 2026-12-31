@@ -12,9 +12,9 @@ import * as THREE from 'three';
 // `TRAIL_BUILDERS`.
 export const TRAILS = {
   classic: 'Classic',
-  rainbow: 'Rainbow',
-  paws: 'Paw prints',
   tyres: 'Tyre tracks',
+  paws: 'Paw prints',
+  equaliser: 'Equaliser',
   fire: 'Fire',
   afterimage: 'Afterimage',
   hex: 'Hex floor',
@@ -171,41 +171,6 @@ const TRAIL_BUILDERS = {
     },
   }),
 
-  rainbow: (shape, most) => new Ribbon({
-    most,
-    width: 5,
-    repeat: 1,
-    paint(context) {
-      const colours = ['#fd4a4a', '#ffa041', '#fff050', '#4fea88', '#40a7ff', '#a564f5'];
-      const band = 5 / colours.length;
-      colours.forEach((colour, i) => {
-        context.fillStyle = colour;
-        // Over the next one's edge, so no line shows between them.
-        context.fillRect(i * band, 0, 2 * band, 1);
-      });
-    },
-  }),
-
-  // Prints left and right of the robot's way, each pointing as the robot
-  // faces, so strafing leaves them sideways on.
-  paws(shape, most) {
-    const size = { width: 5.2, length: 5.6 };
-    const apart = 3.6;
-    return new Stamps({
-      most,
-      size,
-      paint: paintPaw,
-      lay: (stamp) => [new Walker(5.5, (pose) => pose, ({ x, z, heading, way, count }) => {
-        const side = count % 2 === 0 ? -1 : 1;
-        stamp({
-          x: x + Math.cos(way) * side * apart,
-          z: z - Math.sin(way) * side * apart,
-          heading,
-        });
-      })],
-    });
-  },
-
   // The mark of each wheel's rollers, which slant as they touch the mat:
   // the other way from a wheel's top ones (robot.js's `_buildWheel`).
   tyres(shape, most) {
@@ -230,6 +195,10 @@ const TRAIL_BUILDERS = {
       ))),
     });
   },
+
+  paws: (shape, most) => new Paws(most),
+
+  equaliser: (shape, most) => new Equaliser(shape, most),
 
   fire: (shape, most) => new Fire(shape, most),
 
@@ -576,6 +545,305 @@ class Stamps {
   }
 }
 
+// How far apart prints are along the robot's way, and how far to each side
+// of it, in cm; how long each is lively, in seconds; and the most that are,
+// or that wait to land, at once.
+const PRINT_STEP_CM = 7.6;
+const PRINT_APART_CM = 4.4;
+const PRINT_S = 1.5;
+const MOST_PRINTS = 40;
+// Half the width and length, in cm, of where none has landed yet: under the
+// robot.
+const PRINTS_UNDER = { across: 12, along: 10 };
+// The sides of the picture of a print that stays, and of those of a lively
+// one, in cm.
+const PRINT_CM = 7;
+const POP_CM = 7.8;
+const PRINT_PX_PER_CM = 12;
+// A lively print's colours as it ages, and those of the one that stays.
+const POP_COLOURS = [
+  { rim: '#c22d4b', fill: '#ff5d6c' },
+  { rim: '#d9566c', fill: '#ff8088' },
+  { rim: '#eb8f97', fill: '#fcaaa8' },
+];
+const PRINT_COLOURS = { rim: '#f0958a', fill: '#fbc3b8' };
+// The ring round a print as it lands, then as it fades: its colour, and how
+// thick it is, in cm.
+const POP_RINGS = [{ colour: '#ffb224', width: 0.66 }, { colour: '#ffd37a', width: 0.35 }];
+const POP_STARS = 5;
+// Where the picture has the prints, the rings and a star.
+const POP_PARTS = { print: 0, ring: 3, star: 5, count: 6 };
+// How far through a print's time it has dropped to the mat, and its ring and
+// stars have gone.
+const POP_DROP = 0.09;
+const POP_BURST = 0.55;
+
+// Paw prints left and right of the robot's way, each pointing as the robot
+// faces, so strafing leaves them sideways on. Once the robot is off its
+// place, each lands there with a bounce, in a ring and stars, then pales to
+// a print that stays.
+class Paws {
+  constructor(most) {
+    this.laid = new Quads({
+      map: picture(PRINT_CM, PRINT_CM, paintPrint, PRINT_PX_PER_CM), most, order: -3,
+    });
+    this._live = new Quads({
+      map: picture(POP_CM * POP_PARTS.count, POP_CM, paintPops, PRINT_PX_PER_CM),
+      // A ring, its stars and a print.
+      most: (2 + POP_STARS) * MOST_PRINTS,
+      order: -2,
+    });
+    this.meshes = [this.laid.mesh, this._live.mesh];
+    this._still = window.matchMedia('(prefers-reduced-motion: reduce)');
+    this._walker = new Walker(PRINT_STEP_CM, (pose) => pose, (step) => this._place(step));
+    this.clear();
+  }
+
+  move(from, to, nowS) {
+    this._nowS = nowS;
+    this._walker.move(from, to);
+    const waiting = this._waiting;
+    this._waiting = waiting.filter((print) => isUnder(print, to, PRINTS_UNDER));
+    for (const print of waiting) {
+      if (!this._waiting.includes(print)) this._land(print);
+    }
+  }
+
+  animate(nowS) {
+    // The last one paling is a change too.
+    const lively = this._prints.length > 0;
+    this._prints = this._prints.filter(({ landedS }) => nowS - landedS < PRINT_S);
+    this._live.cut(0);
+    for (const print of this._prints) this._draw(print, (nowS - print.landedS) / PRINT_S);
+    return lively;
+  }
+
+  clear() {
+    this._nowS = -Infinity;
+    // The prints under the robot, and the lively ones, oldest first:
+    // `{ x, z, heading, seed, mirrored }`, and `landedS`, the page's time
+    // each lively one landed.
+    this._waiting = [];
+    this._prints = [];
+    for (const quads of [this.laid, this._live]) quads.cut(0);
+    this._walker.clear();
+  }
+
+  dispose() {
+    for (const quads of [this.laid, this._live]) quads.dispose();
+  }
+
+  _place({ x, z, heading, way, count }) {
+    const side = count % 2 === 0 ? -1 : 1;
+    if (this._waiting.length === MOST_PRINTS) this._land(this._waiting.shift());
+    this._waiting.push({
+      x: x + Math.cos(way) * side * PRINT_APART_CM,
+      z: z - Math.sin(way) * side * PRINT_APART_CM,
+      // Toes out.
+      heading: heading - 0.12 * side,
+      seed: count,
+      mirrored: side > 0,
+    });
+  }
+
+  // Lays the print that stays, which the lively one covers.
+  _land(print) {
+    const { x, z, heading, mirrored } = print;
+    this.laid.makeRoom(1);
+    this.laid.add(
+      flatCorners(x, z, heading, { width: PRINT_CM, length: PRINT_CM }), frameUvs(0, 1, mirrored),
+    );
+    if (this._nowS === -Infinity) return;
+    if (this._prints.length === MOST_PRINTS) this._prints.shift();
+    this._prints.push({ ...print, landedS: this._nowS });
+  }
+
+  // Draws a print as it is `age` of the way through its time.
+  _draw({ x, z, heading, seed, mirrored }, age) {
+    const add = (part, scale, turn = 0, right = 0, back = 0) => {
+      const size = { width: POP_CM * scale, length: POP_CM * scale };
+      this._live.add(
+        flatCorners(x + right, z + back, heading + turn, size),
+        frameUvs(part, POP_PARTS.count, mirrored),
+      );
+    };
+    const burst = age / POP_BURST;
+    if (!this._still.matches && burst < 1) {
+      const out = 1 - (1 - burst) ** 2;
+      add(POP_PARTS.ring + Math.floor(burst * POP_RINGS.length), 0.8 + 0.86 * out);
+      for (let i = 0; i < POP_STARS; i++) {
+        const angle = 2 * Math.PI * (i / POP_STARS + 0.12 * scatter(seed, i)) + seed;
+        const far = 2.5 + (4.6 + 2 * scatter(seed, i + 9)) * out;
+        add(POP_PARTS.star, 0.52 * (1 - burst ** 2), 3 * burst, far * Math.cos(angle), far * Math.sin(angle));
+      }
+    }
+    const pale = [0.55, 0.8].filter((from) => age >= from).length;
+    add(POP_PARTS.print + pale, this._still.matches ? 1 : landingSize(age));
+  }
+}
+
+// Returns how large a print is, `age` of the way through its time: it drops
+// from above, then bounces.
+function landingSize(age) {
+  if (age < POP_DROP) return 1.75 - 0.9 * (age / POP_DROP);
+  const since = age - POP_DROP;
+  return 1 - 0.15 * Math.exp(-14 * since) * Math.cos(40 * since);
+}
+
+// A bar's sides, how far it is to the next along a wheel's path, and how
+// high each of its levels is, in cm; how long it stands once the robot is
+// off it, in seconds; and the most there are at once.
+const BAR = { side: 3.8, step: 5.6, level: 2 };
+const BAR_S = 1.25;
+const MOST_BARS = 60;
+// The levels' colours, from the foot up: a bar's front and back, its other
+// two sides, and its top.
+const BAR_LEVELS = [
+  { face: '#12b5a4', side: '#0b8c80', top: '#5fdccd' },
+  { face: '#2fc07a', side: '#1f965d', top: '#7fe3ae' },
+  { face: '#8fcc33', side: '#6a9f1f', top: '#bdea73' },
+  { face: '#ffcf26', side: '#d3a20c', top: '#ffe680' },
+  { face: '#ff9a2b', side: '#d1720f', top: '#ffc27d' },
+  { face: '#ff5a5f', side: '#cc343c', top: '#ff9a9c' },
+  { face: '#f0379f', side: '#b81f77', top: '#fb86c6' },
+];
+// The tiles that stay, from the quietest bar's to the loudest's.
+const BAR_TILES = ['#7fd0c6', '#c3d77a', '#f2cf6b', '#f29bb8'];
+// The picture of a bar has its sides as tall columns side by side, then its
+// tops as one more, each level a cell `BAR.side` square.
+const BAR_PARTS = { face: 0, side: 1, top: 2, count: 3 };
+const BAR_PX_PER_CM = 9;
+const BAR_TILE_PX_PER_CM = 12;
+// Half the width and length, in cm, of where no bar stands: the robot.
+const BARS_UNDER = { across: 12.2, along: 16.2 };
+
+// Blocks that leap up along the wheels' paths once the robot is off them, as
+// a music display's bars do, and leave a row of tiles.
+class Equaliser {
+  constructor(shape, most) {
+    this.laid = new Quads({
+      map: picture(BAR.side * BAR_TILES.length, BAR.side, paintBarTiles, BAR_TILE_PX_PER_CM),
+      most,
+      order: -3,
+    });
+    this._live = new Quads({
+      map: picture(BAR.side * BAR_PARTS.count, BAR.side * BAR_LEVELS.length, paintBars, BAR_PX_PER_CM),
+      // Two sides and a top.
+      most: 3 * MOST_BARS,
+      flat: false,
+      order: -1,
+    });
+    this.meshes = [this.laid.mesh, this._live.mesh];
+    this._still = window.matchMedia('(prefers-reduced-motion: reduce)');
+    this._walkers = [-1, 1].flatMap((end) => [-1, 1].map((side) => new Walker(
+      BAR.step,
+      (pose) => wheelPlace(shape, side, end, pose),
+      ({ x, z, heading, way, count }) => {
+        // Not where another wheel follows this one along the same path.
+        const wheel = wheelPlace(shape, side, end, { x: 0, z: 0, heading });
+        const ahead = -wheel.x * Math.sin(way) - wheel.z * Math.cos(way);
+        if (ahead < 1) this._place(x, z, way, 2 * count + (side + 1) / 2);
+      },
+    )));
+    this.clear();
+  }
+
+  move(from, to, nowS) {
+    this._nowS = nowS;
+    for (const walker of this._walkers) walker.move(from, to);
+    for (const bar of this._bars) {
+      if (isUnder(bar, to, BARS_UNDER)) bar.offS = null;
+      else bar.offS ??= nowS;
+    }
+  }
+
+  animate(nowS, camera) {
+    // The last bar going is a change too; those under the robot aren't
+    // drawn.
+    const standing = this._bars.some(({ offS }) => offS !== null);
+    this._bars = this._bars.filter(({ offS }) => offS === null || nowS - offS < BAR_S);
+    this._live.cut(0);
+    if (!standing) return false;
+    camera.updateMatrixWorld();
+    const back = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 2);
+    for (const bar of farthestFirst(this._bars, back)) {
+      if (bar.offS !== null) this._stand(bar, this._levelsOf(bar, nowS), camera, back);
+    }
+    return true;
+  }
+
+  clear() {
+    this._nowS = -Infinity;
+    // `{ x, z, way, seed, offS }`, oldest first: its middle, the wheel's way
+    // there, and the page's time the robot went off it, or `null`.
+    this._bars = [];
+    for (const quads of [this.laid, this._live]) quads.cut(0);
+    for (const walker of this._walkers) walker.clear();
+  }
+
+  dispose() {
+    for (const quads of [this.laid, this._live]) quads.dispose();
+  }
+
+  _place(x, z, way, seed) {
+    this.laid.makeRoom(1);
+    this.laid.add(
+      flatCorners(x, z, way, { width: BAR.side, length: BAR.side }),
+      frameUvs(Math.floor(loudness(seed) * BAR_TILES.length), BAR_TILES.length),
+    );
+    if (this._nowS === -Infinity) return;
+    if (this._bars.length === MOST_BARS) this._bars.shift();
+    this._bars.push({ x, z, way, seed, offS: null });
+  }
+
+  // Returns how many levels a bar has at the page's time `nowS`.
+  _levelsOf({ seed, offS }, nowS) {
+    const most = BAR_LEVELS.length;
+    const loud = 0.68 + 0.32 * loudness(seed);
+    if (this._still.matches) return Math.ceil(loud * most);
+    const age = (nowS - offS) / BAR_S;
+    const beat = 0.78 + 0.22 * Math.sin(2.3 * seed + 12 * nowS);
+    const height = Math.min(1, 0.3 + 7 * age) * (1 - age ** 1.8);
+    return Math.min(most, Math.max(1, Math.round(1.15 * loud * beat * height * most)));
+  }
+
+  // Draws a bar `levels` high: its top, and the sides `camera`, whose way
+  // back is `back`, sees.
+  _stand({ x, z, way }, levels, camera, back) {
+    const height = levels * BAR.level;
+    const foot = flatCorners(x, z, way, { width: BAR.side, length: BAR.side });
+    const raised = ([cornerX, , cornerZ]) => [cornerX, height, cornerZ];
+    const uv = (part, u, level) => [(part + u) / BAR_PARTS.count, level / BAR_LEVELS.length];
+    // From the bar's top towards the camera.
+    const eye = camera.isOrthographicCamera
+      ? back
+      : new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld).sub(new THREE.Vector3(x, height, z));
+    foot.forEach((a, i) => {
+      const b = foot[(i + 1) % foot.length];
+      // Which way this side faces, against the camera's.
+      if ((b[0] - a[0]) * eye.z - (b[2] - a[2]) * eye.x <= 0) return;
+      const part = i % 2 === 0 ? BAR_PARTS.face : BAR_PARTS.side;
+      this._live.add(
+        [a, b, raised(b), raised(a)],
+        [uv(part, 0, 0), uv(part, 1, 0), uv(part, 1, levels), uv(part, 0, levels)],
+      );
+    });
+    if (eye.y <= 0) return;
+    const { top } = BAR_PARTS;
+    this._live.add(
+      foot.map(raised),
+      [uv(top, 0, levels - 1), uv(top, 1, levels - 1), uv(top, 1, levels), uv(top, 0, levels)],
+    );
+  }
+}
+
+// Returns how loud the bar `seed` is, from 0 to just under 1, in waves along
+// its row.
+function loudness(seed) {
+  const swell = 0.5 + 0.5 * Math.sin(0.34 * seed);
+  return Math.min(0.999, Math.max(0, swell + 0.12 * scatter(seed, 3)));
+}
+
 // How long each flame burns, in seconds; how long it takes to flare up,
 // so that none stands in the wheel that lit it; and how many times a
 // second flames change as they flicker.
@@ -636,9 +904,7 @@ class Fire {
     camera.updateMatrixWorld();
     const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
     const back = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 2);
-    const nearness = ({ x, z }) => x * back.x + z * back.z;
-    // Farthest first, as each is drawn over those before it.
-    for (const flame of [...this._alight].sort((a, b) => nearness(a) - nearness(b))) {
+    for (const flame of farthestFirst(this._alight, back)) {
       this._drawFlame(flame, nowS - flame.litS, flicker, right);
     }
     return true;
@@ -1067,7 +1333,6 @@ class Coolant {
 // `half.along` of a robot at `pose`, by a key each tile keeps:
 // `{ x, z, seed }`, its middle, and a number for `scatter`.
 function tilesUnder(pose, half) {
-  const [sin, cos] = [Math.sin(pose.heading), Math.cos(pose.heading)];
   const reach = Math.hypot(half.across, half.along);
   const tiles = new Map();
   for (let row = Math.ceil((pose.z - reach) / TILE_ROW_CM); row * TILE_ROW_CM <= pose.z + reach; row++) {
@@ -1075,13 +1340,28 @@ function tilesUnder(pose, half) {
     const first = Math.ceil((pose.x - reach) / TILE.width - shift);
     for (let column = first; (column + shift) * TILE.width <= pose.x + reach; column++) {
       const [x, z] = [(column + shift) * TILE.width, row * TILE_ROW_CM];
-      const [right, back] = [x - pose.x, z - pose.z];
-      if (Math.abs(right * cos - back * sin) > half.across) continue;
-      if (Math.abs(right * sin + back * cos) > half.along) continue;
+      if (!isUnder({ x, z }, pose, half)) continue;
       tiles.set(`${column},${row}`, { x, z, seed: 3 * column + 7 * row });
     }
   }
   return tiles;
+}
+
+// Returns whether the point `x`, `z` is within `half.across` and
+// `half.along` of a robot at `pose`.
+function isUnder({ x, z }, pose, half) {
+  const [sin, cos] = [Math.sin(pose.heading), Math.cos(pose.heading)];
+  const [right, back] = [x - pose.x, z - pose.z];
+  return Math.abs(right * cos - back * sin) <= half.across
+    && Math.abs(right * sin + back * cos) <= half.along;
+}
+
+// Returns `marks`, each with its `x` and `z`, in the order to draw those
+// that stand, as each is drawn over the ones before it: from the farthest
+// from a camera whose way back is `back`.
+function farthestFirst(marks, back) {
+  const nearness = ({ x, z }) => x * back.x + z * back.z;
+  return [...marks].sort((a, b) => nearness(a) - nearness(b));
 }
 
 // The picture's corners for `flatCorners`', whole and with its left and
@@ -1155,25 +1435,112 @@ function picture(width, length, paint, pxPerCm = MARK_PX_PER_CM) {
   return texture;
 }
 
-function paintPaw(context) {
-  context.fillStyle = '#a57255';
-  for (const [x, y, across, along, turn] of [
-    [0.85, 2.5, 0.55, 0.8, -0.45],
-    [1.95, 1.2, 0.6, 0.92, -0.14],
-    [3.25, 1.2, 0.6, 0.92, 0.14],
-    [4.35, 2.5, 0.55, 0.8, 0.45],
-  ]) {
-    context.beginPath();
-    context.ellipse(x, y, across, along, turn, 0, 2 * Math.PI);
-    context.fill();
-  }
+// Traces a paw about the middle, its toes at the front, `grow` cm larger all
+// round.
+function tracePaw(context, grow = 0) {
   context.beginPath();
-  context.moveTo(2.6, 2.5);
-  context.bezierCurveTo(3.6, 2.5, 4.3, 3.7, 4.2, 4.5);
-  context.bezierCurveTo(4.1, 5.4, 3.2, 5.1, 2.6, 5.05);
-  context.bezierCurveTo(2.0, 5.1, 1.1, 5.4, 1.0, 4.5);
-  context.bezierCurveTo(0.9, 3.7, 1.6, 2.5, 2.6, 2.5);
+  for (const [x, y, across, along, turn] of [
+    [-2.15, -0.6, 0.68, 0.97, -0.45],
+    [-0.79, -2.04, 0.75, 1.1, -0.12],
+    [0.79, -2.04, 0.75, 1.1, 0.12],
+    [2.15, -0.6, 0.68, 0.97, 0.45],
+  ]) {
+    const reach = across + grow;
+    context.moveTo(x + reach * Math.cos(turn), y + reach * Math.sin(turn));
+    context.ellipse(x, y, reach, along + grow, turn, 0, 2 * Math.PI);
+  }
+  const g = grow;
+  context.moveTo(0, -0.39 - g);
+  context.bezierCurveTo(1.21 + g, -0.39 - g, 2.15 + g, 1.1, 1.93 + g, 1.93);
+  context.bezierCurveTo(1.76 + g, 3.03 + g, 0.66, 2.64 + g, 0, 2.53 + g);
+  context.bezierCurveTo(-0.66, 2.64 + g, -1.76 - g, 3.03 + g, -1.93 - g, 1.93);
+  context.bezierCurveTo(-2.15 - g, 1.1, -1.21 - g, -0.39 - g, 0, -0.39 - g);
+  context.closePath();
+}
+
+function paintPrint(context) {
+  context.translate(PRINT_CM / 2, PRINT_CM / 2);
+  tracePaw(context);
+  context.fillStyle = PRINT_COLOURS.fill;
   context.fill();
+  context.strokeStyle = PRINT_COLOURS.rim;
+  context.lineWidth = 0.32;
+  context.stroke();
+}
+
+// `POP_PARTS`' pictures side by side.
+function paintPops(context) {
+  const inPart = (which, paint) => {
+    context.save();
+    context.translate((which + 0.5) * POP_CM, POP_CM / 2);
+    paint();
+    context.restore();
+  };
+  POP_COLOURS.forEach(({ rim, fill }, i) => inPart(POP_PARTS.print + i, () => {
+    tracePaw(context, 0.45);
+    context.fillStyle = rim;
+    context.fill();
+    tracePaw(context);
+    context.fillStyle = fill;
+    context.fill();
+    if (i > 0) return;
+    // A glint.
+    context.strokeStyle = '#ffffff';
+    context.lineCap = 'round';
+    context.lineWidth = 0.4;
+    context.beginPath();
+    context.arc(0, 1.4, 1.25, 1.12 * Math.PI, 1.45 * Math.PI);
+    context.stroke();
+  }));
+  POP_RINGS.forEach(({ colour, width }, i) => inPart(POP_PARTS.ring + i, () => {
+    context.strokeStyle = colour;
+    context.lineWidth = width;
+    context.beginPath();
+    context.arc(0, 0, 3.5, 0, 2 * Math.PI);
+    context.stroke();
+  }));
+  inPart(POP_PARTS.star, () => {
+    for (const [radius, colour] of [[3.7, '#ffb224'], [2.3, '#fff0b0']]) {
+      context.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const [angle, reach] = [(i / 4) * Math.PI, i % 2 === 0 ? radius : 0.36 * radius];
+        context.lineTo(reach * Math.sin(angle), -reach * Math.cos(angle));
+      }
+      context.fillStyle = colour;
+      context.fill();
+    }
+  });
+}
+
+// `BAR_PARTS`' columns, a bar's foot at the back.
+function paintBars(context) {
+  const { side: size } = BAR;
+  BAR_LEVELS.forEach(({ face, side, top }, level) => {
+    const y = (BAR_LEVELS.length - 1 - level) * size;
+    const fill = (part, colour, length) => {
+      context.fillStyle = colour;
+      context.fillRect(part * size, y, size, length);
+    };
+    fill(BAR_PARTS.face, face, size);
+    fill(BAR_PARTS.side, side, size);
+    fill(BAR_PARTS.top, top, size);
+    // The line between one level and the next, and round a top.
+    fill(BAR_PARTS.face, '#ffffff88', 0.5);
+    fill(BAR_PARTS.side, '#ffffff4d', 0.5);
+    context.strokeStyle = face;
+    context.lineWidth = 0.45;
+    context.strokeRect(BAR_PARTS.top * size + 0.22, y + 0.22, size - 0.45, size - 0.45);
+  });
+}
+
+// `BAR_TILES`' tiles side by side.
+function paintBarTiles(context) {
+  BAR_TILES.forEach((colour, which) => {
+    context.fillStyle = colour;
+    context.beginPath();
+    context.roundRect(which * BAR.side + 0.6, 0.6, BAR.side - 1.2, BAR.side - 1.2, 0.5);
+    context.fill();
+  });
 }
 
 // A blotch with a ragged edge.

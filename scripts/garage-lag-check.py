@@ -18,15 +18,17 @@ did lag. Each round opens each in an Edge of its own, in another order,
 and works the garage from inside the page: every tab, every choice tried
 on, and one kept. The simulator behind them is BRANCH's.
 
-BRANCH fails if it compiles a shader program or sends a picture to the
-graphics card where it shouldn't, whatever the times; or if, in the middle
-one of its rounds, some step's frames are late by more, or its longest
-freeze is longer, than in the worst of VERSION's, by more than
-`LOST_MARGIN_MS` or `FREEZE_MARGIN_MS`. A
-choice VERSION doesn't have is held to the worst of those it has, on the
-same tab. A pass is for this computer alone: a slower one may still lag.
-When the choices `KNOWN_LAG` stuttered at don't fail on their times too, as
-on a fast computer, a branch that would pass is only no slower: its times
+BRANCH fails, whatever the times, if it compiles a shader program or sends
+a picture to the graphics card where it shouldn't, or if a trail tried on
+sends more than any of VERSION's does. It also fails if, in the middle one
+of its rounds, some step's frames are late by more, or its longest freeze
+is longer, than in the worst of VERSION's, by more than `LOST_MARGIN_MS` or
+`FREEZE_MARGIN_MS`. A choice VERSION doesn't have is held to the worst of
+those it has, on the same tab.
+
+A pass is for this computer alone: a slower one may still lag. When the
+choices `KNOWN_LAG` stuttered at don't fail on their times too, as on a
+fast computer, a branch that would pass is only no slower: its times
 couldn't have shown lag here, though what it compiles and sends is right.
 It can't tell when the window was covered, or Edge drew without a graphics
 card.
@@ -262,21 +264,23 @@ def slower(rounds: list[dict], baseline: list[dict]) -> list[str]:
 def miscounted(rounds: list[dict], baseline: list[dict]) -> list[str]:
     """Returns what `rounds` compile or send that they shouldn't, a line
     for each. The counts are the same in every round.
+
+    A choice outside `KEPT_TABS` may send as much as the most any of
+    `baseline`'s on its tab does, rather than as much as it did itself, so
+    that one drawn anew can have a larger picture.
     """
-
-    def key(step: dict) -> tuple:
-        return step["tab"], step["kind"], step["choice"]
-
-    before = {key(step): step["sent"] for step in baseline[0]["steps"]}
+    before = by_step(baseline[0])
     found = []
     for step in rounds[0]["steps"]:
-        name = ": ".join(filter(None, key(step)))
+        name = ": ".join(filter(None, (step["tab"], step["kind"], step["choice"])))
         if step["programs"]:
             found.append(f"{name}: {step['programs']} shader programs compiled")
         if step["kind"] != TRYING:
             continue
-        allowed = 0 if step["tab"] in KEPT_TABS else before.get(key(step))
-        if allowed is not None and step["sent"] > allowed:
+        allowed = 0
+        if step["tab"] not in KEPT_TABS:
+            allowed = max(each["sent"] for each in before[step["tab"], TRYING])
+        if step["sent"] > allowed:
             found.append(
                 f"{name}: {step['sent'] / 1000:.0f} thousand pixels sent, "
                 f"not {allowed / 1000:.0f}"
@@ -286,30 +290,39 @@ def miscounted(rounds: list[dict], baseline: list[dict]) -> list[str]:
 
 def report(rounds: dict[str, list[dict]]) -> str:
     """Returns a table of each step's times, the median round's, for each
-    version in `rounds`. Choices that a version alone has aren't in it.
+    version in `rounds`, the branch first: over the choices that all of them
+    have, then for each other choice of the branch's. Those it lacks aren't
+    in it.
     """
     known = set.intersection(
         *({step["choice"] for step in each[0]["steps"]} for each in rounds.values())
     )
-    all_times = {
-        version: [times(round_, known) for round_ in each]
-        for version, each in rounds.items()
-    }
-    names = list(next(iter(all_times.values()))[0])
-    width = max(len(": ".join(name)) for name in names) + 2
+
+    def cell(version: list[dict], step: tuple[str, str], choices: set) -> str:
+        """Returns `-` for a version with none of `choices` at `step`."""
+        if not any(each["choice"] in choices for each in by_step(version[0])[step]):
+            return "-"
+        each_round = [times(round_, choices)[step] for round_ in version]
+        return " / ".join(
+            f"{statistics.median(each[i] for each in each_round):.0f}" for i in (0, 1)
+        )
+
+    branch = by_step(next(iter(rounds.values()))[0])
+    rows = [(": ".join(step), step, known) for step in branch]
+    rows += [
+        (": ".join((*step, each["choice"])), step, {each["choice"]})
+        for step, steps in branch.items()
+        for each in steps
+        if each["choice"] not in known
+    ]
+    width = max(len(name) for name, *_ in rows) + 2
     lines = [
         "Time lost to late frames / longest freeze, in ms:",
         " " * width + "".join(version[:16].rjust(18) for version in rounds),
     ]
-    for name in names:
-        cells = [
-            " / ".join(
-                f"{statistics.median(each[name][i] for each in version):.0f}"
-                for i in (0, 1)
-            )
-            for version in all_times.values()
-        ]
-        lines.append(": ".join(name).ljust(width) + "".join(c.rjust(18) for c in cells))
+    for name, step, choices in rows:
+        cells = [cell(version, step, choices) for version in rounds.values()]
+        lines.append(name.ljust(width) + "".join(c.rjust(18) for c in cells))
     return "\n".join(lines)
 
 
@@ -319,15 +332,18 @@ def verdict(rounds: dict[str, list[dict]]) -> tuple[str, list[str]]:
     then `KNOWN_LAG`'s.
     """
     branch, baseline, known_lag = rounds.values()
-    if wrong := miscounted(branch, baseline):
-        return "FAIL", wrong
+    wrong = miscounted(branch, baseline)
     every = [round_ for each in rounds.values() for round_ in each]
-    if any(round_["hidden"] for round_ in every):
-        return "CAN'T TELL", ["the browser's window was hidden or covered"]
     renderer = every[0]["renderer"]
+    # Why the times say nothing.
+    unfit = []
+    if any(round_["hidden"] for round_ in every):
+        unfit.append("the browser's window was hidden or covered")
     if any(name in renderer.lower() for name in SOFTWARE):
-        return "CAN'T TELL", [f"the browser drew without a graphics card: {renderer}"]
-    if found := slower(branch, baseline):
+        unfit.append(f"the browser drew without a graphics card: {renderer}")
+    if unfit:
+        return "FAIL" if wrong else "CAN'T TELL", wrong + unfit
+    if found := wrong + slower(branch, baseline):
         return "FAIL", found
     stutters = tuple(f"{tab}: {TRYING}" for tab in KEPT_TABS)
     if not any(line.startswith(stutters) for line in slower(known_lag, baseline)):

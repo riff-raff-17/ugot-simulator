@@ -1101,7 +1101,7 @@ def test_garages_rolling_road_always_has_its_trail_to_the_end(page: Page, served
         }}""",
         shape,
     )
-    # Marks are as long as they're far apart, but for how fire's scatter.
+    # As some marks have gaps between them, or scatter.
     assert all(back > end - 2 for back in shortest.values()), (shortest, end)
 
 
@@ -1132,7 +1132,7 @@ def test_lively_trails_die_down_once_the_robot_stops(page: Page, served):
         shape,
     )
     lively = {name for name, trail in result.items() if trail["driven"]}
-    assert lively == {"fire", "afterimage", "hex", "coolant"}
+    assert lively == {"paws", "equaliser", "fire", "afterimage", "hex", "coolant"}
     for name, trail in result.items():
         assert all(count > 0 for count in trail["driven"]), name
         assert not any(trail["after"]), name
@@ -1171,8 +1171,8 @@ def test_fire_flickers_unless_less_motion_is_asked_for(page: Page, served, motio
 def test_other_lively_trails_are_calm_when_less_motion_is_asked_for(
     page: Page, served, motion: str
 ):
-    """The ghosts don't crumble, the tiles don't jump as they light, and the
-    coolant doesn't fly or shrink.
+    """The prints don't bounce, the bars don't leap, the ghosts don't crumble,
+    the tiles don't jump as they light, and the coolant doesn't fly or shrink.
     """
     _, simulation, *_ = served
     shape = view_server.arena_message(simulation)["robot"]
@@ -1199,6 +1199,8 @@ def test_other_lively_trails_are_calm_when_less_motion_is_asked_for(
             return before !== after;
           }};
           return {{
+            paws: differs('paws', 'position', [0.02, 0.5]),
+            equaliser: differs('equaliser', 'position', [0.02, 0.5]),
             afterimage: differs('afterimage', 'uv', [0.05, 0.8]),
             hex: differs('hex', 'position', [0.02, 0.5]),
             coolant: differs('coolant', 'position', [0.02, 0.5]),
@@ -4507,13 +4509,15 @@ def test_robot_look_is_kept_after_a_reload(page: Page):
         ),
         (json.dumps({"rim": "clockwork"}), CLASSIC_LOOK | {"rim": "orrery"}),
         (json.dumps({"trail": "circuit"}), CLASSIC_LOOK | {"trail": "coolant"}),
+        (json.dumps({"trail": "rainbow"}), CLASSIC_LOOK | {"trail": "equaliser"}),
     ],
     ids=[
         "unreadable",
         "some-fields-wrong",
         "choices-since-replaced",
         "rim-since-replaced",
-        "trail-since-replaced",
+        "circuit-since-replaced",
+        "rainbow-since-replaced",
     ],
 )
 def test_kept_look_is_shown_as_near_as_it_can_be(
