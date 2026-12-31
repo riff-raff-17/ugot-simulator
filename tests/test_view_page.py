@@ -59,7 +59,7 @@ from ugot_simulator.arena_file import (
     load_arena,
 )
 from ugot_simulator.arm_contact import ArmSolid
-from ugot_simulator.block_programs import BLOCKS, EXPRESSIONS, python_for
+from ugot_simulator.block_programs import BLOCKS, EXPRESSIONS, Program, program_for
 from ugot_simulator.simulation import STOPPED, Arm, Motion, Simulation, Snapshot
 
 # Drawing in software takes all the CPU there is, so beside other tests
@@ -5167,6 +5167,19 @@ def test_whats_wrong_with_the_blocks_is_said(blocks_page: Page):
     expect(blocks_page.locator("#python")).to_be_empty()
 
 
+def test_the_values_are_shown_as_they_change(blocks_page: Page, served):
+    server, simulation, *_ = served
+    values = blocks_page.locator("#values")
+    distance = f"{simulation.snapshot().distance_cm:.1f} cm"
+    expect(values.locator("dt")).to_have_text(["Distance to obstacle"])
+    expect(values.locator("dd")).to_have_text([distance])
+    # As a student may call it.
+    server.block_runner._values = {"<b>laps</b>": "1"}
+    expect(values.locator("dt")).to_have_text(["Distance to obstacle", "<b>laps</b>"])
+    server.block_runner._values = {"<b>laps</b>": "2"}
+    expect(values.locator("dd")).to_have_text([distance, "2"])
+
+
 def _block_count(blocks: Page) -> int:
     return blocks.evaluate("Blockly.getMainWorkspace().getAllBlocks().length")
 
@@ -5249,8 +5262,8 @@ def test_blocks_run_and_stop(blocks_page: Page, served, monkeypatch):
     server, *_ = served
     ran = []
 
-    def run(python: str) -> None:
-        ran.append(python)
+    def run(program: Program) -> None:
+        ran.append(program)
         server.block_runner._set("running")
 
     monkeypatch.setattr(server.block_runner, "run", run)
@@ -5263,7 +5276,7 @@ def test_blocks_run_and_stop(blocks_page: Page, served, monkeypatch):
     start.click()
     expect(blocks_page.locator("#status")).to_have_text("Running…")
     expect(start).to_be_disabled()
-    assert ran == [python_for([{"type": "stop"}], "127.0.0.1")]
+    assert ran == [program_for([{"type": "stop"}], "127.0.0.1")]
     stop.click()
     expect(blocks_page.locator("#status")).to_have_text("Stopped.")
     expect(start).to_be_enabled()

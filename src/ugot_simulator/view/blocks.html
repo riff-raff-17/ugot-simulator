@@ -67,6 +67,15 @@
   #ok { background: #1e7b45; }
   #leave { background: #c0392b; }
   .quiet { background: #616e7c; }
+  #values {
+    display: grid; grid-template-columns: auto 1fr; gap: 4px 12px;
+    margin: 0 0 20px; max-height: 40%; overflow: auto;
+  }
+  #values dt { color: var(--muted); overflow-wrap: anywhere; }
+  #values dd {
+    margin: 0; font-weight: 600; font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
   #python {
     margin: 0; font: 12px/1.6 ui-monospace, Consolas, Menlo, monospace;
     white-space: pre;
@@ -95,6 +104,8 @@
 <main>
   <div id="blocks"></div>
   <aside>
+    <h2>Values</h2>
+    <dl id="values"></dl>
     <h2>Python</h2>
     <pre id="python"></pre>
   </aside>

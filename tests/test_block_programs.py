@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from ugot_simulator import block_programs
+from ugot_simulator import block_programs, block_watch
 from ugot_simulator.block_programs import (
     BLOCKS,
     EXPRESSIONS,
@@ -16,6 +16,8 @@ from ugot_simulator.block_programs import (
     MOST_NESTED_VALUES,
     BlockError,
     BlockRunner,
+    Program,
+    program_for,
     python_for,
 )
 
@@ -370,7 +372,7 @@ def wait_for(runner: BlockRunner, state: str) -> dict:
 def test_a_program_that_ends_leaves_the_robot_to_its_sdk(runner):
     runner, stops = runner
     assert runner.message() == (0, {"state": "idle", "error": None})
-    runner.run("print('°')")
+    runner.run(Program("print('°')", {}))
     assert wait_for(runner, "finished")["error"] is None
     runner.stop()
     assert not stops
@@ -378,19 +380,20 @@ def test_a_program_that_ends_leaves_the_robot_to_its_sdk(runner):
 
 def test_a_program_that_fails_says_why(runner):
     runner, _ = runner
-    runner.run("raise ValueError('no robot')")
+    runner.run(Program("raise ValueError('no robot')", {}))
     assert "ValueError: no robot" in wait_for(runner, "failed")["error"]
 
 
 def test_stopping_ends_the_process_then_stops_the_robot(runner, tmp_path):
     runner, stops = runner
     beat = tmp_path / "beat"
-    runner.run(
+    python = (
         "import time\n"
         "while True:\n"
         f"    open({str(beat)!r}, 'a').write('.')\n"
         "    time.sleep(0.01)\n"
     )
+    runner.run(Program(python, {}))
     deadline = time.monotonic() + TIMEOUT_S
     while not beat.exists():
         assert time.monotonic() < deadline
@@ -403,10 +406,68 @@ def test_stopping_ends_the_process_then_stops_the_robot(runner, tmp_path):
     assert beat.stat().st_size == beats
 
 
+def test_a_programs_variables_are_seen_as_it_runs(runner):
+    runner, _ = runner
+    python = (
+        "import time\nlaps = 0\nwhile laps < 3:\n"
+        "    time.sleep(0.4)\n    laps += 1\nprint('laps')\n"
+    )
+    runner.run(Program(python, {"my laps": "laps", "never": "never"}))
+    seen = []
+    while runner.message()[1]["state"] == "running":
+        if (values := runner.values()) and values not in seen:
+            seen.append(values)
+        time.sleep(0.01)
+    # The last as it ended, however soon after it changed.
+    assert runner.message()[1] == {"state": "finished", "error": None}
+    assert runner.values() == {"my laps": "3"}
+    assert [each["my laps"] for each in seen][:3] == ["0", "1", "2"]
+    runner.run(Program("pass", {}))
+    wait_for(runner, "finished")
+    assert runner.values() == {}
+
+
+def test_a_program_that_fails_still_shows_its_variables(runner):
+    runner, _ = runner
+    runner.run(Program("x = 5\nx / 0", {"x": "x"}))
+    assert "ZeroDivisionError" in wait_for(runner, "failed")["error"]
+    assert runner.values() == {"x": "5"}
+
+
+def test_a_program_that_exits_has_finished(runner):
+    runner, _ = runner
+    runner.run(Program("import sys\nx = 1\nsys.exit()", {"x": "x"}))
+    assert wait_for(runner, "finished")["error"] is None
+    assert runner.values() == {"x": "1"}
+
+
+def test_values_are_shown_as_a_student_reads_them():
+    for value, expected in (
+        (3, "3"),
+        (-2.5, "-2.5"),
+        (0.1 + 0.2, "0.3"),
+        (6 / 2, "3"),
+        (10**20, "1e+20"),
+        (float("inf"), "inf"),
+        (10**5000, "too large to show"),
+        ((-8) ** 0.5, None),
+    ):
+        text = block_watch.shown(value)
+        assert expected is None or text == expected
+        assert text
+
+
+def test_a_program_knows_its_variables_by_the_students_names():
+    script = [block("set", name="time"), block("set", name="my speed")]
+    program = program_for(script, ADDRESS, [DANCE])
+    assert program.variables == {"time": "time_2", "my speed": "my_speed"}
+    assert program.python == python_for(script, ADDRESS, [DANCE])
+
+
 def test_running_again_stops_the_last_program(runner):
     runner, stops = runner
-    runner.run("import time; time.sleep(60)")
-    runner.run("pass")
+    runner.run(Program("import time; time.sleep(60)", {}))
+    runner.run(Program("pass", {}))
     wait_for(runner, "finished")
     assert len(stops) == 1
 
@@ -415,7 +476,7 @@ def test_a_program_stops_once_its_last_page_has_gone(runner, monkeypatch):
     monkeypatch.setattr(block_programs, "PAGE_GONE_S", 0.3)
     runner, stops = runner
     runner.page_opened()
-    runner.run("import time; time.sleep(60)")
+    runner.run(Program("import time; time.sleep(60)", {}))
     # As a page reloading.
     runner.page_closed()
     runner.page_opened()
@@ -429,5 +490,5 @@ def test_a_program_stops_once_its_last_page_has_gone(runner, monkeypatch):
 def test_a_closed_runner_runs_nothing(runner):
     runner, _ = runner
     runner.close()
-    runner.run("pass")
+    runner.run(Program("pass", {}))
     assert runner.message()[1]["state"] == "idle"

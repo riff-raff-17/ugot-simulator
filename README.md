@@ -124,6 +124,7 @@ There you can also:
 - program the robot with blocks, and see the Python they make: click
   Blocks, at the top of the view. So far there are blocks for driving,
   the distance sensor, loops and ifs, sums, variables and functions.
+  The page shows what the sensor reads and the variables hold.
   Save keeps them in a `.blocks` file, in the folder you started the
   simulator in, or beside your `--arena` file;
 - design arenas of your own, and keep them as files;

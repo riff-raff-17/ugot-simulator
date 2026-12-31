@@ -198,7 +198,7 @@ const BLOCKS = {
 };
 
 const elements = Object.fromEntries(
-  ['blocks', 'run', 'stop', 'status', 'python', 'naming', 'naming-title', 'name', 'cancel',
+  ['blocks', 'run', 'stop', 'status', 'python', 'values', 'naming', 'naming-title', 'name', 'cancel',
     'project', 'new', 'open', 'save', 'save-as', 'opening', 'none', 'projects', 'leaving'].map((id) => [id, document.getElementById(id)]),
 );
 
@@ -221,6 +221,8 @@ let file = null;
 let base = null;
 // The blocks as opened or last saved, as JSON.
 let saved = '';
+// What `keep` last kept.
+let kept = null;
 // The blocks on a page that's just been opened, or after New.
 let blank = null;
 
@@ -404,8 +406,13 @@ function keep() {
   const changed = JSON.stringify(blocks) !== saved;
   elements.project.textContent = `${file ?? 'New project'}${changed ? ' (not saved)' : ''}`;
   elements.save.disabled = !changed && file !== null;
+  const draft = JSON.stringify({ blocks, file, base, saved });
+  // Only what's new, so a page left open doesn't replace another's blocks
+  // as it closes.
+  if (draft === kept) return;
+  kept = draft;
   try {
-    localStorage.setItem(DRAFT_KEY, JSON.stringify({ blocks, file, base, saved }));
+    localStorage.setItem(DRAFT_KEY, draft);
   } catch {
     // A browser that keeps nothing: the blocks last until it's closed.
   }
@@ -552,6 +559,21 @@ function showState() {
   elements.status.classList.toggle('wrong', Boolean(wrong));
 }
 
+// Shows what the distance sensor reads, and what the program's variables
+// hold, or held as it ended.
+function showValues({ distance_cm: distance, variables }) {
+  const rows = [
+    ['Distance to obstacle', distance === null ? 'No sensor' : `${distance.toFixed(1)} cm`],
+    ...Object.entries(variables),
+  ];
+  elements.values.replaceChildren(...rows.flatMap(([name, held]) => {
+    const [term, value] = [document.createElement('dt'), document.createElement('dd')];
+    term.textContent = name;
+    value.textContent = held;
+    return [term, value];
+  }));
+}
+
 async function run() {
   // Until the simulator says it's running, so a second click doesn't
   // start it again.
@@ -578,8 +600,10 @@ function listen() {
     asked = null;
     showPython();
   });
+  stream.addEventListener('values', (event) => showValues(JSON.parse(event.data)));
   stream.addEventListener('error', () => {
     state = null;
+    elements.values.replaceChildren();
     showState();
   });
 }
@@ -638,6 +662,8 @@ function main() {
     keep();
     showPython();
   });
+  // Blockly tells of a change a moment after it, which can be too late.
+  window.addEventListener('pagehide', keep);
   elements.new.addEventListener('click', startNew);
   elements.open.addEventListener('click', open);
   elements.save.addEventListener('click', save);

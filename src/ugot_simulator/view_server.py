@@ -89,7 +89,11 @@ computer (invariant: edits-from-this-computer):
   JSON, "name": "..."}`: `ViewServer.save_project`.
 - `GET /blocks/state`: a stream the blocks page holds, which counts it as
   a page for `BlockRunner.page_opened`, with a `program` event, as
-  `BlockRunner.message` gives it, then again each time it changes.
+  `BlockRunner.message` gives it, then again each time it changes; and a
+  `values` event, `{"distance_cm": 128.7, "variables": {"laps": "2"}}`,
+  with what the distance sensor reads, `null` without one, and
+  `BlockRunner.values`, then again when they've changed, at most once
+  each `_VALUES_INTERVAL_S`.
 
 Any page may also `GET /card-picture`, with a face card's `face`,
 `emotion` and `mask`, a hand card's `hand`, a body card's `body`, or a
@@ -173,7 +177,7 @@ from ugot_simulator.arena_file import (
     write_file,
 )
 from ugot_simulator.audio import Audio
-from ugot_simulator.block_programs import BlockError, BlockRunner, python_for
+from ugot_simulator.block_programs import BlockError, BlockRunner, program_for
 from ugot_simulator.controller import SIDES, Controller
 from ugot_simulator.simulation import START_BLOCKED, Motion, Simulation, Snapshot
 
@@ -183,6 +187,10 @@ PORT = 8050
 # How often a page is sent the state, in seconds. The page draws the
 # motion between states smoothly, so this needn't match its frame rate.
 SEND_INTERVAL_S = 0.05
+
+# How often the blocks page is sent new values, in seconds: no faster than
+# a number can be read.
+_VALUES_INTERVAL_S = 0.2
 
 # How long the robot keeps to a `/steer` request, in seconds, unless
 # another comes: how long it drives on after its page has gone.
@@ -1129,7 +1137,7 @@ class _Handler(BaseHTTPRequestHandler):
         elif path in ("/blocks/python", "/blocks/run"):
             sent = request if isinstance(request, dict) else {}
             try:
-                python = python_for(
+                program = program_for(
                     sent.get("script"),
                     self.server.robot_address,
                     sent.get("functions", []),
@@ -1141,8 +1149,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json(status, {"error": str(error)})
                 return
             if path == "/blocks/run":
-                self.server.block_runner.run(python)
-            self._send_json(200, {"python": python})
+                self.server.block_runner.run(program)
+            self._send_json(200, {"python": program.python})
         elif path == "/arena/check":
             arena, problems = self.server.check(request)
             answer = {
@@ -1367,17 +1375,33 @@ class _Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(f"retry: {_RETRY_MS}\n\n".encode())
             changes_sent = None
+            values_sent = None
             quiet_s = 0.0
+            values_s = _VALUES_INTERVAL_S
             while not server.closed.is_set():
+                values = values_sent
+                if values_s >= _VALUES_INTERVAL_S:
+                    distance_cm = server.simulation.snapshot().distance_cm
+                    values = {
+                        # In whole millimetres, as the robot reads.
+                        "distance_cm": distance_cm and round(distance_cm, 1),
+                        "variables": runner.values(),
+                    }
+                    values_s = 0.0
                 if runner.changes != changes_sent:
                     changes_sent, message = runner.message()
                     self._send("program", message)
+                    quiet_s = 0.0
+                elif values != values_sent:
+                    self._send("values", values)
+                    values_sent = values
                     quiet_s = 0.0
                 elif quiet_s >= _STILL_THERE_S:
                     self.wfile.write(b":\n\n")
                     quiet_s = 0.0
                 server.closed.wait(SEND_INTERVAL_S)
                 quiet_s += SEND_INTERVAL_S
+                values_s += SEND_INTERVAL_S
         except OSError:
             pass  # As in `_stream`.
         finally:

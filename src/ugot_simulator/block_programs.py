@@ -11,6 +11,7 @@ sends is run as code.
 """
 
 import builtins
+import json
 import keyword
 import re
 import subprocess
@@ -22,7 +23,7 @@ from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import Any, NamedTuple
 
-from ugot_simulator import mecanum
+from ugot_simulator import block_watch, mecanum
 
 # How many blocks may be inside each other. Python refuses more than 20
 # loops.
@@ -416,10 +417,21 @@ _TAKEN = {*keyword.kwlist, *dir(builtins), *_MODULES, "got", "ugot"}
 
 
 def python_for(script: Any, address: str, functions: Any = ()) -> str:
-    """Returns the Python for `script`, with the `functions` it calls, a
-    program that connects to the robot at `address`. Raises `BlockError`
-    for anything but `BLOCKS` and `EXPRESSIONS`, each with its parts and
-    no others.
+    """Returns `program_for`'s Python."""
+    return program_for(script, address, functions).python
+
+
+class Program(NamedTuple):
+    python: str
+    # Each variable's name in the Python, by the student's name for it.
+    variables: dict[str, str]
+
+
+def program_for(script: Any, address: str, functions: Any = ()) -> Program:
+    """Returns the program for `script`, with the `functions` it calls,
+    which connects to the robot at `address`. Raises `BlockError` for
+    anything but `BLOCKS` and `EXPRESSIONS`, each with its parts and no
+    others.
     """
     return _Writer().program(script, address, functions)
 
@@ -433,7 +445,7 @@ class _Writer:
         # The variables given a value in what's being written, in order.
         self._assigned: dict[str, None] = {}
 
-    def program(self, script: Any, address: str, functions: Any) -> str:
+    def program(self, script: Any, address: str, functions: Any) -> Program:
         if not isinstance(functions, list | tuple):
             raise BlockError("The simulator can't read these blocks.")
         defined: dict[str, list[str]] = {}
@@ -453,12 +465,16 @@ class _Writer:
         for (kind, said), name in self._names.items():
             if kind == _FUNCTION.kind and name not in defined:
                 raise BlockError(f"There's no “define {said}” block.")
-        variables = [
-            f"{name} = 0"
-            for (kind, _), name in self._names.items()
+        variables = {
+            said: name
+            for (kind, said), name in self._names.items()
             if kind == _VARIABLE.kind
+        }
+        start = [
+            "got = ugot.UGOT()",
+            f"got.initialize({address!r})",
+            *(f"{name} = 0" for name in variables.values()),
         ]
-        start = ["got = ugot.UGOT()", f"got.initialize({address!r})", *variables]
         inside = [line for lines in defined.values() for line in lines]
         if main:
             main = ["", "", *main] if defined else ["", *main]
@@ -471,7 +487,7 @@ class _Writer:
         if modules:
             modules.append("")
         lines = [*modules, "from ugot import ugot", "", *start, *inside, *main]
-        return "\n".join(lines) + "\n"
+        return Program("\n".join(lines) + "\n", variables)
 
     def _script(self, script: Any, nested: int, in_loop: bool) -> list[str]:
         """Returns the lines for `script`, indented `nested` times."""
@@ -593,6 +609,7 @@ class BlockRunner:
         self._reader: threading.Thread | None = None
         self._state = "idle"
         self._error: str | None = None
+        self._values: dict[str, str] = {}
         self._pages = 0
         self._page_gone: threading.Timer | None = None
         self._closed = False
@@ -607,9 +624,16 @@ class BlockRunner:
         with self._lock:
             return self.changes, {"state": self._state, "error": self._error}
 
-    def run(self, python: str) -> None:
-        """Runs `python`, once any program already running has been
-        stopped. Does nothing once closed.
+    def values(self) -> dict[str, str]:
+        """Returns what the program's variables hold, or held as it ended,
+        by the student's names for them.
+        """
+        with self._lock:
+            return self._values
+
+    def run(self, program: Program) -> None:
+        """Runs `program`, once any already running has been stopped. Does
+        nothing once closed.
         """
         with self._changing:
             self._kill()
@@ -619,7 +643,10 @@ class BlockRunner:
                 process = subprocess.Popen(
                     # -P: without the folder the simulator was started in,
                     # where a student's file can have a module's name.
-                    [sys.executable, "-P", "-X", "utf8", "-u", "-"],
+                    [
+                        *(sys.executable, "-P", "-X", "utf8", "-u"),
+                        *("-m", block_watch.__name__),
+                    ],
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
@@ -631,13 +658,14 @@ class BlockRunner:
                 return
             with self._lock:
                 self._process = process
+                self._values = {}
             self._set("running")
             self._reader = threading.Thread(
                 target=self._read, args=(process,), name="block program", daemon=True
             )
             self._reader.start()
             try:
-                process.stdin.write(python)
+                process.stdin.write(json.dumps(program._asdict()))
                 process.stdin.close()
             except OSError:
                 pass  # It has already ended, as `_read` reports.
@@ -703,10 +731,18 @@ class BlockRunner:
         self._set("stopped")
 
     def _read(self, process: subprocess.Popen[str]) -> None:
-        """Reads the output of `process` until it ends, then says how it
-        did, unless `_kill` ended it.
+        """Reads the output of `process`, and its variables' values from
+        it, until it ends, then says how it did, unless `_kill` ended it.
         """
-        kept = deque(process.stdout, maxlen=_LINES_KEPT)
+        kept: deque[str] = deque(maxlen=_LINES_KEPT)
+        for line in process.stdout:
+            if not line.startswith(block_watch.VALUES):
+                kept.append(line)
+                continue
+            values = json.loads(line.removeprefix(block_watch.VALUES))
+            with self._lock:
+                if self._process is process:
+                    self._values = values
         process.stdout.close()
         failed = process.wait() != 0
         said = [line.strip() for line in kept if line.strip()]
