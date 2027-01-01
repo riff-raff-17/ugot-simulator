@@ -78,7 +78,6 @@ def use_arena_file(page: Page, name: str) -> None:
     )
 
 
-@pytest.mark.ci_seconds(6)
 def test_camera_picture_isnt_drawn_while_editing(page: Page):
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
     start_editing(page)
@@ -1396,6 +1395,7 @@ def test_card_turned_while_held_is_dragged_against_a_wall_as_turned(page: Page, 
     )
 
 
+@pytest.mark.ci_seconds(4)
 def test_card_of_any_width_dragged_against_a_wall_is_inside_it(
     page: Page, served, tmp_path
 ):
@@ -1533,7 +1533,7 @@ def test_size_field_emptied_shows_the_size_kept(page: Page, served):
     expect(box_width).to_have_value(f"{simulation.arena.obstacles[0].width_cm:g}")
 
 
-@pytest.mark.ci_seconds(13)
+@pytest.mark.ci_seconds(7)
 def test_absurd_numbers_typed_are_kept_to_what_an_arena_can_have(
     page: Page, served, tmp_path
 ):

@@ -190,7 +190,7 @@ def expect_drawing_stops(page: Page) -> None:
     assert page.evaluate(_STOPS_DRAWING, TIMEOUT_S * 1000)
 
 
-@pytest.mark.ci_seconds(35)
+@pytest.mark.ci_seconds(12)
 def test_view_is_drawn_when_what_it_shows_changes_and_only_then(open_page, served):
     server, simulation, clock, _ = served
     page = open_counting_draws(open_page)
@@ -534,7 +534,7 @@ def test_card_picture_that_failed_to_load_is_asked_for_again(open_page, served):
     assert asked == [asked[0]] * 2
 
 
-@pytest.mark.ci_seconds(12)
+@pytest.mark.ci_seconds(8)
 def test_buttons_work_however_many_tabs_are_open(browser: Browser, served, monkeypatch):
     """Each tab opened in front of the last, after going back round those
     already open.
@@ -933,7 +933,7 @@ def test_props_are_drawn_in_the_jaws_and_where_theyre_put_down(page: Page, serve
     )
 
 
-@pytest.mark.ci_seconds(6)
+@pytest.mark.ci_seconds(4)
 def test_orbit_camera_sees_the_whole_arena_in_any_window(page: Page, served):
     _, simulation, *_ = served
     page.add_style_tag(content="#scene > :not(canvas) { visibility: hidden; }")
@@ -995,7 +995,6 @@ def test_score_counts_the_stars_collected_and_gives_the_time(page: Page, served)
     expect(score).to_have_text("0 of 2")
 
 
-@pytest.mark.ci_seconds(8)
 def test_view_is_drawn_while_a_collected_star_pops_up_and_then_stops(open_page, served):
     _, simulation, clock, _ = served
     simulation.use_arena(with_stars(Star(100, 130, 6), Star(100, 170, 6)))
@@ -1270,7 +1269,6 @@ def test_panel_hides_and_shows_with_the_view_taking_its_place(page: Page):
     expect(toggle).to_be_visible()
 
 
-@pytest.mark.ci_seconds(6)
 def test_hidden_panel_shows_for_the_editor_and_the_garage(page: Page):
     for button, done in (
         ("#edit-arena", "#editor-done"),

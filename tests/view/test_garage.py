@@ -98,6 +98,7 @@ def expect_look_shown(page: Page, look: dict[str, str]) -> None:
     expect(page.locator("#garage-name")).to_have_value(look["name"])
 
 
+@pytest.mark.ci_seconds(5)
 def test_garage_opens_on_the_robot_and_closes_back_to_the_view(page: Page):
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
     vignette = page.locator("#garage-vignette")
@@ -197,6 +198,7 @@ _ROBOT_REACH_IN_GARAGE = """async (shape) => {
 }"""
 
 
+@pytest.mark.ci_seconds(4)
 @pytest.mark.parametrize("served", mecanum.MODELS, indirect=True)
 def test_garage_shows_the_whole_robot_on_every_tab(page: Page, served):
     """The Trail tab moves the camera, and leaving it moves it back."""
@@ -249,7 +251,7 @@ def test_name_tag_box_is_offered_while_the_robot_has_a_name(page: Page):
     expect(box).to_be_hidden()
 
 
-@pytest.mark.ci_seconds(22)
+@pytest.mark.ci_seconds(53)
 def test_every_look_is_built_without_giving_way(page: Page):
     """Every choice of each field, and a name both on the robot and above
     it, on the top and on the spoiler. A part that fails gives way to
@@ -508,7 +510,7 @@ _COUNT_TEXTURES = """(() => {
 })();"""
 
 
-@pytest.mark.ci_seconds(25)
+@pytest.mark.ci_seconds(61)
 def test_garage_compiles_no_shaders_and_reuses_painted_pictures(open_page):
     """Compiling shaders (`View.keepPrograms`) or re-uploading painted
     pictures (`keepPaintings`) makes the garage stutter on Windows:
@@ -577,7 +579,7 @@ def test_garage_compiles_no_shaders_and_reuses_painted_pictures(open_page):
     assert count("programsLinked") == once
 
 
-@pytest.mark.ci_seconds(5)
+@pytest.mark.ci_seconds(11)
 def test_robot_look_is_kept_after_a_reload(page: Page):
     open_garage(page)
     choose(page, "scheme", "lava")
@@ -660,7 +662,7 @@ _LOG_PICTURES = """(() => {
 })();"""
 
 
-@pytest.mark.ci_seconds(10)
+@pytest.mark.ci_seconds(13)
 def test_a_tabs_pictures_change_with_the_look_as_it_is_pointed_at(open_page):
     """A tab then shows the change from the start, rather than picture by
     picture. Each picture draws a robot: two in a frame would hold the
@@ -694,7 +696,7 @@ def test_a_tabs_pictures_change_with_the_look_as_it_is_pointed_at(open_page):
     assert len({frame for frame, _ in drawn}) == count
 
 
-@pytest.mark.ci_seconds(13)
+@pytest.mark.ci_seconds(24)
 def test_a_part_changed_leaves_the_other_tabs_pictures_as_they_are(open_page):
     """A picture shows its own choice on a robot otherwise plain
     (`Garage._pictureLook`): with the look's other parts on it, changing
@@ -819,6 +821,7 @@ def test_each_topper_is_whole_in_its_picture(js_page: Page):
     assert not too_far
 
 
+@pytest.mark.ci_seconds(5)
 def test_pointing_at_a_picture_tries_it_on_and_only_a_click_keeps_it(page: Page):
     open_garage(page)
     show_part(page, "rim")
