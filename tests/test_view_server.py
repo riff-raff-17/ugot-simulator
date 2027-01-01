@@ -341,6 +341,9 @@ def test_stream_sends_the_arena_then_the_state(served):
         mecanum.DISTANCE_SENSOR.ahead_cm
     )
     assert arena["robot"]["camera"]["height_cm"] == mecanum.CAMERA.height_cm
+    assert arena["file"] == {"name": None, "value": default_arena_json()}
+    assert arena["editing"]["allowed"] is True
+    assert arena["editing"]["defaults"]["ball_cm"] == 4
 
     state = next_event(stream, "state")
     assert state["time_s"] == pytest.approx(2)
@@ -408,14 +411,6 @@ def test_closing_ends_the_streams(served):
 
     with pytest.raises(EOFError):
         next_event(stream, "never sent")
-
-
-def test_stream_sends_the_arena_file_and_what_the_editor_needs(served):
-    server, *_ = served
-    arena = next_event(get(server, "/state"), "arena")
-    assert arena["file"] == {"name": None, "value": default_arena_json()}
-    assert arena["editing"]["allowed"] is True
-    assert arena["editing"]["defaults"]["ball_cm"] == 4
 
 
 def test_check_answers_with_the_arena_and_its_problems(served):

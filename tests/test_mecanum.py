@@ -171,11 +171,11 @@ def test_distance_move_at_speed_0_ends_at_once(simulator):
 def test_continuous_move_keeps_going_until_stopped(simulator, drive, stop, wheel_signs):
     simulation, got = simulator()
     drive(got)
-    time.sleep(0.2)
+    time.sleep(0.05)
     moving = simulation.snapshot()
     stop(got)
     stopped = simulation.snapshot()
-    time.sleep(0.1)
+    time.sleep(0.05)
 
     assert moving.pose != START
     assert signs(moving.motion.wheel_rpm) == wheel_signs
@@ -184,7 +184,9 @@ def test_continuous_move_keeps_going_until_stopped(simulator, drive, stop, wheel
 
 
 def test_motor_control_drives_at_the_wheels_speed(simulator):
-    """The robot's speed at 60 RPM: docs/robot-behaviour.md › Wheels."""
+    """The robot's speed at 60 RPM and turning lever from its wheel
+    spacing: docs/robot-behaviour.md › Wheels and Measurements.
+    """
     simulation, got = simulator()
     got.mecanum_motor_control(60, 60, 60, 60)
 
@@ -198,17 +200,8 @@ def test_motor_control_drives_at_the_wheels_speed(simulator):
     assert (motion.right_cm_s, motion.forward_cm_s, motion.left_turn_deg_s) == (
         pytest.approx((25.1, 0, 0), abs=0.05)
     )
-    got.mecanum_stop()
-
-
-def test_motor_control_turns_the_robot_as_its_wheels_stand(simulator):
-    """8 cm wheels, their centres 18 cm apart side to side and 21 front
-    to back: docs/robot-behaviour.md › Measurements. At 60 RPM they run
-    8π cm/s along the floor, each 19.5 cm of lever from the middle.
-    """
-    simulation, got = simulator()
+    # 8 cm wheels, centres 18 cm apart side to side and 21 front to back.
     got.mecanum_motor_control(-60, 60, -60, 60)
-
     motion = simulation.snapshot().motion
     assert (motion.right_cm_s, motion.forward_cm_s, motion.left_turn_deg_s) == (
         pytest.approx((0, 0, 73.85), abs=0.05)
@@ -545,13 +538,13 @@ def test_joints_turn_over_their_time_while_the_program_goes_on(simulator):
     simulation, got = simulator(model="engineer")
     # The simulation's clock, as `Simulation` says.
     started = time.perf_counter()
-    got.mechanical_joint_control(-90, 0, 45, 1000)
+    got.mechanical_joint_control(-90, 0, 45, 300)
     turning = simulation.snapshot().arm_deg
-    assert time.perf_counter() - started < 1
+    assert time.perf_counter() - started < 0.3
     assert turning.joint1 > -90
 
     wait_for_arm(simulation, (-90, 0, 45))
-    assert time.perf_counter() - started >= 1
+    assert time.perf_counter() - started >= 0.3
 
 
 def test_single_joint_turns_alone_within_its_range(simulator, caplog):
@@ -640,29 +633,34 @@ def test_reset_folds_the_arm_and_leaves_the_clamp_open(simulator, caplog):
         (21, 10, 13, 34),
     ],
 )
-def test_move_axis_turns_the_joints_as_the_robot_read_them(
-    simulator, r_cm, h_cm, joint2, joint3
-):
+def test_move_axis_turns_the_joints_as_the_robot_read_them(r_cm, h_cm, joint2, joint3):
     """The readings `docs/robot-behaviour.md › Positions` rests on, whose
     servos read to a degree.
     """
-    simulation, got = simulator(model="engineer")
-    got.mechanical_move_axis(r_cm, h_cm, 0.5, 20)
-    time.sleep(0.05)
-    arm_deg = simulation.snapshot().arm_deg
-    assert arm_deg == pytest.approx((math.degrees(0.5), joint2, joint3), abs=2)
+    assert mecanum._joints_at(r_cm, h_cm, math.degrees(0.5)) == pytest.approx(
+        (math.degrees(0.5), joint2, joint3), abs=2
+    )
 
 
 @pytest.mark.parametrize("r_cm, h_cm", [(22, 10), (24.9, 18.2), (15, 10), (7, 0)])
-def test_move_axis_out_of_reach_leaves_the_arm_still_and_says_so(
-    simulator, caplog, r_cm, h_cm
+def test_move_axis_out_of_reach_returns_none(r_cm, h_cm):
+    assert mecanum._joints_at(r_cm, h_cm, 0) is None
+
+
+def test_move_axis_through_the_sdk_moves_in_reach_and_warns_out_of_reach(
+    simulator, caplog
 ):
     simulation, got = simulator(model="engineer")
-    got.mechanical_move_axis(r_cm, h_cm, 0, 20)
-    time.sleep(0.05)
+    got.mechanical_move_axis(22, 10, 0, 20)
     assert simulation.snapshot().arm_deg == ARM_UPRIGHT
     [warning] = [r for r in caplog.records if r.levelno == logging.WARNING]
-    assert f"can't reach r {r_cm:g}, h {h_cm:g}" in warning.getMessage()
+    assert "can't reach r 22, h 10" in warning.getMessage()
+
+    got.mechanical_move_axis(20, 10, 0.5, 20)
+    time.sleep(0.05)
+    assert simulation.snapshot().arm_deg == pytest.approx(
+        (math.degrees(0.5), 7, 49), abs=2
+    )
 
 
 def test_arm_stopped_by_something_says_so_once_and_reads_where_it_is(simulator, caplog):
@@ -694,7 +692,7 @@ def test_servos_turn_and_read_their_joints_in_their_own_angles(simulator, caplog
 
 def test_reading_a_servos_angle_stops_its_joint_alone(simulator):
     simulation, got = simulator(model="engineer")
-    got.mechanical_joint_control(90, 0, 30, 1000)
+    got.mechanical_joint_control(90, 0, 30, 300)
     [angle] = got.read_servo_angle(51).values()
     wait_for_arm(simulation, (simulation.snapshot().arm_deg.joint1, 0, 30))
     stopped = simulation.snapshot().arm_deg.joint1
@@ -747,10 +745,16 @@ def test_clamp_picks_a_prop_up_while_the_program_goes_on(simulator):
     got.mechanical_joint_control(0, -35, -35, 200)
     wait_for_arm(simulation, (0, -35, -35))
     got.load_models(["color_recognition"])
-    time.sleep(mecanum.ARM.clamp_s)
+    deadline = time.monotonic() + MOVE_TIMEOUT_S
+    while simulation.snapshot().clamp_cm < mecanum.ARM.clamp_open_cm:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
     assert got.get_color_total_info()[0] == "Red"
     got.mechanical_clamp_close()
-    time.sleep(mecanum.ARM.clamp_s)
+    deadline = time.monotonic() + MOVE_TIMEOUT_S
+    while simulation.snapshot().held_prop is None:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
     assert simulation.snapshot().held_prop == 0
     assert got.mechanical_get_clamp_status() == 1
     # In the clamp, the camera doesn't show it.

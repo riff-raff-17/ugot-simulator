@@ -297,6 +297,7 @@ def run_cell(kernel, source: str) -> None:
     assert content["status"] == "ok", f"{content['ename']}: {content['evalue']}"
 
 
+@pytest.mark.slow
 def test_notebook_move_outlasts_its_cell_until_got_is_replaced(
     start_simulation, simulator_address, kernel, caplog
 ):

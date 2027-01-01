@@ -23,10 +23,9 @@ from ugot_simulator import __main__ as command
 from ugot_simulator import fake_robot, mecanum, view_server
 from ugot_simulator.arena_file import default_arena
 
-# These tests start simulators on the simulator's ports, or listen on
-# them, at 127.0.0.1 as students' programs connect to, or at every
-# address, which no worker's fake robot may hold meanwhile.
-pytestmark = [pytest.mark.usefixtures("simulator_ports"), pytest.mark.serial]
+# Tests marked `serial` start simulators on the simulator's ports, or
+# listen on them, at 127.0.0.1 as students' programs connect to, or at
+# every address, which no worker's fake robot may hold meanwhile.
 
 # Both ways a student can start the simulator.
 COMMANDS = [
@@ -105,6 +104,8 @@ got.turn_servo_speed(1, 30)
 """
 
 
+@pytest.mark.usefixtures("simulator_ports")
+@pytest.mark.serial
 @pytest.mark.skipif(
     sys.platform == "win32",
     reason="Windows has no SIGINT to send; Ctrl+C there is checked by hand",
@@ -126,6 +127,8 @@ def test_runs_a_program_then_stops_on_ctrl_c():
     assert explanation.startswith("INFO: Skipped calls don't stop your program")
 
 
+@pytest.mark.usefixtures("simulator_ports")
+@pytest.mark.serial
 def test_program_run_again_is_warned_again_and_the_view_starts_over():
     with running(COMMANDS[0]) as (simulator, _):
         for _ in range(2):
@@ -158,6 +161,8 @@ got.mecanum_move_speed_times(0, 80, 8, 1)  # Forward 8 cm.
 """
 
 
+@pytest.mark.usefixtures("simulator_ports")
+@pytest.mark.serial
 def test_keep_position_box_leaves_the_robot_where_a_program_left_it():
     with running(COMMANDS[0]):
         # As the view's box sends it, ticked.
@@ -183,6 +188,8 @@ def test_keep_position_box_leaves_the_robot_where_a_program_left_it():
 EXAMPLE_ARENA = Path(__file__).parent.parent / "examples/arenas/obstacle-course.json"
 
 
+@pytest.mark.usefixtures("simulator_ports")
+@pytest.mark.serial
 def test_arena_option_starts_the_simulation_in_the_files_arena():
     with running([*COMMANDS[0], "--arena", str(EXAMPLE_ARENA)]):
         events = dict(first_events())
@@ -219,6 +226,8 @@ assert (answer.code, answer.msg) == (1, 'Can not find face'), answer
 """
 
 
+@pytest.mark.usefixtures("simulator_ports")
+@pytest.mark.serial
 def test_simulator_connects_screen_audio_and_picture_port_to_the_view():
     with running(COMMANDS[0]):
         subprocess.run(
@@ -279,6 +288,8 @@ __main__.main()
 ]
 
 
+@pytest.mark.usefixtures("simulator_ports")
+@pytest.mark.serial
 def test_untested_ugot_is_warned_about_in_the_terminal_and_the_view():
     with running(WITH_UNTESTED_UGOT) as (simulator, _):
         events = first_events()
@@ -293,6 +304,8 @@ def test_untested_ugot_is_warned_about_in_the_terminal_and_the_view():
     assert not warning["from_program"]
 
 
+@pytest.mark.usefixtures("simulator_ports")
+@pytest.mark.serial
 def test_reports_a_port_in_use():
     # The port is held by another process, not a server in this one: on
     # macOS, gRPC in a process that forks logs to the child's stderr.
@@ -310,6 +323,8 @@ def test_reports_a_port_in_use():
     )
 
 
+@pytest.mark.usefixtures("simulator_ports")
+@pytest.mark.serial
 def test_serves_the_view_at_the_address_it_prints():
     with running(COMMANDS[0]) as (_, first_line):
         # The address ends the line, for terminals that make it a link.
@@ -318,6 +333,8 @@ def test_serves_the_view_at_the_address_it_prints():
             assert "<title>UGOT Simulator</title>" in page.read().decode()
 
 
+@pytest.mark.usefixtures("simulator_ports")
+@pytest.mark.serial
 def test_says_the_address_host_names_for_the_view_and_for_programs():
     address = "127.0.0.2"
     with socket.socket() as probe:
@@ -352,6 +369,8 @@ def network_address() -> str | None:
     return None if address.startswith("127.") else address
 
 
+@pytest.mark.usefixtures("simulator_ports")
+@pytest.mark.serial
 def test_watch_from_network_opens_the_view_alone_to_other_computers():
     address = network_address()
     if address is None:
@@ -373,6 +392,8 @@ def test_watch_from_network_opens_the_view_alone_to_other_computers():
             socket.create_connection((address, fake_robot.PORT), timeout=5).close()
 
 
+@pytest.mark.usefixtures("simulator_ports")
+@pytest.mark.serial
 def test_reports_the_views_port_in_use():
     with socket.socket() as other_program:
         if sys.platform != "win32":
@@ -394,6 +415,8 @@ def test_reports_the_views_port_in_use():
     )
 
 
+@pytest.mark.usefixtures("simulator_ports")
+@pytest.mark.serial
 @pytest.mark.parametrize("port", [fake_robot.PORT, view_server.PORT])
 def test_reports_a_port_a_program_listens_on_at_every_address(port):
     """As `python -m http.server` listens. macOS and Windows let the
@@ -430,6 +453,8 @@ def test_listener_check_raises_while_a_program_listens(listens_on, host):
     command._require_no_listener(host, port)
 
 
+@pytest.mark.usefixtures("simulator_ports")
+@pytest.mark.serial
 def test_listener_check_isnt_fooled_by_a_connection_to_itself(monkeypatch):
     """The system picks the check's own port from a range that holds
     `fake_robot.PORT`, and with nothing listening there, a connection
