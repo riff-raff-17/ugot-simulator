@@ -265,6 +265,18 @@ def test_things_lower_than_the_sensor_arent_in_its_beam():
     assert read(arena(low)).distance_cm == pytest.approx(100)
 
 
+def test_box_beside_the_line_is_read_with_walls_lower_than_the_sensor():
+    # With walls lower than the sensor, nothing meets the line ahead, so
+    # the clear beam reaches all the way out.
+    assert read(arena(board(4.9, 60), wall_height_cm=2)) == pytest.approx(
+        (60 / math.cos(math.radians(4.9)), BEAM.half_deg)
+    )
+    assert read(arena(board(9.9, 60), wall_height_cm=2)) == pytest.approx(
+        (60 / math.cos(math.radians(9.9)), BEAM.clear_half_deg)
+    )
+    assert read(arena(board(10.1, 60), wall_height_cm=2)) == (math.inf, BEAM.half_deg)
+
+
 def test_prop_blocks_the_robot():
     in_front = 100 + HALF_LENGTH_CM + 2
     with_cube = arena(props=(Prop("cube", "blue", 100, in_front + 2.5, 5),))
