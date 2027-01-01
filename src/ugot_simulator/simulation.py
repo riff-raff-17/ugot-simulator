@@ -900,6 +900,11 @@ class Simulation:
                     *(() if self._lift_until_s is None else (self._lift_until_s,)),
                     *(end_s for end_s, _ in self._wheel_turns.values()),
                     *(
+                        turn.end_s
+                        for turn in self._joint_turns
+                        if turn.end_s > self._time_s
+                    ),
+                    *(
                         (self._time_s + MAX_CLAMP_STEP_S,)
                         if self._clamp_moving()
                         else ()

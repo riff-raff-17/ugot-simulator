@@ -1092,6 +1092,18 @@ def test_fast_arm_doesnt_pass_through_a_card():
     assert -90 < stopped.arm_deg.joint1 < 0
 
 
+def test_fast_arm_doesnt_pass_through_a_card_when_stepped_past_its_end():
+    card = Card(100, 140, 90, Tag(0, 20))
+    simulation, clock = engineer_in(replace(empty_arena(), cards=(card,)))
+    simulation.move_clamp(close=False)
+    turned(simulation, clock, {0: -45, 1: 0})
+    simulation.turn_joints_to({0: 45}, 0.02)
+    clock.now_s += 0.2
+    stopped = simulation.snapshot()
+    assert stopped.arm_against == "card"
+    assert -45 < stopped.arm_deg.joint1 < 0
+
+
 def test_robot_stops_where_its_arm_meets_a_box_but_goes_on_under_a_raised_one():
     for box, arm_deg, against in (
         (TALL_BOX, {1: 0}, "box"),
