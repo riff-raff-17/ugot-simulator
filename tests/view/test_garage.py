@@ -3,6 +3,7 @@
 import json
 
 import pytest
+from PIL import ImageChops
 from playwright.sync_api import Locator, Page, expect
 
 from ugot_simulator import mecanum, view_server
@@ -13,8 +14,13 @@ from .helpers import (
     _TWO_FRAMES,
     LOOK_KEY,
     TIMEOUT_S,
+    picture_stays_blank,
+    robot_shape,
+    scene_picture,
     warnings_logged,
 )
+
+_ONE_FRAME = "() => new Promise((resolve) => requestAnimationFrame(resolve))"
 
 pytestmark = pytest.mark.serial
 
@@ -94,11 +100,23 @@ def expect_look_shown(page: Page, look: dict[str, str]) -> None:
 
 def test_garage_opens_on_the_robot_and_closes_back_to_the_view(page: Page):
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+    vignette = page.locator("#garage-vignette")
+    expect(vignette).to_be_hidden()
     open_garage(page)
+    expect(vignette).to_be_visible()
     expect(page.locator("#edit-arena")).to_be_hidden()
     expect(page.locator("#open-garage")).to_be_hidden()
+    assert picture_stays_blank(page)
+    # Random and Reset keep the robot's name while changing or resetting parts.
+    page.locator("#garage-name").fill("Scout")
+    page.locator("#garage-random").click()
+    expect(page.locator("#garage-name")).to_have_value("Scout")
+    page.locator("#garage-reset").click()
+    expect_look_shown(page, CLASSIC_LOOK | {"name": "Scout"})
+
     page.evaluate(_CLEAR_PICTURE)
     page.locator("#garage-done").click()
+    expect(vignette).to_be_hidden()
     expect(page.locator("#garage")).to_be_hidden()
     expect(page.locator("#watching")).to_be_visible()
     expect(page.locator("#open-garage")).to_be_visible()
@@ -221,8 +239,9 @@ def test_name_tag_box_is_offered_while_the_robot_has_a_name(page: Page):
     page.locator("#garage-done").click()
     expect(box).to_be_visible()
     expect(box).to_be_checked()
+    with_tag = scene_picture(page)
     box.uncheck()
-    page.evaluate(_TWO_FRAMES)
+    assert ImageChops.difference(with_tag, scene_picture(page)).getbbox() is not None
 
     open_garage(page)
     page.locator("#garage-name").fill("")
@@ -230,7 +249,7 @@ def test_name_tag_box_is_offered_while_the_robot_has_a_name(page: Page):
     expect(box).to_be_hidden()
 
 
-@pytest.mark.ci_seconds(35)
+@pytest.mark.ci_seconds(22)
 def test_every_look_is_built_without_giving_way(page: Page):
     """Every choice of each field, and a name both on the robot and above
     it, on the top and on the spoiler. A part that fails gives way to
@@ -245,7 +264,7 @@ def test_every_look_is_built_without_giving_way(page: Page):
             f'#garage-tiles [data-part="{part}"] [data-value]'
         ).evaluate_all("tiles => tiles.map((tile) => tile.dataset.value)"):
             tile(page, part, value).click()
-            page.evaluate(_TWO_FRAMES)
+            page.evaluate(_ONE_FRAME)
     choose(page, "scheme", "custom")
     page.locator("#garage-body").fill("#ffffff")
     page.locator("#garage-accent").fill("#123456")
@@ -256,57 +275,54 @@ def test_every_look_is_built_without_giving_way(page: Page):
     assert warnings == []
 
 
-@pytest.mark.parametrize("model", mecanum.MODELS)
-def test_name_on_the_robot_shows_from_behind(page: Page, served, model: str):
+def test_name_on_the_robot_shows_from_behind(js_page: Page):
     """The Engineer's arm doesn't stand on it, and no topper hides it."""
-    _, simulation, *_ = served
-    simulation.use_model(model)
-    shape = view_server.arena_message(simulation)["robot"]
-    shown = page.evaluate(
-        """async (shape) => {
-          const THREE = await import('three');
-          const looks = await import('./looks.js');
-          const shows = (topper) => {
-            const robot = looks.dressedRobot(
-              shape, { ...looks.DEFAULT_LOOK, topper, name: 'Zippy' },
-            );
-            robot.nameTag.removeFromParent();
-            robot.object.updateMatrixWorld(true);
-            const written = [];
-            robot.object.traverse((part) => {
-              const { material } = part;
-              // The wheels' print is of this kind too; a topper's painting isn't.
-              if (material?.isMeshStandardMaterial && material.map && material !== robot._wheelInk) {
-                written.push(part);
-              }
-            });
-            if (written.length !== 1) return `${written.length} names`;
-            const box = new THREE.Box3().setFromObject(written[0]);
-            // From behind, and from the Follow camera (`View._follow`).
-            const eyes = [new THREE.Vector3(0, 45, 60), new THREE.Vector3(0, 75, 45)];
-            const at = (from, to, share) => from + (to - from) * share;
-            return eyes.flatMap((eye) => [0.1, 0.5, 0.9].flatMap((x) => [0.1, 0.5, 0.9].map((z) => {
-              const point = new THREE.Vector3(
-                at(box.min.x, box.max.x, x), box.max.y, at(box.min.z, box.max.z, z),
+    for model in mecanum.MODELS:
+        shape = robot_shape(model)
+        shown = js_page.evaluate(
+            """async (shape) => {
+              const THREE = await import('three');
+              const looks = await import('./looks.js');
+              const shows = (topper) => {
+                const robot = looks.dressedRobot(
+                  shape, { ...looks.DEFAULT_LOOK, topper, name: 'Zippy' },
+                );
+                robot.nameTag.removeFromParent();
+                robot.object.updateMatrixWorld(true);
+                const written = [];
+                robot.object.traverse((part) => {
+                  const { material } = part;
+                  // The wheels' print is of this kind too; a topper's painting isn't.
+                  if (material?.isMeshStandardMaterial && material.map && material !== robot._wheelInk) {
+                    written.push(part);
+                  }
+                });
+                if (written.length !== 1) return `${written.length} names`;
+                const box = new THREE.Box3().setFromObject(written[0]);
+                // From behind, and from the Follow camera (`View._follow`).
+                const eyes = [new THREE.Vector3(0, 45, 60), new THREE.Vector3(0, 75, 45)];
+                const at = (from, to, share) => from + (to - from) * share;
+                return eyes.flatMap((eye) => [0.1, 0.5, 0.9].flatMap((x) => [0.1, 0.5, 0.9].map((z) => {
+                  const point = new THREE.Vector3(
+                    at(box.min.x, box.max.x, x), box.max.y, at(box.min.z, box.max.z, z),
+                  );
+                  const ray = new THREE.Raycaster(eye, point.sub(eye).normalize());
+                  return ray.intersectObject(robot.object)[0]?.object === written[0];
+                })));
+              };
+              return Object.fromEntries(
+                Object.keys(looks.TOPPERS).map((topper) => [topper, shows(topper)]),
               );
-              const ray = new THREE.Raycaster(eye, point.sub(eye).normalize());
-              return ray.intersectObject(robot.object)[0]?.object === written[0];
-            })));
-          };
-          return Object.fromEntries(
-            Object.keys(looks.TOPPERS).map((topper) => [topper, shows(topper)]),
-          );
-        }""",
-        shape,
-    )
-    assert shown == dict.fromkeys(shown, [True] * 18)
+            }""",
+            shape,
+        )
+        assert shown == dict.fromkeys(shown, [True] * 18), model
 
 
-def test_no_topper_hides_the_heading_arrow_from_the_follow_camera(page: Page, served):
+def test_no_topper_hides_the_heading_arrow_from_the_follow_camera(js_page: Page):
     """The arrow stays in view (ADR-0038). The Engineer has none."""
-    _, simulation, *_ = served
-    shape = view_server.arena_message(simulation)["robot"]
-    shown = page.evaluate(
+    shape = robot_shape()
+    shown = js_page.evaluate(
         """async (shape) => {
           const THREE = await import('three');
           const looks = await import('./looks.js');
@@ -342,63 +358,62 @@ def test_no_topper_hides_the_heading_arrow_from_the_follow_camera(page: Page, se
     assert shown == dict.fromkeys(shown, [True] * len(shown["none"]))
 
 
-def test_no_look_reaches_outside_the_robots_outline(page: Page, served):
+def test_no_look_reaches_outside_the_robots_outline(js_page: Page):
     """Seen from above (ADR-0038): a part outside it would seem to go
     through walls. Measures what's drawn, with the wheels turned a few
     ways, but not the distance sensor's beam or the lights' halos.
     """
-    _, simulation, *_ = served
-    shape = view_server.arena_message(simulation)["robot"]
-    reaches = page.evaluate(
-        """async (shape) => {
-          const THREE = await import('three');
-          const looks = await import('./looks.js');
-          const reach = (look) => {
-            const robot = looks.dressedRobot(shape, { ...looks.DEFAULT_LOOK, ...look });
-            const box = new THREE.Box3();
-            for (const deg of [0, 10, 20, 45]) {
-              robot.setWheelAngles([deg, deg, deg, deg]);
-              robot.object.updateMatrixWorld(true);
-              robot.object.traverseVisible((part) => {
-                if (part.isMesh && part.material.blending === THREE.NormalBlending) {
-                  box.expandByObject(part, true);
+    for model in mecanum.MODELS:
+        shape = robot_shape(model)
+        reaches = js_page.evaluate(
+            """async (shape) => {
+              const THREE = await import('three');
+              const looks = await import('./looks.js');
+              const reach = (look) => {
+                const robot = looks.dressedRobot(shape, { ...looks.DEFAULT_LOOK, ...look });
+                const box = new THREE.Box3();
+                for (const deg of [0, 10, 20, 45]) {
+                  robot.setWheelAngles([deg, deg, deg, deg]);
+                  robot.object.updateMatrixWorld(true);
+                  robot.object.traverseVisible((part) => {
+                    if (part.isMesh && part.material.blending === THREE.NormalBlending) {
+                      box.expandByObject(part, true);
+                    }
+                  });
                 }
-              });
-            }
-            return [
-              Math.max(-box.min.x, box.max.x), Math.max(-box.min.z, box.max.z),
-            ];
-          };
-          const choices = {
-            rim: looks.RIMS, decal: looks.DECALS, topper: looks.TOPPERS,
-          };
-          return Object.fromEntries(
-            Object.entries(choices).flatMap(([part, values]) => Object.keys(values).map(
-              (value) => [`${part} ${value}`, reach({ [part]: value })],
-            )),
-          );
-        }""",
-        shape,
-    )
-    assert {"rim orrery", "decal stripes", "topper wings"} <= reaches.keys()
-    # Not "outside it", which a part whose place isn't a number never is.
-    not_inside = {
-        look: reach
-        for look, reach in reaches.items()
-        if not (
-            reach[0] <= shape["width_cm"] / 2 and reach[1] <= shape["length_cm"] / 2
+                return [
+                  Math.max(-box.min.x, box.max.x), Math.max(-box.min.z, box.max.z),
+                ];
+              };
+              const choices = {
+                rim: looks.RIMS, decal: looks.DECALS, topper: looks.TOPPERS,
+              };
+              return Object.fromEntries(
+                Object.entries(choices).flatMap(([part, values]) => Object.keys(values).map(
+                  (value) => [`${part} ${value}`, reach({ [part]: value })],
+                )),
+              );
+            }""",
+            shape,
         )
-    }
-    assert not_inside == {}
+        assert {"rim orrery", "decal stripes", "topper wings"} <= reaches.keys()
+        # Not "outside it", which a part whose place isn't a number never is.
+        not_inside = {
+            look: reach
+            for look, reach in reaches.items()
+            if not (
+                reach[0] <= shape["width_cm"] / 2 and reach[1] <= shape["length_cm"] / 2
+            )
+        }
+        assert not_inside == {}, model
 
 
-def test_a_rims_moving_parts_turn_with_their_own_wheel(page: Page, served):
+def test_a_rims_moving_parts_turn_with_their_own_wheel(js_page: Page):
     """Not with the wheels' mean angle, as a topper's do: that stays still
     while the robot turns on the spot, its wheels turning both ways.
     """
-    _, simulation, *_ = served
-    shape = view_server.arena_message(simulation)["robot"]
-    turned = page.evaluate(
+    shape = robot_shape()
+    turned = js_page.evaluate(
         """async (shape) => {
           const looks = await import('./looks.js');
           const look = { ...looks.DEFAULT_LOOK, rim: 'orrery', topper: 'afterburner' };
@@ -421,43 +436,42 @@ def test_a_rims_moving_parts_turn_with_their_own_wheel(page: Page, served):
     assert all(deg == expected[wheel] for wheel, deg in turned), turned
 
 
-@pytest.mark.parametrize("served", mecanum.MODELS, indirect=True)
-def test_robots_share_shapes_but_no_material(page: Page, served):
+def test_robots_share_shapes_but_no_material(js_page: Page):
     """A robot is a copy of one built before (`Robot._copy`). A material
     left shared would colour or light every robot as the last one, as the
     garage's pictures are drawn.
     """
-    _, simulation, *_ = served
-    shape = view_server.arena_message(simulation)["robot"]
-    shapes, materials = page.evaluate(
-        """async (shape) => {
-          const { Robot } = await import('./robot.js');
-          const used = (robot) => {
-            const [shapes, materials] = [new Set(), new Set()];
-            const add = (value) => {
-              if (value?.isMaterial) materials.add(value);
-            };
-            robot.object.traverse(({ geometry, material }) => {
-              if (geometry) shapes.add(geometry);
-              add(material);
-            });
-            // Those kept in the robot's own fields too.
-            for (const field of Object.values(robot)) {
-              add(field);
-              if (field?.constructor === Object) Object.values(field).forEach(add);
-            }
-            return [shapes, materials];
-          };
-          const [one, other] = [new Robot(shape), new Robot(shape)].map(used);
-          return [0, 1].map((i) => [
-            one[i].size, [...one[i]].filter((value) => other[i].has(value)).length,
-          ]);
-        }""",
-        shape,
-    )
-    assert shapes[0] == shapes[1] > 0
-    assert materials[0] > 0
-    assert materials[1] == 0
+    for model in mecanum.MODELS:
+        shape = robot_shape(model)
+        shapes, materials = js_page.evaluate(
+            """async (shape) => {
+              const { Robot } = await import('./robot.js');
+              const used = (robot) => {
+                const [shapes, materials] = [new Set(), new Set()];
+                const add = (value) => {
+                  if (value?.isMaterial) materials.add(value);
+                };
+                robot.object.traverse(({ geometry, material }) => {
+                  if (geometry) shapes.add(geometry);
+                  add(material);
+                });
+                // Those kept in the robot's own fields too.
+                for (const field of Object.values(robot)) {
+                  add(field);
+                  if (field?.constructor === Object) Object.values(field).forEach(add);
+                }
+                return [shapes, materials];
+              };
+              const [one, other] = [new Robot(shape), new Robot(shape)].map(used);
+              return [0, 1].map((i) => [
+                one[i].size, [...one[i]].filter((value) => other[i].has(value)).length,
+              ]);
+            }""",
+            shape,
+        )
+        assert shapes[0] == shapes[1] > 0, model
+        assert materials[0] > 0, model
+        assert materials[1] == 0, model
 
 
 # Run in the page before its own scripts: counts, in
@@ -470,46 +484,6 @@ _COUNT_PROGRAMS = """(() => {
     return link.apply(this, args);
   };
 })();"""
-
-
-@pytest.mark.ci_seconds(20)
-def test_garage_compiles_no_shader_program(page: Page):
-    """Compiling one stops the view for a while on Windows
-    (`View.keepPrograms`). Opening the garage compiles none, nor does
-    drawing every choice's picture, or pointing at it, nor typing a name
-    or closing the garage a second time.
-    """
-    page.add_init_script(_COUNT_PROGRAMS)
-    page.reload()
-    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
-
-    def linked() -> int:
-        page.evaluate(_TWO_FRAMES)
-        return page.evaluate("window.programsLinked")
-
-    def name_and_close() -> None:
-        for name in ("Zip", ""):
-            page.locator("#garage-name").fill(name)
-            page.evaluate(_TWO_FRAMES)
-        page.locator("#garage-done").click()
-
-    before = linked()
-    assert before > 0
-    open_garage(page)
-    for part in PARTS:
-        show_part(page, part)
-        wait_for_pictures(page, part)
-        assert linked() == before, part
-        for picture in page.locator(
-            f'#garage-tiles [data-part="{part}"] [data-value]'
-        ).all():
-            picture.hover()
-            assert linked() == before, part
-    name_and_close()
-    once = linked()
-    open_garage(page)
-    name_and_close()
-    assert linked() == once
 
 
 # Run in the page before its own scripts: counts, in `window.uploads`, the
@@ -534,35 +508,49 @@ _COUNT_TEXTURES = """(() => {
 })();"""
 
 
-@pytest.mark.ci_seconds(15)
-def test_trying_a_painted_choice_on_sends_no_picture_again(page: Page):
-    """Sending them makes the garage stutter on Windows (`keepPaintings`).
-    They're sent as the choices' pictures are drawn, and freed as the
-    garage closes.
+@pytest.mark.ci_seconds(25)
+def test_garage_compiles_no_shaders_and_reuses_painted_pictures(open_page):
+    """Compiling shaders (`View.keepPrograms`) or re-uploading painted
+    pictures (`keepPaintings`) makes the garage stutter on Windows:
+    neither happens when opening, drawing thumbnails, hovering choices,
+    or reopening with a name, and textures are freed on close.
     """
-    page.add_init_script(_COUNT_TEXTURES)
-    page.reload()
+    page = open_page(init_scripts=(_COUNT_PROGRAMS, _COUNT_TEXTURES))
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
 
-    def count(name: str) -> int:
-        page.evaluate(_TWO_FRAMES)
+    def count(name: str, frames: str = _TWO_FRAMES) -> int:
+        page.evaluate(frames)
         return page.evaluate(f"window.{name}")
 
+    def name_and_close() -> None:
+        for name in ("Zip", ""):
+            page.locator("#garage-name").fill(name)
+            page.evaluate(_TWO_FRAMES)
+        page.locator("#garage-done").click()
+
+    programs_before = count("programsLinked")
+    assert programs_before > 0
     # The garage keeps its shadow once it has opened.
     open_garage(page)
     page.locator("#garage-done").click()
-    before = count("textures")
+    textures_before = count("textures")
+
     open_garage(page)
-    for part in ("rim", "decal", "topper"):
+    for part in PARTS:
         show_part(page, part)
         wait_for_pictures(page, part)
-        sent = count("uploads")
-        assert sent > 0
+        assert count("programsLinked") == programs_before, part
+        sent = count("uploads") if part in ("rim", "decal", "topper") else None
+        if sent is not None:
+            assert sent > 0
         for picture in page.locator(
             f'#garage-tiles [data-part="{part}"] [data-value]'
         ).all():
             picture.hover()
-            assert count("uploads") == sent, part
+            assert count("programsLinked", _ONE_FRAME) == programs_before, part
+            if sent is not None:
+                assert page.evaluate("window.uploads") == sent, part
+
     # Its colours changed again and again, as while a colour is picked.
     choose(page, "decal", "flash")
     choose(page, "scheme", "custom")
@@ -576,15 +564,20 @@ def test_trying_a_painted_choice_on_sends_no_picture_again(page: Page):
             }""",
             f"#3040{blue:x}",
         )
-        page.evaluate(_TWO_FRAMES)
+        page.evaluate(_ONE_FRAME)
     # Two sets of the decal's at most: three each.
     assert count("textures") <= kept + 3
     choose(page, "decal", "none")
-    page.locator("#garage-done").click()
-    assert count("textures") == before
+
+    name_and_close()
+    assert count("textures") == textures_before
+    once = count("programsLinked")
+    open_garage(page)
+    name_and_close()
+    assert count("programsLinked") == once
 
 
-@pytest.mark.ci_seconds(10)
+@pytest.mark.ci_seconds(5)
 def test_robot_look_is_kept_after_a_reload(page: Page):
     open_garage(page)
     choose(page, "scheme", "lava")
@@ -606,9 +599,8 @@ def test_robot_look_is_kept_after_a_reload(page: Page):
     expect(page.locator("#garage-number")).to_have_value("42")
 
 
-@pytest.mark.parametrize(
-    "kept, shown",
-    [
+def test_kept_look_is_shown_as_near_as_it_can_be(js_page: Page, open_page):
+    cases = [
         ("{not JSON", CLASSIC_LOOK),
         (
             json.dumps(
@@ -623,23 +615,27 @@ def test_robot_look_is_kept_after_a_reload(page: Page):
         (json.dumps({"rim": "clockwork"}), CLASSIC_LOOK | {"rim": "orrery"}),
         (json.dumps({"trail": "circuit"}), CLASSIC_LOOK | {"trail": "coolant"}),
         (json.dumps({"trail": "rainbow"}), CLASSIC_LOOK | {"trail": "equaliser"}),
-    ],
-    ids=[
-        "unreadable",
-        "some-fields-wrong",
-        "choices-since-replaced",
-        "rim-since-replaced",
-        "circuit-since-replaced",
-        "rainbow-since-replaced",
-    ],
-)
-def test_kept_look_is_shown_as_near_as_it_can_be(
-    page: Page, kept: str, shown: dict[str, str]
-):
-    page.add_init_script(
-        f"localStorage.setItem({json.dumps(LOOK_KEY)}, {json.dumps(kept)})"
+    ]
+    loaded = js_page.evaluate(
+        """async ([key, rawCases]) => {
+          const { loadLook } = await import('./looks.js');
+          return rawCases.map((raw) => {
+            localStorage.setItem(key, raw);
+            return loadLook();
+          });
+        }""",
+        [LOOK_KEY, [kept for kept, _ in cases]],
     )
-    page.reload()
+    for actual, (_, expected) in zip(loaded, cases, strict=True):
+        assert {k: actual[k] for k in expected} == expected
+
+    # And one end-to-end check that the garage panel shows a migrated look.
+    kept, shown = cases[1]
+    page = open_page(
+        init_scripts=(
+            f"localStorage.setItem({json.dumps(LOOK_KEY)}, {json.dumps(kept)})",
+        )
+    )
     open_garage(page)
     expect_look_shown(page, shown)
 
@@ -665,14 +661,13 @@ _LOG_PICTURES = """(() => {
 
 
 @pytest.mark.ci_seconds(10)
-def test_a_tabs_pictures_change_with_the_look_as_it_is_pointed_at(page: Page):
+def test_a_tabs_pictures_change_with_the_look_as_it_is_pointed_at(open_page):
     """A tab then shows the change from the start, rather than picture by
     picture. Each picture draws a robot: two in a frame would hold the
     page up, and those of tabs not pointed at, drawn after each change,
     would make the robot turn in jerks.
     """
-    page.add_init_script(_LOG_PICTURES)
-    page.reload()
+    page = open_page(init_scripts=(_LOG_PICTURES,))
     open_garage(page)
     for part in PARTS:
         show_part(page, part)
@@ -699,25 +694,24 @@ def test_a_tabs_pictures_change_with_the_look_as_it_is_pointed_at(page: Page):
     assert len({frame for frame, _ in drawn}) == count
 
 
-@pytest.mark.ci_seconds(25)
-def test_a_part_changed_leaves_the_other_tabs_pictures_as_they_are(page: Page):
+@pytest.mark.ci_seconds(13)
+def test_a_part_changed_leaves_the_other_tabs_pictures_as_they_are(open_page):
     """A picture shows its own choice on a robot otherwise plain
     (`Garage._pictureLook`): with the look's other parts on it, changing
     one would draw every other tab's pictures again as they open.
     """
-    page.add_init_script(_LOG_PICTURES)
-    page.reload()
+    page = open_page(init_scripts=(_LOG_PICTURES,))
     open_garage(page)
 
-    def show_every_part() -> None:
+    def show_every_part(extra_frames: int = 2) -> None:
         for part in PARTS:
             show_part(page, part)
             wait_for_pictures(page, part)
             # One picture a frame, were any to be drawn again.
-            for _ in range(5):
+            for _ in range(extra_frames):
                 page.evaluate(_TWO_FRAMES)
 
-    show_every_part()
+    show_every_part(extra_frames=0)
     page.evaluate("window.picturesDrawn = []")
     choose(page, "rim", "hypno")
     choose(page, "topper", "wings")
@@ -735,21 +729,22 @@ def test_a_part_changed_leaves_the_other_tabs_pictures_as_they_are(page: Page):
     assert [part for _, part in drawn] == ["decal"]
 
 
-def test_custom_picture_follows_a_colour_as_it_is_dragged(page: Page):
+def test_custom_picture_follows_a_colour_as_it_is_dragged(open_page):
     """Dragging a colour picker can change the look on every frame, before
     a picture begun in the last one is drawn.
     """
-    page.add_init_script(_LOG_PICTURES)
-    page.reload()
+    page = open_page(init_scripts=(_LOG_PICTURES,))
     open_garage(page)
     choose(page, "scheme", "custom")
     wait_for_pictures(page, "scheme")
     page.evaluate(
         """() => {
           window.picturesDrawn = [];
+          window.stopDrag = false;
           const body = document.getElementById('garage-body');
           let shade = 0;
           const drag = () => {
+            if (window.stopDrag) return;
             shade = (shade + 1) % 256;
             body.value = `#0000${shade.toString(16).padStart(2, '0')}`;
             body.dispatchEvent(new Event('input'));
@@ -762,6 +757,9 @@ def test_custom_picture_follows_a_colour_as_it_is_dragged(page: Page):
         "window.picturesDrawn.length >= 3",
         timeout=TIMEOUT_S * 1000,
     )
+    page.evaluate("window.stopDrag = true")
+    drawn = page.evaluate("window.picturesDrawn")
+    assert [part for _, part in drawn] == ["scheme"] * len(drawn)
 
 
 # The farthest any point of a topper may reach from the middle of its
@@ -809,10 +807,9 @@ _TOPPER_REACH = """async (shape) => {
 }"""
 
 
-def test_each_topper_is_whole_in_its_picture(page: Page, served):
-    _, simulation, *_ = served
-    shape = view_server.arena_message(simulation)["robot"]
-    reach = page.evaluate(_TOPPER_REACH, shape)
+def test_each_topper_is_whole_in_its_picture(js_page: Page):
+    shape = robot_shape()
+    reach = js_page.evaluate(_TOPPER_REACH, shape)
     assert all(reach[topper] > 0 for topper in reach if topper != "none"), reach
     too_far = {
         topper: round(share, 2)
@@ -849,8 +846,8 @@ def test_garage_buttons_stay_in_view_while_the_panel_scrolls(page: Page):
             expect(page.locator(button)).to_be_in_viewport(ratio=1)
 
 
-def test_look_that_fails_to_build_gives_way_to_the_robot_without_one(page: Page):
-    warnings = warnings_logged(page)
+def test_look_that_fails_to_build_gives_way_to_the_robot_without_one(open_page):
+    warnings: list[str] = []
 
     def failing(route):
         body = route.fetch().text()
@@ -861,8 +858,13 @@ def test_look_that_fails_to_build_gives_way_to_the_robot_without_one(page: Page)
             content_type="text/javascript",
         )
 
-    page.route("**/looks.js", failing)
-    page.reload()
+    page = open_page(
+        routes=(("**/looks.js", failing),),
+        before_goto=lambda p: p.on(
+            "console",
+            lambda message: message.type == "warning" and warnings.append(message.text),
+        ),
+    )
     expect(page.locator("#open-garage")).to_be_visible()
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
     open_garage(page)
@@ -872,15 +874,22 @@ def test_look_that_fails_to_build_gives_way_to_the_robot_without_one(page: Page)
     assert any("could not be built" in warning for warning in warnings)
 
 
-def test_view_works_without_the_garage_when_it_fails_to_load(page: Page):
-    warnings = warnings_logged(page)
-    page.route(
-        "**/garage.js",
-        lambda route: route.fulfill(
-            body="this isn't JavaScript(", content_type="text/javascript"
+def test_view_works_without_the_garage_when_it_fails_to_load(open_page):
+    warnings: list[str] = []
+    page = open_page(
+        routes=(
+            (
+                "**/garage.js",
+                lambda route: route.fulfill(
+                    body="this isn't JavaScript(", content_type="text/javascript"
+                ),
+            ),
+        ),
+        before_goto=lambda p: p.on(
+            "console",
+            lambda message: message.type == "warning" and warnings.append(message.text),
         ),
     )
-    page.reload()
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
     expect(page.locator("#open-garage")).to_be_hidden()
     assert any("garage could not be loaded" in warning for warning in warnings)

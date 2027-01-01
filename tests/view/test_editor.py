@@ -3,10 +3,11 @@
 import json
 import random
 import threading
+import time
 from dataclasses import replace
 
 import pytest
-from playwright.sync_api import Browser, Locator, Page, expect
+from playwright.sync_api import Locator, Page, expect
 
 from ugot_simulator import view_server
 from ugot_simulator.arena import (
@@ -32,7 +33,6 @@ from ugot_simulator.arena_file import (
 
 from .helpers import (
     _COUNT_SHADER_COMPILES,
-    _KEEP_SENT,
     _PICTURE_DRAWN,
     _TWO_FRAMES,
     PAGE_SIZE,
@@ -78,6 +78,7 @@ def use_arena_file(page: Page, name: str) -> None:
     )
 
 
+@pytest.mark.ci_seconds(6)
 def test_camera_picture_isnt_drawn_while_editing(page: Page):
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
     start_editing(page)
@@ -87,12 +88,12 @@ def test_camera_picture_isnt_drawn_while_editing(page: Page):
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
 
 
-def test_arena_redrawn_while_editing_compiles_no_shaders_again(page: Page):
-    page.add_init_script(_COUNT_SHADER_COMPILES)
-    page.reload()
+def test_arena_redrawn_while_editing_compiles_no_shaders_again(open_page):
+    page = open_page(init_scripts=(_COUNT_SHADER_COMPILES,))
     start_editing(page)
     page.evaluate(_TWO_FRAMES)
     compiled = page.evaluate("window.shadersCompiled")
+    assert compiled > 0
 
     width = page.locator("#editor-width")
     width.fill("10")
@@ -123,9 +124,8 @@ _LIST_CANVAS_UPLOADS = """(() => {
 })();"""
 
 
-def test_mat_is_drawn_again_only_when_its_size_or_tracks_change(page: Page):
-    page.add_init_script(_LIST_CANVAS_UPLOADS)
-    page.reload()
+def test_mat_is_drawn_again_only_when_its_size_or_tracks_change(open_page):
+    page = open_page(init_scripts=(_LIST_CANVAS_UPLOADS,))
     start_editing(page)
     page.evaluate(_TWO_FRAMES)
     uploaded = page.evaluate("window.canvasesUploaded")
@@ -135,12 +135,16 @@ def test_mat_is_drawn_again_only_when_its_size_or_tracks_change(page: Page):
     px_per_cm = mat_px / default_arena().width_cm
 
     walls = page.locator("#editor-wall-height")
-    walls.fill("20")
-    walls.dispatch_event("change")
+    with page.expect_response("**/arena/check"):
+        walls.fill("20")
+        walls.dispatch_event("change")
+    page.evaluate(_TWO_FRAMES)
+    after_walls = page.evaluate("window.canvasesUploaded")[len(uploaded) :]
+    assert [px for px in after_walls if px >= mat_px] == []
+
     width = page.locator("#editor-width")
     width.fill("310")
     width.dispatch_event("change")
-    # The first change is checked at once, and drawn before the second.
     wider_px = round(310 * px_per_cm)
     page.wait_for_function(
         f"window.canvasesUploaded.includes({wider_px})", timeout=TIMEOUT_S * 1000
@@ -234,32 +238,32 @@ def test_dragged_box_keeps_up_with_the_draft_while_checks_are_answered_late(
     page.mouse.up()
 
 
-@pytest.mark.parametrize(
-    ("field", "most"),
-    [
+def test_arena_is_kept_to_the_sizes_it_can_have(page: Page):
+    start_editing(page)
+    problems = page.locator("#editor-problems")
+    undo = page.locator("#editor-undo")
+    for field, most in (
         ("#editor-width", MAX_SIDE_CM),
         ("#editor-depth", MAX_SIDE_CM),
         ("#editor-wall-height", MAX_HEIGHT_CM),
-    ],
-)
-def test_arena_is_kept_to_the_sizes_it_can_have(page: Page, field: str, most: float):
-    start_editing(page)
-    size = page.locator(field)
-    problems = page.locator("#editor-problems")
-    size.fill("1e300")
-    size.press("Enter")
-    expect(size).to_have_value(f"{most:g}")
-    expect(problems).to_contain_text("None: the simulator can use this arena.")
-    page.evaluate(_TWO_FRAMES)
+    ):
+        size = page.locator(field)
+        size.fill("1e300")
+        size.press("Enter")
+        expect(size).to_have_value(f"{most:g}")
+        expect(problems).to_contain_text("None: the simulator can use this arena.")
+        page.evaluate(_TWO_FRAMES)
 
-    size.fill("-5")
-    size.press("Enter")
-    expect(size).to_have_value("1")
-    page.evaluate(_TWO_FRAMES)
+        size.fill("-5")
+        size.press("Enter")
+        expect(size).to_have_value("1")
+        page.evaluate(_TWO_FRAMES)
 
-    page.locator("#editor-undo").click()
-    expect(size).to_have_value(f"{most:g}")
-    expect(problems).to_contain_text("None: the simulator can use this arena.")
+        undo.click()
+        expect(size).to_have_value(f"{most:g}")
+        expect(problems).to_contain_text("None: the simulator can use this arena.")
+        # Back to the default size before the next field so the mat stays small.
+        undo.click()
 
 
 def test_editor_shows_the_simulators_problems_and_saves_only_without_them(
@@ -296,7 +300,7 @@ def test_editor_shows_the_simulators_problems_and_saves_only_without_them(
 
 
 def test_track_drawn_from_another_tracks_straight_piece_joins_it_there(
-    page: Page, served, tmp_path
+    page: Page, served
 ):
     _, simulation, *_ = served
     arena = simulation.arena
@@ -315,9 +319,7 @@ def test_track_drawn_from_another_tracks_straight_piece_joins_it_there(
     assert Junction(150, 30, 3) in simulation.arena.junctions()
 
 
-def test_delete_while_drawing_a_track_takes_back_its_last_point(
-    page: Page, served, tmp_path
-):
+def test_delete_while_drawing_a_track_takes_back_its_last_point(page: Page, served):
     _, simulation, *_ = served
     arena = simulation.arena
     start_editing(page)
@@ -522,8 +524,18 @@ def test_copy_and_paste_keys_in_a_field_are_the_fields(page: Page, served):
     _, simulation, *_ = served
     start_editing(page)
     page.mouse.click(*on_page(page, simulation.arena, 35, 210))  # The 1st box.
+    height = chosen_field(page, "Height")
+    height.focus()
     page.keyboard.press("Control+c")
-    chosen_field(page, "Height").focus()
+    height.blur()
+    # Copying inside the field did not put the box on the editor's clipboard.
+    page.keyboard.press("Control+v")
+    page.evaluate(_TWO_FRAMES)
+    expect(page.locator("#editor-selected-title")).to_have_text("Box 1")
+    expect(page.locator("#editor-undo")).to_be_disabled()
+
+    page.keyboard.press("Control+c")
+    height.focus()
     page.keyboard.press("Control+v")
     page.evaluate(_TWO_FRAMES)
     expect(page.locator("#editor-selected-title")).to_have_text("Box 1")
@@ -685,10 +697,7 @@ def test_escape_ends_walls_then_goes_back_to_select(page: Page, served):
     expect(tool).to_have_text("Select")
     expect(page.locator("#editor-selected-title")).to_have_text("Wall 3")
 
-
-def test_escape_leaves_the_prop_tool_from_its_lists(page: Page, served):
-    start_editing(page)
-    tool = page.locator("[data-tool][aria-pressed=true]")
+    # Escape leaves the prop tool even while focus is on its lists.
     for prop_list in ("#editor-prop-shape", "#editor-prop-colour"):
         page.locator("[data-tool=prop]").click()
         page.locator(prop_list).focus()
@@ -743,6 +752,7 @@ def test_chosen_cards_picture_follows_its_fields_and_undo(page: Page, served):
     chosen_field(page, "Tag ID").select_option("7")
     expect_picture("tag_id=7")
     chosen_field(page, "Shows").select_option("text")
+    expect(page.locator("button.preview")).to_have_count(0)
     lines = chosen_field(page, "Lines")
     lines.fill("Turn left\nat 3")
     lines.dispatch_event("change")
@@ -856,7 +866,7 @@ _NO_BOUNDS = [[-1e6, 1e6]] * 2
 
 
 def test_card_pictures_never_cover_each_other_and_move_no_more_than_they_must(
-    page: Page,
+    js_page: Page,
 ):
     rng = random.Random(16)
     crowds = [
@@ -877,7 +887,7 @@ def test_card_pictures_never_cover_each_other_and_move_no_more_than_they_must(
         [[*tile, 48, 48] for tile in case]
         for case in (apart, pair, three, heap, *crowds)
     ]
-    spread = page.evaluate(_SPREAD, [[case, _NO_BOUNDS] for case in wanted])
+    spread = js_page.evaluate(_SPREAD, [[case, _NO_BOUNDS] for case in wanted])
 
     assert spread[0] == [[0, 0], [48, 0], [0, 48]]
     assert spread[1] == [[91, 0], [139, 0]]
@@ -888,7 +898,7 @@ def test_card_pictures_never_cover_each_other_and_move_no_more_than_they_must(
                 assert max(abs(x - other_x), abs(y - other_y)) > 48 - 0.001
 
 
-def test_cards_tiles_of_different_sizes_never_cover_each_other(page: Page):
+def test_cards_tiles_of_different_sizes_never_cover_each_other(js_page: Page):
     rng = random.Random(16)
     crowds = [
         [
@@ -907,7 +917,7 @@ def test_cards_tiles_of_different_sizes_never_cover_each_other(page: Page):
     # 5 apart; they touch at 50, half of 40 and of 60.
     pair = [[100, 0, True, 40, 62], [105, 0, True, 60, 62]]
     wanted = [pair, *crowds]
-    spread = page.evaluate(_SPREAD, [[case, _NO_BOUNDS] for case in wanted])
+    spread = js_page.evaluate(_SPREAD, [[case, _NO_BOUNDS] for case in wanted])
 
     assert spread[0] == [[77.5, 0], [127.5, 0]]
     for case, middles in zip(wanted, spread, strict=True):
@@ -920,13 +930,13 @@ def test_cards_tiles_of_different_sizes_never_cover_each_other(page: Page):
                 )
 
 
-def test_a_row_of_cards_tiles_stays_in_bounds_where_it_fits(page: Page):
+def test_a_row_of_cards_tiles_stays_in_bounds_where_it_fits(js_page: Page):
     row = [[10 + 5 * i, 0, True, 50, 62] for i in range(4)]
     down = [[0, 290 + i, False, 50, 62] for i in range(3)]
     bounds = [[-20, 300], [-20, 300]]
     # 200 wide, in 100: too long to keep in, so spread about its middle.
     narrow = [[-20, 80], [-20, 300]]
-    spread = page.evaluate(_SPREAD, [[row, bounds], [down, bounds], [row, narrow]])
+    spread = js_page.evaluate(_SPREAD, [[row, bounds], [down, bounds], [row, narrow]])
 
     assert spread[0] == [[5, 0], [55, 0], [105, 0], [155, 0]]
     assert spread[1] == [[0, 145], [0, 207], [0, 269]]
@@ -976,6 +986,7 @@ def test_text_card_keeps_the_lines_a_text_card_can_have(page: Page, served):
     page.locator("[data-tool=card]").click()
     page.mouse.click(*on_page(page, simulation.arena, 60, 120))
     chosen_field(page, "Shows").select_option("text")
+    expect(page.locator("button.preview")).to_have_count(0)
     lines = chosen_field(page, "Lines")
     expect(lines).to_have_value("Start")
     # Letters with accents and marks dropped, spaces at either end and
@@ -1184,9 +1195,13 @@ def test_track_left_starting_with_a_curve_is_still_drawn_and_chosen(page: Page, 
         page.mouse.click(*on_page(page, arena, *point))
         page.keyboard.press("Delete")
     expect(page.locator("#editor-problems")).to_contain_text("is a curve")
-    # Pointed at and clicked, as the page fixture checks, without throwing.
+    # Pointed at and clicked without throwing, and the broken track itself
+    # can still be chosen again.
+    title = page.locator("#editor-selected-title")
     page.mouse.click(*on_page(page, arena, 35, 210))
-    expect(page.locator("#editor-selected-title")).to_have_text("Box 1")
+    expect(title).to_have_text("Box 1")
+    page.mouse.click(*on_page(page, arena, 70, 140))
+    expect(title).to_have_text("Track 5")
 
 
 def test_track_end_dragged_onto_another_tracks_straight_piece_joins_it(
@@ -1273,7 +1288,7 @@ _CURVE_ENDS = """async ([curves, rules]) => {
 }"""
 
 
-def test_editor_works_out_a_curves_end_as_the_simulator_does(page: Page):
+def test_editor_works_out_a_curves_end_as_the_simulator_does(js_page: Page):
     rng = random.Random(75)
     curves = [
         [
@@ -1295,7 +1310,7 @@ def test_editor_works_out_a_curves_end_as_the_simulator_does(page: Page):
         [[10, 10], [20, 10], 400],
     ]
 
-    ends = page.evaluate(
+    ends = js_page.evaluate(
         _CURVE_ENDS,
         [
             curves,
@@ -1381,44 +1396,50 @@ def test_card_turned_while_held_is_dragged_against_a_wall_as_turned(page: Page, 
     )
 
 
-@pytest.mark.parametrize(
-    "card",
-    [
-        {"tag_id": 0, "tag_cm": 7},
-        {"body": "standing", "body_cm": 31},
-        # As wide as its longest line, neither its first nor its last.
-        {"text": ["at the", "Turn left", "3"]},
-    ],
-    ids=lambda card: next(iter(card)),
-)
 def test_card_of_any_width_dragged_against_a_wall_is_inside_it(
-    page: Page, served, tmp_path, card: dict
+    page: Page, served, tmp_path
 ):
     _, simulation, *_ = served
+    cards = [
+        {"tag_id": 0, "tag_cm": 7, "x_cm": 150, "y_cm": 80, "facing_deg": 0},
+        {"body": "standing", "body_cm": 31, "x_cm": 150, "y_cm": 140, "facing_deg": 0},
+        # As wide as its longest line, neither its first nor its last.
+        {
+            "text": ["at the", "Turn left", "3"],
+            "x_cm": 150,
+            "y_cm": 200,
+            "facing_deg": 0,
+        },
+    ]
     value = {
         "width_cm": 300,
         "depth_cm": 240,
-        "start": {"x_cm": 150, "y_cm": 40},
-        "cards": [{**card, "x_cm": 150, "y_cm": 120, "facing_deg": 0}],
+        "start": {"x_cm": 150, "y_cm": 30},
+        "cards": cards,
     }
-    (tmp_path / "card.json").write_text(json.dumps(value), encoding="utf-8")
+    (tmp_path / "cards.json").write_text(json.dumps(value), encoding="utf-8")
     page.locator("#arena-file").focus()
-    use_arena_file(page, "card.json")
+    use_arena_file(page, "cards.json")
     start_editing(page)
     arena = simulation.arena
-    x = 150
+    xs = [150.0] * len(cards)
     for wall, side in ((300, 1), (0, -1)):
-        page.mouse.move(*on_page(page, arena, x, 120))
-        page.mouse.down()
-        page.mouse.move(*on_page(page, arena, wall, 120), steps=5)
-        page.mouse.up()
+        for i, card in enumerate(cards):
+            y = card["y_cm"]
+            page.mouse.move(*on_page(page, arena, xs[i], y))
+            page.mouse.down()
+            page.mouse.move(*on_page(page, arena, wall, y), steps=5)
+            page.mouse.up()
         expect(page.locator("#editor-problems")).to_contain_text("None")
         page.locator("#editor-save").click()
         expect(page.locator("#editor-save-status")).to_contain_text("Saved")
-        footprint = simulation.arena.cards[0].footprint()
-        x = footprint.x_cm
-        # Nearer than the editor counts as standing against it.
-        assert x + side * footprint.width_cm / 2 == pytest.approx(wall, abs=0.002)
+        for i, saved in enumerate(simulation.arena.cards):
+            footprint = saved.footprint()
+            xs[i] = footprint.x_cm
+            # Nearer than the editor counts as standing against it.
+            assert xs[i] + side * footprint.width_cm / 2 == pytest.approx(
+                wall, abs=0.002
+            )
 
 
 def test_box_against_a_card_touches_it_sized_moved_and_pasted(page: Page, served):
@@ -1512,9 +1533,9 @@ def test_size_field_emptied_shows_the_size_kept(page: Page, served):
     expect(box_width).to_have_value(f"{simulation.arena.obstacles[0].width_cm:g}")
 
 
-@pytest.mark.parametrize("typed", ["1e300", "-1e300"])
+@pytest.mark.ci_seconds(13)
 def test_absurd_numbers_typed_are_kept_to_what_an_arena_can_have(
-    page: Page, served, tmp_path, typed
+    page: Page, served, tmp_path
 ):
     things = {
         "width_cm": 200,
@@ -1548,22 +1569,21 @@ def test_absurd_numbers_typed_are_kept_to_what_an_arena_can_have(
     }
     start_editing(page)
     arena = Arena(200, 150, 15, (), Pose(20, 20, 0))
+    undo = page.locator("#editor-undo")
     for at, kept in fields.items():
         page.mouse.click(*on_page(page, arena, *at))
         for label, (least, most) in kept.items():
             field = chosen_field(page, label)
-            field.fill(typed)
-            field.press("Enter")
-            expect(field).to_have_value(least if typed.startswith("-") else most)
-            # The page still draws; and back, so the next is where it was.
-            page.evaluate(_TWO_FRAMES)
-            page.locator("#editor-undo").click()
+            for typed, expected in (("1e300", most), ("-1e300", least)):
+                field.fill(typed)
+                field.press("Enter")
+                expect(field).to_have_value(expected)
+                # The page still draws; and back, so the next is where it was.
+                page.evaluate(_TWO_FRAMES)
+                undo.click()
 
 
-@pytest.mark.parametrize("leave", ["Enter", "Tab"])
-def test_undo_keys_undo_a_number_kept_with_a_field_still_focused(
-    page: Page, served, leave: str
-):
+def test_undo_keys_undo_a_number_kept_with_a_field_still_focused(page: Page, served):
     _, simulation, *_ = served
     start_editing(page)
     save = page.locator("#editor-save-new")
@@ -1571,17 +1591,18 @@ def test_undo_keys_undo_a_number_kept_with_a_field_still_focused(
     page.mouse.click(*on_page(page, simulation.arena, 35, 210))  # The 1st box.
     height = chosen_field(page, "Height")
     before = height.input_value()
-    # One that's kept as typed, and one that isn't.
-    for typed, kept in (("50", "50"), ("99999", f"{MAX_HEIGHT_CM:g}")):
-        height.fill(typed)
-        page.keyboard.press(leave)
-        expect(height).to_have_value(kept)
-        page.keyboard.press("Control+z")
-        expect(height).to_have_value(before)
-        page.keyboard.press("Control+Shift+z")
-        expect(height).to_have_value(kept)
-        page.keyboard.press("Control+z")
-        expect(height).to_have_value(before)
+    # One that's kept as typed, and one that isn't, left with Enter or Tab.
+    for leave in ("Enter", "Tab"):
+        for typed, kept in (("50", "50"), ("99999", f"{MAX_HEIGHT_CM:g}")):
+            height.fill(typed)
+            page.keyboard.press(leave)
+            expect(height).to_have_value(kept)
+            page.keyboard.press("Control+z")
+            expect(height).to_have_value(before)
+            page.keyboard.press("Control+Shift+z")
+            expect(height).to_have_value(kept)
+            page.keyboard.press("Control+z")
+            expect(height).to_have_value(before)
     expect(save).to_be_enabled()
     save.click()
     expect(page.locator("#editor-save-status")).to_contain_text("Saved")
@@ -1713,17 +1734,14 @@ def test_arena_file_changed_by_hand_is_read_again(page: Page, served, tmp_path):
 
 
 def test_choosing_an_arena_file_with_a_mistake_says_so_and_goes_back(
-    browser: Browser, served, tmp_path
+    open_page, tmp_path
 ):
-    server, *_ = served
     for name, width_cm in (("good.json", 310), ("broken.json", -5)):
         (tmp_path / name).write_text(
             json.dumps(default_arena_json() | {"width_cm": width_cm}), encoding="utf-8"
         )
-    # Not `page`, which fails a test whose page has a request refused.
-    page = browser.new_page(viewport=PAGE_SIZE)
-    page.add_init_script(_KEEP_SENT)
-    page.goto(f"http://127.0.0.1:{server.port}/")
+    # Refusing `broken.json` logs a 400 console error.
+    page = open_page(ignore_console_errors=True)
     choice = page.locator("#arena-file")
     status = page.locator("#arena-status")
     use_arena_file(page, "good.json")
@@ -1736,7 +1754,6 @@ def test_choosing_an_arena_file_with_a_mistake_says_so_and_goes_back(
     choice.select_option("")
     expect(status).to_be_empty()
     expect(choice).to_have_value("")
-    page.close()
 
 
 @pytest.mark.parametrize("late", ["the list", "the arena"])
@@ -1754,6 +1771,7 @@ def test_arena_chosen_before_the_page_hears_of_the_one_saved_is_used(
     page.locator("#editor-save-as").click()
     page.locator("#editor-name").fill("copy")
     arrives = threading.Event()
+    blocked = threading.Event()
     held = []
     if late == "the list":
 
@@ -1770,6 +1788,7 @@ def test_arena_chosen_before_the_page_hears_of_the_one_saved_is_used(
 
         def send_late(handler, event: str, data: dict) -> None:
             if event == "arena":
+                blocked.set()
                 arrives.wait(TIMEOUT_S)
             send(handler, event, data)
 
@@ -1782,9 +1801,13 @@ def test_arena_chosen_before_the_page_hears_of_the_one_saved_is_used(
         page.wait_for_function(
             "window.arenaFileSent === 'copy.json'", timeout=TIMEOUT_S * 1000
         )
-        page.evaluate(_TWO_FRAMES)
-        assert held
+        deadline = time.monotonic() + TIMEOUT_S
+        while not held:
+            assert time.monotonic() < deadline, "the arenas listing never arrived"
+            page.evaluate(_TWO_FRAMES)
         arrives.set()
+    else:
+        assert blocked.wait(TIMEOUT_S), "the arena event was never held"
     choice.select_option("other.json")
     arrives.set()
     page.wait_for_function(
@@ -1798,6 +1821,34 @@ def test_arena_chosen_before_the_page_hears_of_the_one_saved_is_used(
             route.fulfill(response=listing)
     page.evaluate(_TWO_FRAMES)
     expect(choice).to_have_value("other.json")
+
+
+def test_leaving_the_editor_with_unsaved_changes_asks_first(page: Page, served):
+    _, simulation, *_ = served
+    start_editing(page)
+    width = page.locator("#editor-width")
+    width.fill("250")
+    width.press("Enter")
+    expect(width).to_have_value("250")
+
+    check = page.locator("#editor-leave-check")
+    page.locator("#editor-done").click()
+    expect(check).to_be_visible()
+    expect(page.locator("#editor")).to_be_visible()
+
+    page.locator("#editor-stay").click()
+    expect(check).to_be_hidden()
+    expect(width).to_have_value("250")
+
+    page.locator("#editor-done").click()
+    expect(check).to_be_visible()
+    page.locator("#editor-leave").click()
+    expect(page.locator("#watching")).to_be_visible()
+    expect(page.locator("#editor")).to_be_hidden()
+    assert simulation.arena == default_arena()
+
+    start_editing(page)
+    expect(width).to_have_value(f"{default_arena().width_cm:g}")
 
 
 def test_stars_are_added_sized_and_saved(page: Page, served, tmp_path):

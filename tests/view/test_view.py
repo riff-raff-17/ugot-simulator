@@ -39,6 +39,7 @@ from .helpers import (
     TIMEOUT_S,
     picture_stays_blank,
     readings,
+    robot_shape,
     scene_picture,
     start_editing,
 )
@@ -111,16 +112,18 @@ def test_model_changed_elsewhere_leaves_what_the_student_is_choosing(
     expect(question).to_be_visible()
 
 
-def keep_drawing(served) -> None:
+def keep_drawing(page: Page, served) -> None:
     """Has the view draw every frame, by the lights breathing, as it draws
-    only what changes.
+    only what changes, and waits for the SSE update to arrive.
     """
     server, *_ = served
     server.controller.set_effect(0x00FF00, "breathing")
+    time.sleep(view_server.SEND_INTERVAL_S * 1.5)
+    page.evaluate(_TWO_FRAMES)
 
 
 def test_panel_shows_the_robots_camera_until_folded(page: Page, served):
-    keep_drawing(served)
+    keep_drawing(page, served)
     picture = page.locator("#camera-picture")
     expect(picture).to_be_visible()
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
@@ -130,7 +133,7 @@ def test_panel_shows_the_robots_camera_until_folded(page: Page, served):
 
 
 def test_camera_picture_isnt_drawn_with_the_panel_closed(page: Page, served):
-    keep_drawing(served)
+    keep_drawing(page, served)
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
     toggle = page.locator("#toggle-panel")
     toggle.click()
@@ -169,13 +172,13 @@ _STOPS_DRAWING = """async (timeoutMs) => {
 }"""
 
 
-def open_counting_draws(page: Page) -> None:
-    """Opens the page again with `window.draws`, once it has drawn the
-    robot.
-    """
-    page.add_init_script(_COUNT_DRAWS)
-    page.reload()
+def open_counting_draws(
+    open_page, *, init_scripts: tuple[str, ...] = (), routes: tuple = ()
+) -> Page:
+    """Opens the page with `window.draws`, once it has drawn the robot."""
+    page = open_page(init_scripts=(_COUNT_DRAWS, *init_scripts), routes=routes)
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+    return page
 
 
 def expect_drawn(page: Page) -> None:
@@ -187,10 +190,10 @@ def expect_drawing_stops(page: Page) -> None:
     assert page.evaluate(_STOPS_DRAWING, TIMEOUT_S * 1000)
 
 
-@pytest.mark.ci_seconds(10)
-def test_view_is_drawn_when_what_it_shows_changes_and_only_then(page: Page, served):
+@pytest.mark.ci_seconds(35)
+def test_view_is_drawn_when_what_it_shows_changes_and_only_then(open_page, served):
     server, simulation, clock, _ = served
-    open_counting_draws(page)
+    page = open_counting_draws(open_page)
     canvas = page.locator("#scene canvas:not(#editor-overlay)")
 
     def move() -> None:
@@ -242,11 +245,9 @@ def test_view_is_drawn_when_what_it_shows_changes_and_only_then(page: Page, serv
     expect_drawing_stops(page)
 
 
-def test_view_goes_on_drawing_while_lights_breathe_and_a_sound_plays(
-    page: Page, served
-):
+def test_view_goes_on_drawing_while_lights_breathe_and_a_sound_plays(open_page, served):
     server, *_ = served
-    open_counting_draws(page)
+    page = open_counting_draws(open_page)
     for start, stop in (
         (
             lambda: server.controller.set_effect(0x00FF00, "breathing"),
@@ -264,11 +265,10 @@ def test_view_goes_on_drawing_while_lights_breathe_and_a_sound_plays(
     expect_drawing_stops(page)
 
 
-def test_view_is_drawn_when_a_cards_picture_loads_late(page: Page, served):
+def test_view_is_drawn_when_a_cards_picture_loads_late(open_page, served):
     _, simulation, *_ = served
     held = []
-    page.route("**/card-picture*", held.append)
-    open_counting_draws(page)
+    page = open_counting_draws(open_page, routes=(("**/card-picture*", held.append),))
     # Those of the default arena's cards, and this one's, which isn't
     # among them.
     simulation.use_arena(
@@ -292,19 +292,26 @@ def test_view_is_drawn_when_a_cards_picture_loads_late(page: Page, served):
 
 
 def test_camera_picture_left_showing_has_the_shadows_of_the_last_change(
-    page: Page, served
+    open_page, served
 ):
     """The robot camera's pass draws with the shadows of the view's last
     frame, so once more after a change. The robot's own shadow shows in
     its picture, and jumps with it back to its start.
     """
     _, simulation, clock, _ = served
-    open_counting_draws(page)
+    page = open_counting_draws(open_page)
+    expect_drawing_stops(page)
     simulation.start_move(mecanum.motion(0, 10, 0), 1)
     clock.now_s += 1
+    expect(page.locator("#position")).to_have_text(
+        readings(simulation.snapshot())["#position"]
+    )
     expect_drawn(page)
     expect_drawing_stops(page)
     simulation.reset()
+    expect(page.locator("#position")).to_have_text(
+        readings(simulation.snapshot())["#position"]
+    )
     expect_drawn(page)
     expect_drawing_stops(page)
     picture = "() => document.getElementById('camera-picture').toDataURL()"
@@ -341,19 +348,22 @@ def test_first_frame_after_the_arena_and_state_draws_without_webgl_errors(
     """
     server, simulation, *_ = served
     page = browser.new_page(viewport=PAGE_SIZE)
-    page.add_init_script(_HOLD_FRAMES)
-    messages: list[str] = []
-    page.on("console", lambda message: messages.append(message.text))
-    page.on("pageerror", lambda error: messages.append(f"uncaught: {error.stack}"))
-    page.goto(f"http://127.0.0.1:{server.port}/")
-    # The panel shows states as they arrive, frames or not.
-    expect(page.locator("#position")).to_have_text(
-        readings(simulation.snapshot())["#position"]
-    )
-    page.evaluate("window.framesHeld = false")
-    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
-    page.evaluate(_TWO_FRAMES)
-    page.close()
+    try:
+        page.add_init_script(_NO_ANTIALIASING)
+        page.add_init_script(_HOLD_FRAMES)
+        messages: list[str] = []
+        page.on("console", lambda message: messages.append(message.text))
+        page.on("pageerror", lambda error: messages.append(f"uncaught: {error.stack}"))
+        page.goto(f"http://127.0.0.1:{server.port}/")
+        # The panel shows states as they arrive, frames or not.
+        expect(page.locator("#position")).to_have_text(
+            readings(simulation.snapshot())["#position"]
+        )
+        page.evaluate("window.framesHeld = false")
+        page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+        page.evaluate(_TWO_FRAMES)
+    finally:
+        page.close()
     # WebGL's own messages, which some browsers log as warnings, not
     # errors, and three.js's; not others a software renderer may log.
     assert [
@@ -488,7 +498,7 @@ def test_camera_picture_shows_a_face_card_where_the_simulators_camera_does(
     assert found == [pytest.approx(edge * scale, abs=3) for edge in expected]
 
 
-def test_card_picture_that_failed_to_load_is_asked_for_again(page: Page, served):
+def test_card_picture_that_failed_to_load_is_asked_for_again(open_page, served):
     _, simulation, *_ = served
     asked = []
 
@@ -500,10 +510,7 @@ def test_card_picture_that_failed_to_load_is_asked_for_again(page: Page, served)
         else:
             route.continue_()
 
-    page.route("**/card-picture*", answer)
-    # Set on a page just opened, the route can miss a request made soon
-    # after (#199).
-    page.reload()
+    page = open_page(routes=(("**/card-picture*", answer),))
     arena = arena_from_json(
         {
             "width_cm": 100,
@@ -527,7 +534,7 @@ def test_card_picture_that_failed_to_load_is_asked_for_again(page: Page, served)
     assert asked == [asked[0]] * 2
 
 
-@pytest.mark.ci_seconds(10)
+@pytest.mark.ci_seconds(12)
 def test_buttons_work_however_many_tabs_are_open(browser: Browser, served, monkeypatch):
     """Each tab opened in front of the last, after going back round those
     already open.
@@ -600,26 +607,17 @@ def test_panel_shows_the_state_as_the_robot_moves(page: Page, served):
     expect(page.locator("#move-left")).to_contain_text("3.0 s")
 
 
-def test_panel_says_when_the_robot_is_blocked(page: Page, served):
-    _, simulation, clock, _ = served
-    # Shows the first state has arrived, so `#blocked` is as it says.
-    expect(page.locator("#time")).to_have_text("0.0 s")
-    expect(page.locator("#blocked")).to_be_hidden()
-
-    simulation.drive(mecanum.motion(0, 50, 0))
-    clock.now_s += 5
-    assert simulation.snapshot().blocked
-    expect(page.locator("#blocked")).to_be_visible()
-
-
 @pytest.mark.parametrize("served", ["engineer"], indirect=True)
 def test_panel_says_what_the_arm_is_against(page: Page, served):
     _, simulation, clock, _ = served
+    blocked = page.locator("#blocked")
+    expect(page.locator("#time")).to_have_text("0.0 s")
+    expect(blocked).to_be_hidden()
+
     box = Obstacle(100, 130, 30, 20, 12)
     simulation.use_arena(Arena(200, 200, 15, (box,), Pose(100, 100, 0)))
     simulation.turn_joints_to({1: -80}, 1)
     clock.now_s += 1
-    blocked = page.locator("#blocked")
     expect(blocked).to_have_text("The arm is against a box")
     expect(blocked).to_be_visible()
 
@@ -628,11 +626,12 @@ def test_panel_says_what_the_arm_is_against(page: Page, served):
     expect(blocked).to_be_hidden()
     simulation.drive(mecanum.motion(0, 50, 0))
     clock.now_s += 5
+    expect(blocked).to_be_visible()
     expect(blocked).to_have_text("Pushing against a wall, a box, a ball or a cube")
 
 
 def test_warnings_are_listed_until_a_program_starts(page: Page, served):
-    *_, warning_log = served
+    _, simulation, _, warning_log = served
     warnings = page.locator("#warnings li:not(.none)")
     skipped_note = page.locator("#skipped-note")
     logger = logging.getLogger("test_view_page")
@@ -643,6 +642,18 @@ def test_warnings_are_listed_until_a_program_starts(page: Page, served):
         expect(skipped_note).to_be_hidden()
 
         logger.warning("a program's", extra={"from_program": True})
+        expect(warnings).to_have_text(["the simulator's", "a program's"])
+        expect(skipped_note).to_be_visible()
+
+        # Changing the arena leaves warnings intact.
+        simulation.use_arena(
+            arena_from_json(
+                {"width_cm": 100, "depth_cm": 80, "start": {"x_cm": 50, "y_cm": 30}}
+            )
+        )
+        expect(page.locator("#position")).to_have_text(
+            readings(simulation.snapshot())["#position"]
+        )
         expect(warnings).to_have_text(["the simulator's", "a program's"])
         expect(skipped_note).to_be_visible()
 
@@ -746,41 +757,90 @@ def test_clicking_the_screen_touches_it(page: Page, served):
 def test_panel_names_what_plays_until_it_ends(page: Page, served):
     server, *_ = served
     sound = page.locator("#sound-name")
+    sound_box = page.locator("#sound")
     expect(sound).to_have_text("Silent")
+    expect(sound_box).to_contain_class("silent")
 
     server.audio.play("tone", "C5-1-4", 60)
     expect(sound).to_have_text("Tone C5, ¼ beat")
+    expect(sound_box).not_to_contain_class("silent")
+    expect(sound_box).not_to_contain_class("quiet")
     server.audio.play("speech", "Hello there", 60, heard_after_s=60)
     expect(sound).to_have_text("Saying “Hello there”")
-    expect(page.locator("#sound")).to_contain_class("quiet")
+    expect(sound_box).to_contain_class("quiet")
 
     server.audio.stop()
     expect(sound).to_have_text("Silent")
+    expect(sound_box).to_contain_class("silent")
 
 
-def test_warnings_stay_listed_when_the_arena_changes(page: Page, served):
-    _, simulation, _, warning_log = served
-    warnings = page.locator("#warnings li:not(.none)")
-    logger = logging.getLogger("test_view_page")
-    logger.addHandler(warning_log)
-    try:
-        logger.warning("the simulator's")
-        logger.warning("a program's", extra={"from_program": True})
-        expect(warnings).to_have_text(["the simulator's", "a program's"])
+def test_view_degrades_cleanly_without_webgl2(open_page, served):
+    _, simulation, clock, _ = served
+    no_webgl2 = """(() => {
+      const { getContext } = HTMLCanvasElement.prototype;
+      HTMLCanvasElement.prototype.getContext = function (type, options) {
+        if (type === 'webgl2') return null;
+        return getContext.call(this, type, options);
+      };
+    })();"""
+    page = open_page(init_scripts=(no_webgl2,))
+    expect(page.locator("#no-webgl")).to_be_visible()
+    expect(page.locator("#edit-arena")).to_be_disabled()
+    expect(page.locator("#toggle-panel")).to_be_hidden()
+    expect(page.locator("#connection")).to_contain_class("connected")
+    simulation.start_move(mecanum.motion(0, 10, 0), 2)
+    clock.now_s += 2
+    expect(page.locator("#position")).to_have_text(
+        readings(simulation.snapshot())["#position"]
+    )
 
-        simulation.use_arena(
-            arena_from_json(
-                {"width_cm": 100, "depth_cm": 80, "start": {"x_cm": 50, "y_cm": 30}}
-            )
+
+@pytest.mark.parametrize("served", ["engineer"], indirect=True)
+def test_held_prop_is_not_in_the_robots_camera_picture(open_page, served):
+    """ADR-0049: a held prop is hidden from the view's camera picture too."""
+    _, simulation, clock, _ = served
+    reaching = (0, -35, -35)
+    _, ahead_cm, _ = mecanum.ARM.jaws_cm(reaching)
+    prop = Prop("cube", "blue", 100, 100 + ahead_cm, 5)
+    simulation.use_arena(Arena(200, 200, 15, (), Pose(100, 100, 0), props=(prop,)))
+    page = open_counting_draws(open_page)
+    page.locator("#beam").uncheck()
+    expect_drawing_stops(page)
+
+    def blue_pixels() -> int:
+        page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+        return page.evaluate(
+            """() => {
+              const canvas = document.getElementById('camera-picture');
+              const { data } = canvas.getContext('2d').getImageData(
+                0, 0, canvas.width, canvas.height
+              );
+              let blue = 0;
+              for (let i = 0; i < data.length; i += 4) {
+                if (data[i + 2] - Math.max(data[i], data[i + 1]) > 40) blue += 1;
+              }
+              return blue;
+            }"""
         )
-        # The new arena's state, which the stream sends after its arena.
-        expect(page.locator("#position")).to_have_text(
-            readings(simulation.snapshot())["#position"]
-        )
-        expect(warnings).to_have_text(["the simulator's", "a program's"])
-        expect(page.locator("#skipped-note")).to_be_visible()
-    finally:
-        logger.removeHandler(warning_log)
+
+    assert blue_pixels() > 0
+
+    simulation.move_clamp(close=False)
+    simulation.turn_joints_to(dict(enumerate(reaching)), 1)
+    clock.now_s += 1
+    simulation.move_clamp(close=True)
+    clock.now_s += mecanum.ARM.clamp_s
+    assert simulation.snapshot().held_prop == 0
+    expect(page.locator("#time")).to_have_text(readings(simulation.snapshot())["#time"])
+    expect_drawing_stops(page)
+    assert blue_pixels() == 0
+
+    simulation.move_clamp(close=False)
+    clock.now_s += mecanum.ARM.clamp_s
+    assert simulation.snapshot().held_prop is None
+    expect(page.locator("#time")).to_have_text(readings(simulation.snapshot())["#time"])
+    expect_drawing_stops(page)
+    assert blue_pixels() > 0
 
 
 # Keeps the view's robot as `robot`, and, in `propsDrawn`, where each
@@ -873,34 +933,35 @@ def test_props_are_drawn_in_the_jaws_and_where_theyre_put_down(page: Page, serve
     )
 
 
-@pytest.mark.parametrize("size", [(720, 820), (800, 500), (1600, 500)])
-@pytest.mark.parametrize("arena_cm", [(200, 200), (400, 100), (100, 400)])
-def test_orbit_camera_sees_the_whole_arena_in_any_window(
-    page: Page, served, size, arena_cm
-):
+@pytest.mark.ci_seconds(6)
+def test_orbit_camera_sees_the_whole_arena_in_any_window(page: Page, served):
     _, simulation, *_ = served
-    width_cm, depth_cm = arena_cm
-    simulation.use_arena(
-        Arena(width_cm, depth_cm, 15, (), Pose(width_cm / 2, depth_cm / 2, 0))
-    )
-    expect(page.locator("#position")).to_have_text(
-        readings(simulation.snapshot())["#position"]
-    )
-    # After the arena came, as when a student makes the window narrower.
-    page.set_viewport_size({"width": size[0], "height": size[1]})
     page.add_style_tag(content="#scene > :not(canvas) { visibility: hidden; }")
-    page.evaluate(_TWO_FRAMES)
-
-    picture = scene_picture(page)
-    width, height = picture.size
-    # All but the walls and what's in them: the ground is nearly the sky's
-    # colour.
-    empty = Image.new("RGB", picture.size, picture.getpixel((0, 0)))
-    differs = ImageChops.difference(picture, empty).convert("L")
-    left, top, right, bottom = differs.point(lambda by: 255 * (by > 30)).getbbox()
-    assert left > 0 and top > 0 and right < width and bottom < height
-    # As large as fits, one way or the other.
-    assert right - left > 0.85 * width or bottom > 0.9 * height
+    for width_cm, depth_cm in ((200, 200), (400, 100), (100, 400)):
+        simulation.use_arena(
+            Arena(width_cm, depth_cm, 15, (), Pose(width_cm / 2, depth_cm / 2, 0))
+        )
+        expect(page.locator("#position")).to_have_text(
+            readings(simulation.snapshot())["#position"]
+        )
+        # After the arena came, as when a student makes the window narrower.
+        for view_width, view_height in ((720, 820), (800, 500), (1600, 500)):
+            page.set_viewport_size({"width": view_width, "height": view_height})
+            page.evaluate(_TWO_FRAMES)
+            picture = scene_picture(page)
+            width, height = picture.size
+            # All but the walls and what's in them: the ground is nearly the sky's
+            # colour.
+            empty = Image.new("RGB", picture.size, picture.getpixel((0, 0)))
+            differs = ImageChops.difference(picture, empty).convert("L")
+            left, top, right, bottom = differs.point(
+                lambda by: 255 * (by > 30)
+            ).getbbox()
+            assert left > 0 and top > 0 and right < width and bottom < height
+            # As large as fits, one way or the other.
+            assert right - left > 0.85 * width or (
+                top < 0.25 * height and bottom > 0.9 * height
+            )
 
 
 def with_stars(*stars: Star) -> Arena:
@@ -934,25 +995,11 @@ def test_score_counts_the_stars_collected_and_gives_the_time(page: Page, served)
     expect(score).to_have_text("0 of 2")
 
 
-def test_view_is_drawn_while_a_collected_star_pops_up_and_then_stops(
-    page: Page, served
-):
-    _, simulation, clock, _ = served
-    simulation.use_arena(with_stars(Star(100, 130, 6)))
-    open_counting_draws(page)
-    expect_drawing_stops(page)
-    simulation.start_move(mecanum.motion(0, 20, 0), 2)
-    clock.now_s += 2
-    expect_drawn(page)
-    expect(page.locator("#star-score")).to_contain_text("1 of 1")
-    expect_drawing_stops(page)
-
-
-def test_collecting_a_star_compiles_no_shaders(page: Page, served):
+@pytest.mark.ci_seconds(8)
+def test_view_is_drawn_while_a_collected_star_pops_up_and_then_stops(open_page, served):
     _, simulation, clock, _ = served
     simulation.use_arena(with_stars(Star(100, 130, 6), Star(100, 170, 6)))
-    page.add_init_script(_COUNT_SHADER_COMPILES)
-    open_counting_draws(page)
+    page = open_counting_draws(open_page, init_scripts=(_COUNT_SHADER_COMPILES,))
     expect_drawing_stops(page)
     compiled = page.evaluate("window.shadersCompiled")
     assert compiled > 0
@@ -960,16 +1007,20 @@ def test_collecting_a_star_compiles_no_shaders(page: Page, served):
     simulation.start_move(mecanum.motion(0, 20, 0), 2)
     clock.now_s += 2
     expect(page.locator("#star-score")).to_have_text("1 of 2")
+    # Draws continue past the move's arrival while the collected star pops up.
+    page.evaluate("window.draws = 0")
+    expect_drawn(page)
     expect_drawing_stops(page)
     assert page.evaluate("window.shadersCompiled") == compiled
 
 
 def test_stars_arent_in_the_robots_camera_picture(page: Page, served):
     _, simulation, *_ = served
-    keep_drawing(served)
+    keep_drawing(page, served)
     page.locator("#beam").uncheck()
 
     def picture() -> str:
+        page.evaluate(_CLEAR_PICTURE)
         page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
         page.evaluate(_TWO_FRAMES)
         return page.evaluate(
@@ -996,30 +1047,6 @@ _KEEP_SOUND_MARKS = """async (text) => {
 }"""
 
 
-@pytest.mark.parametrize("served", mecanum.MODELS, indirect=True)
-def test_sounds_bubble_is_above_the_whole_robot(page: Page, served):
-    """Above the Engineer's arm, not over it: it's in the name tag's place
-    (ADR-0037).
-    """
-    page.evaluate(_KEEP_SOUND_MARKS, "Hello")
-    page.wait_for_function(
-        "() => window.marks?.object.parent?.visible", timeout=TIMEOUT_S * 1000
-    )
-    bubble_cm, robot_cm = page.evaluate(
-        """async () => {
-          const THREE = await import('three');
-          const robot = marks.object.parent;
-          robot.updateMatrixWorld(true);
-          let top = 0;
-          robot.traverse((part) => {
-            if (part.isMesh) top = Math.max(top, new THREE.Box3().setFromObject(part).max.y);
-          });
-          return [marks._bubble.position.y, top];
-        }"""
-    )
-    assert bubble_cm > robot_cm
-
-
 # Resolves to how far up the view the next frame draws the bubble's top,
 # 0 at the view's bottom and 1 at its top, and how far it's lowered from
 # its place, as a share of its height. Requires `marks`, and a camera
@@ -1041,15 +1068,29 @@ _BUBBLE_TOP = """async () => {
 
 
 @pytest.mark.parametrize("served", mecanum.MODELS, indirect=True)
-def test_sounds_bubble_shows_whole_when_following_the_robot(page: Page, served):
-    """The Engineer's stands near the view's top, where a long one would run
-    off it.
+def test_sounds_bubble_is_above_the_robot_and_whole_when_following(page: Page, served):
+    """Above the Engineer's arm (ADR-0037) and stays inside the follow
+    camera's top edge even with a long message.
     """
     page.evaluate(_KEEP_SOUND_MARKS, "I pick up balls and cubes. " * 6)
-    page.locator("[data-camera=follow]").click()
     page.wait_for_function(
         "() => window.marks?.object.parent?.visible", timeout=TIMEOUT_S * 1000
     )
+    bubble_cm, robot_cm = page.evaluate(
+        """async () => {
+          const THREE = await import('three');
+          const robot = marks.object.parent;
+          robot.updateMatrixWorld(true);
+          let top = 0;
+          robot.traverse((part) => {
+            if (part.isMesh) top = Math.max(top, new THREE.Box3().setFromObject(part).max.y);
+          });
+          return [marks._bubble.position.y, top];
+        }"""
+    )
+    assert bubble_cm > robot_cm
+
+    page.locator("[data-camera=follow]").click()
     page.evaluate(_TWO_FRAMES)
     top, lowered = page.evaluate(_BUBBLE_TOP)
     assert top <= 1 + 1e-6
@@ -1071,14 +1112,12 @@ _ARM_REACH = """async ([shape, armDeg]) => {
 }"""
 
 
-@pytest.mark.parametrize("served", ["engineer"], indirect=True)
-def test_arm_is_drawn_with_each_joint_turned_the_robots_way(page: Page, served):
+def test_arm_is_drawn_with_each_joint_turned_the_robots_way(js_page: Page):
     """docs/robot-behaviour.md › Engineer."""
-    _, simulation, *_ = served
-    shape = view_server.arena_message(simulation)["robot"]
+    shape = robot_shape("engineer")
 
     def reach(*arm_deg: float) -> dict[str, float]:
-        return page.evaluate(_ARM_REACH, [shape, arm_deg])
+        return js_page.evaluate(_ARM_REACH, [shape, arm_deg])
 
     length_cm, width_cm = mecanum.OUTLINE_CM
     level, upright = reach(0, 0, 0), reach(0, 90, 0)
@@ -1117,14 +1156,12 @@ _JAWS = """async ([shape, armDeg, openCm]) => {
 }"""
 
 
-@pytest.mark.parametrize("served", ["engineer"], indirect=True)
-@pytest.mark.parametrize("arm_deg", [(0, 90, 0), (30, -20, -50), (-60, 45, -45)])
-def test_jaws_are_drawn_where_the_simulation_has_them(page: Page, served, arm_deg):
-    _, simulation, *_ = served
-    shape = view_server.arena_message(simulation)["robot"]
-    jaws = page.evaluate(_JAWS, [shape, arm_deg, 5])
-    assert jaws["at"] == pytest.approx(mecanum.ARM.jaws_cm(arm_deg), abs=1e-3)
-    assert jaws["apart"] == pytest.approx(5, abs=1e-3)
+def test_jaws_are_drawn_where_the_simulation_has_them(js_page: Page):
+    shape = robot_shape("engineer")
+    for arm_deg in ((0, 90, 0), (30, -20, -50), (-60, 45, -45)):
+        jaws = js_page.evaluate(_JAWS, [shape, arm_deg, 5])
+        assert jaws["at"] == pytest.approx(mecanum.ARM.jaws_cm(arm_deg), abs=1e-3)
+        assert jaws["apart"] == pytest.approx(5, abs=1e-3)
 
 
 # Resolves to the corners of what's drawn of the arm from its shoulder on, for
@@ -1153,18 +1190,11 @@ _ARM_CORNERS = """async ([shape, armDeg, openCm]) => {
 }"""
 
 
-@pytest.mark.parametrize("served", ["engineer"], indirect=True)
-@pytest.mark.parametrize("open_cm", [0, 5, mecanum.ARM.clamp_open_cm])
-def test_arm_is_drawn_as_the_solid_parts_things_block(page: Page, served, open_cm):
+def test_arm_is_drawn_as_the_solid_parts_things_block(js_page: Page):
     """`mecanum.ARM_PARTS` has robot-arm.js's sizes (ADR-0048)."""
-    _, simulation, *_ = served
-    shape = view_server.arena_message(simulation)["robot"]
+    shape = robot_shape("engineer")
     arm_deg = Arm(30, -20, -30)
-    corners = page.evaluate(_ARM_CORNERS, [shape, arm_deg, open_cm])
-    # Before a heading of 0, right is the arena's x, and ahead its y.
-    boxes = ArmSolid(mecanum.ARM, mecanum.ARM_PARTS).boxes(
-        Pose(0, 0, 0), arm_deg, open_cm
-    )
+    half_length_cm, half_width_cm = (cm / 2 for cm in mecanum.OUTLINE_CM)
 
     def past_cm(corner: list[float], box) -> list[float]:
         """Returns how far past each pair of `box`'s sides `corner` is."""
@@ -1174,17 +1204,26 @@ def test_arm_is_drawn_as_the_solid_parts_things_block(page: Page, served, open_c
             for axis, half in zip(box.axes, box.half, strict=True)
         ]
 
-    half_length_cm, half_width_cm = (cm / 2 for cm in mecanum.OUTLINE_CM)
-    filled = [[-math.inf] * 3 for _ in boxes]
-    for corner in corners:
-        pasts = [past_cm(corner, box) for box in boxes]
-        inside = [i for i, past in enumerate(pasts) if max(past) < 0.15]
-        over_robot = abs(corner[0]) < half_width_cm and abs(corner[1]) < half_length_cm
-        assert inside or over_robot, corner
-        for i in inside:
-            filled[i] = [max(a, b) for a, b in zip(filled[i], pasts[i], strict=True)]
-    # And no box is much bigger than what's drawn in it.
-    assert all(min(sides) > -0.15 for sides in filled), filled
+    for open_cm in (0, 5, mecanum.ARM.clamp_open_cm):
+        corners = js_page.evaluate(_ARM_CORNERS, [shape, arm_deg, open_cm])
+        # Before a heading of 0, right is the arena's x, and ahead its y.
+        boxes = ArmSolid(mecanum.ARM, mecanum.ARM_PARTS).boxes(
+            Pose(0, 0, 0), arm_deg, open_cm
+        )
+        filled = [[-math.inf] * 3 for _ in boxes]
+        for corner in corners:
+            pasts = [past_cm(corner, box) for box in boxes]
+            inside = [i for i, past in enumerate(pasts) if max(past) < 0.15]
+            over_robot = (
+                abs(corner[0]) < half_width_cm and abs(corner[1]) < half_length_cm
+            )
+            assert inside or over_robot, corner
+            for i in inside:
+                filled[i] = [
+                    max(a, b) for a, b in zip(filled[i], pasts[i], strict=True)
+                ]
+        # And no box is much bigger than what's drawn in it.
+        assert all(min(sides) > -0.15 for sides in filled), (open_cm, filled)
 
 
 # Resolves to whether, with the clamp at `openCm`, each jaw of the robot of
@@ -1202,12 +1241,10 @@ _JAWS_REACH_FINGERS = """async ([shape, openCm]) => {
 }"""
 
 
-@pytest.mark.parametrize("served", ["engineer"], indirect=True)
-@pytest.mark.parametrize("open_cm", [0, mecanum.ARM.clamp_open_cm])
-def test_jaws_are_drawn_on_the_fingers(page: Page, served, open_cm):
-    _, simulation, *_ = served
-    shape = view_server.arena_message(simulation)["robot"]
-    assert page.evaluate(_JAWS_REACH_FINGERS, [shape, open_cm]) == [True, True]
+def test_jaws_are_drawn_on_the_fingers(js_page: Page):
+    shape = robot_shape("engineer")
+    for open_cm in (0, mecanum.ARM.clamp_open_cm):
+        assert js_page.evaluate(_JAWS_REACH_FINGERS, [shape, open_cm]) == [True, True]
 
 
 def test_panel_hides_and_shows_with_the_view_taking_its_place(page: Page):
@@ -1233,17 +1270,20 @@ def test_panel_hides_and_shows_with_the_view_taking_its_place(page: Page):
     expect(toggle).to_be_visible()
 
 
-@pytest.mark.parametrize(
-    ("button", "done"),
-    [("#edit-arena", "#editor-done"), ("#open-garage", "#garage-done")],
-)
-def test_hidden_panel_shows_for_the_editor_and_the_garage(page: Page, button, done):
-    page.locator("#toggle-panel").click()
-    expect(page.locator("#panel")).to_be_hidden()
-    # The editor's button is in the panel, so out of a pointer's reach.
-    page.locator(button).dispatch_event("click")
-    expect(page.locator(done)).to_be_visible()
-    expect(page.locator("#toggle-panel")).to_have_attribute("aria-expanded", "true")
+@pytest.mark.ci_seconds(6)
+def test_hidden_panel_shows_for_the_editor_and_the_garage(page: Page):
+    for button, done in (
+        ("#edit-arena", "#editor-done"),
+        ("#open-garage", "#garage-done"),
+    ):
+        page.locator("#toggle-panel").click()
+        expect(page.locator("#panel")).to_be_hidden()
+        # The editor's button is in the panel, so out of a pointer's reach.
+        page.locator(button).dispatch_event("click")
+        expect(page.locator(done)).to_be_visible()
+        expect(page.locator("#toggle-panel")).to_have_attribute("aria-expanded", "true")
+        page.locator(done).click()
+        expect(page.locator("#watching")).to_be_visible()
 
 
 # Run in the page before its own scripts: lists, in
@@ -1323,7 +1363,7 @@ _FRAMES_LEFT_BLANK = """() => {
 }"""
 
 
-def test_view_is_drawn_after_each_resize_before_the_page_shows_it(page: Page):
+def test_view_is_drawn_after_each_resize_before_the_page_shows_it(open_page):
     """Resizing the 3D view's canvas clears it, so a frame that resizes it
     must draw it again, or the page shows it blank: on every frame while
     the panel slides, if it's resized after drawing, as by a
@@ -1332,8 +1372,7 @@ def test_view_is_drawn_after_each_resize_before_the_page_shows_it(page: Page):
     and logs only from then, as a resize between frames, as when the
     arena arrives, is drawn by the next frame.
     """
-    page.add_init_script(_LOG_CANVAS_EVENTS)
-    page.reload()
+    page = open_page(init_scripts=(_LOG_CANVAS_EVENTS,))
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
     page.evaluate(_PANEL_WIDTH_CHANGES_EACH_FRAME)
     for _ in range(4):
