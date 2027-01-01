@@ -5,7 +5,19 @@ import io
 from PIL import Image
 from playwright.sync_api import Page, expect
 
+from ugot_simulator import mecanum, view_server
+from ugot_simulator.arena_file import default_arena
 from ugot_simulator.simulation import Snapshot
+
+
+def robot_shape(model: str = mecanum.MODELS[0]) -> dict:
+    """Returns the view's robot geometry dictionary for `model`, without
+    starting a `ViewServer`.
+    """
+    return view_server.arena_message(mecanum.simulation(default_arena(), model=model))[
+        "robot"
+    ]
+
 
 # The longest the page may take to show what a test expects, in seconds:
 # longer than a page drawing in software on a busy machine takes.

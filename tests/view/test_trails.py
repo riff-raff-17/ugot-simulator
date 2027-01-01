@@ -16,14 +16,12 @@ from ugot_simulator.arena_file import (
 )
 
 from .helpers import (
-    _PICTURE_DRAWN,
     _SET_HIDDEN,
     _TWO_FRAMES,
     LOOK_KEY,
-    TIMEOUT_S,
     readings,
+    robot_shape,
     scene_picture,
-    warnings_logged,
 )
 
 pytestmark = pytest.mark.serial
@@ -47,10 +45,13 @@ _COUNT_BUFFER_BYTES = """(() => {
 })();"""
 
 
-def test_trail_is_sent_to_the_graphics_card_only_as_it_grows(page: Page, served):
+@pytest.mark.ci_seconds(11)
+def test_trail_is_sent_to_the_graphics_card_only_as_it_grows(open_page, served):
     _, simulation, clock, _ = served
-    page.add_init_script(_COUNT_BUFFER_BYTES)
-    page.reload()
+    page = open_page(init_scripts=(_COUNT_BUFFER_BYTES,))
+    # Wait for `loadGarage()` too so its async `dressRobot()` doesn't race
+    # the idle buffer-upload check below.
+    expect(page.locator("#open-garage")).to_be_visible()
     position = page.locator("#position")
     expect(position).to_have_text(readings(simulation.snapshot())["#position"])
     page.evaluate(_TWO_FRAMES)
@@ -68,6 +69,7 @@ def test_trail_is_sent_to_the_graphics_card_only_as_it_grows(page: Page, served)
     assert 0 < page.evaluate("window.bufferBytes") < 100_000
 
 
+@pytest.mark.ci_seconds(8)
 def test_trail_is_cleared_when_the_simulator_restarts_whatever_its_clock_reads(
     page: Page, served
 ):
@@ -156,8 +158,10 @@ _LOG_TRAIL_POSES = (
 )
 
 
-def change_trails(page: Page, old: str, new: str) -> None:
-    """Has `page` load trails.js with `old`, which it has once, as `new`."""
+def trails_route(old: str, new: str):
+    """Returns a Playwright route handler serving `trails.js` with `old`,
+    which it has once, replaced by `new`.
+    """
 
     def changed(route):
         # With Windows' line endings, where Git checks files out with them.
@@ -165,17 +169,16 @@ def change_trails(page: Page, old: str, new: str) -> None:
         assert body.count(old) == 1
         route.fulfill(body=body.replace(old, new), content_type="text/javascript")
 
-    page.route("**/trails.js", changed)
-    page.reload()
+    return changed
 
 
-def test_trail_never_goes_back_while_the_robot_drives_on(page: Page, served):
+def test_trail_never_goes_back_while_the_robot_drives_on(open_page, served):
     """The trail is given both the states the robot reaches and where it's
     drawn between them. Given a state late, it would go back to it,
     leaving marks on the way.
     """
     _, simulation, clock, _ = served
-    change_trails(page, *_LOG_TRAIL_POSES)
+    page = open_page(routes=(("**/trails.js", trails_route(*_LOG_TRAIL_POSES)),))
     position = page.locator("#position")
     simulation.start_move(mecanum.motion(0, 40, 0), 2)
     for _ in range(8):
@@ -217,13 +220,12 @@ _TRAILS = """
 """
 
 
-def test_trail_drawn_again_in_another_look_is_as_if_driven_in_it(page: Page, served):
+def test_trail_drawn_again_in_another_look_is_as_if_driven_in_it(js_page: Page):
     """As when the garage closes: straight on, round a bend, sideways, and
     on the spot.
     """
-    _, simulation, *_ = served
-    shape = view_server.arena_message(simulation)["robot"]
-    same = page.evaluate(
+    shape = robot_shape()
+    same = js_page.evaluate(
         f"""async (shape) => {{
           {_TRAILS}
           const drive = (trail) => {{
@@ -262,13 +264,11 @@ def test_trail_drawn_again_in_another_look_is_as_if_driven_in_it(page: Page, ser
     assert same and all(same.values()), same
 
 
-def test_trail_keeps_up_with_the_robot_after_dropping_its_oldest_marks(
-    page: Page, served
-):
+@pytest.mark.ci_seconds(6)
+def test_trail_keeps_up_with_the_robot_after_dropping_its_oldest_marks(js_page: Page):
     """Far enough for every trail to run out of room, more than once."""
-    _, simulation, *_ = served
-    shape = view_server.arena_message(simulation)["robot"]
-    result = page.evaluate(
+    shape = robot_shape()
+    result = js_page.evaluate(
         f"""async (shape) => {{
           {_TRAILS}
           const length = 240_000;
@@ -290,10 +290,9 @@ def test_trail_keeps_up_with_the_robot_after_dropping_its_oldest_marks(
         assert trail["longest"] < 2 * shape["length_cm"], name
 
 
-def test_marks_beyond_the_garages_rolling_road_are_not_drawn(page: Page, served):
-    _, simulation, *_ = served
-    shape = view_server.arena_message(simulation)["robot"]
-    farthest = page.evaluate(
+def test_marks_beyond_the_garages_rolling_road_are_not_drawn(js_page: Page):
+    shape = robot_shape()
+    farthest = js_page.evaluate(
         f"""async (shape) => {{
           {_TRAILS}
           return each((trail, name) => {{
@@ -312,13 +311,12 @@ def test_marks_beyond_the_garages_rolling_road_are_not_drawn(page: Page, served)
     assert all(30 < z <= 45 for z in farthest.values()), farthest
 
 
-def test_garages_rolling_road_always_has_its_trail_to_the_end(page: Page, served):
+def test_garages_rolling_road_always_has_its_trail_to_the_end(js_page: Page):
     """However long it rolls: the trail there has little room, and drops
     its oldest marks each time it's full.
     """
-    _, simulation, *_ = served
-    shape = view_server.arena_message(simulation)["robot"]
-    shortest, end = page.evaluate(
+    shape = robot_shape()
+    shortest, end = js_page.evaluate(
         f"""async (shape) => {{
           {_TRAILS}
           const {{ ROAD }} = await import('./garage.js');
@@ -345,13 +343,12 @@ def test_garages_rolling_road_always_has_its_trail_to_the_end(page: Page, served
     assert all(back > end - 2 for back in shortest.values()), (shortest, end)
 
 
-def test_lively_trails_die_down_once_the_robot_stops(page: Page, served):
+def test_lively_trails_die_down_once_the_robot_stops(js_page: Page):
     """To the marks that stay, which are drawn first, with nothing left to
     draw again (ADR-0038).
     """
-    _, simulation, *_ = served
-    shape = view_server.arena_message(simulation)["robot"]
-    result = page.evaluate(
+    shape = robot_shape()
+    result = js_page.evaluate(
         f"""async (shape) => {{
           {_TRAILS}
           return each((trail, name) => {{
@@ -380,44 +377,16 @@ def test_lively_trails_die_down_once_the_robot_stops(page: Page, served):
 
 
 @pytest.mark.parametrize("motion", ["no-preference", "reduce"])
-def test_fire_flickers_unless_less_motion_is_asked_for(page: Page, served, motion: str):
-    _, simulation, *_ = served
-    shape = view_server.arena_message(simulation)["robot"]
-    page.emulate_media(reduced_motion=motion)
-    flickers = page.evaluate(
-        f"""async (shape) => {{
-          {_TRAILS}
-          const trail = new Trail();
-          trail.setLook('fire', shape);
-          for (let i = 0; i <= 20; i++) {{
-            trail.follow({{ x: 0, z: -i, heading: 0 }}, 10 + i / 40, camera);
-          }}
-          // Which of the flames in the picture each one shows.
-          const shown = (nowS) => {{
-            trail.follow({{ x: 0, z: -20, heading: 0 }}, nowS, camera);
-            const {{ attributes, drawRange }} = trail.object.children[1].geometry;
-            return String(attributes.uv.array.slice(0, (drawRange.count / 6) * 8));
-          }};
-          const flickers = shown(10.6) !== shown(10.9);
-          trail.dispose();
-          return flickers;
-        }}""",
-        shape,
-    )
-    assert flickers == (motion == "no-preference")
-
-
-@pytest.mark.parametrize("motion", ["no-preference", "reduce"])
-def test_other_lively_trails_are_calm_when_less_motion_is_asked_for(
-    page: Page, served, motion: str
+def test_lively_trails_are_calm_when_less_motion_is_asked_for(
+    js_page: Page, motion: str
 ):
-    """The prints don't bounce, the bars don't leap, the ghosts don't crumble,
-    the tiles don't jump as they light, and the coolant doesn't fly or shrink.
+    """Flames don't flicker, prints don't bounce, bars don't leap, ghosts
+    don't crumble, tiles don't jump as they light, and coolant doesn't fly
+    or shrink.
     """
-    _, simulation, *_ = served
-    shape = view_server.arena_message(simulation)["robot"]
-    page.emulate_media(reduced_motion=motion)
-    moving = page.evaluate(
+    shape = robot_shape()
+    js_page.emulate_media(reduced_motion=motion)
+    moving = js_page.evaluate(
         f"""async (shape) => {{
           {_TRAILS}
           // Whether `attribute` of the marks that don't stay differs
@@ -439,6 +408,7 @@ def test_other_lively_trails_are_calm_when_less_motion_is_asked_for(
             return before !== after;
           }};
           return {{
+            fire: differs('fire', 'uv', [0.1, 0.4]),
             paws: differs('paws', 'position', [0.02, 0.5]),
             equaliser: differs('equaliser', 'position', [0.02, 0.5]),
             afterimage: differs('afterimage', 'uv', [0.05, 0.8]),
@@ -451,13 +421,12 @@ def test_other_lively_trails_are_calm_when_less_motion_is_asked_for(
     assert moving == dict.fromkeys(moving, motion == "no-preference")
 
 
-def test_no_trail_could_be_taken_for_a_tracks_tape(page: Page, served):
+def test_no_trail_could_be_taken_for_a_tracks_tape(js_page: Page):
     """None has a patch near black and nearly as wide as tape, as it's
     driven or once it has died down (ADR-0038).
     """
-    _, simulation, *_ = served
-    shape = view_server.arena_message(simulation)["robot"]
-    widest = page.evaluate(
+    shape = robot_shape()
+    widest = js_page.evaluate(
         f"""async (shape) => {{
           {_TRAILS}
           const [side, pxPerCm] = [70, 8];
@@ -520,15 +489,28 @@ def test_no_trail_could_be_taken_for_a_tracks_tape(page: Page, served):
     assert all(width < 1 for each in widest.values() for width in each), widest
 
 
-def test_trail_that_fails_gives_way_to_the_classic_one(page: Page, served):
+def test_trail_that_fails_gives_way_to_the_classic_one(open_page, served):
     _, simulation, clock, _ = served
-    warnings = warnings_logged(page)
-    page.add_init_script(
-        f"localStorage.setItem({json.dumps(LOOK_KEY)}, "
-        f"{json.dumps(json.dumps({'trail': 'paws'}))})"
-    )
+    warnings: list[str] = []
     start = "function flatCorners(x, z, heading, size) {\n"
-    change_trails(page, start, f"{start}  throw new Error('a mark failed');\n")
+    page = open_page(
+        init_scripts=(
+            (
+                f"localStorage.setItem({json.dumps(LOOK_KEY)}, "
+                f"{json.dumps(json.dumps({'trail': 'paws'}))})"
+            ),
+        ),
+        routes=(
+            (
+                "**/trails.js",
+                trails_route(start, f"{start}  throw new Error('a mark failed');\n"),
+            ),
+        ),
+        before_goto=lambda p: p.on(
+            "console",
+            lambda message: message.type == "warning" and warnings.append(message.text),
+        ),
+    )
     expect(page.locator("#open-garage")).to_be_visible()
     position = page.locator("#position")
     expect(position).to_have_text(readings(simulation.snapshot())["#position"])
@@ -537,18 +519,26 @@ def test_trail_that_fails_gives_way_to_the_classic_one(page: Page, served):
     clock.now_s += 1
     expect(position).to_have_text(readings(simulation.snapshot())["#position"])
     page.evaluate(_TWO_FRAMES)
-    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
     assert [text for text in warnings if "it is the classic one" in text]
+    # The classic trail actually draws on the mat and keeps working cleanly.
+    simulation.start_move(mecanum.motion(0, 20, 0), 2)
+    clock.now_s += 1
+    expect(position).to_have_text(readings(simulation.snapshot())["#position"])
+    before_clear = scene_picture(page)
+    page.locator("#clear-trail").click()
+    assert (
+        ImageChops.difference(before_clear, scene_picture(page)).getbbox() is not None
+    )
+    assert len([text for text in warnings if "it is the classic one" in text]) == 1
 
 
-def test_no_trail_needs_a_shader_program_the_robot_has_not_got(page: Page, served):
+def test_no_trail_needs_a_shader_program_the_robot_has_not_got(js_page: Page):
     """Compiling one stops the view for a while on Windows
     (`View.showArena`): in the garage as a trail is chosen, or in the
     arena as the robot first leaves a mark.
     """
-    _, simulation, *_ = served
-    shape = view_server.arena_message(simulation)["robot"]
-    robots, with_trail = page.evaluate(
+    shape = robot_shape()
+    robots, with_trail = js_page.evaluate(
         f"""async (shape) => {{
           {_TRAILS}
           const {{ Robot }} = await import('./robot.js');

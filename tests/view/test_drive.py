@@ -30,11 +30,15 @@ def wait_for_motion(simulation: Simulation, expected: Motion) -> None:
 
 
 def steering_sent(page: Page) -> list[str]:
-    """Returns the list the page's requests to steer go in, from now on."""
+    """Returns the list the page's requests to steer or clamp go in, from
+    now on.
+    """
     sent: list[str] = []
     page.on(
         "request",
-        lambda request: request.url.endswith("/steer") and sent.append(request.url),
+        lambda request: (
+            request.url.endswith(("/steer", "/clamp")) and sent.append(request.url)
+        ),
     )
     return sent
 
@@ -223,6 +227,7 @@ def test_arm_keys_come_and_go_with_the_engineer(page: Page, served):
     expect(page.locator(".held")).to_have_count(2)
     # Let go of the arm's key alone.
     server.set_model("mecanum")
+    expect(arm_controls).to_be_hidden()
     expect(page.locator(".held")).to_have_count(1)
     wait_for_motion(simulation, mecanum.motion(0, 30, 0))
 
@@ -272,23 +277,28 @@ def test_start_again_puts_the_robot_back_and_leaves_drive_mode_on(page: Page, se
 
 
 def test_page_on_another_computer_only_says_the_robot_is_driven(
-    page: Page, served, monkeypatch
+    open_page, served, monkeypatch
 ):
     _, simulation, *_ = served
-    # Refused the arena files, which the browser logs as an error: so the
-    # page as it first loaded gets them, and nothing asks for them after.
-    expect(page.locator("#arena-file")).to_be_visible()
-    listing = {"folder": "", "files": [], "current": None}
-    page.route("**/arenas", lambda route: route.fulfill(json=listing))
     monkeypatch.setattr(view_server._Handler, "_from_this_computer", lambda _: False)
-    page.reload()
+    # 403 on `/arenas` logs a browser error; ignore that expected error while
+    # still failing on uncaught exceptions.
+    page = open_page(ignore_console_errors=True)
     expect(page.locator("#connection")).to_contain_class("connected")
+    expect(page.locator("#edit-arena")).to_be_disabled()
+    expect(page.locator("#robot-model")).to_be_disabled()
+    expect(page.locator("#keep-position")).to_be_disabled()
+    expect(page.locator("#screen")).not_to_contain_class("touchable")
+    expect(page.locator("#arena-files")).to_be_hidden()
+
     simulation.set_drive_mode(True)
     expect(page.locator("#drive-watching")).to_be_visible()
     expect(page.locator("#drive-controls")).to_be_hidden()
     expect(page.locator("#drive")).to_be_hidden()
     expect(page.locator("#start-again")).to_be_hidden()
 
+    steered = steering_sent(page)
     page.keyboard.press("w")
     page.evaluate(_TWO_FRAMES)
+    assert steered == []
     assert simulation.snapshot().motion == STOPPED
