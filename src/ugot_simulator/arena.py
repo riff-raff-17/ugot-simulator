@@ -685,7 +685,10 @@ class Arena:
         for thing in self._things_at(height_cm):
             # What the line meets is read along it alone: its nearer parts
             # to the side would read a face at an angle short.
-            if _along_cm(pose, dx, dy, height_cm, thing) == ahead_cm:
+            if (
+                ahead_cm < math.inf
+                and _along_cm(pose, dx, dy, height_cm, thing) == ahead_cm
+            ):
                 continue
             for half_deg, ratio in (
                 (beam.half_deg, beam.ratio),
