@@ -499,6 +499,8 @@ class Simulation:
         self._arm_depths_cache: (
             tuple[tuple, tuple[Thing, ...], dict[Thing, float]] | None
         ) = None
+        # Cached `_distance_reading` at the current pose and arena.
+        self._distance_cache: tuple[Pose, Arena, DistanceReading] | None = None
         # As in `Snapshot`, but the second is the clock's time.
         self._collected_stars: list[int] = []
         self._stars_done_s: float | None = None
@@ -1239,6 +1241,13 @@ class Simulation:
         sensor = self._distance_sensor
         if sensor is None:
             return None
+        cached = self._distance_cache
+        if (
+            cached is not None
+            and cached[0] == self._pose
+            and cached[1] is self._arena_now
+        ):
+            return cached[2]
         forward_x, forward_y = self._pose.forward()
         face = replace(
             self._pose,
@@ -1246,7 +1255,11 @@ class Simulation:
             y_cm=self._pose.y_cm + sensor.ahead_cm * forward_y,
         )
         reading = self._arena_now.distance_in_beam(face, sensor.height_cm, sensor.beam)
-        return reading._replace(distance_cm=min(reading.distance_cm, sensor.range_cm))
+        reading = reading._replace(
+            distance_cm=min(reading.distance_cm, sensor.range_cm)
+        )
+        self._distance_cache = (self._pose, self._arena_now, reading)
+        return reading
 
     def _turn_deg_s(self) -> float:
         motion, turn_deg_s = self._turned

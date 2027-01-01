@@ -617,34 +617,62 @@ class Arena:
         obstacle, or a prop's or card's footprint. Touching one doesn't
         count, so a robot touching a wall can still move away from it.
         """
-        forward_x, forward_y = pose.forward()
-        right_x, right_y = pose.right()
+        px, py = pose.x_cm, pose.y_cm
+        fx, fy = pose.forward()
+        rx, ry = pose.right()
+        abs_fx, abs_fy = abs(fx), abs(fy)
+        abs_rx, abs_ry = abs(rx), abs(ry)
         half_length = length_cm / 2
         half_width = width_cm / 2
-        for along in (-half_length, half_length):
-            for across in (-half_width, half_width):
-                x = pose.x_cm + along * forward_x + across * right_x
-                y = pose.y_cm + along * forward_y + across * right_y
-                if not (
-                    -SAME_CM <= x <= self.width_cm + SAME_CM
-                    and -SAME_CM <= y <= self.depth_cm + SAME_CM
-                ):
-                    return True
+        reach_x = half_length * abs_fx + half_width * abs_rx
+        reach_y = half_length * abs_fy + half_width * abs_ry
+        if (
+            px - reach_x < -SAME_CM
+            or px + reach_x > self.width_cm + SAME_CM
+            or py - reach_y < -SAME_CM
+            or py + reach_y > self.depth_cm + SAME_CM
+        ):
+            return True
 
-        return any(
-            robot_overlaps(pose, length_cm, width_cm, box)
-            for box in self._boxes(balls=True)
-        )
+        # Separating axis test, matching `robot_overlaps` but hoisted across
+        # the cached footprints: X and Y run before the robot's rotated axes.
+        for bx, by, half_bw, half_bd in self._solid_boxes():
+            dx = px - bx
+            if abs(dx) >= reach_x + half_bw - SAME_CM:
+                continue
+            dy = py - by
+            if abs(dy) >= reach_y + half_bd - SAME_CM:
+                continue
+            if (
+                abs(dx * fx + dy * fy)
+                >= half_length + half_bw * abs_fx + half_bd * abs_fy - SAME_CM
+            ):
+                continue
+            if (
+                abs(dx * rx + dy * ry)
+                >= half_width + half_bw * abs_rx + half_bd * abs_ry - SAME_CM
+            ):
+                continue
+            return True
+        return False
 
     def has_room_for(self, prop: Prop) -> bool:
         """Returns whether `prop` could stand where it says: inside the
         walls, and overlapping no obstacle, nor another prop's or a
         card's footprint. Requires a `prop` that isn't in `props`.
         """
-        box = prop.footprint()
-        return _inside(
-            self, box.x_cm, box.width_cm, box.y_cm, box.depth_cm
-        ) and not any(_overlap(box, other) for other in self._boxes(balls=True))
+        size = prop.size_cm
+        px, py = prop.x_cm, prop.y_cm
+        if not _inside(self, px, size, py, size):
+            return False
+        half = size / 2
+        for bx, by, half_bw, half_bd in self._solid_boxes():
+            if (
+                abs(px - bx) < half + half_bw - SAME_CM
+                and abs(py - by) < half + half_bd - SAME_CM
+            ):
+                return False
+        return True
 
     def distance_ahead_cm(self, pose: Pose, height_cm: float) -> float:
         """Returns how far it is from `pose`'s point, `height_cm` above the
@@ -654,19 +682,14 @@ class Arena:
         sphere, not its `Prop.footprint`. Requires the point to be
         inside the arena.
         """
+        px, py = pose.x_cm, pose.y_cm
         dx, dy = pose.forward()
-        nearest = math.inf
-        if self.wall_height_cm >= height_cm:
-            for position, direction, size in (
-                (pose.x_cm, dx, self.width_cm),
-                (pose.y_cm, dy, self.depth_cm),
-            ):
-                if direction > 0:
-                    nearest = min(nearest, (size - position) / direction)
-                elif direction < 0:
-                    nearest = min(nearest, -position / direction)
-        for thing in self._things_at(height_cm):
-            nearest = min(nearest, _along_cm(pose, dx, dy, height_cm, thing))
+        nearest = self._wall_distance_cm(px, py, dx, dy, height_cm)
+        boxes, balls = self._ray_things_at(height_cm)
+        for x0, x1, y0, y1 in boxes:
+            nearest = min(nearest, _along_box_cm(px, py, dx, dy, x0, x1, y0, y1))
+        for bx, by, r_sq, _ in balls:
+            nearest = min(nearest, _along_ball_cm(px, py, dx, dy, bx, by, r_sq))
         return nearest
 
     def distance_in_beam(
@@ -679,25 +702,114 @@ class Arena:
         nearest part in the beam. Requires what `distance_ahead_cm`
         requires.
         """
-        ahead_cm = self.distance_ahead_cm(pose, height_cm)
-        reading = DistanceReading(ahead_cm, beam.half_deg)
+        px, py = pose.x_cm, pose.y_cm
         dx, dy = pose.forward()
-        for thing in self._things_at(height_cm):
+        boxes, balls = self._ray_things_at(height_cm)
+        ahead_cm = self._wall_distance_cm(px, py, dx, dy, height_cm)
+        hit_boxes: list[int] = []
+        hit_balls: list[int] = []
+        for i, (x0, x1, y0, y1) in enumerate(boxes):
+            d = _along_box_cm(px, py, dx, dy, x0, x1, y0, y1)
+            if d < ahead_cm:
+                ahead_cm = d
+                hit_boxes = [i]
+                hit_balls = []
+            elif d == ahead_cm and ahead_cm < math.inf:
+                hit_boxes.append(i)
+        for i, (bx, by, r_sq, _) in enumerate(balls):
+            d = _along_ball_cm(px, py, dx, dy, bx, by, r_sq)
+            if d < ahead_cm:
+                ahead_cm = d
+                hit_boxes = []
+                hit_balls = [i]
+            elif d == ahead_cm and ahead_cm < math.inf:
+                hit_balls.append(i)
+
+        reading_cm = ahead_cm
+        reading_half_deg = beam.half_deg
+        if reading_cm == 0.0:
+            return DistanceReading(0.0, reading_half_deg)
+
+        cones = []
+        for half_deg, ratio in (
+            (beam.half_deg, beam.ratio),
+            (beam.clear_half_deg, beam.clear_ratio),
+        ):
+            left_rad = math.radians(pose.heading_deg - half_deg)
+            right_rad = math.radians(pose.heading_deg + half_deg)
+            cones.append(
+                (
+                    half_deg,
+                    ratio,
+                    math.cos(math.radians(half_deg)),
+                    -math.sin(left_rad),
+                    math.cos(left_rad),
+                    -math.sin(right_rad),
+                    math.cos(right_rad),
+                )
+            )
+        check_behind = max(beam.half_deg, beam.clear_half_deg) < 90.0
+        min_ratio = min(beam.ratio, beam.clear_ratio)
+
+        for i, (x0, x1, y0, y1) in enumerate(boxes):
             # What the line meets is read along it alone: its nearer parts
             # to the side would read a face at an angle short.
-            if (
-                ahead_cm < math.inf
-                and _along_cm(pose, dx, dy, height_cm, thing) == ahead_cm
-            ):
+            if i in hit_boxes:
                 continue
-            for half_deg, ratio in (
-                (beam.half_deg, beam.ratio),
-                (beam.clear_half_deg, beam.clear_ratio),
-            ):
-                near_cm = _within_cm(pose, half_deg, height_cm, thing)
-                if near_cm < reading.distance_cm and ahead_cm >= ratio * near_cm:
-                    reading = DistanceReading(near_cm, half_deg)
-        return reading
+            if check_behind:
+                far_x = x1 if dx >= 0.0 else x0
+                far_y = y1 if dy >= 0.0 else y0
+                if (far_x - px) * dx + (far_y - py) * dy <= 0.0:
+                    continue
+            tx = x0 - px if px < x0 else x1 - px if px > x1 else 0.0
+            ty = y0 - py if py < y0 else y1 - py if py > y1 else 0.0
+            dist_sq = tx * tx + ty * ty
+            if dist_sq >= reading_cm * reading_cm:
+                continue
+            dist_cm = math.sqrt(dist_sq)
+            if min_ratio * dist_cm > ahead_cm:
+                continue
+            along = tx * dx + ty * dy
+            for half_deg, ratio, cos_half, lx, ly, rx, ry in cones:
+                if dist_cm >= reading_cm or ratio * dist_cm > ahead_cm:
+                    continue
+                if along >= dist_cm * cos_half:
+                    near_cm = dist_cm
+                else:
+                    near_cm = min(
+                        _along_box_cm(px, py, lx, ly, x0, x1, y0, y1),
+                        _along_box_cm(px, py, rx, ry, x0, x1, y0, y1),
+                    )
+                if near_cm < reading_cm and ahead_cm >= ratio * near_cm:
+                    reading_cm = near_cm
+                    reading_half_deg = half_deg
+
+        for i, (bx, by, r_sq, radius) in enumerate(balls):
+            if i in hit_balls:
+                continue
+            tx, ty = bx - px, by - py
+            along = tx * dx + ty * dy
+            if check_behind and along + radius <= 0.0:
+                continue
+            dist_cm = math.hypot(tx, ty)
+            min_cm = max(0.0, dist_cm - radius)
+            if min_cm >= reading_cm or min_ratio * min_cm > ahead_cm:
+                continue
+            for half_deg, ratio, cos_half, lx, ly, rx, ry in cones:
+                if min_cm >= reading_cm or ratio * min_cm > ahead_cm:
+                    continue
+                if along >= dist_cm * cos_half:
+                    near_cm = min_cm
+                else:
+                    near_cm = min(
+                        _along_ball_cm(px, py, lx, ly, bx, by, r_sq),
+                        _along_ball_cm(px, py, rx, ry, bx, by, r_sq),
+                    )
+                if near_cm < reading_cm and ahead_cm >= ratio * near_cm:
+                    reading_cm = near_cm
+                    reading_half_deg = half_deg
+
+        return DistanceReading(reading_cm, reading_half_deg)
 
     def problems(self) -> list[Problem]:
         """Returns what in it the simulator can't simulate as it should,
@@ -898,23 +1010,86 @@ class Arena:
                     )
         return found
 
-    def _things_at(self, height_cm: float) -> list[Obstacle | Prop]:
-        """Returns the boxes at least `height_cm` high, cubes and cards
-        among them, and every ball, as a `Prop`.
-        """
-        return [
-            box for box in self._boxes(balls=False) if box.height_cm >= height_cm
-        ] + [prop for prop in self.props if prop.shape == "ball"]
+    def _wall_distance_cm(
+        self, px: float, py: float, dx: float, dy: float, height_cm: float
+    ) -> float:
+        nearest = math.inf
+        if self.wall_height_cm >= height_cm:
+            if dx > 0.0:
+                nearest = min(nearest, (self.width_cm - px) / dx)
+            elif dx < 0.0:
+                nearest = min(nearest, -px / dx)
+            if dy > 0.0:
+                nearest = min(nearest, (self.depth_cm - py) / dy)
+            elif dy < 0.0:
+                nearest = min(nearest, -py / dy)
+        return nearest
 
-    def _boxes(self, balls: bool) -> list[Obstacle]:
-        """Returns the obstacles, and the props' and cards' footprints:
-        every prop's, or only the cubes' unless `balls`.
+    def _solid_boxes(self) -> tuple[tuple[float, float, float, float], ...]:
+        """Returns every obstacle, prop and card footprint as
+        `(x_cm, y_cm, half_width_cm, half_depth_cm)`, cached on this
+        frozen arena outside its dataclass fields so `dataclasses.asdict`
+        leaves it out.
         """
-        return (
-            list(self.obstacles)
-            + [prop.footprint() for prop in self.props if balls or prop.shape != "ball"]
-            + [card.footprint() for card in self.cards]
+        cached = self.__dict__.get("_solid_boxes_cache")
+        if cached is not None:
+            return cached
+        boxes = tuple(
+            (box.x_cm, box.y_cm, box.width_cm / 2, box.depth_cm / 2)
+            for box in (
+                *self.obstacles,
+                *(prop.footprint() for prop in self.props),
+                *(card.footprint() for card in self.cards),
+            )
         )
+        object.__setattr__(self, "_solid_boxes_cache", boxes)
+        return boxes
+
+    def _ray_things_at(
+        self, height_cm: float
+    ) -> tuple[
+        tuple[tuple[float, float, float, float], ...],
+        tuple[tuple[float, float, float, float], ...],
+    ]:
+        """Returns the boxes `(x_min, x_max, y_min, y_max)` at least
+        `height_cm` high (cubes and cards included) and the balls whose
+        sphere crosses `height_cm` as `(x_cm, y_cm, radius_sq, radius)`,
+        caching the last `height_cm` queried on this frozen arena.
+        """
+        cached = self.__dict__.get("_ray_things_cache")
+        if cached is not None and cached[0] == height_cm:
+            return cached[1], cached[2]
+        non_balls = self.__dict__.get("_non_ball_boxes_cache")
+        if non_balls is None:
+            non_balls = tuple(
+                (
+                    box.x_cm - box.width_cm / 2,
+                    box.x_cm + box.width_cm / 2,
+                    box.y_cm - box.depth_cm / 2,
+                    box.y_cm + box.depth_cm / 2,
+                    box.height_cm,
+                )
+                for box in (
+                    *self.obstacles,
+                    *(prop.footprint() for prop in self.props if prop.shape != "ball"),
+                    *(card.footprint() for card in self.cards),
+                )
+            )
+            object.__setattr__(self, "_non_ball_boxes_cache", non_balls)
+        boxes = tuple(
+            (x0, x1, y0, y1) for x0, x1, y0, y1, h in non_balls if h >= height_cm
+        )
+        balls = []
+        for prop in self.props:
+            if prop.shape != "ball":
+                continue
+            radius = prop.size_cm / 2
+            radius_sq = radius * radius - (height_cm - radius) ** 2
+            if radius_sq > 0.0:
+                balls.append((prop.x_cm, prop.y_cm, radius_sq, math.sqrt(radius_sq)))
+        balls_tuple = tuple(balls)
+        object.__setattr__(self, "_ray_things_cache", (height_cm, boxes, balls_tuple))
+        return boxes, balls_tuple
 
 
 def robot_overlaps(
@@ -1061,93 +1236,74 @@ def _where_partway(
     return ax + along * (bx - ax), ay + along * (by - ay)
 
 
-def _along_cm(
-    pose: Pose, dx: float, dy: float, height_cm: float, thing: Obstacle | Prop
+def _along_box_cm(
+    px: float,
+    py: float,
+    dx: float,
+    dy: float,
+    x0: float,
+    x1: float,
+    y0: float,
+    y1: float,
 ) -> float:
-    """Returns how far it is from `pose`'s point, `height_cm` above the
-    floor, along (`dx`, `dy`), a unit vector, to `thing`: `math.inf` if
-    the ray misses it, and 0 from inside it. Requires an obstacle at least
-    `height_cm` high, or a ball.
+    """Returns how far it is from `(px, py)` along `(dx, dy)`, a unit
+    vector, to the box `[x0, x1]` by `[y0, y1]`: `math.inf` if the ray
+    misses it, and 0 from inside it.
     """
-    if isinstance(thing, Prop):
-        return _to_ball_cm(pose, dx, dy, height_cm, thing)
     # Slab test: the ray is inside the box between the latest of its
     # entries into the box's two slabs and the earliest exit.
-    enter, leave = 0.0, math.inf
-    for position, direction, centre, size in (
-        (pose.x_cm, dx, thing.x_cm, thing.width_cm),
-        (pose.y_cm, dy, thing.y_cm, thing.depth_cm),
-    ):
-        low, high = centre - size / 2, centre + size / 2
-        if direction == 0:
-            if not low <= position <= high:
-                return math.inf
-            continue
-        near, far = sorted(
-            ((low - position) / direction, (high - position) / direction)
-        )
-        enter, leave = max(enter, near), min(leave, far)
+    if dx == 0.0:
+        if not x0 <= px <= x1:
+            return math.inf
+        enter, leave = 0.0, math.inf
+    elif dx > 0.0:
+        leave = (x1 - px) / dx
+        if leave < 0.0:
+            return math.inf
+        enter = max(0.0, (x0 - px) / dx)
+    else:
+        leave = (x0 - px) / dx
+        if leave < 0.0:
+            return math.inf
+        enter = max(0.0, (x1 - px) / dx)
+    if dy == 0.0:
+        if not y0 <= py <= y1:
+            return math.inf
+    elif dy > 0.0:
+        far = (y1 - py) / dy
+        if far < enter:
+            return math.inf
+        enter = max(enter, (y0 - py) / dy)
+        leave = min(leave, far)
+    else:
+        far = (y0 - py) / dy
+        if far < enter:
+            return math.inf
+        enter = max(enter, (y1 - py) / dy)
+        leave = min(leave, far)
     return enter if enter <= leave else math.inf
 
 
-def _within_cm(
-    pose: Pose, half_deg: float, height_cm: float, thing: Obstacle | Prop
+def _along_ball_cm(
+    px: float,
+    py: float,
+    dx: float,
+    dy: float,
+    bx: float,
+    by: float,
+    radius_sq: float,
 ) -> float:
-    """Returns how far it is from `pose`'s point, `height_cm` above the
-    floor, to the nearest part of `thing` within `half_deg` either side
-    of straight ahead: `math.inf` if none is. Requires what `_along_cm`
-    requires, and the point outside `thing`.
+    """Returns how far it is from `(px, py)` along `(dx, dy)`, a unit
+    vector, to the circle at `(bx, by)` of squared radius `radius_sq`:
+    `math.inf` if the ray misses it, and 0 from inside it.
     """
-    if isinstance(thing, Prop):
-        towards_x, towards_y = thing.x_cm - pose.x_cm, thing.y_cm - pose.y_cm
-    else:
-        towards_x, towards_y = (
-            min(max(position, centre - size / 2), centre + size / 2) - position
-            for position, centre, size in (
-                (pose.x_cm, thing.x_cm, thing.width_cm),
-                (pose.y_cm, thing.y_cm, thing.depth_cm),
-            )
-        )
-    distance_cm = math.hypot(towards_x, towards_y)
-    dx, dy = pose.forward()
-    off_deg = math.degrees(
-        math.atan2(towards_x * dy - towards_y * dx, towards_x * dx + towards_y * dy)
-    )
-    # Its nearest part of all; or, with that outside, where a side of the
-    # beam meets it, as distance only grows away from the nearest part.
-    if abs(off_deg) <= half_deg:
-        return _along_cm(
-            pose, towards_x / distance_cm, towards_y / distance_cm, height_cm, thing
-        )
-    return min(
-        _along_cm(
-            pose,
-            *Pose(0, 0, pose.heading_deg + side * half_deg).forward(),
-            height_cm,
-            thing,
-        )
-        for side in (-1, 1)
-    )
-
-
-def _to_ball_cm(
-    pose: Pose, dx: float, dy: float, height_cm: float, ball: Prop
-) -> float:
-    """Returns how far it is from `pose`'s point, `height_cm` above the
-    floor, along (`dx`, `dy`), a unit vector, to `ball`: `math.inf` if
-    the ray misses it, and 0 from inside it.
-    """
-    radius = ball.size_cm / 2
-    circle_radius_sq = radius**2 - (height_cm - radius) ** 2
-    if circle_radius_sq <= 0:
-        return math.inf
-    to_x, to_y = ball.x_cm - pose.x_cm, ball.y_cm - pose.y_cm
+    to_x, to_y = bx - px, by - py
     along = to_x * dx + to_y * dy
-    off_ray_sq = to_x**2 + to_y**2 - along**2
-    if off_ray_sq >= circle_radius_sq:
+    off_ray_sq = to_x * to_x + to_y * to_y - along * along
+    if off_ray_sq >= radius_sq:
         return math.inf
-    half_chord = math.sqrt(circle_radius_sq - off_ray_sq)
-    if along + half_chord < 0:
+    half_chord = math.sqrt(radius_sq - off_ray_sq)
+    if along + half_chord < 0.0:
         return math.inf
     return max(0.0, along - half_chord)
 
