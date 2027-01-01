@@ -494,6 +494,11 @@ class Simulation:
         # whole.
         self._arena_now = self.arena
         self._things = things_in(self._arena_now)
+        # Cached `ArmSolid.depths_cm` at the current state, keyed by its
+        # inputs.
+        self._arm_depths_cache: (
+            tuple[tuple, tuple[Thing, ...], dict[Thing, float]] | None
+        ) = None
         # As in `Snapshot`, but the second is the clock's time.
         self._collected_stars: list[int] = []
         self._stars_done_s: float | None = None
@@ -979,23 +984,40 @@ class Simulation:
         if not self._has_solid_arm():
             return None
 
-        def depths_cm(pose: Pose, arm_deg: Arm, clamp_cm: float) -> dict[Thing, float]:
-            held = None if self._held is None else self._props[self._held]
-            # Opening, it's as good as open: a program needn't wait for it.
-            fits_cm = clamp_cm if self._clamp_closes else self._arm.clamp_open_cm
-            return self._arm_solid.depths_cm(
-                pose, arm_deg, clamp_cm, fits_cm, held, self._things
-            )
-
-        now = (self._pose, self._arm_deg, self._clamp_cm)
-        depths = depths_cm(
-            now[0] if pose is None else pose,
-            now[1] if arm_deg is None else arm_deg,
-            now[2] if clamp_cm is None else clamp_cm,
+        held = None if self._held is None else self._props[self._held]
+        # Opening, it's as good as open: a program needn't wait for it.
+        fits_cm = (
+            (self._clamp_cm if clamp_cm is None else clamp_cm)
+            if self._clamp_closes
+            else self._arm.clamp_open_cm
+        )
+        depths = self._arm_solid.depths_cm(
+            self._pose if pose is None else pose,
+            self._arm_deg if arm_deg is None else arm_deg,
+            self._clamp_cm if clamp_cm is None else clamp_cm,
+            fits_cm,
+            held,
+            self._things,
         )
         if not depths:
             return None
-        depths_now = depths_cm(*now)
+        now_key = (self._pose, self._arm_deg, self._clamp_cm, self._clamp_closes, held)
+        cached = self._arm_depths_cache
+        if cached is not None and cached[0] == now_key and cached[1] is self._things:
+            depths_now = cached[2]
+        else:
+            now_fits_cm = (
+                self._clamp_cm if self._clamp_closes else self._arm.clamp_open_cm
+            )
+            depths_now = self._arm_solid.depths_cm(
+                self._pose,
+                self._arm_deg,
+                self._clamp_cm,
+                now_fits_cm,
+                held,
+                self._things,
+            )
+            self._arm_depths_cache = (now_key, self._things, depths_now)
         deeper = [
             thing
             for thing, depth_cm in depths.items()
@@ -1307,14 +1329,17 @@ class Simulation:
         ) * duration_s
 
         whole = Pose(pose.x_cm + dx, pose.y_cm + dy, pose.heading_deg + turn_deg)
-        if not self._blocks(whole):
+        outline_blocked = self._arena_now.blocks(whole, self._length_cm, self._width_cm)
+        met = None if outline_blocked else self._arm_meets(pose=whole)
+        if not outline_blocked and met is None:
             self._pose = whole
             self._blocked = False
             return None
         # Blocked: the robot slides along what blocks it, taking as much
         # of each part of the step as fits.
         self._blocked = True
-        met = self._arm_meets(pose=whole)
+        if outline_blocked:
+            met = self._arm_meets(pose=whole)
         for part in ((dx, 0.0, 0.0), (0.0, dy, 0.0), (0.0, 0.0, turn_deg)):
             self._pose = self._furthest(self._pose, part)
         return None if met is None else met.kind

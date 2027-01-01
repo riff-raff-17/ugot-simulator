@@ -118,9 +118,11 @@ class _Frame(NamedTuple):
     up: _Vector
 
     def point(self, right_cm: float, along_cm: float, up_cm: float = 0.0) -> _Vector:
-        return tuple(
-            at + right_cm * right + along_cm * along + up_cm * up
-            for at, right, along, up in zip(*self, strict=True)
+        at, right, along, up = self
+        return (
+            at[0] + right_cm * right[0] + along_cm * along[0] + up_cm * up[0],
+            at[1] + right_cm * right[1] + along_cm * along[1] + up_cm * up[1],
+            at[2] + right_cm * right[2] + along_cm * along[2] + up_cm * up[2],
         )
 
 
@@ -168,11 +170,11 @@ class ArmSolid:
         near = self._near(pose, held, things)
         if not near:
             return {}
-        _, forearm = self._frames(pose, arm_deg)
-        link, *gripper = self.boxes(pose, arm_deg, clamp_cm)
-        rest = [link]
+        link_frame, forearm = self._frames(pose, arm_deg)
+        rest: list[_Box | _Ball] = [_block(link_frame, self.parts.link)]
         if held is not None:
             rest.append(self._held(forearm, held))
+        all_solids = rest + self._gripper(forearm, clamp_cm)
         depths = {}
         for thing in near:
             between = (
@@ -181,8 +183,11 @@ class ArmSolid:
                 and 2 * thing.half[0] <= fits_cm + SAME_CM
                 and self._lined_up(forearm, thing)
             )
-            solids = rest if between else rest + gripper
-            depth_cm = max(_depth_cm(solid, thing) for solid in solids)
+            solids = rest if between else all_solids
+            depth_cm = 0.0
+            for solid in solids:
+                solid_depth_cm = _depth_cm(solid, thing)
+                depth_cm = max(depth_cm, solid_depth_cm)
             if depth_cm > SAME_CM:
                 depths[thing] = depth_cm
         return depths
@@ -254,9 +259,11 @@ class ArmSolid:
         `thing`, a prop square to it.
         """
         jaws = forearm.point(self.shape.clamp_right_cm, self.shape.forearm_cm)
-        aside_cm = sum(
-            (at - jaw) * right
-            for at, jaw, right in zip(thing.middle, jaws, forearm.right, strict=True)
+        at, right = thing.middle, forearm.right
+        aside_cm = (
+            (at[0] - jaws[0]) * right[0]
+            + (at[1] - jaws[1]) * right[1]
+            + (at[2] - jaws[2]) * right[2]
         )
         return abs(aside_cm) <= thing.half[0] + SAME_CM
 
@@ -272,33 +279,37 @@ class ArmSolid:
         closed = math.asin(pin_out_cm / pin_reach_cm)
         opened = math.asin((clamp_cm / 2 + pin_out_cm) / pin_reach_cm)
         swing = opened - closed
+        cos_swing, sin_swing = math.cos(swing), math.sin(swing)
         # The jaws go back towards the clamp's body as their pins do.
         jaw_along_cm = shape.forearm_cm + pin_reach_cm * (
             math.cos(opened) - math.cos(closed)
         )
         hinge_along_cm = shape.forearm_cm - parts.hinge_behind_cm
+        middle_cm = shape.clamp_right_cm
+        half_clamp_cm = clamp_cm / 2
+        rx, ry, rz = forearm.right
+        ax, ay, az = forearm.along
         for side in (-1, 1):
-            outwards = tuple(side * right for right in forearm.right)
-            finger_out, finger_along = (
-                tuple(
-                    across * out + ahead * along
-                    for out, along in zip(outwards, forearm.along, strict=True)
-                )
-                for across, ahead in (
-                    (math.cos(swing), -math.sin(swing)),
-                    (math.sin(swing), math.cos(swing)),
-                )
+            ox, oy, oz = side * rx, side * ry, side * rz
+            finger_out = (
+                cos_swing * ox - sin_swing * ax,
+                cos_swing * oy - sin_swing * ay,
+                cos_swing * oz - sin_swing * az,
             )
-            middle_cm = shape.clamp_right_cm
+            finger_along = (
+                sin_swing * ox + cos_swing * ax,
+                sin_swing * oy + cos_swing * ay,
+                sin_swing * oz + cos_swing * az,
+            )
             hinge = forearm.point(middle_cm + side * parts.hinge_out_cm, hinge_along_cm)
             boxes.append(
                 _block(
                     _Frame(hinge, finger_out, finger_along, forearm.up), parts.finger
                 )
             )
-            face = forearm.point(middle_cm + side * clamp_cm / 2, jaw_along_cm)
+            face = forearm.point(middle_cm + side * half_clamp_cm, jaw_along_cm)
             boxes.append(
-                _block(_Frame(face, outwards, forearm.along, forearm.up), parts.jaw)
+                _block(_Frame(face, (ox, oy, oz), forearm.along, forearm.up), parts.jaw)
             )
         return boxes
 
@@ -322,22 +333,33 @@ def _raised(at: _Vector, right: _Vector, level: _Vector, up_deg: float) -> _Fram
 
 
 def _block(frame: _Frame, block: Block) -> _Box:
-    middle = frame.point(*((start + end) / 2 for start, end in block))
-    half = tuple((end - start) / 2 for start, end in block)
-    return _box(middle, frame[1:], half)
+    r, a, u = block
+    middle = frame.point(
+        (r.start_cm + r.end_cm) / 2,
+        (a.start_cm + a.end_cm) / 2,
+        (u.start_cm + u.end_cm) / 2,
+    )
+    half = (
+        (r.end_cm - r.start_cm) / 2,
+        (a.end_cm - a.start_cm) / 2,
+        (u.end_cm - u.start_cm) / 2,
+    )
+    return _box(middle, (frame.right, frame.along, frame.up), half)
 
 
 def _box(
     middle: _Vector, axes: tuple[_Vector, _Vector, _Vector], half: _Vector
 ) -> _Box:
     a, b, c = axes
+    h0, h1, h2 = half
     return _Box(
         middle,
         axes,
         half,
-        tuple(
-            half[0] * abs(a[i]) + half[1] * abs(b[i]) + half[2] * abs(c[i])
-            for i in range(3)
+        (
+            h0 * abs(a[0]) + h1 * abs(b[0]) + h2 * abs(c[0]),
+            h0 * abs(a[1]) + h1 * abs(b[1]) + h2 * abs(c[1]),
+            h0 * abs(a[2]) + h1 * abs(b[2]) + h2 * abs(c[2]),
         ),
     )
 
@@ -353,13 +375,16 @@ def _depth_cm(solid: _Box | _Ball, thing: Thing) -> float:
     at, middle, reach, size = solid.middle, thing.middle, solid.reach, thing.half
     # How far their extents overlap along the arena's directions: for most
     # pairs, one doesn't.
-    least_cm = min(
-        reach[0] + size[0] - abs(at[0] - middle[0]),
-        reach[1] + size[1] - abs(at[1] - middle[1]),
-        reach[2] + size[2] - abs(at[2] - middle[2]),
-    )
-    if least_cm <= 0:
-        return least_cm
+    dx = reach[0] + size[0] - abs(at[0] - middle[0])
+    if dx <= 0:
+        return dx
+    dy = reach[1] + size[1] - abs(at[1] - middle[1])
+    if dy <= 0:
+        return dy
+    dz = reach[2] + size[2] - abs(at[2] - middle[2])
+    if dz <= 0:
+        return dz
+    least_cm = min(dx, dy, dz)
     if isinstance(solid, _Ball):
         if thing.kind == "ball":
             apart_cm = math.dist(solid.middle, thing.middle)
@@ -378,12 +403,16 @@ def _ball_in_box_cm(
     half: _Vector,
 ) -> float:
     offset = (ball[0] - box[0], ball[1] - box[1], ball[2] - box[2])
-    past = [
-        abs(_dot(offset, axis)) - size for axis, size in zip(axes, half, strict=True)
-    ]
-    outside_cm = math.hypot(*(max(cm, 0.0) for cm in past))
+    p0 = abs(_dot(offset, axes[0])) - half[0]
+    p1 = abs(_dot(offset, axes[1])) - half[1]
+    p2 = abs(_dot(offset, axes[2])) - half[2]
+    outside_cm = math.hypot(
+        max(0.0, p0),
+        max(0.0, p1),
+        max(0.0, p2),
+    )
     # With its middle inside the box, out by the nearest side.
-    return radius_cm - (outside_cm if outside_cm > 0 else max(past))
+    return radius_cm - (outside_cm if outside_cm > 0 else max(p0, p1, p2))
 
 
 def _box_in_box_cm(box: _Box, thing: Thing) -> float:
@@ -392,28 +421,71 @@ def _box_in_box_cm(box: _Box, thing: Thing) -> float:
     their projections overlap, onto the directions of the box's sides and
     those square to a side of each.
     """
-    offset = tuple(a - b for a, b in zip(box.middle, thing.middle, strict=True))
-    axes = box.axes
+    ox = box.middle[0] - thing.middle[0]
+    oy = box.middle[1] - thing.middle[1]
+    oz = box.middle[2] - thing.middle[2]
+    tx, ty, tz = thing.half
+    a0, a1, a2 = box.axes
+    h0, h1, h2 = box.half
     least_cm = math.inf
-    for axis, half in zip(axes, box.half, strict=True):
-        reach_cm = half + sum(
-            size * abs(part) for size, part in zip(thing.half, axis, strict=True)
+    for axis, half in ((a0, h0), (a1, h1), (a2, h2)):
+        ax, ay, az = axis
+        depth_cm = (
+            half
+            + tx * abs(ax)
+            + ty * abs(ay)
+            + tz * abs(az)
+            - abs(ox * ax + oy * ay + oz * az)
         )
-        least_cm = min(least_cm, reach_cm - abs(_dot(offset, axis)))
-    if least_cm <= 0:
-        return least_cm
-    for x, y, z in axes:
-        # The cross products of the arena's directions with the side's.
-        for cross in ((0.0, -z, y), (z, 0.0, -x), (-y, x, 0.0)):
-            length = math.hypot(*cross)
-            # The side is along the arena's direction, and tested above.
-            if length < 1e-9:
-                continue
-            reach_cm = sum(
-                size * abs(part) for size, part in zip(thing.half, cross, strict=True)
-            ) + sum(
-                half * abs(_dot(axis, cross))
-                for axis, half in zip(axes, box.half, strict=True)
+        if depth_cm <= 0:
+            return depth_cm
+        least_cm = min(least_cm, depth_cm)
+    # The cross products of the arena's directions with each of `box`'s
+    # sides. Since `box.axes` are orthonormal, `|a_j · (e_k × a_i)|` is
+    # `|a_m[k]|`, and `a_i · (e_k × a_i)` is 0.
+    for axis, other1, half1, other2, half2 in (
+        (a0, a1, h1, a2, h2),
+        (a1, a0, h0, a2, h2),
+        (a2, a0, h0, a1, h1),
+    ):
+        x, y, z = axis
+        # (1, 0, 0) × axis = (0, -z, y)
+        length = math.hypot(z, y)
+        if length >= 1e-9:
+            reach_cm = (
+                ty * abs(z)
+                + tz * abs(y)
+                + half1 * abs(other2[0])
+                + half2 * abs(other1[0])
             )
-            least_cm = min(least_cm, (reach_cm - abs(_dot(offset, cross))) / length)
+            depth_cm = (reach_cm - abs(oz * y - oy * z)) / length
+            if depth_cm <= 0:
+                return depth_cm
+            least_cm = min(least_cm, depth_cm)
+        # (0, 1, 0) × axis = (z, 0, -x)
+        length = math.hypot(z, x)
+        if length >= 1e-9:
+            reach_cm = (
+                tx * abs(z)
+                + tz * abs(x)
+                + half1 * abs(other2[1])
+                + half2 * abs(other1[1])
+            )
+            depth_cm = (reach_cm - abs(ox * z - oz * x)) / length
+            if depth_cm <= 0:
+                return depth_cm
+            least_cm = min(least_cm, depth_cm)
+        # (0, 0, 1) × axis = (-y, x, 0)
+        length = math.hypot(y, x)
+        if length >= 1e-9:
+            reach_cm = (
+                tx * abs(y)
+                + ty * abs(x)
+                + half1 * abs(other2[2])
+                + half2 * abs(other1[2])
+            )
+            depth_cm = (reach_cm - abs(oy * x - ox * y)) / length
+            if depth_cm <= 0:
+                return depth_cm
+            least_cm = min(least_cm, depth_cm)
     return least_cm
