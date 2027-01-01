@@ -907,6 +907,7 @@ class _Handler(BaseHTTPRequestHandler):
             "/clamp",
             "/start-again",
         ):
+            self._read_body()
             self.send_error(404)
             return
         request = self._read_edit()
@@ -970,6 +971,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_PUT(self) -> None:
         if urlsplit(self.path).path != "/arena":
+            self._read_body()
             self.send_error(404)
             return
         request = self._read_edit()
@@ -1014,24 +1016,33 @@ class _Handler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def _read_body(self) -> bytes | None:
+        """Returns the request's body, up to `_MAX_REQUEST_BYTES`, or
+        `None` when `Content-Length` is missing, negative or larger.
+
+        Called before any refusal too: a connection closed with the body
+        unread is reset, and Windows then drops the answer before the
+        sender reads it. A body over `_MAX_REQUEST_BYTES` stays unread,
+        so its answer can be lost that way.
+        """
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            return None
+        if not 0 <= length <= _MAX_REQUEST_BYTES:
+            return None
+        return self.rfile.read(length)
+
     def _read_edit(self) -> Any:
         """Returns the JSON in the body of an editor's request, or
         `_REFUSED`, having answered it, when it's larger than
         `_MAX_REQUEST_BYTES`, isn't from a page this server served, on this
         computer, or isn't JSON.
         """
-        try:
-            length = int(self.headers.get("Content-Length", ""))
-        except ValueError:
-            length = -1
-        if not 0 <= length <= _MAX_REQUEST_BYTES:
+        body = self._read_body()
+        if body is None:
             self._send_json(413, {"error": "The arena is too large to send."})
             return _REFUSED
-        # Read before any refusal: a connection closed with the body
-        # unread is reset, and Windows then drops the answer before the
-        # sender reads it. A body over `_MAX_REQUEST_BYTES` stays
-        # unread, so its answer can be lost that way.
-        body = self.rfile.read(length)
         origin = f"http://{self.headers.get('Host', '')}"
         if not self._from_this_computer() or self.headers.get("Origin") != origin:
             self._send_json(403, {"error": _ONLY_THIS_COMPUTER})
