@@ -201,8 +201,13 @@ def test_setting_a_strip_ends_an_effect_leaving_the_others_steady(
 
 def test_turning_the_lights_off_is_simulated_without_a_warning(got, controller, caplog):
     got.show_light_rgb_effect(255, 0, 0, 3)
+    assert lights(controller)["effect"] == "flashing"
+    got.show_light_rgb_effect(0, 255, 0, 0)
+    assert lights(controller)["effect"] == "steady"
+    got.show_light_rgb_effect(255, 0, 0, 3)
     got.turn_off_lights()
 
+    assert lights(controller)["effect"] == "steady"
     assert set(lights(controller)["colours"].values()) == {"#000000"}
     assert not [r for r in caplog.records if r.levelno == logging.WARNING]
 
@@ -223,5 +228,6 @@ def test_a_long_line_keeps_its_end(controller):
     controller.print_text("end", "#ff0000", False)
 
     [line] = text(controller)
+    assert line[0] == ("3456789", "#ffffff")
     assert line[-1] == ("end", "#ff0000")
-    assert sum(len(run) for run, _ in line) < 2000
+    assert sum(len(run) for run, _ in line) == 1000

@@ -29,7 +29,7 @@ def test_wheel_holds_every_view_file(tmp_path):
     view_files = {
         f"ugot_simulator/{path.relative_to(PACKAGE).as_posix()}"
         for path in (PACKAGE / "view").rglob("*")
-        if path.is_file()
+        if path.is_file() and not path.name.startswith(".")
     }
     assert view_files
     assert view_files - in_wheel == set()

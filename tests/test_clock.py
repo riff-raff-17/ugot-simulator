@@ -34,7 +34,7 @@ def test_clock_moves_in_fine_steps():
     clock = time_sleep_clock()
     readings = [clock()]
     until_s = time.perf_counter() + 0.05
-    while time.perf_counter() < until_s:
+    while len(readings) < 20 or time.perf_counter() < until_s:
         readings.append(clock())
 
     steps = [later - earlier for earlier, later in pairwise(readings)]

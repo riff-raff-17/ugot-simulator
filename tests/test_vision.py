@@ -125,7 +125,9 @@ def test_colour_recognition_reports_each_prop_seen_largest_first(got, caplog):
         ("red", "ball"),
     ]
     for f in found:
-        width, height = f["position"][2:]
+        left, top, width, height = f["position"]
+        assert 0 < left < camera.WIDTH_PX - width
+        assert 0 < top < camera.HEIGHT_PX - height
         assert f["area"] == width * height
     assert found[0]["area"] > found[1]["area"]
     assert got.get_color_total_info()[:2] == ["Blue", "Cube"]
@@ -363,6 +365,8 @@ def test_right_angle_corners_bar_doesnt_pull_the_offset(side):
         answer = json.loads(
             vision.line_answer(mecanum.simulation(arena), mecanum.CAMERA)
         )
+        assert answer["single_start"] != [-1, -1], f"{half_cm / 2} cm ahead"
+        assert answer["single_end"] != [-1, -1], f"{half_cm / 2} cm ahead"
         assert answer["offset"] == pytest.approx(0, abs=2), f"{half_cm / 2} cm ahead"
 
 
@@ -471,7 +475,10 @@ def test_apriltag_reports_a_tag_ahead_as_the_robot_did(ahead_cm, robots):
     [tag] = apriltag_answer(card_ahead(ahead_cm))
     assert tag["id"] == 3
     assert tag["center"] == pytest.approx([320, robots["center_y"]], abs=5)
-    assert tag["position"][2:] == pytest.approx(robots["position"][2:], abs=2)
+    left, top, width, height = tag["position"]
+    assert [width, height] == pytest.approx(robots["position"][2:], abs=2)
+    assert left + width / 2 == pytest.approx(tag["center"][0], abs=1)
+    assert top + height / 2 == pytest.approx(tag["center"][1], abs=1)
     assert tag["instance"] == pytest.approx(robots["instance"], rel=0.03)
     assert tag["bearingAngle"] == pytest.approx([0, robots["bearing_v"]], abs=0.01)
     # As the robot's, square on: about π, then 0, and the camera's tilt
@@ -650,10 +657,11 @@ def test_face_ahead_is_reported_as_the_robot_did(ahead_cm, robots_width, robots_
     unregistered face is a stranger's, named "" with no confidence.
     """
     [named], [attributes] = face_answers(face_card(ahead_cm))
-    left, _, width, height = named["position"]
+    left, top, width, height = named["position"]
     assert robots_width[0] <= width <= robots_width[1]
     assert robots_height[0] <= height <= robots_height[1]
     assert left + width / 2 == pytest.approx(camera.WIDTH_PX / 2, abs=1)
+    assert 0 < top < camera.HEIGHT_PX - height
     assert named["name"] == ""
     assert named["confidence"] == 0
     assert attributes["position"] == named["position"]
@@ -758,8 +766,9 @@ def test_registered_face_is_named_until_deleted(
     """As the robot's: docs/robot-behaviour.md › Faces (ADR-0029)."""
     simulation = start_simulation(arena_with(face_card(25, person="B")))
     got = connect_sdk()
-    assert got.load_models([FACE_MODEL])
+    # Listing works before loading `FACE_MODEL`, as the SDK does.
     assert got.face_recognition_get_all_names() == []
+    assert got.load_models([FACE_MODEL])
 
     response = register(got, simulator_address, "Ada")
     [stranger] = json.loads(
@@ -777,10 +786,39 @@ def test_registered_face_is_named_until_deleted(
     [named] = json.loads(infer(got, FACE_MODEL).data.inference[0].data)
     assert named["confidence"] == vision.FACE_CONFIDENCE
 
+    # Deleting also works with `FACE_MODEL` released.
+    got.release_models()
     got.face_recognition_delete_name("Ada")
     assert got.face_recognition_get_all_names() == []
+    assert got.load_models([FACE_MODEL])
     [[name, *_]] = got.get_face_recognition_total_info()
     assert name != "Ada"
+
+
+def test_face_characteristics_come_through_the_sdk(start_simulation, connect_sdk):
+    start_simulation(arena_with(face_card(25, person="B", emotion="calm", mask="worn")))
+    got = connect_sdk()
+    assert got.load_models([FACE_ATTRIBUTE_MODEL])
+    [[gender, mask, emotion, center_x, center_y, height, width, area]] = (
+        got.get_face_characteristic_total_info()
+    )
+    assert (gender, mask, emotion) == ("Male", "Wearing masks", "Calm")
+    assert center_x == pytest.approx(camera.WIDTH_PX / 2, abs=1)
+    assert 0 < center_y < camera.HEIGHT_PX
+    assert area == width * height > 0
+
+
+@pytest.mark.usefixtures("picture_server")
+def test_registering_with_two_faces_picks_the_largest(
+    start_simulation, connect_sdk, simulator_address
+):
+    nearer = face_card(20, right_cm=-6, person="A")
+    farther = face_card(30, right_cm=6, person="C")
+    start_simulation(arena_with(farther, nearer))
+    got = connect_sdk()
+    assert register(got, simulator_address, "Ada").code == 0
+    found = got.get_face_recognition_total_info()
+    assert [row[0] for row in found] == ["Ada", "Stranger"]
 
 
 @pytest.mark.usefixtures("picture_server")
@@ -974,6 +1012,7 @@ def test_largest_hand_card_alone_is_reported(start_simulation, connect_sdk):
     nearer = hand_card(40, right_cm=-14, gesture="stone")
     farther = hand_card(70, right_cm=14, gesture="palm")
     assert gesture_answer(farther, nearer)["gesture"] == "stone"
+    assert gesture_answer(nearer, farther)["gesture"] == "stone"
     # Through the SDK, which names it.
     start_simulation(arena_with(farther, nearer))
     got = connect_sdk()
@@ -1083,6 +1122,8 @@ def test_lines_come_bottom_first_and_at_one_height_right_first():
         text_card(30, right_cm=5, lines=("Right",)),
     )
     assert words(left, right) == ["Right", "Left"]
+    # Slightly staggered in distance, their capitals still overlap in height.
+    assert words(left, replace(right, y_cm=right.y_cm + 2)) == ["Right", "Left"]
     # Farther, so higher in the picture.
     assert words(left, replace(right, y_cm=right.y_cm + 15)) == ["Left", "Right"]
     assert words(replace(left, y_cm=left.y_cm + 15), right) == ["Right", "Left"]
@@ -1192,11 +1233,13 @@ def test_hidden_joints_are_given_where_they_are_while_enough_show():
     """ADR-0039."""
     card = body_card(80)
     [joints] = people(card)
-    # A box in front that hides its legs, and one that hides all of it.
+    # Boxes leaving 14, `LEAST_BODY_JOINTS`, and one fewer joint showing.
     legs = Obstacle(card.x_cm, LENS_Y_CM + 60, 30, 2, 10)
-    whole = Obstacle(card.x_cm, LENS_Y_CM + 60, 30, 2, 40)
+    six = Obstacle(card.x_cm, LENS_Y_CM + 60, 30, 2, 20.7)
+    five = Obstacle(card.x_cm, LENS_Y_CM + 60, 30, 2, 20.9)
     assert people(card, legs) == [joints]
-    assert people(card, whole) == []
+    assert people(card, six) == [joints]
+    assert people(card, five) == []
 
 
 def test_bodies_come_largest_first():

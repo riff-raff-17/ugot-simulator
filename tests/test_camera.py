@@ -378,13 +378,34 @@ def test_hand_card_shows_its_picture_where_it_stands():
         x, y = camera.where_shown(pose, mecanum.CAMERA, point)
         return image.getpixel((round(x), round(y)))
 
-    # Skin at its middle finger's middle joint, the card's white above
-    # its tip.
-    skin, above = colour(keypoints[10]), colour(card.face_point(0, card.height_cm()))
+    # Skin at its middle finger's middle joint and off-centre thumb tip,
+    # and the card's white above the hand and opposite the thumb (not mirrored).
+    thumb = keypoints[4]
+    opposite_thumb = (2 * card.x_cm - thumb[0], thumb[1], thumb[2])
+    skin = colour(keypoints[10])
+    thumb_skin = colour(thumb)
+    above = colour(card.face_point(0, card.height_cm()))
+    beside = colour(opposite_thumb)
     assert skin[0] > skin[1] > skin[2]
+    assert thumb_skin[0] > thumb_skin[1] > thumb_skin[2]
     assert min(above) > 200
+    assert min(beside) > 200
     assert camera.seen_hands(arena, pose, mecanum.CAMERA) == [card]
     assert camera.seen_faces(arena, pose, mecanum.CAMERA) == []
+
+
+@pytest.mark.parametrize(
+    ("person", "emotion", "mask"),
+    [
+        ("B", "calm", "worn"),
+        ("A", "surprised", "none"),
+        ("D", "angry", "under the nose"),
+    ],
+)
+def test_face_pictures_draw_each_person_emotion_and_mask(person, emotion, mask):
+    picture = card_pictures.picture(Face(person, emotion, mask, 10))
+    assert picture.size == (card_pictures.PICTURE_PX, card_pictures.PICTURE_PX)
+    assert picture.mode == "RGB"
 
 
 @pytest.mark.parametrize("gesture", GESTURES)
@@ -427,6 +448,10 @@ def test_body_card_counts_the_joints_that_show():
     lens_y_cm = 50 + mecanum.CAMERA.ahead_cm
     card = Card(100, lens_y_cm + 80, 180, Body("standing", 30))
     alone = replace(default_arena(), obstacles=(), props=(), tracks=(), cards=(card,))
+    without = replace(alone, cards=())
+    assert camera.draw(alone, pose, mecanum.CAMERA) != camera.draw(
+        without, pose, mecanum.CAMERA
+    )
     assert camera.seen_bodies(alone, pose, mecanum.CAMERA) == [(card, 18)]
     # A box in front of its knees and ankles.
     hidden = replace(alone, obstacles=(Obstacle(100, lens_y_cm + 60, 30, 2, 9.5),))

@@ -186,10 +186,60 @@ EXAMPLE_ARENA = Path(__file__).parent.parent / "examples/arenas/obstacle-course.
 def test_arena_option_starts_the_simulation_in_the_files_arena():
     with running([*COMMANDS[0], "--arena", str(EXAMPLE_ARENA)]):
         events = dict(first_events())
+        with urllib.request.urlopen(
+            f"http://127.0.0.1:{view_server.PORT}/arenas", timeout=10
+        ) as answer:
+            arenas = json.loads(answer.read())
 
     assert events["arena"]["arena"]["width_cm"] == 200
+    assert events["arena"]["file"]["name"] == EXAMPLE_ARENA.name
+    assert arenas["folder"] == str(EXAMPLE_ARENA.parent)
+    assert arenas["current"] == EXAMPLE_ARENA.name
     start = events["arena"]["arena"]["start"]
     assert events["state"]["pose"] == start
+
+
+VIEW_WIRING_PROGRAM = """
+import requests
+from ugot import ugot
+got = ugot.UGOT()
+got.initialize('127.0.0.1')
+got.screen_print_text('Wired', 1)
+got.play_sound('flexin', wait=False)
+assert got.load_models(['face_recognition'])
+upload = requests.post(
+    'http://127.0.0.1:7000/vision/picture',
+    files={'file': ('Ada.jpg', b'not-the-camera')},
+    timeout=5,
+)
+assert upload.status_code == 200
+# Shared `faces` knows the upload exists (`Can not find face`, not `Pic file is not exist`).
+answer = got.VISION.face_recognition_insert_data('Ada.jpg', 'Ada')
+assert (answer.code, answer.msg) == (1, 'Can not find face'), answer
+"""
+
+
+def test_simulator_connects_screen_audio_and_picture_port_to_the_view():
+    with running(COMMANDS[0]):
+        subprocess.run(
+            [sys.executable, "-c", VIEW_WIRING_PROGRAM],
+            capture_output=True,
+            check=True,
+        )
+        events = dict(first_events())
+
+    assert events["controller"]["screen"]["lines"] == [
+        [{"text": "Wired", "colour": "#ffffff"}]
+    ]
+    assert events["audio"]["playing"]["name"] == "flexin"
+
+
+def test_as_on_disk_returns_the_name_on_disk(tmp_path):
+    actual = tmp_path / "MyArena.json"
+    actual.write_text("{}", encoding="utf-8")
+    assert command._as_on_disk(actual) == actual
+    missing = tmp_path / "missing.json"
+    assert command._as_on_disk(missing) == missing
 
 
 @pytest.mark.parametrize(

@@ -1,9 +1,11 @@
 """The view server, serving a simulation on a clock the tests set."""
 
+import errno
 import http.client
 import io
 import json
 import logging
+import os
 import posixpath
 import re
 import socket
@@ -57,30 +59,36 @@ def get(
     return connection.getresponse()
 
 
+_AUTO = object()
+
+
 def edit(
     server: view_server.ViewServer,
     method: str,
     path: str,
     body,
     host: str | None = None,
-    origin: str | None = None,
+    origin: str | None | object = _AUTO,
     address: str = "127.0.0.1",
 ) -> tuple[int, dict]:
     """Sends an editor's request, as the page does, and returns the
     status and the answer. `host` is the `Host` header, by default the
     address and port connected to, and `origin` the `Origin` header, by
-    default `host`'s.
+    default `host`'s, or omitted when `None`.
     """
     connection = http.client.HTTPConnection(address, server.port, TIMEOUT_S)
-    host = host or f"{address}:{server.port}"
-    headers = {
-        "Host": host,
-        "Origin": origin or f"http://{host}",
-        "Content-Type": "application/json",
-    }
-    connection.request(method, path, json.dumps(body), headers)
-    response = connection.getresponse()
-    return response.status, json.loads(response.read())
+    try:
+        host = host or f"{address}:{server.port}"
+        headers = {"Host": host, "Content-Type": "application/json"}
+        if origin is _AUTO:
+            headers["Origin"] = f"http://{host}"
+        elif origin is not None:
+            headers["Origin"] = origin
+        connection.request(method, path, json.dumps(body), headers)
+        response = connection.getresponse()
+        return response.status, json.loads(response.read())
+    finally:
+        connection.close()
 
 
 def default_value() -> dict:
@@ -208,12 +216,14 @@ def wait_for_connections_to_end() -> None:
 def test_a_page_closing_mid_response_prints_nothing(served, capsys):
     server, *_ = served
     page = socket.create_connection(("127.0.0.1", server.port), TIMEOUT_S)
+    page.sendall(b"GET /three/three.core.js HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+    # Wait for the server to start writing, then reset mid-response.
+    assert page.recv(1)
     # Closing with no linger resets the connection at once, so the
     # server answers a page that's gone, as when a browser closes or
     # reloads a tab. Windows' `linger` is two shorts, others' two ints.
     linger = struct.pack("HH" if sys.platform == "win32" else "ii", 1, 0)
     page.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
-    page.sendall(b"GET /three/three.core.js HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
     page.close()
     # The server takes connections in order, so it has taken the closed
     # page's by the time this one is answered.
@@ -449,11 +459,12 @@ def test_check_says_what_isnt_an_arena_and_whether_the_start_is_clear(served):
     ]
 
 
+@pytest.mark.parametrize("field", ["width_cm", "depth_cm"])
 @pytest.mark.parametrize("side", [MAX_SIDE_CM + 1, 0])
-def test_check_sends_no_arena_to_draw_with_a_side_out_of_range(served, side):
+def test_check_sends_no_arena_to_draw_with_a_side_out_of_range(served, field, side):
     server, *_ = served
     value = default_value()
-    value["width_cm"] = side
+    value[field] = side
 
     _, answer = edit(server, "POST", "/arena/check", value)
     assert answer["arena"] is None
@@ -610,10 +621,13 @@ def test_new_file_isnt_saved_over_one_already_there(served, tmp_path):
     [
         # Another web page sending to the simulator.
         (None, "http://example.com"),
+        # Missing or `null` Origin header.
+        (None, None),
+        (None, "null"),
         # A web page at a name it has pointed at this computer.
-        ("example.com:8050", None),
+        ("example.com:8050", _AUTO),
         # No address or name at all.
-        ("[", None),
+        ("[", _AUTO),
     ],
 )
 @pytest.mark.parametrize(
@@ -628,6 +642,66 @@ def test_edit_from_another_web_page_is_refused(
     assert status == 403
     assert list(tmp_path.iterdir()) == []
     assert simulation.arena == default_arena()
+
+
+# invariant: only-addresses-at-loopback
+def test_request_without_host_header_at_loopback_is_refused(served):
+    server, *_ = served
+    with socket.create_connection(("127.0.0.1", server.port), TIMEOUT_S) as page:
+        page.sendall(b"GET / HTTP/1.0\r\n\r\n")
+        response = b""
+        while chunk := page.recv(4096):
+            response += chunk
+    assert response.startswith(b"HTTP/1.1 403 ")
+
+
+def test_malformed_json_and_unknown_edit_paths_are_refused(served):
+    server, *_ = served
+    host = f"127.0.0.1:{server.port}"
+    headers = {
+        "Host": host,
+        "Origin": f"http://{host}",
+        "Content-Type": "application/json",
+    }
+
+    def raw_status(method: str, path: str, body: str) -> int:
+        connection = http.client.HTTPConnection("127.0.0.1", server.port, TIMEOUT_S)
+        try:
+            connection.request(method, path, body, headers)
+            return connection.getresponse().status
+        finally:
+            connection.close()
+
+    assert raw_status("POST", "/arena/check", "{") == 400
+    assert edit(server, "PUT", "/arena", {"name": "maze"})[0] == 400
+    assert edit(server, "POST", "/arena/use", {})[0] == 400
+    assert raw_status("POST", "/missing", "{}") == 404
+    assert raw_status("PUT", "/missing", "{}") == 404
+
+
+def test_save_and_delete_failure_answers_500_without_changing_arena(
+    served, tmp_path, monkeypatch
+):
+    server, simulation, *_ = served
+    write_arena(tmp_path, "small.json", SMALL)
+
+    def fail(*args, **kwargs):
+        raise OSError(errno.EACCES, "disk error")
+
+    monkeypatch.setattr(view_server, "save_arena", fail)
+    status, answer = edit(
+        server, "PUT", "/arena", {"value": default_value(), "name": "broken"}
+    )
+    assert status == 500
+    assert "disk error" in answer["error"]
+    assert simulation.arena == default_arena()
+    assert server.arena_path is None
+
+    monkeypatch.setattr(os, "remove", fail)
+    status, answer = edit(server, "POST", "/arena/delete", {"file": "small.json"})
+    assert status == 500
+    assert "disk error" in answer["error"]
+    assert (tmp_path / "small.json").exists()
 
 
 # invariant: edits-from-this-computer
@@ -680,15 +754,28 @@ def test_a_name_still_watches_where_other_computers_can(tmp_path):
         assert get(server, "/", at).status == 200
         arena = next_event(get(server, "/state", at), "arena")
         assert arena["editing"]["allowed"] is False
+        # Edits and `/arenas` stay refused under a name, even off loopback
+        # (ADR-0036, invariant: edits-from-this-computer).
+        assert get(server, "/arenas", at).status == 403
+        status, _ = edit(
+            server, "PUT", "/arena", {"value": default_value(), "name": "maze"}, host=at
+        )
+        assert status == 403
     finally:
         server.close()
 
 
-def test_request_larger_than_the_most_read_is_refused_unread(served):
+@pytest.mark.parametrize(
+    "content_length",
+    [str(view_server._MAX_REQUEST_BYTES + 1), None, "-1"],
+    ids=["too-large", "missing", "negative"],
+)
+def test_request_larger_than_the_most_read_is_refused_unread(served, content_length):
     server, *_ = served
     sent = http.client.HTTPConnection("127.0.0.1", server.port, TIMEOUT_S)
     sent.putrequest("PUT", "/arena")
-    sent.putheader("Content-Length", str(view_server._MAX_REQUEST_BYTES + 1))
+    if content_length is not None:
+        sent.putheader("Content-Length", content_length)
     sent.endheaders()
     assert sent.getresponse().status == 413
     sent.close()
@@ -754,6 +841,13 @@ def test_edit_from_another_computer_is_refused(tmp_path, monkeypatch):
         status, _ = edit(server, "PUT", "/arena", body, address=address)
         assert status == 403
         assert list(tmp_path.iterdir()) == []
+
+        connection = http.client.HTTPConnection(address, server.port, TIMEOUT_S)
+        try:
+            connection.request("GET", "/arenas")
+            assert connection.getresponse().status == 403
+        finally:
+            connection.close()
     finally:
         server.close()
 
@@ -808,6 +902,8 @@ def test_connection_ended_before_its_taken_doesnt_stop_the_server(served):
         pass
     with pytest.raises(OSError):
         ended.getsockname()
+    # Must fail closed rather than treating an unknown socket as local.
+    assert not view_server._is_from_here(ended, ("192.0.2.7", 50000))
     # Raised here, it would end the server's thread.
     server.verify_request(ended, ("192.0.2.7", 50000))
 
@@ -901,6 +997,7 @@ def test_arena_files_are_listed_and_used_by_name(served, tmp_path, capsys):
     assert (status, answer) == (200, {"name": "small.json"})
     assert simulation.arena.width_cm == 100
     assert simulation.snapshot().pose.x_cm == 50
+    assert json.loads(get(server, "/arenas").read())["current"] == "small.json"
     assert next_event(stream, "arena")["file"] == {"name": "small.json", "value": SMALL}
     assert "Using the arena in" in capsys.readouterr().out
 
@@ -1000,7 +1097,7 @@ def test_deleting_the_arena_file_in_use_goes_back_to_the_simulators_own(
 
 # invariant: edits-from-this-computer
 def test_arena_files_from_another_web_page_are_refused(served, tmp_path):
-    server, *_ = served
+    server, simulation, *_ = served
     write_arena(tmp_path, "small.json", SMALL)
     for path in ("/arena/use", "/arena/delete"):
         status, _ = edit(
@@ -1008,24 +1105,34 @@ def test_arena_files_from_another_web_page_are_refused(served, tmp_path):
         )
         assert status == 403
     connection = http.client.HTTPConnection("127.0.0.1", server.port, TIMEOUT_S)
-    connection.request("GET", "/arenas", headers={"Host": f"example.com:{server.port}"})
-    assert connection.getresponse().status == 403
+    try:
+        connection.request(
+            "GET", "/arenas", headers={"Host": f"example.com:{server.port}"}
+        )
+        assert connection.getresponse().status == 403
+    finally:
+        connection.close()
+    assert server.arena_path is None
+    assert simulation.arena == default_arena()
     assert (tmp_path / "small.json").exists()
 
 
 def test_keep_position_is_set_and_cleared_and_every_page_told(served):
     server, *_ = served
-    stream = get(server, "/state")
-    assert next_event(stream, "keep-position") == {"keep": False}
+    streams = [get(server, "/state"), get(server, "/state")]
+    for stream in streams:
+        assert next_event(stream, "keep-position") == {"keep": False}
 
     status, answer = edit(server, "POST", "/keep-position", {"keep": True})
     assert (status, answer) == (200, {"keep": True})
     assert server.keep_position.is_set()
-    assert next_event(stream, "keep-position") == {"keep": True}
+    for stream in streams:
+        assert next_event(stream, "keep-position") == {"keep": True}
 
     edit(server, "POST", "/keep-position", {"keep": False})
     assert not server.keep_position.is_set()
-    assert next_event(stream, "keep-position") == {"keep": False}
+    for stream in streams:
+        assert next_event(stream, "keep-position") == {"keep": False}
 
     status, _ = edit(server, "POST", "/keep-position", {"keep": "yes"})
     assert status == 400
@@ -1183,6 +1290,14 @@ def test_steering_moves_the_robot_in_drive_mode_until_not_renewed(served):
         (start.x_cm, start.y_cm + 30 * view_server.STEER_HOLD_S)
     )
 
+    # Strafe and turn axes are wired too.
+    strafe = FORWARD | {"forward_cm_s": 0, "right_cm_s": 20, "left_turn_deg_s": 40}
+    assert edit(server, "POST", "/steer", strafe) == (200, {"on": True})
+    motion = simulation.snapshot().motion
+    assert (motion.right_cm_s, motion.forward_cm_s, motion.left_turn_deg_s) == (
+        pytest.approx((20, 0, 40))
+    )
+
 
 @pytest.mark.parametrize(
     "request_",
@@ -1221,7 +1336,11 @@ def test_arm_and_clamp_are_driven_on_the_model_with_an_arm_alone(served, model):
     clock.now_s += 10
     after = simulation.snapshot()
     has_arm = model == mecanum.ARM_MODEL
-    assert (after.arm_deg != before.arm_deg) == has_arm
+    if has_arm:
+        assert after.arm_deg.joint1 > before.arm_deg.joint1
+        assert after.arm_deg.joint2 < before.arm_deg.joint2
+    else:
+        assert after.arm_deg == before.arm_deg
     assert (after.clamp_cm > 0) == has_arm
 
 

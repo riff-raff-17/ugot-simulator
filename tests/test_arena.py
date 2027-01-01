@@ -53,11 +53,12 @@ def box(x_cm: float, y_cm: float, height_cm: float = 30) -> Obstacle:
 
 
 @pytest.mark.parametrize(
-    ("heading_deg", "expected_cm"), [(0, 100), (90, 100), (180, 100), (-90, 100)]
+    ("heading_deg", "expected_cm"), [(0, 220), (90, 60), (180, 80), (-90, 140)]
 )
 def test_distance_to_the_wall_ahead(heading_deg, expected_cm):
-    pose = Pose(100, 100, heading_deg)
-    assert arena().distance_ahead_cm(pose, HEIGHT_CM) == pytest.approx(expected_cm)
+    pose = Pose(60, 80, heading_deg)
+    rectangular = Arena(200, 300, 15, (), pose)
+    assert rectangular.distance_ahead_cm(pose, HEIGHT_CM) == pytest.approx(expected_cm)
 
 
 def test_wall_at_an_angle_is_measured_along_the_line_ahead():
@@ -101,6 +102,10 @@ def test_turned_robot_is_blocked_by_its_corner():
     with_box = arena(Obstacle(100, near_side_cm + 5, 40, 10, 30))
     assert not with_box.blocks(Pose(100, 100, 0), *mecanum.OUTLINE_CM)
     assert with_box.blocks(Pose(100, 100, 45), *mecanum.OUTLINE_CM)
+    # A box inside the turned robot's axis-aligned bounds, but clear of
+    # its turned side.
+    beside_corner = arena(Obstacle(117, 117, 10, 10, 30))
+    assert not beside_corner.blocks(Pose(100, 100, 45), *mecanum.OUTLINE_CM)
 
 
 @pytest.mark.parametrize("heading_deg", [0, 90, 180, 270, -90, 450])
@@ -203,11 +208,15 @@ def test_ball_beside_the_line_is_read_to_its_nearest_part_in_the_beam():
 
 
 def test_walls_and_a_box_the_line_meets_are_read_along_the_line():
-    # At an angle, their nearer parts are in the beam too.
+    # At a grazing angle, their nearer parts in the beam are more than
+    # `BEAM.ratio` times nearer than what the line meets.
     pose = Pose(150, 150, 60)
     assert arena().distance_in_beam(pose, 3, BEAM).distance_cm == pytest.approx(100)
     big = arena(Obstacle(20, 100, 40, 200, 30))
-    assert read(big, 45).distance_cm == pytest.approx(60 * math.sqrt(2))
+    grazing = Pose(55, 20, 15)
+    assert big.distance_in_beam(grazing, 3, BEAM).distance_cm == pytest.approx(
+        15 / math.sin(math.radians(15))
+    )
 
 
 @pytest.mark.parametrize("past_cm", [-4, -1, 0.5, 2, 4])
@@ -299,12 +308,13 @@ def test_card_blocks_the_robot_and_the_distance_sensor_sees_it(facing_deg):
     # A card for a 5 cm tag, its middle 50 cm ahead of a robot's centre.
     card = Card(100, 150, facing_deg, Tag(0, 5))
     with_card = Arena(200, 200, 15, (), Pose(100, 100, 0), cards=(card,))
-    half_thick = card.footprint().depth_cm / 2
+    half_thick = CARD_THICKNESS_CM / 2 if facing_deg in (0, 180) else 6.25 / 2
     assert with_card.distance_ahead_cm(Pose(100, 100, 0), 3) == pytest.approx(
         50 - half_thick
     )
-    assert not with_card.blocks(Pose(100, 100, 0), *mecanum.OUTLINE_CM)
-    assert with_card.blocks(Pose(100, 150 - HALF_LENGTH_CM, 0), *mecanum.OUTLINE_CM)
+    touch_y = 150 - half_thick - HALF_LENGTH_CM
+    assert not with_card.blocks(Pose(100, touch_y - 0.1, 0), *mecanum.OUTLINE_CM)
+    assert with_card.blocks(Pose(100, touch_y + 0.1, 0), *mecanum.OUTLINE_CM)
 
 
 def test_junctions_are_where_three_or_more_pieces_of_track_meet():

@@ -292,6 +292,20 @@ def test_keep_position_still_gives_warnings_again(
     assert len(skipped) == 2
 
 
+def test_warn_once_warnings_fire_again_when_a_program_starts(
+    start_simulation, connect_sdk, caplog
+):
+    start_simulation()
+    got = connect_sdk()
+    for _ in range(2):
+        got.play_sound("yankee doodle", wait=True)
+    assert len(warnings(caplog)) == 1
+
+    got = connect_sdk()
+    got.play_sound("yankee doodle", wait=True)
+    assert len(warnings(caplog)) == 2
+
+
 def test_program_in_drive_mode_runs_without_moving_the_robot(
     start_simulation, connect_sdk, caplog
 ):
@@ -319,6 +333,36 @@ def test_program_in_drive_mode_runs_without_moving_the_robot(
     simulation.set_drive_mode(True)
     got.mecanum_move_xyz(0, 10, 0)
     assert len(drive_warnings()) == 2
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        lambda got: got.mecanum_move_speed_times(0, 80, 4, 1),
+        lambda got: got.mecanum_move_xyz(0, 10, 0),
+        lambda got: got.mecanum_motor_control(20, 20, 20, 20),
+        lambda got: got.turn_motor_speed(11, 30),
+        lambda got: got.turn_motor_angle(11, 90, 20),
+    ],
+    ids=[
+        "move_speed_times",
+        "move_xyz",
+        "motor_control",
+        "turn_motor_speed",
+        "turn_motor_angle",
+    ],
+)
+def test_program_in_drive_mode_warns_for_each_chassis_command(
+    start_simulation, connect_sdk, caplog, command
+):
+    simulation = start_simulation()
+    got = connect_sdk()
+    simulation.set_drive_mode(True)
+    command(got)
+    time.sleep(0.05)
+    assert simulation.snapshot().pose == START
+    [warning] = warnings(caplog)
+    assert "driven from the keyboard" in warning
 
 
 @pytest.mark.parametrize(
