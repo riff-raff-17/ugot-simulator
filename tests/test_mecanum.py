@@ -137,6 +137,8 @@ def test_timed_move_answers_when_done(simulator):
 def test_distance_move_at_speed_0_ends_at_once(simulator):
     simulation, got = simulator()
     got.mecanum_move_speed_times(0, 0, 20, 1)
+    # `mecanum_turn_speed_times` clamps speed to at least 5; send 0 directly.
+    got.MODEL.mecanum_move_control(rotate_speed=0, target_angle=90)
     assert_pose(simulation.snapshot().pose, 200, 200, 0)
 
 
@@ -189,6 +191,12 @@ def test_motor_control_drives_at_the_wheels_speed(simulator):
     motion = simulation.snapshot().motion
     assert (motion.right_cm_s, motion.forward_cm_s, motion.left_turn_deg_s) == (
         pytest.approx((0, 25.1, 0), abs=0.05)
+    )
+    # Asymmetric speeds strafe right rather than turning or driving ahead.
+    got.mecanum_motor_control(60, -60, -60, 60)
+    motion = simulation.snapshot().motion
+    assert (motion.right_cm_s, motion.forward_cm_s, motion.left_turn_deg_s) == (
+        pytest.approx((25.1, 0, 0), abs=0.05)
     )
     got.mecanum_stop()
 
@@ -645,7 +653,7 @@ def test_move_axis_turns_the_joints_as_the_robot_read_them(
     assert arm_deg == pytest.approx((math.degrees(0.5), joint2, joint3), abs=2)
 
 
-@pytest.mark.parametrize("r_cm, h_cm", [(22, 10), (24.9, 18.2), (15, 10)])
+@pytest.mark.parametrize("r_cm, h_cm", [(22, 10), (24.9, 18.2), (15, 10), (7, 0)])
 def test_move_axis_out_of_reach_leaves_the_arm_still_and_says_so(
     simulator, caplog, r_cm, h_cm
 ):
@@ -712,6 +720,12 @@ def test_servo_speed_turns_its_joint_until_stopped_or_at_the_end(simulator):
     assert least <= -turned.joint1 <= most
     time.sleep(0.05)
     assert simulation.snapshot().arm_deg == turned
+
+    got.turn_servo_speed(53, 100)
+    got.turn_servo_speed(53, 0)
+    stopped = simulation.snapshot().arm_deg
+    time.sleep(0.05)
+    assert simulation.snapshot().arm_deg == stopped
 
     got.turn_servo_speed(53, 100)
     wait_for_arm(simulation, (turned.joint1, 90, 90))

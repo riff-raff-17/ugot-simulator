@@ -210,7 +210,12 @@ def test_a_tone_plays_for_its_beat(got, audio):
     # Beat 1, a quarter.
     seconds = timed(lambda: got.play_tone("C5", 1, wait=True))
 
-    assert audio_module.TONE_S["C5-1-4"] <= seconds
+    assert (
+        audio_module.TONE_S["C5-1-4"]
+        <= seconds
+        < (audio_module.TONE_S["C5-1-4"] + LEEWAY_S)
+    )
+    assert not audio.is_playing()
 
 
 def test_sounds_the_robot_hasnt_got_answer_at_once_with_a_warning_each(
@@ -289,6 +294,25 @@ def test_speech_stopped_before_it_is_heard_answers_as_the_robot(
         -1,
         "Something is error",
     )
+    # With nothing playing, stopping answers at once without waiting `STOP_S`.
+    assert timed(got.stop_audio) < audio_module.STOP_S / 2
+
+
+def test_long_speech_stopped_after_being_heard_answers_success():
+    text = "a" * round(
+        (SPEECH_LONGEST_S + 10 - audio_module._SPEECH_BASE_S)
+        / audio_module._SPEECH_UNIT_S
+    )
+    audio = Audio()
+    handlers = audio.handlers(Pace(paced=False), lambda key, message: None)
+    speak = handlers["/AudioPackage.AudioServiceGrpc/setAudioTts"]
+    speech, outcome = in_background(
+        lambda: speak(audio_pb2.AudioTtsRequest(text=text), Connected())
+    )
+    wait_until_playing(audio)
+    audio.stop()
+    speech.join(LEEWAY_S)
+    assert (outcome["response"].code, outcome["response"].msg) == (0, "success")
 
 
 def test_speech_sent_over_and_over_doesnt_hold_up_other_requests(
@@ -306,12 +330,18 @@ def test_speech_sent_over_and_over_doesnt_hold_up_other_requests(
     speeches = []
     slowest_s = 0.0
     start = time.perf_counter()
+    still_playing = False
     while time.perf_counter() - start < audio_module.CUT_S + LEEWAY_S:
         speeches.append(in_background(lambda: got.AUDIO.setAudioTts("Hello", 0)))
         slowest_s = max(slowest_s, timed(lambda: got.read_distance_data(21)))
+        if len(speeches) >= 2 and time.perf_counter() - start < audio_module.CUT_S / 2:
+            assert sound.is_alive()
+            still_playing = True
         time.sleep(0.01)
 
-    # More than the requests the fake robot answers at once.
+    # More than the requests the fake robot answers at once, and what played
+    # before wasn't cut until `CUT_S` had passed.
+    assert still_playing
     assert len(speeches) > fake_robot.MAX_WORKERS
     assert slowest_s < audio_module.CUT_S / 2
     assert not sound.is_alive()

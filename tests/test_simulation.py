@@ -612,6 +612,16 @@ def test_clamp_misses_a_prop_wider_than_it_is_open():
     close_clamp(half_open, clock)
     assert half_open.snapshot().held_prop is None
 
+    # On the Engineer too, a half-open clamp doesn't grab a wider prop
+    # its fingertips close on.
+    at_tips = replace(prop_at_jaws(size_cm=5), y_cm=prop_at_jaws().y_cm + 3)
+    engineer, clock = engineer_in(with_props(at_tips))
+    turned(engineer, clock, dict(enumerate(REACHING)))
+    engineer.move_clamp(close=False)
+    clock.now_s += mecanum.ARM.clamp_s / 2
+    close_clamp(engineer, clock)
+    assert engineer.snapshot().held_prop is None
+
 
 def test_closed_clamp_moved_into_a_prop_takes_no_hold():
     simulation, clock = simulation_in(with_props(prop_at_jaws()))
@@ -1009,7 +1019,8 @@ def test_clamp_is_switched_only_in_drive_mode():
 @pytest.mark.parametrize(("shape", "size_cm"), [("ball", BALL_CM), ("cube", CUBE_CM)])
 def test_lowered_arm_picks_up_a_prop_the_robot_has_driven_up_against(shape, size_cm):
     prop = Prop(shape, "red", CENTRE.x_cm, CENTRE.y_cm + 40, size_cm)
-    simulation, clock = driven_in(with_props(prop))
+    simulation, clock = engineer_in(with_props(prop))
+    simulation.set_drive_mode(True)
     simulation.switch_clamp()
     simulation.steer(mecanum.motion(0, 20, 0), 5, arm_up_deg_s=-ARM_DEG_S)
     clock.now_s += 5
@@ -1166,6 +1177,30 @@ def test_clamp_takes_hold_of_a_prop_its_fingertips_close_on():
         turned(simulation, clock, dict(enumerate(REACHING)))
         close_clamp(simulation, clock)
         assert simulation.snapshot().held_prop == held
+
+    past_tips = replace(prop_at_jaws(), y_cm=prop_at_jaws().y_cm + 8)
+    simulation, clock = engineer_in(with_props(past_tips))
+    simulation.move_clamp(close=False)
+    turned(simulation, clock, dict(enumerate(REACHING)))
+    close_clamp(simulation, clock)
+    assert simulation.snapshot().held_prop is None
+
+
+def test_on_arm_stopped_is_not_called_in_drive_mode():
+    stopped = []
+    simulation, clock = engineer_in(replace(empty_arena(), obstacles=(LOW_BOX,)))
+    simulation.on_arm_stopped = stopped.append
+    simulation.set_drive_mode(True)
+    steer_arm(simulation, up=-1)
+    clock.now_s += 5
+    assert simulation.snapshot().arm_against == "box"
+    assert stopped == []
+
+
+def test_turn_wheels_to_over_0_seconds_turns_at_once():
+    simulation, _ = simulation_in(empty_arena())
+    simulation.turn_wheels_to({0: 90, 2: -45}, 0)
+    assert simulation.snapshot().wheel_deg == pytest.approx((90, 0, -45, 0))
 
 
 def holding(prop: Prop, **things) -> tuple[Simulation, Clock]:

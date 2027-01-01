@@ -75,6 +75,41 @@ def test_open_clamp_is_clear_only_of_a_prop_lined_up_to_be_taken():
     assert clamp_touches(0, 8, OPEN_CM)
 
 
+def test_closes_on_requires_the_prop_lined_up_and_within_the_fingers():
+    ahead_cm = mecanum.ARM.jaws_cm(LOW)[1]
+    at_tips = Prop("cube", "red", 100, 100 + ahead_cm + 3, 5)
+    assert SOLID.closes_on(CENTRE, LOW, 4, at_tips)
+    # Beside the clamp, touching a finger's outside: not lined up.
+    beside = Prop("cube", "red", 104, 100 + ahead_cm + 3, 5)
+    assert not SOLID.closes_on(CENTRE, LOW, 4, beside)
+    # Past the fingertips or under a raised arm.
+    far = Prop("cube", "red", 100, 100 + ahead_cm + 10, 5)
+    assert not SOLID.closes_on(CENTRE, LOW, 4, far)
+    assert not SOLID.closes_on(CENTRE, LEVEL, 4, at_tips)
+
+
+def test_depth_grows_deeper_inside_a_box_and_measures_edge_contact():
+    # A thin bar whose edges meet a box edge-to-edge on a cross-product
+    # axis (`a0 × z`, length √(2/3) != 1), with both side normals tilted
+    # 45° from that axis so the cross-product axis is the shortest one.
+    s = math.sqrt(0.5)
+    a0 = (1 / math.sqrt(3), 1 / math.sqrt(3), 1 / math.sqrt(3))
+    u = (s, -s, 0.0)
+    v = (1 / math.sqrt(6), 1 / math.sqrt(6), -2 / math.sqrt(6))
+    a1 = tuple((p + q) * s for p, q in zip(u, v, strict=True))
+    a2 = tuple((-p + q) * s for p, q in zip(u, v, strict=True))
+    bar = _box((1.0, -1.0, 0.0), (a0, a1, a2), (2.0, 0.2, 0.2))
+    block = Thing("box", (0, 0, 0), (1, 1, 1))
+    assert _depth_cm(bar, block) == pytest.approx(0.4 * s)
+    # A ball's depth keeps growing as its centre moves deeper inside a box.
+    outer = _Ball((0, 0, 1.2), 1.0, (1.0, 1.0, 1.0))
+    inside_near = _Ball((0, 0, 0.8), 1.0, (1.0, 1.0, 1.0))
+    inside_deep = _Ball((0, 0, 0.3), 1.0, (1.0, 1.0, 1.0))
+    assert _depth_cm(outer, block) == pytest.approx(0.8)
+    assert _depth_cm(inside_near, block) == pytest.approx(1.2)
+    assert _depth_cm(inside_deep, block) == pytest.approx(1.7)
+
+
 def test_depth_of_boxes_and_balls_agrees_with_the_points_inside_them():
     """By points spread over each, for boxes and balls turned every way."""
     chance = random.Random(1)

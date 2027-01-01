@@ -178,6 +178,7 @@ def test_skipped_arm_method_is_named(got, caplog, name):
     "name",
     [
         "read_motor_angle",
+        "read_motor_speed",
         "stop_motor",
         "turn_motor_angle",
         "turn_motor_speed",

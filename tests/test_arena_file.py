@@ -197,6 +197,7 @@ def test_file_saved_with_a_byte_order_mark_loads(tmp_path):
 @pytest.mark.parametrize(
     ("text", "said"),
     [
+        ("   \n", " is empty"),
         (
             '{"width_cm": 200 "depth_cm": 150}',
             (
@@ -438,6 +439,11 @@ def test_file_not_as_described_is_said_in_a_students_terms(tmp_path, change, sai
 
 def test_every_problem_in_the_arena_is_listed(tmp_path):
     box = {"x_cm": 100, "y_cm": 100, "width_cm": 30, "depth_cm": 30, "height_cm": 10}
+    single = problem(
+        tmp_path,
+        LEAST | {"cards": [{"tag_id": 3, "x_cm": 300, "y_cm": 10, "facing_deg": 0}]},
+    )
+    assert single == ": Card 1 isn't inside the walls"
     said = problem(
         tmp_path,
         LEAST
@@ -449,6 +455,14 @@ def test_every_problem_in_the_arena_is_listed(tmp_path):
     assert said == (
         " has 2 problems:\n  - Card 1 isn't inside the walls\n  - Box 1 overlaps Box 2"
     )
+
+
+def test_file_not_in_utf8_is_refused(tmp_path):
+    path = tmp_path / "arena.json"
+    path.write_bytes(b"\xff\xfe")
+    with pytest.raises(ArenaFileError) as error:
+        load_arena(path)
+    assert str(error.value) == f"{path} isn't a text file saved as UTF-8"
 
 
 def test_file_that_cant_be_read_is_named(tmp_path):
@@ -536,8 +550,9 @@ def test_saved_file_loads_as_the_json_it_was_given(tmp_path):
     assert load_arena(path)[1] == value
 
     # Saved again, it's replaced, with nothing left beside it.
-    value["start"]["x_cm"] = 140
+    value["start"]["x_cm"] = 140.0
     save_arena(path, value, new=False)
+    assert '"x_cm": 140,' in path.read_text(encoding="utf-8")
     assert load_arena(path)[1] == value
     assert [file.name for file in tmp_path.iterdir()] == ["arena.json"]
 
