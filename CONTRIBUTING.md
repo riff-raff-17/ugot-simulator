@@ -72,7 +72,7 @@ runs them, on Linux, macOS and Windows.
   each worker needs a loopback address of its own first, which the
   tests name if it's missing: CI's `test` job, in
   [`tests.yml`](.github/workflows/tests.yml), adds them.
-- The view's browser tests, in `tests/test_view_page.py`, skip until
+- The view's browser tests, in `tests/view/`, skip until
   `uv run playwright install chromium` has downloaded a browser for
   them.
 - In a container or on a remote machine,
