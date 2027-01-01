@@ -134,10 +134,10 @@ def test_colour_recognition_reports_each_prop_seen_largest_first(got, caplog):
     assert not caplog.records
 
 
-def test_nothing_seen_is_null(got):
+def test_nothing_seen_is_null(start_simulation, connect_sdk):
+    start_simulation(arena_with())
+    got = connect_sdk()
     got.load_models([COLOUR_MODEL])
-    # Turned to face the left wall, with no prop in view.
-    got.mecanum_turn_speed_times(2, 90, 90, 2)
     [inference] = infer(got, COLOUR_MODEL).data.inference
     assert inference.data == "null"
 
@@ -358,10 +358,11 @@ def test_right_angle_corners_bar_doesnt_pull_the_offset(side):
     # As on the robot, with the bar's middle from just short of the near
     # row to past the far one (docs/robot-behaviour.md › Line following).
     start = Pose(150, 60, 0)
+    empty = Arena(300, 240, 15, (), start)
     for half_cm in range(29, 60):
         bar_y_cm = start.y_cm + mecanum.CAMERA.ahead_cm + half_cm / 2
         track = Track(((150, 45), (150, bar_y_cm), (150 + side * 40, bar_y_cm)))
-        arena = replace(default_arena(), tracks=(track,), start=start)
+        arena = replace(empty, tracks=(track,))
         answer = json.loads(
             vision.line_answer(mecanum.simulation(arena), mecanum.CAMERA)
         )
@@ -506,19 +507,38 @@ def test_apriltag_bearings_and_turn_are_signed_as_the_robots():
     assert tag["pose_ypr"][1] == pytest.approx(math.radians(-20), abs=0.01)
 
 
+def facing_turned(card: Card, turn_deg: float, ahead_cm: float = 30) -> Pose:
+    """Returns where a robot looks straight at `card` from `ahead_cm`
+    ahead of its lens, with the card's face turned `turn_deg` from facing
+    it, as the robot's prints were turned on the spot.
+    """
+    heading = math.radians(turn_deg)
+    forward_x, forward_y = -math.sin(heading), math.cos(heading)
+    back_cm = mecanum.CAMERA.ahead_cm + ahead_cm
+    face_x, face_y, _ = card.face_point(0, 0)
+    return Pose(face_x - back_cm * forward_x, face_y - back_cm * forward_y, turn_deg)
+
+
 @pytest.mark.parametrize(
-    ("things", "reported"),
+    ("things", "pose", "reported"),
     [
-        ((card_ahead(125),), True),
-        ((card_ahead(150),), False),
+        ((card_ahead(125),), POSE, True),
+        ((card_ahead(150),), POSE, False),
         # Its bottom left corner behind a 3 cm box.
-        ((card_ahead(30), Obstacle(POSE.x_cm - 2, LENS_Y_CM + 25, 3, 3, 3)), False),
+        (
+            (card_ahead(30), Obstacle(POSE.x_cm - 2, LENS_Y_CM + 25, 3, 3, 3)),
+            POSE,
+            False,
+        ),
         # All of it in the picture, near its right side, and its left.
-        ((card_ahead(30, right_cm=17),), False),
-        ((card_ahead(30, right_cm=-17),), False),
+        ((card_ahead(30, right_cm=17),), POSE, False),
+        ((card_ahead(30, right_cm=-17),), POSE, False),
         # Its right edge past the picture's.
-        ((card_ahead(30, right_cm=21),), False),
-        ((replace(card_ahead(30), facing_deg=0),), False),
+        ((card_ahead(30, right_cm=21),), POSE, False),
+        # Near enough to show large either way (`MOST_TAG_TURN_DEG`).
+        ((card_ahead(15),), facing_turned(card_ahead(15), 65, ahead_cm=15), True),
+        ((card_ahead(15),), facing_turned(card_ahead(15), 75, ahead_cm=15), False),
+        ((replace(card_ahead(30), facing_deg=0),), POSE, False),
     ],
     ids=[
         "1.25 m ahead",
@@ -527,12 +547,16 @@ def test_apriltag_bearings_and_turn_are_signed_as_the_robots():
         "near the right side",
         "near the left side",
         "cut off",
+        "turned 65°",
+        "turned 75°",
         "from behind",
     ],
 )
-def test_apriltag_is_reported_only_if_whole_large_and_inside_enough(things, reported):
+def test_apriltag_is_reported_only_if_whole_large_and_inside_enough(
+    things, pose, reported
+):
     """As the robot's: docs/robot-behaviour.md › AprilTag recognition."""
-    assert (apriltag_answer(*things) != []) == reported
+    assert (apriltag_answer(*things, pose=pose) != []) == reported
 
 
 def test_apriltag_reports_tags_largest_first(got, caplog):
@@ -570,7 +594,8 @@ def test_answers_come_as_late_as_the_robots(start_simulation, connect_sdk):
     got.set_track_recognition_line(SINGLE_TRACK)
     for model, answer_s in vision.ANSWER_S.items():
         assert took_s(lambda model=model: infer(got, model)) >= answer_s
-    got.open_camera()
+    # Not `got.open_camera`, which sleeps; `test_camera.py` checks it.
+    got.VISION.openCamera()
     assert took_s(got.read_camera_data) >= camera.PICTURE_S
 
 
@@ -620,27 +645,6 @@ def face_answers(
     )
     attributes = json.loads(vision.face_attribute_answer(simulation, mecanum.CAMERA))
     return named or [], attributes or []
-
-
-def facing_turned(card: Card, turn_deg: float, ahead_cm: float = 30) -> Pose:
-    """Returns where a robot looks straight at `card` from `ahead_cm`
-    ahead of its lens, with the card's face turned `turn_deg` from facing
-    it, as the robot's prints were turned on the spot.
-    """
-    heading = math.radians(turn_deg)
-    forward_x, forward_y = -math.sin(heading), math.cos(heading)
-    back_cm = mecanum.CAMERA.ahead_cm + ahead_cm
-    face_x, face_y, _ = card.face_point(0, 0)
-    return Pose(face_x - back_cm * forward_x, face_y - back_cm * forward_y, turn_deg)
-
-
-def test_apriltag_is_reported_turned_no_farther_than_the_robot_reported_one():
-    """`MOST_TAG_TURN_DEG`: docs/robot-behaviour.md › AprilTag
-    recognition. Near enough to show large either way.
-    """
-    card = card_ahead(15)
-    assert apriltag_answer(card, pose=facing_turned(card, 65, ahead_cm=15)) != []
-    assert apriltag_answer(card, pose=facing_turned(card, 75, ahead_cm=15)) == []
 
 
 @pytest.mark.parametrize(

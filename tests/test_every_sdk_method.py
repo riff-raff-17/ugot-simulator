@@ -8,6 +8,8 @@ import threading
 import pytest
 from ugot import ugot
 
+from ugot_simulator.audio import Audio
+
 # An argument the SDK accepts for each parameter name of `ugot.UGOT`'s
 # public methods. A new SDK method with a new name fails
 # `test_every_sdk_method_completes` until one is added here.
@@ -27,8 +29,8 @@ SDK_ARGUMENTS = {
     "data": "hi",
     "direction": 0,
     "dst_name": "b",
-    "duration": 100,
-    "duration_ms": 100,
+    "duration": 20,
+    "duration_ms": 20,
     "duty_cycle": 50,
     "effect": 0,
     "frequency": 100,
@@ -147,6 +149,31 @@ def names(warned: str, name: str) -> bool:
     return re.search(rf"(^|, | or ){name}(,|$| or )", warned) is not None
 
 
+# Shorter moves than `SDK_ARGUMENTS`'s 1-second `unit=0` default.
+METHOD_ARGUMENTS = {
+    "mecanum_move_speed_times": {"speed": 80, "unit": 1},
+    "mecanum_translate_speed_times": {"speed": 80, "unit": 1},
+    "mecanum_turn_speed_times": {"speed": 280, "unit": 2},
+}
+
+
+class FastClock:
+    """Advances on each read so audio playback answers without sleeping."""
+
+    def __init__(self) -> None:
+        self.now_s = 100.0
+
+    def __call__(self) -> float:
+        self.now_s += 5.0
+        return self.now_s
+
+
+@pytest.fixture
+def got(start_simulation, connect_sdk):
+    start_simulation(audio=Audio(FastClock()))
+    return connect_sdk()
+
+
 @pytest.mark.parametrize("name", SDK_METHODS)
 def test_every_sdk_method_completes(got, caplog, name, request):
     """Guards invariant: every-request-answered for the installed SDK,
@@ -156,7 +183,7 @@ def test_every_sdk_method_completes(got, caplog, name, request):
     # It uploads a photo to `fake_robot.PICTURE_PORT`.
     if name == "face_recognition_add_name":
         request.getfixturevalue("picture_server")
-    call(got, name)
+    call(got, name, **METHOD_ARGUMENTS.get(name, {}))
 
     for warned in skipped(caplog):
         assert names(warned, name), f"{name}'s warning names {warned}"

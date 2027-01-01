@@ -408,13 +408,15 @@ class Clock:
 
 
 @pytest.fixture
-def served(request: pytest.FixtureRequest, tmp_path):
+def served(request: pytest.FixtureRequest, tmp_path, monkeypatch):
     """Returns a view server on a free port, the simulation it serves,
     the clock that simulation is on, which the test sets, and the
     server's `WarningLog`. The server is closed after the test. It has
     no arena file, and saves a new one in `tmp_path`. The robot is a
     mecanum, or the model a test parametrizes `served` with, indirectly.
     """
+    # Shorter shutdown poll so closing servers across tests doesn't idle.
+    monkeypatch.setattr(view_server, "_CLOSE_CHECK_S", 0.005)
     clock = Clock()
     model = getattr(request, "param", mecanum.MODELS[0])
     simulation = mecanum.simulation(default_arena(), clock, model)
