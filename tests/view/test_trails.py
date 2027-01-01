@@ -45,7 +45,6 @@ _COUNT_BUFFER_BYTES = """(() => {
 })();"""
 
 
-@pytest.mark.ci_seconds(11)
 def test_trail_is_sent_to_the_graphics_card_only_as_it_grows(open_page, served):
     _, simulation, clock, _ = served
     page = open_page(init_scripts=(_COUNT_BUFFER_BYTES,))
@@ -69,7 +68,6 @@ def test_trail_is_sent_to_the_graphics_card_only_as_it_grows(open_page, served):
     assert 0 < page.evaluate("window.bufferBytes") < 100_000
 
 
-@pytest.mark.ci_seconds(8)
 def test_trail_is_cleared_when_the_simulator_restarts_whatever_its_clock_reads(
     page: Page, served
 ):
@@ -264,7 +262,6 @@ def test_trail_drawn_again_in_another_look_is_as_if_driven_in_it(js_page: Page):
     assert same and all(same.values()), same
 
 
-@pytest.mark.ci_seconds(6)
 def test_trail_keeps_up_with_the_robot_after_dropping_its_oldest_marks(js_page: Page):
     """Far enough for every trail to run out of room, more than once."""
     shape = robot_shape()
