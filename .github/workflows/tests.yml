@@ -167,7 +167,7 @@ jobs:
       # `--with-deps`: GitHub's image has the libraries it needs, and the
       # fonts that adds can take longer to download than the job may run.
       - run: uv run --locked playwright install --only-shell chromium
-      - run: uv run --locked pytest tests/test_view_page.py --part ${{ matrix.part }}/${{ strategy.job-total }} --durations=20
+      - run: uv run --locked pytest tests/view --part ${{ matrix.part }}/${{ strategy.job-total }} --durations=20
 
   # Passes once every part has: the one check the `main` ruleset requires
   # for them, however many there are. `always()`, as GitHub counts a
