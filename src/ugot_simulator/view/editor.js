@@ -617,8 +617,10 @@ export class Editor {
         this._markOverlayDirty();
       }
     });
-    canvas.addEventListener('dblclick', () => {
-      if (this.editing && this._drawing) this._endDrawing();
+    canvas.addEventListener('dblclick', (event) => {
+      if (!this.editing) return;
+      if (this._drawing) this._endDrawing();
+      else if (this._tool === 'select') this._insertTrackPointAt(this._at(event), event.altKey);
     });
     window.addEventListener('keydown', (event) => this._onKey(event));
     // On the window, so a field's own handler has put what's kept in it.
@@ -753,6 +755,8 @@ export class Editor {
       this._group,
       selected,
       selected?.point === undefined ? null : Array.isArray(item.points[selected.point]),
+      selected?.kind === 'tracks' && selected.point !== undefined
+        ? this._isOpenTrackEnd(selected.index, selected.point) : null,
       selected?.kind === 'props' ? item.shape : null,
       selected?.kind === 'cards' ? cardPicture(item) : null,
     ]);
@@ -969,12 +973,21 @@ export class Editor {
       }
     }
     if (selected.kind !== 'start') {
+      const buttons = document.createElement('div');
+      buttons.className = 'buttons';
+      if (selected.kind === 'tracks' && selected.point !== undefined
+        && this._isOpenTrackEnd(selected.index, selected.point)) {
+        const cont = document.createElement('button');
+        cont.type = 'button';
+        cont.id = 'editor-continue-track';
+        cont.textContent = 'Continue track';
+        cont.addEventListener('click', () => this._continueTrack(selected.index, selected.point));
+        buttons.append(cont);
+      }
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.textContent = selected.point === undefined ? 'Delete' : 'Delete the point';
       remove.addEventListener('click', () => this._deleteSelected());
-      const buttons = document.createElement('div');
-      buttons.className = 'buttons';
       buttons.append(remove);
       container.append(buttons);
     }
@@ -1888,7 +1901,8 @@ export class Editor {
   }
 
   // Returns what's at the arena point `p`: the topmost thing, as
-  // `selected` names it, with `edge` for a chosen box's edge or corner.
+  // `selected` names it, with `edge` for a chosen box's edge or corner,
+  // or `centre` for a chosen curve's centre.
   _hit(p) {
     const tolerance = this._cm(HIT_PX);
     const selected = this._selected;
@@ -1896,6 +1910,13 @@ export class Editor {
       const box = this._footprint('obstacles', this._item(selected));
       const edge = this._edgeAt(box, p, tolerance);
       if (edge) return { ...selected, edge };
+    }
+    if (selected?.kind === 'tracks' && selected.point !== undefined) {
+      const element = this._item(selected).points[selected.point];
+      if (!Array.isArray(element)) {
+        const [cx, cy] = element.centre;
+        if (Math.hypot(p[0] - cx, p[1] - cy) <= tolerance) return { ...selected, centre: true };
+      }
     }
     // Track points first: they're small, and sit on other things.
     for (let index = this._draft.tracks.length - 1; index >= 0; index--) {
@@ -2198,7 +2219,7 @@ export class Editor {
     };
     if (this._tool === 'select') {
       const hit = this._hit(p);
-      const groupable = hit && !hit.edge && GROUPED.includes(hit.kind)
+      const groupable = hit && !hit.edge && !hit.centre && GROUPED.includes(hit.kind)
         && (hit.point === undefined || hit.kind === 'tracks');
       if (event.shiftKey) {
         if (groupable) this._toggleChosen(hit);
@@ -2482,6 +2503,11 @@ export class Editor {
     // The draft before the drag.
     const before = JSON.parse(this._gesture?.before ?? JSON.stringify(this._draft));
     if (!Array.isArray(element)) {
+      if (hit.centre) {
+        element.centre = [this._snapGrid(p[0], free), this._snapGrid(p[1], free)];
+        this._followJoins(before, hit.index, hit.point);
+        return;
+      }
       // A curve first in a track isn't one the simulator reads.
       if (hit.point === 0) return;
       const { points, ends } = this._trackPoints(hit.index);
@@ -2798,6 +2824,64 @@ export class Editor {
     return 0;
   }
 
+  // Returns whether `point` of track `index` is the first or last point
+  // of a non-loop track, which can be drawn on from.
+  _isOpenTrackEnd(index, point) {
+    const track = this._draft.tracks[index];
+    if (!track || track.points.length < 2) return false;
+    if (point !== 0 && point !== track.points.length - 1) return false;
+    if (!Array.isArray(track.points[0])) return false;
+    const ends = trackEnds(track.points, this._rules);
+    const first = ends[0];
+    const last = ends.at(-1);
+    return Boolean(first && last) && !samePoint(first, last);
+  }
+
+  // Starts drawing on from an open end (`point` 0 or last) of track
+  // `index`, keeping the track chosen.
+  _continueTrack(index, point) {
+    if (!this._isOpenTrackEnd(index, point)) return;
+    this._setTool('track');
+    this._drawing = {
+      index,
+      atStart: point === 0,
+      curve: this._elements['editor-curve'].checked,
+    };
+    this._select({ kind: 'tracks', index });
+  }
+
+  // Inserts a point into a straight track piece at `p` (snapped to the
+  // grid if on the piece, unless `free`) and chooses it.
+  _insertTrackPointAt(p, free) {
+    const hit = this._hit(p);
+    if (hit?.kind !== 'tracks' || hit.point !== undefined) return;
+    const tolerance = this._cm(HIT_PX);
+    const grid = [this._snapGrid(p[0]), this._snapGrid(p[1])];
+    const track = this._draft.tracks[hit.index];
+    const { points, ends } = this._trackPoints(hit.index);
+    for (let element = 1; element < track.points.length; element++) {
+      if (!Array.isArray(track.points[element])) continue;
+      const a = points[ends[element - 1]];
+      const b = points[ends[element]];
+      const near = nearestOnSegment(p, a, b);
+      if (near.distance > tolerance) continue;
+      const onGrid = !free && nearestOnSegment(grid, a, b).distance < 0.01;
+      const point = onGrid ? grid : [rounded(near.point[0], 1), rounded(near.point[1], 1)];
+      if (samePoint(point, a) || samePoint(point, b)) return;
+      this._change(() => track.points.splice(element, 0, point));
+      this._select({ kind: 'tracks', index: hit.index, point: element });
+      return;
+    }
+  }
+
+  // Returns the point that the track being drawn (`drawing`) continues
+  // from.
+  _drawingEnd(drawing) {
+    if (drawing.index === null) return drawing.first;
+    const { points } = this._trackPoints(drawing.index);
+    return drawing.atStart ? points[0] : points.at(-1);
+  }
+
   _addTrackPoint(p, free) {
     const drawing = this._drawing;
     if (!drawing) {
@@ -2824,33 +2908,57 @@ export class Editor {
     }
     const track = this._draft.tracks[drawing.index];
     const { points } = this._trackPoints(drawing.index);
-    const last = points[points.length - 1];
+    const activeEnd = drawing.atStart ? points[0] : points.at(-1);
+    const otherEnd = drawing.atStart ? points.at(-1) : points[0];
     if (drawing.curve) {
-      const curve = this._curveTo(drawing.index, p, free);
+      const curve = this._curveTo(drawing.index, p, free, drawing.atStart);
       if (curve) {
-        this._change(() => track.points.push(curve));
+        if (!drawing.atStart) {
+          this._change(() => track.points.push(curve));
+          return;
+        }
+        const newStart = curveEnd(activeEnd, curve.centre, curve.turn_deg, this._rules);
+        if (!newStart) return;
+        const reversed = { centre: curve.centre, turn_deg: -curve.turn_deg };
+        const joinedEnd = curveEnd(newStart, reversed.centre, reversed.turn_deg, this._rules);
+        this._change(() => {
+          track.points.splice(0, 1, newStart, reversed);
+          if (joinedEnd && !samePoint(joinedEnd, activeEnd)) {
+            this._draft.tracks.forEach((other, index) => {
+              if (index === drawing.index) return;
+              other.points.forEach((pt, at) => {
+                if (Array.isArray(pt) && samePoint(pt, activeEnd)) {
+                  other.points[at] = [...joinedEnd];
+                }
+              });
+            });
+          }
+        });
         return;
       }
     }
-    const { point, insert } = this._snapTrackPoint(p, free, [drawing.index, track.points.length - 1]);
-    if (samePoint(point, last)) return;
-    const closes = samePoint(point, track.points[0]);
+    const endIndex = drawing.atStart ? 0 : track.points.length - 1;
+    const { point, insert } = this._snapTrackPoint(p, free, [drawing.index, endIndex]);
+    if (samePoint(point, activeEnd)) return;
+    const closes = samePoint(point, otherEnd);
     this._change(() => {
       if (insert?.track !== drawing.index) this._insert([point, insert]);
-      track.points.push(point);
+      if (drawing.atStart) track.points.unshift(point);
+      else track.points.push(point);
     });
     if (closes) this._endDrawing();
   }
 
-  // Returns a curve from the end of track `index`, going on in the
-  // direction it ends in, to near `p`: as near as its centre and turn,
-  // rounded as a file has them, allow. `null` when the track has no
-  // direction yet, or `p` is straight ahead or behind.
-  _curveTo(index, p, free) {
+  // Returns a curve from the active end of track `index` (its first
+  // point when `atStart`, else its last), going on in the direction it
+  // ends in, to near `p`: as near as its centre and turn, rounded as a
+  // file has them, allow. `null` when the track has no direction yet, or
+  // `p` is straight ahead or behind.
+  _curveTo(index, p, free, atStart = false) {
     const { points } = this._trackPoints(index);
     if (points.length < 2) return null;
-    const end = points[points.length - 1];
-    const before = points[points.length - 2];
+    const end = atStart ? points[0] : points[points.length - 1];
+    const before = atStart ? points[1] : points[points.length - 2];
     const length = Math.hypot(end[0] - before[0], end[1] - before[1]);
     const direction = [(end[0] - before[0]) / length, (end[1] - before[1]) / length];
     const target = free ? p : [this._snapGrid(p[0]), this._snapGrid(p[1])];
@@ -2888,11 +2996,35 @@ export class Editor {
       return;
     }
     const tracks = this._draft.tracks;
-    const first = tracks[drawing.index].points[0];
-    const removed = tracks[drawing.index].points.length <= 2;
+    const track = tracks[drawing.index];
+    if (drawing.atStart) {
+      const removed = track.points.length <= 2;
+      const kept = trackEnds(track.points, this._rules).at(-1);
+      this._change(() => {
+        if (removed) {
+          tracks.splice(drawing.index, 1);
+        } else if (!Array.isArray(track.points[1])) {
+          const next = curveEnd(
+            track.points[0], track.points[1].centre, track.points[1].turn_deg, this._rules,
+          );
+          if (next) track.points.splice(0, 2, next);
+          else track.points.shift();
+        } else {
+          track.points.shift();
+        }
+      });
+      if (removed && kept) {
+        this._drawing = { index: null, first: [...kept], insert: null, curve: drawing.curve };
+      } else if (removed) {
+        this._endDrawing();
+      }
+      return;
+    }
+    const first = track.points[0];
+    const removed = track.points.length <= 2;
     this._change(() => {
       if (removed) tracks.splice(drawing.index, 1);
-      else tracks[drawing.index].points.pop();
+      else track.points.pop();
     });
     if (removed) {
       this._drawing = { index: null, first: [...first], insert: null, curve: drawing.curve };
@@ -3087,12 +3219,18 @@ export class Editor {
         context.stroke();
         if (pointChosen && !Array.isArray(track.points[element])) {
           const [cx, cy] = at(...track.points[element].centre);
+          context.fillStyle = COLOURS.point;
           context.strokeStyle = COLOURS.selected;
+          context.lineWidth = 1.5;
           context.beginPath();
-          context.moveTo(cx - HANDLE_PX, cy);
-          context.lineTo(cx + HANDLE_PX, cy);
-          context.moveTo(cx, cy - HANDLE_PX);
-          context.lineTo(cx, cy + HANDLE_PX);
+          context.arc(cx, cy, HANDLE_PX + 1, 0, 2 * Math.PI);
+          context.fill();
+          context.stroke();
+          context.beginPath();
+          context.moveTo(cx - HANDLE_PX + 1, cy);
+          context.lineTo(cx + HANDLE_PX - 1, cy);
+          context.moveTo(cx, cy - HANDLE_PX + 1);
+          context.lineTo(cx, cy + HANDLE_PX - 1);
           context.stroke();
         }
       });
@@ -3258,11 +3396,9 @@ export class Editor {
       context.stroke();
     } else if (this._tool === 'track' && this._drawing) {
       const drawing = this._drawing;
-      const from = drawing.index === null
-        ? drawing.first
-        : this._trackPoints(drawing.index).points.at(-1);
+      const from = this._drawingEnd(drawing);
       const curve = drawing.curve && drawing.index !== null
-        ? this._curveTo(drawing.index, p, this._free) : null;
+        ? this._curveTo(drawing.index, p, this._free, drawing.atStart) : null;
       context.beginPath();
       context.moveTo(...at(...from));
       if (curve) {
@@ -3308,11 +3444,9 @@ export class Editor {
     }
     if (this._tool === 'track' && this._drawing) {
       const drawing = this._drawing;
-      const from = drawing.index === null
-        ? drawing.first
-        : this._trackPoints(drawing.index).points.at(-1);
+      const from = this._drawingEnd(drawing);
       const curve = drawing.curve && drawing.index !== null
-        ? this._curveTo(drawing.index, p, this._free) : null;
+        ? this._curveTo(drawing.index, p, this._free, drawing.atStart) : null;
       if (!curve) {
         const to = this._snapTrackPoint(p, this._free).point;
         const length = Math.hypot(to[0] - from[0], to[1] - from[1]);
