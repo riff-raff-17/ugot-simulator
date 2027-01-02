@@ -24,9 +24,9 @@ import {
   saveLook,
   shownName,
 } from './looks.js';
-import { forgetPaintings } from './look-drawing.js';
+import { forgetLooks, keepLooks } from './look-drawing.js';
 import { Robot } from './robot.js';
-import { TRAILS, Trail } from './trails.js';
+import { TRAILS, Trail, forgetTrailPaintings, keepTrailPaintings } from './trails.js';
 
 // The turntable's radius and height, in cm: wider than the robot's
 // outline, corner to corner.
@@ -50,6 +50,10 @@ const AUTO_TURN = 3;
 const AUTO_TURN_AFTER_S = 3;
 // How fast its wheels roll on the turntable, in degrees a second.
 const WHEEL_DEG_S = 60;
+// Frames `_stopTrying` waits before taking a tried-on choice off, so
+// crossing the gap between two tiles doesn't rebuild the kept look in
+// between.
+const STOP_TRYING_FRAMES = 2;
 
 // The rolling road the robot drives on while its trails are shown, which
 // carries its trail back from under it: from `front` to `back` along z,
@@ -150,8 +154,19 @@ class RollingRoad {
     add(ROAD.width + 1, TURNTABLE.height + height, ROAD.back - depth, ROAD.back + 0.5, 0xb4bfca)
       .position.y = (height - TURNTABLE.height) / 2;
 
-    this._trail = new Trail(ROAD.mostQuads);
-    this._trail.setLook(trailName, shape);
+    this._trail = null;
+    this._rolled = 0;
+    this.setTrail(trailName, shape, nowS, camera);
+  }
+
+  // Draws `trailName`, one of `TRAILS`, all along the road for `shape`,
+  // as it is at the page's time `nowS`, for `camera`.
+  setTrail(trailName, shape, nowS, camera) {
+    if (this._trail) {
+      this.object.remove(this._trail.object);
+      this._trail.dispose();
+    }
+    this._trail = new Trail(ROAD.mostQuads, trailName, shape);
     this.object.add(this._trail.object);
     // How far it has rolled, in cm.
     this._rolled = 0;
@@ -189,8 +204,14 @@ export class Garage {
     this.look = loadLook();
     this._shape = null;
     this._robot = null;
-    // What `_build` last built, as JSON.
-    this._built = null;
+    // What `_build` last built for the robot and the road, as JSON.
+    this._builtRobot = null;
+    this._builtRoad = null;
+    // Whether `_build` is waiting for the next `render` (set by pointer
+    // events so same-frame leave + enter build once).
+    this._robotDirty = false;
+    // A deferred `_stopTrying`, as `{ part, value, frames }`, or `null`.
+    this._pendingStop = null;
     // The rolling road under it, or `null` while its trails aren't shown.
     this._road = null;
     this._lastFrameS = null;
@@ -273,6 +294,8 @@ export class Garage {
     this.open = true;
     this._shape = shape;
     this._lastFrameS = null;
+    this._pendingStop = null;
+    this._robotDirty = false;
     this._camera.position.set(...CAMERA_START);
     this._controls.target.set(...CAMERA_LOOK);
     this._controls.autoRotate = true;
@@ -282,6 +305,8 @@ export class Garage {
     this._showLook();
     this._elements.garage.hidden = false;
     this._elements['garage-vignette'].hidden = false;
+    keepLooks();
+    keepTrailPaintings();
     this._build();
     this._aimCamera();
   }
@@ -318,6 +343,8 @@ export class Garage {
   stop() {
     if (!this.open) return;
     this.open = false;
+    this._pendingStop = null;
+    this._robotDirty = false;
     this._tryingOn = null;
     this._elements['garage-trying'].hidden = true;
     this._elements.garage.hidden = true;
@@ -326,7 +353,8 @@ export class Garage {
     this._view.setControlsOn(true);
     this._dropRobot();
     // Those it tried on. The arena's robot, built next, paints its own.
-    forgetPaintings();
+    forgetLooks();
+    forgetTrailPaintings();
     this._onStop();
   }
 
@@ -334,6 +362,11 @@ export class Garage {
   render(nowS) {
     const frameS = this._lastFrameS === null ? 0 : nowS - this._lastFrameS;
     this._lastFrameS = nowS;
+    if (this._pendingStop) {
+      this._pendingStop.frames -= 1;
+      if (this._pendingStop.frames <= 0) this._clearPendingStop();
+    }
+    if (this._robotDirty) this._build();
     this._view.fit();
     const canvas = this._view.canvas;
     const aspect = canvas.clientWidth / canvas.clientHeight;
@@ -474,28 +507,51 @@ export class Garage {
   }
 
   // Builds the robot in `_shownLook`, or a plain `Robot` if that fails,
-  // and its trail on a rolling road while its trails are shown. Does
-  // nothing where they're there already, as when what it's trying on is
-  // kept.
+  // and its trail on a rolling road while its trails are shown. Each is
+  // rebuilt only when what it shows has changed, so hovering trails leaves
+  // the robot alone and keeping what's tried on rebuilds neither.
   _build() {
-    const built = JSON.stringify([this._shape.model, this._shownLook(), this._part === 'trail']);
-    if (this._robot && this._built === built) return;
-    this._dropRobot();
-    this._built = built;
-    try {
-      this._robot = dressedRobot(this._shape, this._shownLook());
-    } catch (error) {
-      console.warn('The robot\'s look could not be built, so it is drawn without one.', error);
-      this._robot = new Robot(this._shape);
+    this._robotDirty = false;
+    const look = this._shownLook();
+    const { trail, ...robotLook } = look;
+    const builtRobot = JSON.stringify([this._shape.model, robotLook]);
+    if (!this._robot || this._builtRobot !== builtRobot) {
+      if (this._robot) {
+        this._scene.remove(this._robot.object);
+        this._robot.dispose();
+      }
+      this._builtRobot = builtRobot;
+      try {
+        this._robot = dressedRobot(this._shape, look);
+      } catch (error) {
+        console.warn('The robot\'s look could not be built, so it is drawn without one.', error);
+        this._robot = new Robot(this._shape);
+      }
+      this._scene.add(this._robot.object);
     }
-    this._scene.add(this._robot.object);
-    if (this._part !== 'trail') return;
+    const builtRoad = this._part === 'trail' ? JSON.stringify([this._shape.model, trail]) : null;
+    if (this._builtRoad === builtRoad) return;
+    this._builtRoad = builtRoad;
+    if (!builtRoad) {
+      if (this._road) {
+        this._scene.remove(this._road.object);
+        this._road.dispose();
+        this._road = null;
+      }
+      return;
+    }
     const nowS = this._lastFrameS ?? performance.now() / 1000;
-    this._road = new RollingRoad(this._shape, this._shownLook().trail, nowS, this._camera);
-    this._scene.add(this._road.object);
+    if (this._road) {
+      this._road.setTrail(trail, this._shape, nowS, this._camera);
+    } else {
+      this._road = new RollingRoad(this._shape, trail, nowS, this._camera);
+      this._scene.add(this._road.object);
+    }
   }
 
   _dropRobot() {
+    this._builtRobot = null;
+    this._builtRoad = null;
     if (this._road) {
       this._scene.remove(this._road.object);
       this._road.dispose();
@@ -511,6 +567,7 @@ export class Garage {
   // stops trying anything on.
   _setLook(look) {
     this.look = look;
+    this._pendingStop = null;
     this._tryingOn = null;
     this._elements['garage-trying'].hidden = true;
     saveLook(look);
@@ -522,6 +579,7 @@ export class Garage {
   // over the view; or, when the look has it already, takes off whatever
   // the robot was trying on.
   _tryOn(part, value) {
+    this._pendingStop = null;
     const trying = this.look[part] === value ? null : { part, value };
     if (trying?.part === this._tryingOn?.part && trying?.value === this._tryingOn?.value) return;
     this._tryingOn = trying;
@@ -532,15 +590,25 @@ export class Garage {
       const what = value === 'none' ? `no ${noun}` : `${choices[value]} ${noun}`;
       note.textContent = `Trying on ${what} · click to keep it`;
     }
-    this._build();
+    this._robotDirty = true;
   }
 
-  // Takes `value` for `part` off the robot, if it's trying it on.
+  // Schedules taking `value` for `part` off the robot, if it's trying it
+  // on. Cancelled if `_tryOn` runs before `STOP_TRYING_FRAMES` frames pass.
   _stopTrying(part, value) {
     if (this._tryingOn?.part !== part || this._tryingOn.value !== value) return;
+    this._pendingStop = { part, value, frames: STOP_TRYING_FRAMES };
+  }
+
+  _clearPendingStop() {
+    const pending = this._pendingStop;
+    this._pendingStop = null;
+    if (!pending || this._tryingOn?.part !== pending.part || this._tryingOn.value !== pending.value) {
+      return;
+    }
     this._tryingOn = null;
     this._elements['garage-trying'].hidden = true;
-    this._build();
+    this._robotDirty = true;
   }
 
   // Makes a picture for each choice of each of `PARTS`, in
@@ -636,6 +704,7 @@ export class Garage {
     elements['garage-done'].addEventListener('click', () => this.stop());
     for (const tab of elements['garage-parts'].querySelectorAll('[data-part]')) {
       tab.addEventListener('click', () => {
+        if (this._pendingStop) this._clearPendingStop();
         const before = this._part;
         this._part = tab.dataset.part;
         this._showPart();

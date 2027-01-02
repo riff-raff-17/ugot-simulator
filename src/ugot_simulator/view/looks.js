@@ -11,7 +11,9 @@ import {
   STAND_OFF,
   TEXT_PX_PER_CM,
   canvasColour,
+  keepBuilt,
   keepPaintings,
+  keptTexture,
   luminance,
   mesh,
   mixed,
@@ -243,25 +245,65 @@ export function dressedRobot(shape, look) {
   const robot = new Robot(shape, colours);
   try {
     const all = { ...COLOURS, ...colours };
-    const materials = Object.fromEntries(
+    const makeMaterials = () => Object.fromEntries(
       Object.entries(all).map(([name, color]) => [name, partMaterial(name, color)]),
     );
-    const parts = { robot, shape, look, colours: all, materials };
-    // All that a choice's paintings depend on, but for the number, which
-    // `stripes` alone shows.
+    const parts = { robot, shape, look, colours: all, materials: null };
+    const limited = look.scheme === 'custom';
+    // All that a choice's paintings and built parts depend on, but for
+    // the number, which `stripes` alone shows.
     const shows = JSON.stringify([shape, all]);
     if (look.rim !== 'classic') {
-      keepPaintings(`rim ${look.rim}`, shows, () => robot.wheelFaces.forEach((face, i) => {
-        face.group.visible = false;
-        RIM_BUILDERS[look.rim](parts, robot.wheels[i], face);
-      }));
+      const cached = keepBuilt(`rim ${look.rim}`, shows, () => {
+        // Fresh per part so cached rims and toppers never share a material.
+        const rimParts = { ...parts, materials: makeMaterials() };
+        const before = robot.wheels.map((wheel) => wheel.children.length);
+        const beforeSpinners = robot.spinners.length;
+        robot.wheelFaces.forEach((face, i) => {
+          face.group.visible = false;
+          RIM_BUILDERS[look.rim](rimParts, robot.wheels[i], face);
+        });
+        return {
+          groups: robot.wheels.map((wheel, i) => wheel.children.slice(before[i])),
+          spinners: robot.spinners.slice(beforeSpinners),
+        };
+      }, { limited });
+      if (cached) {
+        robot.wheelFaces.forEach((face, i) => {
+          face.group.visible = false;
+          for (const object of cached.groups[i]) robot.wheels[i].add(object);
+        });
+        robot.spinners.push(...cached.spinners);
+      }
     }
     if (look.decal !== 'none') {
       const number = look.decal === 'stripes' ? look.number : '';
-      keepPaintings(`decal ${look.decal}`, shows + number, () => DECAL_BUILDERS[look.decal](parts));
+      const decalParts = { ...parts, materials: makeMaterials() };
+      keepPaintings(
+        `decal ${look.decal}`,
+        shows + number,
+        () => DECAL_BUILDERS[look.decal](decalParts),
+        { limited },
+      );
     }
     if (look.topper !== 'none') {
-      keepPaintings(`topper ${look.topper}`, shows, () => TOPPER_BUILDERS[look.topper](parts));
+      const cached = keepBuilt(`topper ${look.topper}`, shows, () => {
+        const topperParts = { ...parts, materials: makeMaterials() };
+        const before = robot.object.children.length;
+        const beforeSpinners = robot.spinners.length;
+        TOPPER_BUILDERS[look.topper](topperParts);
+        parts.nameBoard = topperParts.nameBoard;
+        return {
+          groups: [robot.object.children.slice(before)],
+          spinners: robot.spinners.slice(beforeSpinners),
+          nameBoard: topperParts.nameBoard,
+        };
+      }, { limited });
+      if (cached) {
+        for (const object of cached.groups[0]) robot.object.add(object);
+        robot.spinners.push(...cached.spinners);
+        parts.nameBoard = cached.nameBoard;
+      }
     }
     const name = shownName(look);
     if (name && look.nameOnRobot) writeName(parts, name);
@@ -316,18 +358,27 @@ function writeName(parts, name) {
   const board = parts.nameBoard ?? {
     y: place.y, z: place.z, width: place.width, depth: place.length, colour: colours[place.on],
   };
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(board.width * TEXT_PX_PER_CM);
-  canvas.height = Math.round(board.depth * TEXT_PX_PER_CM);
-  const context = canvas.getContext('2d');
-  context.fillStyle = contrasting(board.colour);
-  context.textAlign = 'center';
-  context.textBaseline = 'middle';
-  fitText(context, name, canvas.width, canvas.height, 700);
-  context.fillText(name, canvas.width / 2, canvas.height / 2);
+  const ink = contrasting(board.colour);
+  const material = keepPaintings(
+    'name',
+    JSON.stringify([name, board.width, board.depth, ink]),
+    () => textMaterial(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(board.width * TEXT_PX_PER_CM);
+      canvas.height = Math.round(board.depth * TEXT_PX_PER_CM);
+      const context = canvas.getContext('2d');
+      context.fillStyle = ink;
+      context.textAlign = 'center';
+      context.textBaseline = 'middle';
+      fitText(context, name, canvas.width, canvas.height, 700);
+      context.fillText(name, canvas.width / 2, canvas.height / 2);
+      return canvas;
+    }),
+    { limited: true },
+  );
   robot.object.add(flatUp(
     new THREE.PlaneGeometry(board.width, board.depth),
-    textMaterial(canvas),
+    material,
     0, board.y + STAND_OFF, board.z,
   ));
 }
@@ -351,29 +402,33 @@ function fitText(context, text, width, height, weight) {
 // clear of the robot. A label that can't be sized hides rather than stop
 // the view drawing.
 function nameTag(name, shape, robotHeight) {
-  const height = TAG_PX;
-  const measure = document.createElement('canvas').getContext('2d');
-  const font = `600 ${Math.round(height * 0.6)}px system-ui, sans-serif`;
-  measure.font = font;
-  const width = Math.ceil(measure.measureText(name).width + height * 0.8);
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext('2d');
-  context.fillStyle = 'rgba(255, 255, 255, 0.9)';
-  context.strokeStyle = '#1f2933';
-  context.lineWidth = 3;
-  context.beginPath();
-  context.roundRect(2, 2, width - 4, height - 4, 12);
-  context.fill();
-  context.stroke();
-  context.fillStyle = '#1f2933';
-  context.font = font;
-  context.textAlign = 'center';
-  context.textBaseline = 'middle';
-  context.fillText(name, width / 2, height / 2);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
+  const texture = keepPaintings('nameTag', name, () => keptTexture(() => {
+    const height = TAG_PX;
+    const measure = document.createElement('canvas').getContext('2d');
+    const font = `600 ${Math.round(height * 0.6)}px system-ui, sans-serif`;
+    measure.font = font;
+    const width = Math.ceil(measure.measureText(name).width + height * 0.8);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d');
+    context.fillStyle = 'rgba(255, 255, 255, 0.9)';
+    context.strokeStyle = '#1f2933';
+    context.lineWidth = 3;
+    context.beginPath();
+    context.roundRect(2, 2, width - 4, height - 4, 12);
+    context.fill();
+    context.stroke();
+    context.fillStyle = '#1f2933';
+    context.font = font;
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    context.fillText(name, width / 2, height / 2);
+    const made = new THREE.CanvasTexture(canvas);
+    made.colorSpace = THREE.SRGBColorSpace;
+    return made;
+  }), { limited: true });
+  const { width, height } = texture.image;
   const tag = new THREE.Sprite(
     new THREE.SpriteMaterial({ map: texture, sizeAttenuation: false, depthTest: false }),
   );

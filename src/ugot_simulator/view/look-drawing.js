@@ -2,7 +2,7 @@
 // mixing colours and painting on canvases.
 
 import * as THREE from 'three';
-import { share, unshare } from './robot.js';
+import { isShared, share, unshare } from './robot.js';
 
 // Sides on a look's larger round parts.
 export const SEGMENTS = 32;
@@ -152,61 +152,201 @@ export function paintedCanvas(size, paint, pxPerUnit = TEXT_PX_PER_CM) {
   return canvas;
 }
 
-// The most `keepPaintings` keeps of a choice's paintings: those in the
-// look's colours, and those in the colours it's trying on.
-const MOST_KEPT = 2;
-// What `keepPaintings` keeps, by choice: each `{ shows, textures }`, the
-// last used last.
+// The most `keepPaintings` or `keepBuilt` keeps for a limited choice,
+// such as a custom colour or a name: the kept one and the one being
+// tried or picked.
+const MOST_LIMITED = 2;
+// The most texture pixels kept across all preset choices while the garage
+// is open: enough for every tab's choices in the kept colours plus the
+// equipped parts across all preset schemes, without growing without bound.
+const MOST_PIXELS = 20_000_000;
+// Whether `keepPaintings` and `keepBuilt` keep what they build
+// (`keepLooks` until `forgetLooks`).
+let keeping = false;
+// Kept entries, by `${choice}\0${shows}`, least recently used first:
+// each `{ choice, limited, resources, pixels, textures?, built? }`.
 const kept = new Map();
-// The one of those being built with, and how many of its textures have
-// been used so far; or `null` outside `keepPaintings`.
+let keptPixels = 0;
+// The entry `keepPaintings` is building with, and how many of its
+// textures have been used so far; or `null` outside `keepPaintings`.
 let using = null;
 
-// Calls `build`, with the paintings it makes kept, so that the next call
-// for the same `choice` and `shows` paints none and sends none to the
-// graphics card, which makes the garage stutter on Windows. `shows` is all
-// that the choice's paintings depend on, as a string; `build` must make
-// the same ones in the same order each time.
-export function keepPaintings(choice, shows, build) {
-  if (!kept.has(choice)) kept.set(choice, []);
-  const all = kept.get(choice);
-  const at = all.findIndex((one) => one.shows === shows);
-  const [paintings] = at < 0 ? [{ shows, textures: [] }] : all.splice(at, 1);
-  all.push(paintings);
-  if (all.length > MOST_KEPT) free(all.shift());
-  using = { textures: paintings.textures, count: 0 };
+// Keeps paintings and built parts made by `keepPaintings` and `keepBuilt`
+// until `forgetLooks`, so trying choices on builds and sends none again.
+export function keepLooks() {
+  keeping = true;
+}
+
+// Stops keeping paintings and built parts, and frees all kept since
+// `keepLooks`. A robot still showing any goes on doing so, and frees
+// them itself (`Robot.dispose`).
+export function forgetLooks() {
+  keeping = false;
+  for (const entry of kept.values()) free(entry);
+  kept.clear();
+  keptPixels = 0;
+}
+
+function texturePixels(texture) {
+  const { image } = texture;
+  return image ? (image.width ?? 0) * (image.height ?? 0) : 0;
+}
+
+function touch(key, entry) {
+  kept.delete(key);
+  kept.set(key, entry);
+}
+
+function evict(key) {
+  const entry = kept.get(key);
+  if (!entry) return;
+  kept.delete(key);
+  keptPixels -= entry.pixels;
+  free(entry);
+}
+
+function trim(choice, limited, keepKey) {
+  if (limited) {
+    const matching = [];
+    for (const [key, entry] of kept) {
+      if (entry.choice === choice && entry.limited) matching.push(key);
+    }
+    while (matching.length > MOST_LIMITED) {
+      const oldest = matching.shift();
+      if (oldest !== keepKey) evict(oldest);
+    }
+  }
+  for (const key of kept.keys()) {
+    if (keptPixels <= MOST_PIXELS) break;
+    if (key !== keepKey) evict(key);
+  }
+}
+
+function free({ resources }) {
+  for (const resource of resources) {
+    unshare(resource);
+    // three.js sends it again if a robot still shows it.
+    resource.dispose();
+  }
+}
+
+// Calls `build`, keeping the textures `paintedTexture` or `keptTexture`
+// makes while `keepLooks` is active, so the next call for the same
+// `choice` and `shows` paints and sends none to the graphics card.
+// `shows` is all that the choice's paintings depend on, as a string;
+// `build` must make the same textures in the same order each time. Set
+// `limited` for choices with unbounded values (custom colours, names).
+export function keepPaintings(choice, shows, build, { limited = false } = {}) {
+  if (!keeping) return build();
+  const key = `${choice}\0${shows}`;
+  const existing = kept.get(key);
+  if (existing) {
+    touch(key, existing);
+    using = { textures: existing.textures, count: 0 };
+    try {
+      return build();
+    } finally {
+      using = null;
+    }
+  }
+  const textures = [];
+  using = { textures, count: 0 };
+  let result;
   try {
-    build();
+    result = build();
+  } catch (error) {
+    for (const texture of textures) {
+      unshare(texture);
+      texture.dispose();
+    }
+    throw error;
   } finally {
     using = null;
   }
+  const resources = new Set(textures);
+  let pixels = 0;
+  for (const texture of resources) pixels += texturePixels(texture);
+  kept.set(key, { choice, limited, resources, pixels, textures });
+  keptPixels += pixels;
+  trim(choice, limited, key);
+  return result;
 }
 
-// Frees all that `keepPaintings` keeps. A robot still showing some goes on
-// doing so, and frees them itself (`Robot.dispose`).
-export function forgetPaintings() {
-  for (const all of kept.values()) all.forEach(free);
-  kept.clear();
+function cloneTree(object, copies) {
+  const made = object.clone(false);
+  copies.set(object, made);
+  for (const child of object.children) made.add(cloneTree(child, copies));
+  return made;
 }
 
-function free({ textures }) {
-  for (const texture of textures) {
-    unshare(texture);
-    // three.js sends it again if a robot still shows it.
-    texture.dispose();
+function cloneBuilt({ groups, spinners, nameBoard }) {
+  const copies = new Map();
+  return {
+    groups: groups.map((list) => list.map((object) => cloneTree(object, copies))),
+    spinners: spinners.map((spinner) => ({ ...spinner, object: copies.get(spinner.object) })),
+    nameBoard,
+  };
+}
+
+// Reuses a part's built scene groups, geometries, materials, textures,
+// `spinners` and `nameBoard` while `keepLooks` is active. On a hit,
+// returns a cloned `{ groups, spinners, nameBoard }` without calling
+// `build`; on a miss (or outside `keepLooks`), calls `build()`, which
+// returns `{ groups, spinners, nameBoard }` already attached to the
+// robot, caches a pristine clone, and returns `null`.
+export function keepBuilt(choice, shows, build, { limited = false } = {}) {
+  if (!keeping) {
+    build();
+    return null;
   }
+  const key = `${choice}\0${shows}`;
+  const existing = kept.get(key);
+  if (existing) {
+    touch(key, existing);
+    return cloneBuilt(existing.built);
+  }
+  const built = build();
+  const resources = new Set();
+  for (const list of built.groups) {
+    for (const root of list) {
+      root.traverse((object) => {
+        if (object.isMesh && !isShared(object.geometry)) resources.add(object.geometry);
+        if (!object.isMesh && !object.isSprite) return;
+        for (const material of [object.material].flat()) {
+          if (!isShared(material)) resources.add(material);
+          if (material.map && !isShared(material.map)) resources.add(material.map);
+        }
+      });
+    }
+  }
+  let pixels = 0;
+  for (const resource of resources) {
+    share(resource);
+    if (resource.isTexture) pixels += texturePixels(resource);
+  }
+  kept.set(key, { choice, limited, resources, pixels, built: cloneBuilt(built) });
+  keptPixels += pixels;
+  trim(choice, limited, key);
+  return null;
+}
+
+// Returns the texture `makeTexture()` makes, or the kept one inside
+// `keepPaintings`.
+export function keptTexture(makeTexture) {
+  if (!using) return makeTexture();
+  let texture = using.textures[using.count];
+  if (!texture) {
+    texture = share(makeTexture());
+    using.textures[using.count] = texture;
+  }
+  using.count += 1;
+  return texture;
 }
 
 // Returns a texture showing what `paint(context)` paints, as
 // `paintedCanvas` takes its arguments: in `keepPaintings`, the one kept.
 function paintedTexture(size, paint, pxPerUnit) {
-  const texture = using?.textures[using.count]
-    ?? canvasTexture(paintedCanvas(size, paint, pxPerUnit));
-  if (using) {
-    using.textures[using.count] = share(texture);
-    using.count += 1;
-  }
-  return texture;
+  return keptTexture(() => canvasTexture(paintedCanvas(size, paint, pxPerUnit)));
 }
 
 function canvasTexture(canvas) {
@@ -229,9 +369,10 @@ export function paintedInk(size, paint) {
   return inkMaterial(paintedTexture(size, paint));
 }
 
-// A see-through material showing `canvas`.
-export function textMaterial(canvas) {
-  return inkMaterial(canvasTexture(canvas));
+// A see-through material showing the canvas `makeCanvas()` returns: in
+// `keepPaintings`, the texture kept.
+export function textMaterial(makeCanvas) {
+  return inkMaterial(keptTexture(() => canvasTexture(makeCanvas())));
 }
 
 // A see-through material showing `texture`. It writes no depth, so that
