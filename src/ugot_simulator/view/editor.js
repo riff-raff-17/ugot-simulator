@@ -498,6 +498,9 @@ export class Editor {
     // A new star's size, in cm: the last chosen one's, or `undefined` for
     // the default.
     this._starCm = undefined;
+    // What a new card shows: the picture keys (`CARD_PICTURE_KEYS`) of
+    // the last chosen card, or `null` for an AprilTag.
+    this._cardTemplate = null;
     // The newest answer from `/arena/check`, with the draft it's about.
     this._answer = null;
     this._checking = false;
@@ -735,13 +738,18 @@ export class Editor {
     const selected = this._selected;
     const item = selected ? this._item(selected) : null;
     this._showMiddle();
-    // The next prop or star is as the last one chosen is now, changed or
-    // undone.
+    // The next prop, star or card is as the last one chosen is now,
+    // changed or undone.
     if (selected?.kind === 'props') {
       this._elements['editor-prop-shape'].value = item.shape;
       this._elements['editor-prop-colour'].value = item.colour;
     } else if (selected?.kind === 'stars') {
       this._starCm = item.size_cm;
+    } else if (selected?.kind === 'cards') {
+      this._cardTemplate = {};
+      for (const key of CARD_PICTURE_KEYS) {
+        if (key in item) this._cardTemplate[key] = copy(item[key]);
+      }
     }
     const layout = JSON.stringify([
       this._group,
@@ -773,6 +781,7 @@ export class Editor {
     container.replaceChildren();
     if (this._group.length) {
       title.textContent = `${this._group.length} things chosen`;
+      this._buildGroupFields(container);
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.textContent = 'Delete';
@@ -981,6 +990,121 @@ export class Editor {
       remove.addEventListener('click', () => this._deleteSelected());
       buttons.append(remove);
       container.append(buttons);
+    }
+  }
+
+  // Builds shared editable fields for `_group` when every chosen thing
+  // is of the same kind. Requires `_selectedUpdates` emptied first.
+  _buildGroupFields(container) {
+    const kinds = new Set(this._group.map((thing) => thing.kind));
+    if (kinds.size !== 1) return;
+    const [kind] = kinds;
+    const items = () => this._group.map((thing) => this._item(thing));
+    const field = (label, input) => {
+      const wrapper = document.createElement('label');
+      wrapper.className = 'field';
+      wrapper.append(label, input);
+      return wrapper;
+    };
+    const shown = (element, read) => {
+      const update = () => this._showInField(element, read());
+      update();
+      this._selectedUpdates.push(update);
+    };
+    const groupNumber = (label, key, range, { optional = false, placeholder = () => '' } = {}) => {
+      const input = document.createElement('input');
+      input.type = 'number';
+      input.step = 'any';
+      [input.min, input.max] = range;
+      const update = () => {
+        const values = items().map((it) => it[key]);
+        const same = values.every((value) => value === values[0]);
+        input.placeholder = same ? String(placeholder()) : 'Mixed';
+        this._showInField(input, same ? (values[0] ?? '') : '');
+      };
+      update();
+      this._selectedUpdates.push(update);
+      input.addEventListener('change', () => {
+        if (input.value === '') {
+          if (optional) {
+            this._change(() => {
+              for (const it of items()) delete it[key];
+            });
+          }
+          update();
+          return;
+        }
+        const value = typedNumber(input);
+        if (value !== null) {
+          this._change(() => {
+            for (const it of items()) it[key] = value;
+          });
+        }
+        update();
+      });
+      container.append(field(label, input));
+    };
+    const groupChoice = (
+      label, key, options, parse = (value) => value, fallback = undefined,
+      listed = (value) => value, apply = null,
+    ) => {
+      const select = document.createElement('select');
+      const mixed = new Option('Mixed', '', false, false);
+      mixed.disabled = true;
+      mixed.hidden = true;
+      select.append(mixed);
+      for (const [value, text] of options) select.append(new Option(text, value));
+      shown(select, () => {
+        const values = items().map((it) => String(listed(it[key] ?? fallback)));
+        return values.every((v) => v === values[0]) ? values[0] : '';
+      });
+      select.addEventListener('change', () => {
+        if (select.value === '') return;
+        const parsed = parse(select.value);
+        this._change(() => {
+          if (apply) {
+            this._group.forEach((thing) => apply(thing, parsed));
+          } else {
+            for (const it of items()) it[key] = parsed;
+          }
+        });
+      });
+      container.append(field(label, select));
+    };
+    const { defaults } = this._rules;
+    const size = [LEAST_CM, Math.max(this._draft.width_cm, this._draft.depth_cm)];
+    if (kind === 'obstacles') {
+      groupNumber('Height, cm', 'height_cm', [LEAST_CM, this._rules.max_height_cm]);
+    } else if (kind === 'props') {
+      groupChoice('Shape', 'shape', this._rules.prop_shapes.map((shape) => [shape, shape]));
+      groupChoice('Colour', 'colour', this._rules.prop_colours.map((colour) => [colour, colour]));
+      groupNumber('Size, cm', 'size_cm', size, {
+        optional: true,
+        placeholder: () => {
+          const shapes = items().map((it) => it.shape);
+          if (!shapes.every((s) => s === shapes[0])) return '';
+          return shapes[0] === 'cube' ? defaults.cube_cm : defaults.ball_cm;
+        },
+      });
+    } else if (kind === 'stars') {
+      groupNumber('Size, cm', 'size_cm', [LEAST_CM, this._rules.max_star_cm], {
+        optional: true,
+        placeholder: () => defaults.star_cm,
+      });
+    } else if (kind === 'cards') {
+      groupChoice(
+        'Facing', 'facing_deg', FACINGS, Number, undefined,
+        (deg) => ((deg % 360) + 360) % 360,
+        (thing, deg) => {
+          const card = this._item(thing);
+          const was = this._footprint('cards', card);
+          const against = [0, 1].map((axis) => this._against(axis, was, thing));
+          card.facing_deg = deg;
+          const now = this._footprint('cards', card);
+          if (against[0]) card.x_cm = middleAgainst(against[0].edge, against[0].side, now.w);
+          if (against[1]) card.y_cm = middleAgainst(against[1].edge, against[1].side, now.d);
+        },
+      );
     }
   }
 
@@ -1534,43 +1658,51 @@ export class Editor {
       ?? null;
   }
 
-  // Turns the chosen box, card, or the start a quarter turn left, or
-  // right when `right`. A box or card turns about its middle, and one
-  // that stood against a wall or a thing then moves to stand against it
-  // again.
-  _turnSelected(right) {
-    const selected = this._selected;
-    if (selected?.kind === 'obstacles') {
-      // Mid-resize keeps `original`'s sides; don't swap them underfoot.
-      if (this._gesture?.hit?.edge) return;
-      const box = this._item(selected);
+  // Turns `thing` (a box, card or the start) a quarter turn left, or
+  // right when `right`, without making a change of its own. A box or
+  // card turns about its middle, and one that stood against a wall or a
+  // thing then moves to stand against it again.
+  _turnThing(thing, right) {
+    if (thing.kind === 'obstacles') {
+      const box = this._item(thing);
       if (box.width_cm === box.depth_cm) return;
-      this._change(() => {
-        const was = this._footprint('obstacles', box);
-        const against = [0, 1].map((axis) => this._against(axis, was, selected));
-        [box.width_cm, box.depth_cm] = [box.depth_cm, box.width_cm];
-        const now = this._footprint('obstacles', box);
-        if (against[0]) box.x_cm = middleAgainst(against[0].edge, against[0].side, now.w);
-        if (against[1]) box.y_cm = middleAgainst(against[1].edge, against[1].side, now.d);
-      });
-    } else if (selected?.kind === 'cards') {
-      this._change(() => {
-        const card = this._item(selected);
-        const was = this._footprint('cards', card);
-        const against = [0, 1].map((axis) => this._against(axis, was, selected));
-        card.facing_deg = (((card.facing_deg + (right ? -90 : 90)) % 360) + 360) % 360;
-        const box = this._footprint('cards', card);
-        if (against[0]) card.x_cm = middleAgainst(against[0].edge, against[0].side, box.w);
-        if (against[1]) card.y_cm = middleAgainst(against[1].edge, against[1].side, box.d);
-      });
-    } else if (selected?.kind === 'start') {
-      this._change(() => {
-        const start = this._draft.start;
-        const heading = (((start.heading_deg ?? 0) + (right ? -90 : 90)) % 360 + 360) % 360;
-        if (heading === 0) delete start.heading_deg;
-        else start.heading_deg = heading;
-      });
+      const was = this._footprint('obstacles', box);
+      const against = [0, 1].map((axis) => this._against(axis, was, thing));
+      [box.width_cm, box.depth_cm] = [box.depth_cm, box.width_cm];
+      const now = this._footprint('obstacles', box);
+      if (against[0]) box.x_cm = middleAgainst(against[0].edge, against[0].side, now.w);
+      if (against[1]) box.y_cm = middleAgainst(against[1].edge, against[1].side, now.d);
+    } else if (thing.kind === 'cards') {
+      const card = this._item(thing);
+      const was = this._footprint('cards', card);
+      const against = [0, 1].map((axis) => this._against(axis, was, thing));
+      card.facing_deg = (((card.facing_deg + (right ? -90 : 90)) % 360) + 360) % 360;
+      const box = this._footprint('cards', card);
+      if (against[0]) card.x_cm = middleAgainst(against[0].edge, against[0].side, box.w);
+      if (against[1]) card.y_cm = middleAgainst(against[1].edge, against[1].side, box.d);
+    } else if (thing.kind === 'start') {
+      const start = this._draft.start;
+      const heading = (((start.heading_deg ?? 0) + (right ? -90 : 90)) % 360 + 360) % 360;
+      if (heading === 0) delete start.heading_deg;
+      else start.heading_deg = heading;
     }
+  }
+
+  // Turns what's chosen (a box, card, the start, or all turnable things
+  // in a group) a quarter turn left, or right when `right`.
+  _turnSelected(right) {
+    if (this._group.length) {
+      if (this._gesture?.group) return;
+      this._change(() => {
+        for (const thing of this._group) this._turnThing(thing, right);
+      });
+      return;
+    }
+    const selected = this._selected;
+    if (!selected) return;
+    // Mid-resize keeps `original`'s sides; don't swap them underfoot.
+    if (selected.kind === 'obstacles' && this._gesture?.hit?.edge) return;
+    this._change(() => this._turnThing(selected, right));
   }
 
   // --- Checking and saving ---
@@ -2659,7 +2791,10 @@ export class Editor {
     // The nearest wall, and the way a card against it faces: away.
     const walls = [[p[0], 270], [width - p[0], 90], [p[1], 0], [depth - p[1], 180]];
     const [distance, facing] = walls.reduce((a, b) => (b[0] < a[0] ? b : a));
-    const card = { tag_id: this._nextTagId(), facing_deg: facing };
+    const card = this._cardTemplate
+      ? { ...copy(this._cardTemplate), facing_deg: facing }
+      : { tag_id: this._nextTagId(), facing_deg: facing };
+    if ('tag_id' in card) card.tag_id = this._nextTagId();
     const box = this._footprint('cards', card);
     if (distance <= CARD_TO_WALL_CM && !free) {
       const half = facing === 270 || facing === 90 ? box.w / 2 : box.d / 2;
