@@ -2292,3 +2292,146 @@ def test_placement_previews_draw_for_box_prop_star_and_card(page: Page, served):
     free = next(d for d in previews() if d["kind"] == "rect")
     page.keyboard.up("Alt")
     assert (free["x"] + free["w"] / 2) > (snapped["x"] + snapped["w"] / 2) + 5
+
+
+def test_curve_centre_is_draggable_and_joined_tracks_follow(
+    page: Page, served, tmp_path
+):
+    _, simulation, *_ = served
+    # Track 1 joins the curve's end; Track 2 (drawn last, so picked first
+    # at the join) goes straight to (80, 100) then curves 90° left round
+    # (80, 130) to (110, 130).
+    value = {
+        "width_cm": 300,
+        "depth_cm": 240,
+        "start": {"x_cm": 250, "y_cm": 40},
+        "tracks": [
+            {"points": [[110, 130], [160, 130]]},
+            {"points": [[40, 100], [80, 100], {"centre": [80, 130], "turn_deg": 90}]},
+        ],
+    }
+    (tmp_path / "curve.json").write_text(json.dumps(value), encoding="utf-8")
+    page.locator("#arena-file").focus()
+    use_arena_file(page, "curve.json")
+    start_editing(page)
+    arena = simulation.arena
+
+    # Select the curve's diamond end at (110, 130).
+    page.mouse.click(*on_page(page, arena, 110, 130))
+    expect(chosen_field(page, "Centre x")).to_have_value("80")
+    expect(chosen_field(page, "Centre y")).to_have_value("130")
+
+    # Drag its centre handle from (80, 130) to (80, 140): radius grows by
+    # 10 cm, so the curve now ends at (120, 140) and Track 1 follows.
+    canvas = page.locator("#scene canvas:not(#editor-overlay)")
+    page.mouse.move(*on_page(page, arena, 80, 130))
+    assert canvas.evaluate("el => el.style.cursor") == "move"
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 80, 140), steps=5)
+    page.mouse.up()
+
+    expect(chosen_field(page, "Centre x")).to_have_value("80")
+    expect(chosen_field(page, "Centre y")).to_have_value("140")
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+    page.locator("#editor-save").click()
+    expect(page.locator("#editor-save")).to_have_text("Saved")
+    assert simulation.arena.tracks[0].points[0] == (120.0, 140.0)
+
+
+def test_double_clicking_a_straight_track_inserts_a_point(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+
+    # Draw a straight track from (40, 60) to (120, 60).
+    page.locator("[data-tool=track]").click()
+    page.mouse.click(*on_page(page, arena, 40, 60))
+    page.mouse.click(*on_page(page, arena, 120, 60))
+    page.keyboard.press("Escape")
+    page.locator("[data-tool=select]").click()
+
+    # Double-click near the middle to insert a snapped point, then drag it up.
+    page.mouse.dblclick(*on_page(page, arena, 81, 60))
+    expect(chosen_field(page, "Point 2 x")).to_have_value("80")
+    expect(chosen_field(page, "Point 2 y")).to_have_value("60")
+    page.mouse.move(*on_page(page, arena, 80, 60))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 80, 90), steps=5)
+    page.mouse.up()
+    expect(chosen_field(page, "Point 2 y")).to_have_value("90")
+
+    # Double-clicking an existing vertex does not add a duplicate point.
+    page.mouse.dblclick(*on_page(page, arena, 80, 90))
+    expect(page.locator("#editor-selected")).to_contain_text("3 points.")
+
+    page.locator("#editor-name").fill("inserted")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    assert simulation.arena.tracks[-1].points == ((40, 60), (80, 90), (120, 60))
+
+
+def test_continue_track_extends_from_either_open_end(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+
+    # Draw an open track clear of the default tracks:
+    # (20, 60) -> (20, 140) -> (40, 140).
+    page.locator("[data-tool=track]").click()
+    for pt in ((20, 60), (20, 140), (40, 140)):
+        page.mouse.click(*on_page(page, arena, *pt))
+    page.keyboard.press("Escape")
+    page.locator("[data-tool=select]").click()
+
+    # Middle point has no Continue track button.
+    page.mouse.click(*on_page(page, arena, 20, 140))
+    expect(page.locator("#editor-continue-track")).to_have_count(0)
+
+    # Continue from the last open end: add (60, 140).
+    page.mouse.click(*on_page(page, arena, 40, 140))
+    expect(page.locator("#editor-continue-track")).to_be_visible()
+    page.locator("#editor-continue-track").click()
+    page.mouse.click(*on_page(page, arena, 60, 140))
+    page.keyboard.press("Escape")
+    page.locator("[data-tool=select]").click()
+
+    # Continue from the first open end: prepend (60, 60), then close the
+    # rectangle onto (60, 140).
+    page.mouse.click(*on_page(page, arena, 20, 60))
+    expect(page.locator("#editor-continue-track")).to_be_visible()
+    page.locator("#editor-continue-track").click()
+    page.mouse.click(*on_page(page, arena, 60, 60))
+    page.mouse.click(*on_page(page, arena, 60, 140))
+    page.locator("[data-tool=select]").click()
+
+    # Once closed into a loop, its endpoint no longer offers Continue track.
+    page.mouse.click(*on_page(page, arena, 60, 140))
+    expect(page.locator("#editor-continue-track")).to_have_count(0)
+
+    # Also continue from a track's first point with Curve enabled.
+    page.locator("[data-tool=track]").click()
+    page.mouse.click(*on_page(page, arena, 240, 100))
+    page.mouse.click(*on_page(page, arena, 240, 140))
+    page.keyboard.press("Escape")
+    page.locator("[data-tool=select]").click()
+    page.mouse.click(*on_page(page, arena, 240, 100))
+    page.locator("#editor-continue-track").click()
+    page.locator("#editor-curve").check()
+    page.mouse.click(*on_page(page, arena, 260, 80))
+    page.keyboard.press("Escape")
+
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+    page.locator("#editor-name").fill("continued")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    loop, curved = simulation.arena.tracks[-2], simulation.arena.tracks[-1]
+    assert loop.points == (
+        (60, 140),
+        (60, 60),
+        (20, 60),
+        (20, 140),
+        (40, 140),
+        (60, 140),
+    )
+    assert curved.points[0] == (260.0, 80.0)
+    assert curved.points[-1] == (240.0, 140.0)
