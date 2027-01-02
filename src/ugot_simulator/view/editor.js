@@ -1522,12 +1522,26 @@ export class Editor {
       ?? null;
   }
 
-  // Turns the chosen card, or the start, a quarter turn left, or right
-  // when `right`. A card turns about its middle, and one that stood
-  // against a wall or a thing then moves to stand against it again.
+  // Turns the chosen box, card, or the start a quarter turn left, or
+  // right when `right`. A box or card turns about its middle, and one
+  // that stood against a wall or a thing then moves to stand against it
+  // again.
   _turnSelected(right) {
     const selected = this._selected;
-    if (selected?.kind === 'cards') {
+    if (selected?.kind === 'obstacles') {
+      // Mid-resize keeps `original`'s sides; don't swap them underfoot.
+      if (this._gesture?.hit?.edge) return;
+      const box = this._item(selected);
+      if (box.width_cm === box.depth_cm) return;
+      this._change(() => {
+        const was = this._footprint('obstacles', box);
+        const against = [0, 1].map((axis) => this._against(axis, was, selected));
+        [box.width_cm, box.depth_cm] = [box.depth_cm, box.width_cm];
+        const now = this._footprint('obstacles', box);
+        if (against[0]) box.x_cm = middleAgainst(against[0].edge, against[0].side, now.w);
+        if (against[1]) box.y_cm = middleAgainst(against[1].edge, against[1].side, now.d);
+      });
+    } else if (selected?.kind === 'cards') {
       this._change(() => {
         const card = this._item(selected);
         const was = this._footprint('cards', card);
@@ -1743,7 +1757,7 @@ export class Editor {
   }
 
   // Returns what's at the arena point `p`: the topmost thing, as
-  // `selected` names it, with `edge` for a chosen box's edge.
+  // `selected` names it, with `edge` for a chosen box's edge or corner.
   _hit(p) {
     const tolerance = this._cm(HIT_PX);
     const selected = this._selected;
@@ -1863,17 +1877,23 @@ export class Editor {
       && Math.abs(across) <= this._robot.width_cm / 2;
   }
 
-  // Returns which of `box`'s edges `p` is on: 'left', 'right', 'bottom'
-  // or 'top', or `null`. Only the edges `_sizable` allows.
+  // Returns which of `box`'s edges or corners `p` is on: 'left',
+  // 'right', 'bottom', 'top', or a corner such as 'top-left'; or `null`.
+  // Only the axes `_sizable` allows.
   _edgeAt(box, p, tolerance) {
     const sizable = this._sizable(box, tolerance);
     const withinX = Math.abs(p[0] - box.x) <= box.w / 2 + tolerance;
     const withinY = Math.abs(p[1] - box.y) <= box.d / 2 + tolerance;
-    if (sizable.x && withinY && Math.abs(p[0] - (box.x - box.w / 2)) <= tolerance) return 'left';
-    if (sizable.x && withinY && Math.abs(p[0] - (box.x + box.w / 2)) <= tolerance) return 'right';
-    if (sizable.y && withinX && Math.abs(p[1] - (box.y - box.d / 2)) <= tolerance) return 'bottom';
-    if (sizable.y && withinX && Math.abs(p[1] - (box.y + box.d / 2)) <= tolerance) return 'top';
-    return null;
+    const xEdge = sizable.x && withinY
+      ? (Math.abs(p[0] - (box.x - box.w / 2)) <= tolerance ? 'left'
+        : Math.abs(p[0] - (box.x + box.w / 2)) <= tolerance ? 'right' : null)
+      : null;
+    const yEdge = sizable.y && withinX
+      ? (Math.abs(p[1] - (box.y - box.d / 2)) <= tolerance ? 'bottom'
+        : Math.abs(p[1] - (box.y + box.d / 2)) <= tolerance ? 'top' : null)
+      : null;
+    if (xEdge && yEdge) return `${yEdge}-${xEdge}`;
+    return xEdge ?? yEdge;
   }
 
   // Returns whether `box`'s edges across x (left and right) and across y
@@ -2089,7 +2109,16 @@ export class Editor {
     if (!gesture) {
       if (this._tool === 'select') {
         const hit = this._hit(p);
-        const cursors = { left: 'ew-resize', right: 'ew-resize', bottom: 'ns-resize', top: 'ns-resize' };
+        const cursors = {
+          left: 'ew-resize',
+          right: 'ew-resize',
+          bottom: 'ns-resize',
+          top: 'ns-resize',
+          'top-left': 'nwse-resize',
+          'bottom-right': 'nwse-resize',
+          'top-right': 'nesw-resize',
+          'bottom-left': 'nesw-resize',
+        };
         this._view.canvas.style.cursor = hit ? (cursors[hit.edge] ?? 'move') : '';
       }
       return;
@@ -2163,7 +2192,7 @@ export class Editor {
     } else if (hit.edge) {
       this._dragEdge(hit, original, p, free);
     } else {
-      // Its sizes as it is now, not `original`'s: a card turned
+      // Its sizes as it is now, not `original`'s: a box or card turned
       // (`_turnSelected`) while held swaps them.
       const box = this._footprint(hit.kind, item);
       const byCentre = hit.kind !== 'obstacles';
@@ -2255,44 +2284,61 @@ export class Editor {
     }
   }
 
-  // Moves a box's edge, keeping the opposite one where it was.
+  // Moves one or two of a box's edges, keeping each opposite one where
+  // it was.
   _dragEdge(hit, original, p, free) {
     const item = this._item(hit);
-    const horizontal = hit.edge === 'left' || hit.edge === 'right';
-    const axis = horizontal ? 0 : 1;
-    const [centreKey, sizeKey] = horizontal ? ['x_cm', 'width_cm'] : ['y_cm', 'depth_cm'];
-    const low = original[centreKey] - original[sizeKey] / 2;
-    const high = original[centreKey] + original[sizeKey] / 2;
-    const movingLow = hit.edge === 'left' || hit.edge === 'bottom';
-    // Returns the box's sides with the dragged one at `edge`: at least
-    // 1 cm apart, as a box of no size can't be taken hold of.
-    const sides = (edge) => (movingLow
-      ? [Math.min(edge, high - 1), high] : [low, Math.max(edge, low + 1)]);
-    let edge = p[axis];
-    if (free) {
-      edge = rounded(edge, 1);
-    } else {
-      const reach = this._cm(SNAP_PX);
-      const across = horizontal
-        ? [original.y_cm, original.depth_cm]
-        : [original.x_cm, original.width_cm];
-      const near = this._edges(axis, [hit], across)
-        .filter((other) => Math.abs(other - edge) <= reach)
-        .sort((a, b) => Math.abs(a - edge) - Math.abs(b - edge));
-      // Both sides of a wall can be within reach: the one that stops
-      // short of it, rather than the one across it.
-      const clear = near.find((other) => {
-        const [from, to] = sides(other);
-        const [centre, size] = [(from + to) / 2, to - from];
-        return !this._overlapsAny(horizontal
-          ? { x: centre, y: across[0], w: size, d: across[1] }
-          : { x: across[0], y: centre, w: across[1], d: size }, hit);
-      });
-      edge = clear ?? near[0] ?? this._snapGrid(edge);
+    const edges = hit.edge.split('-');
+    // Returns the box's sides along `axis` with the dragged one at
+    // `edge`: at least 1 cm apart, as a box of no size can't be taken
+    // hold of.
+    const sidesFor = (axis, edge, movingLow) => {
+      const [centreKey, sizeKey] = axis === 0 ? ['x_cm', 'width_cm'] : ['y_cm', 'depth_cm'];
+      const low = original[centreKey] - original[sizeKey] / 2;
+      const high = original[centreKey] + original[sizeKey] / 2;
+      return movingLow ? [Math.min(edge, high - 1), high] : [low, Math.max(edge, low + 1)];
+    };
+    const sizeAxis = (side, across) => {
+      const horizontal = side === 'left' || side === 'right';
+      const axis = horizontal ? 0 : 1;
+      const [centreKey, sizeKey] = horizontal ? ['x_cm', 'width_cm'] : ['y_cm', 'depth_cm'];
+      const movingLow = side === 'left' || side === 'bottom';
+      const sides = (edge) => sidesFor(axis, edge, movingLow);
+      let edge = p[axis];
+      if (free) {
+        edge = rounded(edge, 1);
+      } else {
+        const reach = this._cm(SNAP_PX);
+        const near = this._edges(axis, [hit], across)
+          .filter((other) => Math.abs(other - edge) <= reach)
+          .sort((a, b) => Math.abs(a - edge) - Math.abs(b - edge));
+        // Both sides of a wall can be within reach: the one that stops
+        // short of it, rather than the one across it.
+        const clear = near.find((other) => {
+          const [from, to] = sides(other);
+          const [centre, size] = [(from + to) / 2, to - from];
+          return !this._overlapsAny(horizontal
+            ? { x: centre, y: across[0], w: size, d: across[1] }
+            : { x: across[0], y: centre, w: across[1], d: size }, hit);
+        });
+        edge = clear ?? near[0] ?? this._snapGrid(edge);
+      }
+      const { middle, size } = filling(...sides(edge));
+      item[centreKey] = middle;
+      item[sizeKey] = size;
+    };
+    const xSide = edges.find((side) => side === 'left' || side === 'right');
+    const ySide = edges.find((side) => side === 'bottom' || side === 'top');
+    if (xSide) {
+      const [y0, y1] = ySide
+        ? sidesFor(1, p[1], ySide === 'bottom')
+        : [original.y_cm - original.depth_cm / 2, original.y_cm + original.depth_cm / 2];
+      sizeAxis(xSide, [(y0 + y1) / 2, y1 - y0]);
     }
-    const { middle, size } = filling(...sides(edge));
-    item[centreKey] = middle;
-    item[sizeKey] = size;
+    if (ySide) {
+      const acrossX = xSide ? [item.x_cm, item.width_cm] : [original.x_cm, original.width_cm];
+      sizeAxis(ySide, acrossX);
+    }
   }
 
   // Moves a track's point, and every straight point of every track
@@ -2361,20 +2407,21 @@ export class Editor {
     });
   }
 
+  _placedBox(p, free) {
+    return {
+      x_cm: this._snapAxis(p[0], NEW_BOX_CM, 0, [p[1], NEW_BOX_CM], null, free, false),
+      y_cm: this._snapAxis(p[1], NEW_BOX_CM, 1, [p[0], NEW_BOX_CM], null, free, false),
+      width_cm: NEW_BOX_CM,
+      depth_cm: NEW_BOX_CM,
+      height_cm: NEW_BOX_CM,
+    };
+  }
+
   _addBox(gesture, p, free) {
-    let obstacle;
-    if (gesture.dragged) {
-      obstacle = this._draggedBox(gesture.start, p, free);
-      if (!obstacle) return;
-    } else {
-      obstacle = {
-        x_cm: this._snapAxis(p[0], NEW_BOX_CM, 0, [p[1], NEW_BOX_CM], null, free, false),
-        y_cm: this._snapAxis(p[1], NEW_BOX_CM, 1, [p[0], NEW_BOX_CM], null, free, false),
-        width_cm: NEW_BOX_CM,
-        depth_cm: NEW_BOX_CM,
-        height_cm: NEW_BOX_CM,
-      };
-    }
+    const obstacle = gesture.dragged
+      ? this._draggedBox(gesture.start, p, free)
+      : this._placedBox(p, free);
+    if (!obstacle) return;
     this._change(() => this._draft.obstacles.push(obstacle));
     this._select({ kind: 'obstacles', index: this._draft.obstacles.length - 1 });
   }
@@ -2551,7 +2598,7 @@ export class Editor {
     if (samePoint(end, points[0])) this._endDrawing();
   }
 
-  _addProp(p, free) {
+  _placedProp(p, free) {
     const prop = {
       shape: this._elements['editor-prop-shape'].value,
       colour: this._elements['editor-prop-colour'].value,
@@ -2559,20 +2606,30 @@ export class Editor {
     const size = this._footprint('props', prop).w;
     prop.x_cm = this._snapAxis(p[0], size, 0, [p[1], size], null, free, true);
     prop.y_cm = this._snapAxis(p[1], size, 1, [prop.x_cm, size], null, free, true);
+    return prop;
+  }
+
+  _addProp(p, free) {
+    const prop = this._placedProp(p, free);
     this._change(() => this._draft.props.push(prop));
     this._select({ kind: 'props', index: this._draft.props.length - 1 });
   }
 
-  _addStar(p, free) {
+  _placedStar(p, free) {
     const star = this._starCm === undefined ? {} : { size_cm: this._starCm };
     const size = this._footprint('stars', star).w;
     star.x_cm = this._snapAxis(p[0], size, 0, [p[1], size], null, free, true);
     star.y_cm = this._snapAxis(p[1], size, 1, [star.x_cm, size], null, free, true);
+    return star;
+  }
+
+  _addStar(p, free) {
+    const star = this._placedStar(p, free);
     this._change(() => this._draft.stars.push(star));
     this._select({ kind: 'stars', index: this._draft.stars.length - 1 });
   }
 
-  _addCard(p, free) {
+  _placedCard(p, free) {
     const { width_cm: width, depth_cm: depth } = this._draft;
     // The nearest wall, and the way a card against it faces: away.
     const walls = [[p[0], 270], [width - p[0], 90], [p[1], 0], [depth - p[1], 180]];
@@ -2591,6 +2648,11 @@ export class Editor {
       card.x_cm = this._snapAxis(p[0], box.w, 0, [p[1], box.d], null, free, true);
       card.y_cm = this._snapAxis(p[1], box.d, 1, [card.x_cm, box.w], null, free, true);
     }
+    return card;
+  }
+
+  _addCard(p, free) {
+    const card = this._placedCard(p, free);
     this._change(() => this._draft.cards.push(card));
     this._select({ kind: 'cards', index: this._draft.cards.length - 1 });
   }
@@ -2847,6 +2909,7 @@ export class Editor {
           const handles = [
             ...(sizable.x ? [[x0, (y0 + y1) / 2], [x1, (y0 + y1) / 2]] : []),
             ...(sizable.y ? [[(x0 + x1) / 2, y0], [(x0 + x1) / 2, y1]] : []),
+            ...(sizable.x && sizable.y ? [[x0, y0], [x1, y0], [x0, y1], [x1, y1]] : []),
           ];
           for (const [hx, hy] of handles) {
             context.fillRect(hx - HANDLE_PX, hy - HANDLE_PX, 2 * HANDLE_PX, 2 * HANDLE_PX);
@@ -2914,7 +2977,7 @@ export class Editor {
     }
 
     this._drawPreview(context, at);
-    this._drawPointerLabel(context, at);
+    this._drawPointerLabel(context, at, width, height);
   }
 
   // Outlines each obstacle, so that a thin wall stands out from the mat's
@@ -3013,9 +3076,41 @@ export class Editor {
       context.fillStyle = 'rgba(31, 111, 214, 0.08)';
       context.fillRect(x0, y0, x1 - x0, y1 - y0);
       context.strokeRect(x0, y0, x1 - x0, y1 - y0);
-    } else if (this._tool === 'box' && gesture?.dragged) {
-      const box = this._draggedBox(gesture.start, p, this._free);
+    } else if (this._tool === 'box') {
+      const box = gesture?.dragged
+        ? this._draggedBox(gesture.start, p, this._free)
+        : this._placedBox(p, this._free);
       if (box) outline(box);
+    } else if (this._tool === 'prop') {
+      const prop = this._placedProp(p, this._free);
+      const box = this._footprint('props', prop);
+      const [x0, y0] = at(box.x - box.w / 2, box.y + box.d / 2);
+      const [x1, y1] = at(box.x + box.w / 2, box.y - box.d / 2);
+      if (prop.shape === 'ball') {
+        context.beginPath();
+        context.arc((x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, 0, 2 * Math.PI);
+        context.stroke();
+      } else {
+        context.strokeRect(x0, y0, x1 - x0, y1 - y0);
+      }
+    } else if (this._tool === 'star') {
+      const star = this._placedStar(p, this._free);
+      const box = this._footprint('stars', star);
+      const [x0, y0] = at(box.x - box.w / 2, box.y + box.d / 2);
+      const [x1, y1] = at(box.x + box.w / 2, box.y - box.d / 2);
+      context.beginPath();
+      context.arc((x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, 0, 2 * Math.PI);
+      context.stroke();
+    } else if (this._tool === 'card') {
+      const card = this._placedCard(p, this._free);
+      const box = this._footprint('cards', card);
+      const [x0, y0] = at(box.x - box.w / 2, box.y + box.d / 2);
+      const [x1, y1] = at(box.x + box.w / 2, box.y - box.d / 2);
+      context.strokeRect(x0 - 1, y0 - 1, x1 - x0 + 2, y1 - y0 + 2);
+      const [fx, fy] = forward(card.facing_deg);
+      const [cx, cy] = at(card.x_cm, card.y_cm);
+      context.setLineDash([]);
+      arrow(context, [cx, cy], [cx + fx * CARD_ARROW_PX, cy - fy * CARD_ARROW_PX]);
     } else if (this._tool === 'wall') {
       const start = this._drawing?.points.at(-1)
         ?? this._wallPoint(gesture?.dragged ? gesture.start : p, this._free);
@@ -3053,19 +3148,67 @@ export class Editor {
     context.setLineDash([]);
   }
 
-  // Shows where the pointer is on the floor, in cm.
-  _drawPointerLabel(context, at) {
+  // Returns the pointer readout text: coordinates, plus the live size
+  // while drawing or resizing a box, or length while drawing a wall or
+  // straight track piece.
+  _pointerLabelText() {
     const p = this._pointer;
-    if (!p) return;
-    const [sx, sy] = at(...p);
-    const text = `x ${p[0].toFixed(1)}, y ${p[1].toFixed(1)}`;
+    if (!p) return '';
+    const coords = `x ${p[0].toFixed(1)}, y ${p[1].toFixed(1)}`;
+    const fmt = (cm) => `${rounded(cm, 1)}`;
+    const gesture = this._gesture;
+    if (this._tool === 'select' && gesture?.dragged && gesture.hit?.edge) {
+      const box = this._item(gesture.hit);
+      return `${coords} · ${fmt(box.width_cm)} × ${fmt(box.depth_cm)} cm`;
+    }
+    if (this._tool === 'box' && gesture?.dragged) {
+      const box = this._draggedBox(gesture.start, p, this._free);
+      if (box) return `${coords} · ${fmt(box.width_cm)} × ${fmt(box.depth_cm)} cm`;
+    }
+    if (this._tool === 'wall' && (this._drawing || gesture?.dragged)) {
+      const start = this._drawing?.points.at(-1)
+        ?? this._wallPoint(gesture.start, this._free);
+      const end = this._wallEnd(start, p, this._free);
+      const length = Math.hypot(end[0] - start[0], end[1] - start[1]);
+      if (length >= 1) return `${coords} · ${fmt(length)} cm`;
+    }
+    if (this._tool === 'track' && this._drawing) {
+      const drawing = this._drawing;
+      const from = drawing.index === null
+        ? drawing.first
+        : this._trackPoints(drawing.index).points.at(-1);
+      const curve = drawing.curve && drawing.index !== null
+        ? this._curveTo(drawing.index, p, this._free) : null;
+      if (!curve) {
+        const to = this._snapTrackPoint(p, this._free).point;
+        const length = Math.hypot(to[0] - from[0], to[1] - from[1]);
+        if (length > 0) return `${coords} · ${fmt(length)} cm`;
+      }
+    }
+    return coords;
+  }
+
+  // Shows where the pointer is on the floor, in cm, kept inside the
+  // canvas near its right and bottom edges.
+  _drawPointerLabel(context, at, canvasWidth, canvasHeight) {
+    const text = this._pointerLabelText();
+    if (!text) return;
+    const [sx, sy] = at(...this._pointer);
     context.font = '12px system-ui, sans-serif';
-    const width = context.measureText(text).width + 8;
+    const boxWidth = context.measureText(text).width + 8;
+    const boxHeight = 18;
+    const margin = 4;
+    const left = sx + 12 + boxWidth > canvasWidth - margin
+      ? Math.max(margin, sx - 12 - boxWidth)
+      : Math.max(margin, sx + 12);
+    const top = sy + 12 + boxHeight > canvasHeight - margin
+      ? Math.max(margin, sy - 12 - boxHeight)
+      : Math.max(margin, sy + 12);
     context.fillStyle = COLOURS.label;
-    context.fillRect(sx + 12, sy + 12, width, 18);
+    context.fillRect(left, top, boxWidth, boxHeight);
     context.fillStyle = '#ffffff';
     context.textBaseline = 'middle';
-    context.fillText(text, sx + 16, sy + 21);
+    context.fillText(text, left + 4, top + boxHeight / 2);
   }
 }
 
