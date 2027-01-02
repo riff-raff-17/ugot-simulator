@@ -365,8 +365,8 @@ export function paintedMaterial(size, paint, pxPerUnit) {
 
 // Returns a see-through material showing the painting `paint(context)`
 // makes, as `paintedMaterial` does, but of `textMaterial`'s kind.
-export function paintedInk(size, paint) {
-  return inkMaterial(paintedTexture(size, paint));
+export function paintedInk(size, paint, pxPerUnit) {
+  return inkMaterial(paintedTexture(size, paint, pxPerUnit));
 }
 
 // A see-through material showing the canvas `makeCanvas()` returns: in
