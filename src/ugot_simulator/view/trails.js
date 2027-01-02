@@ -904,73 +904,101 @@ function loudness(seed) {
   return Math.min(0.999, Math.max(0, swell + 0.12 * scatter(seed, 3)));
 }
 
-// How long each flame burns, in seconds; how long it takes to flare up,
-// so that none stands in the wheel that lit it; and how many times a
-// second flames change as they flicker.
-const BURN_S = 1.5;
-const FLARE_S = 0.2;
-const FLICKERS_PER_S = 12;
-// How far apart flames are lit, in cm; and the most that burn at once:
-// more than two wheels light at the robot's fastest.
-const FLAME_STEP_CM = 2;
-const MOST_FLAMES = 300;
-// A flame's picture and a scorch mark's, in cm.
-const FLAME = { width: 4, length: 7 };
-const SCORCH = { width: 1.7, length: 2.9 };
+// How long each flame burns, in seconds; how far apart they are placed
+// along a wheel's path, in cm; and the most there are at once.
+const BURN_S = 1.2;
+const FLAME_STEP_CM = 3.2;
+const MOST_FLAMES = 140;
+// Half the width and length, in cm, of where no flame burns: the robot.
+const FLAMES_UNDER = { across: 11.4, along: 12.6 };
+// A flame's picture and a scorch mark's, in cm, and their pixels per cm.
+const FLAME = { width: 6.8, length: 10.8 };
+const SCORCH = { width: 4.4, length: 5.4 };
+const SCORCH_MARKS = 3;
+const FLAME_PX_PER_CM = 10;
+const SCORCH_PX_PER_CM = 12;
 // Each of the flames in the picture: its tongues' tips, as `[across, up]`
 // from the middle of its base, and half their widths there, in cm.
 const FLAME_TONGUES = [
-  [[-1.1, 3.0, 0.7], [0.15, 5.7, 1.05], [1.15, 3.7, 0.7]],
-  [[-1.2, 4.0, 0.7], [-0.1, 5.2, 1.0], [1.2, 2.8, 0.7]],
-  [[-1.0, 2.6, 0.7], [0.35, 5.8, 0.95], [1.3, 4.3, 0.65]],
+  [[-1.6, 4.6, 1.05], [0.15, 8.6, 1.55], [1.65, 5.6, 1.0]],
+  [[-1.7, 5.8, 1.05], [-0.15, 8.1, 1.5], [1.7, 4.4, 1.0]],
 ];
+// A flame's colour layers as it cools, from its edge in, each `[scale, colour]`,
+// the shares of `BURN_S` at which it moves to the next stage, and the stage
+// kept for someone whose computer asks for less motion.
+const FLAME_STAGES = [
+  [[1, '#ff6e14'], [0.84, '#29b6f6'], [0.62, '#a8ecff'], [0.36, '#ffffff']],
+  [[1, '#e52c10'], [0.78, '#ff8014'], [0.52, '#ffe44d'], [0.28, '#fffad1']],
+  [[1, '#c42116'], [0.74, '#f25714'], [0.46, '#ffaa2b']],
+  [[1, '#8c1b29'], [0.7, '#cf321e'], [0.42, '#ff7a29']],
+];
+const FLAME_STAGE_ENDS = [0.18, 0.5, 0.78];
+const CALM_FLAME = 1;
+// Where the flame picture has the flames, then a spark and a puff of smoke.
+const FLAME_FRAMES = FLAME_STAGES.length * FLAME_TONGUES.length;
+const FLAME_PARTS = { spark: FLAME_FRAMES, smoke: FLAME_FRAMES + 1, count: FLAME_FRAMES + 2 };
 
-// Flames behind the back wheels, some lying on the mat and some standing,
-// that die down to scorch marks, which stay.
+// Twin flaming wheel tracks, with sparks and tail smoke, that flare up once
+// the robot is off them and die down to continuous scorch marks, which stay.
 class Fire {
   constructor(shape, most) {
     this.laid = new Quads({
-      map: picture(SCORCH.width, SCORCH.length, paintScorch), most, order: -3,
+      map: picture(SCORCH.width * SCORCH_MARKS, SCORCH.length, paintScorch, SCORCH_PX_PER_CM),
+      most,
+      order: -3,
     });
-    const flames = picture(FLAME.width * FLAME_TONGUES.length, FLAME.length, paintFlames);
+    const flames = picture(FLAME.width * FLAME_PARTS.count, FLAME.length, paintFlames, FLAME_PX_PER_CM);
     this._lying = new Quads({ map: flames, most: MOST_FLAMES, order: -2 });
-    this._standing = new Quads({ map: flames, most: MOST_FLAMES, flat: false, order: -1 });
+    // At most a standing flame and either a spark or smoke puff per mark.
+    this._standing = new Quads({ map: flames, most: 2 * MOST_FLAMES, flat: false, order: -1 });
     this.meshes = [this.laid.mesh, this._lying.mesh, this._standing.mesh];
-    // The flames alight, oldest first: `{ x, z, way, seed, litS }`, by
-    // the page's time.
-    this._alight = [];
     this._still = window.matchMedia('(prefers-reduced-motion: reduce)');
-    this._nowS = -Infinity;
-    this._walkers = [-1, 1].map((side) => new Walker(
+    this._walkers = [-1, 1].flatMap((end) => [-1, 1].map((side) => new Walker(
       FLAME_STEP_CM,
-      (pose) => wheelPlace(shape, side, 1, pose),
-      ({ x, z, way, count }) => this._light(x, z, way, 2 * count + (side + 1) / 2),
-    ));
+      (pose) => wheelPlace(shape, side, end, pose),
+      ({ x, z, heading, way, count }) => {
+        // Not where another wheel follows this one along the same path.
+        const wheel = wheelPlace(shape, side, end, { x: 0, z: 0, heading });
+        const ahead = -wheel.x * Math.sin(way) - wheel.z * Math.cos(way);
+        if (ahead < 1) this._light(x, z, way, 2 * count + (side + 1) / 2);
+      },
+    )));
+    this.clear();
   }
 
   move(from, to, nowS) {
     this._nowS = nowS;
     for (const walker of this._walkers) walker.move(from, to);
+    for (const flame of this._alight) {
+      if (isUnder(flame, to, FLAMES_UNDER)) flame.offS = null;
+      else flame.offS ??= nowS;
+    }
   }
 
   animate(nowS, camera) {
-    // The last flame going out is a change too.
-    const burning = this._alight.length > 0;
-    this._alight = this._alight.filter(({ litS }) => nowS - litS < BURN_S);
+    // The last flame going out is a change too; those under the robot aren't
+    // drawn.
+    const burning = this._alight.some(({ offS }) => offS !== null);
+    this._alight = this._alight.filter(({ offS }) => offS === null || nowS - offS < BURN_S);
     this._lying.cut(0);
     this._standing.cut(0);
-    if (this._alight.length === 0) return burning;
-    const flicker = this._still.matches ? 0 : Math.floor(nowS * FLICKERS_PER_S);
+    if (!burning) return false;
+    const active = this._alight.filter(({ offS }) => offS !== null);
+    if (active.length === 0) return true;
     camera.updateMatrixWorld();
     const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+    const up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
     const back = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 2);
-    for (const flame of farthestFirst(this._alight, back)) {
-      this._drawFlame(flame, nowS - flame.litS, flicker, right);
+    for (const flame of farthestFirst(active, back)) {
+      this._drawFlame(flame, nowS, right, up);
     }
     return true;
   }
 
   clear() {
+    this._nowS = -Infinity;
+    // `{ x, z, way, seed, offS }`, oldest first: where it sits, the wheel's
+    // way there, and the page's time the robot went off it, or `null`.
     this._alight = [];
     for (const quads of [this.laid, this._lying, this._standing]) quads.cut(0);
     for (const walker of this._walkers) walker.clear();
@@ -980,35 +1008,41 @@ class Fire {
     for (const quads of [this.laid, this._lying, this._standing]) quads.dispose();
   }
 
-  // Scorches the mat at `x`, `z`, and lights a flame there. `seed` makes
+  // Scorches the mat at `x`, `z`, and queues a flame there. `seed` makes
   // it unlike the others, the same each time it's drawn.
   _light(x, z, way, seed) {
     this.laid.makeRoom(1);
     this.laid.add(
       flatCorners(
-        x + 0.4 * scatter(seed, 1), z + 0.4 * scatter(seed, 2), way + 0.5 * scatter(seed, 3), SCORCH,
+        x + 0.25 * scatter(seed, 1), z + 0.25 * scatter(seed, 2), way + 0.14 * scatter(seed, 3), SCORCH,
       ),
-      WHOLE,
+      frameUvs(seed % SCORCH_MARKS, SCORCH_MARKS, seed % 4 >= 2),
     );
     if (this._nowS === -Infinity) return;
     if (this._alight.length === MOST_FLAMES) this._alight.shift();
-    this._alight.push({ x, z, way, seed, litS: this._nowS });
+    this._alight.push({ x, z, way, seed, offS: null });
   }
 
-  // Draws a flame lit `ageS` seconds ago, as it is at the `flicker`th
-  // flicker, facing a camera whose right is `right`.
-  _drawFlame({ x, z, way, seed }, ageS, flicker, right) {
-    const jump = scatter(seed, flicker);
-    const size = Math.min(1, 0.25 + ageS / FLARE_S)
-      * (1 - ageS / BURN_S) ** 0.7
-      * (1 + 0.35 * scatter(seed, 4))
-      * (1 + 0.35 * jump);
-    const which = Math.floor((scatter(seed, flicker + 0.5) + 0.5) * FLAME_TONGUES.length);
-    const [u, uEnd] = [which, which + 1].map((i) => i / FLAME_TONGUES.length);
+  // Draws a flame as it is at the page's time `nowS`, facing a camera whose
+  // right and up are `right` and `up`.
+  _drawFlame({ x, z, way, seed, offS }, nowS, right, up) {
+    const still = this._still.matches;
+    const age = (nowS - offS) / BURN_S;
+    const flare = Math.min(1, 0.35 + age / 0.1);
+    const decay = (1 - age) ** 0.72;
+    const pulse = 1 + 0.16 * Math.sin(seed * 4.7 + nowS * 16);
+    const size = (still ? 0.75 : flare * decay * pulse) * (0.85 + 0.3 * (scatter(seed, 4) + 0.5));
+    const stage = still ? CALM_FLAME : FLAME_STAGE_ENDS.filter((end) => age >= end).length;
+    const variant = still
+      ? seed % FLAME_TONGUES.length
+      : (seed + Math.floor(nowS * 6)) % FLAME_TONGUES.length;
+    const col = stage * FLAME_TONGUES.length + variant;
+    const [u, uEnd] = [col / FLAME_PARTS.count, (col + 1) / FLAME_PARTS.count];
 
     // Lying, its tips point back the way the robot came.
-    const lyingWay = way + 0.7 * scatter(seed, 5) + 0.3 * jump;
-    const behind = 2.4 * size;
+    const swayAngle = still ? 0 : 0.18 * Math.sin(seed * 3.1 + nowS * 11);
+    const lyingWay = way + 0.35 * scatter(seed, 5) + swayAngle;
+    const behind = 2.8 * size;
     this._lying.add(
       flatCorners(
         x + Math.sin(lyingWay) * behind,
@@ -1019,23 +1053,70 @@ class Fire {
       [[u, 0], [uEnd, 0], [uEnd, 1], [u, 1]],
     );
 
-    // One flame in two, on each side, stands too, leaning back.
-    if (seed % 4 > 1) return;
-    const [baseX, baseZ] = [x + scatter(seed, 6), z + scatter(seed, 7)];
-    const lean = 2.6 * size;
-    const half = 0.45 * FLAME.width * size;
-    const [tipX, tipZ] = [baseX + Math.sin(way) * lean, baseZ + Math.cos(way) * lean];
-    const height = 0.95 * FLAME.length * size;
-    this._standing.add(
-      [
-        [baseX - right.x * half, 0, baseZ - right.z * half],
-        [baseX + right.x * half, 0, baseZ + right.z * half],
-        [tipX + right.x * half, height, tipZ + right.z * half],
-        [tipX - right.x * half, height, tipZ - right.z * half],
-      ],
-      // The picture's front is a flame's base.
-      [[u, 1], [uEnd, 1], [uEnd, 0], [u, 0]],
-    );
+    // Two flames in three stand too, leaning back.
+    if (seed % 3 !== 2 && (still || age < 0.85)) {
+      const [baseX, baseZ] = [x + 0.6 * scatter(seed, 6), z + 0.6 * scatter(seed, 7)];
+      const lean = 3.2 * size;
+      const sway = still ? 0 : 0.85 * Math.sin(seed * 2.9 + nowS * 13);
+      const half = 0.48 * FLAME.width * size;
+      const height = 1.05 * FLAME.length * size;
+      const [tipX, tipZ] = [
+        baseX + Math.sin(way) * lean + right.x * sway,
+        baseZ + Math.cos(way) * lean + right.z * sway,
+      ];
+      this._standing.add(
+        [
+          [baseX - right.x * half, 0, baseZ - right.z * half],
+          [baseX + right.x * half, 0, baseZ + right.z * half],
+          [tipX + right.x * half, height, tipZ + right.z * half],
+          [tipX - right.x * half, height, tipZ - right.z * half],
+        ],
+        // The picture's front is a flame's base.
+        [[u, 1], [uEnd, 1], [uEnd, 0], [u, 0]],
+      );
+    }
+
+    const addBillboard = (bx, by, bz, radius, part) => {
+      this._standing.add(
+        [
+          [bx - right.x * radius - up.x * radius, by - right.y * radius - up.y * radius, bz - right.z * radius - up.z * radius],
+          [bx + right.x * radius - up.x * radius, by + right.y * radius - up.y * radius, bz + right.z * radius - up.z * radius],
+          [bx + right.x * radius + up.x * radius, by + right.y * radius + up.y * radius, bz + right.z * radius + up.z * radius],
+          [bx - right.x * radius + up.x * radius, by - right.y * radius + up.y * radius, bz - right.z * radius + up.z * radius],
+        ],
+        frameUvs(part, FLAME_PARTS.count),
+      );
+    };
+
+    if (seed % 2 === 0) {
+      const progress = still ? 0.35 : age / 0.85;
+      if (progress < 1) {
+        const out = (seed % 4 === 0 ? -1 : 1) * (2.5 + 5.5 * (scatter(seed, 14) + 0.5)) * progress;
+        const back = 4.5 * progress;
+        const radius = 1.35 * (1 - progress ** 1.7);
+        if (radius > 0.16) {
+          addBillboard(
+            x + Math.cos(way) * out + Math.sin(way) * back,
+            1.4 + (11.5 + 4.5 * (scatter(seed, 15) + 0.5)) * progress,
+            z - Math.sin(way) * out + Math.cos(way) * back,
+            radius,
+            FLAME_PARTS.spark,
+          );
+        }
+      }
+    } else if (!still && seed % 4 === 1 && age > 0.6) {
+      const progress = (age - 0.6) / 0.4;
+      const radius = 2.3 * Math.sin(Math.PI * Math.min(1, progress * 0.9 + 0.1));
+      if (radius > 0.2) {
+        addBillboard(
+          x + Math.sin(way) * (2.5 * progress) + 1.5 * scatter(seed, 20) * progress,
+          2.8 + 8.5 * progress,
+          z + Math.cos(way) * (2.5 * progress) + 1.5 * scatter(seed, 21) * progress,
+          radius,
+          FLAME_PARTS.smoke,
+        );
+      }
+    }
   }
 }
 
@@ -1614,53 +1695,107 @@ function paintBarTiles(context) {
   });
 }
 
-// A blotch with a ragged edge.
+// `SCORCH_MARKS` varied ragged scorch segments side by side: an opaque core
+// so overlapping marks fuse without seam bands, a faint outer wash and small
+// cooled-ember flecks along the sides.
 function paintScorch(context) {
-  context.fillStyle = '#b8a48f';
-  context.beginPath();
-  const points = 40;
-  for (let i = 0; i < points; i++) {
-    const angle = (i / points) * 2 * Math.PI;
-    const reach = 0.41 * (1 + 0.13 * Math.sin(5 * angle) + 0.09 * Math.sin(9 * angle + 1));
-    context.lineTo(
-      SCORCH.width * (0.5 + reach * Math.cos(angle)),
-      SCORCH.length * (0.5 + reach * Math.sin(angle)),
-    );
-  }
-  context.fill();
-}
-
-// `FLAME_TONGUES`' flames side by side, their bases at the front, each
-// red, then orange and yellow inside.
-function paintFlames(context) {
-  const base = 0.9;
-  FLAME_TONGUES.forEach((tongues, which) => {
-    const middle = (which + 0.5) * FLAME.width;
-    for (const [scale, colour] of [[1, '#e5320f'], [0.76, '#ff8a14'], [0.48, '#ffe04a']]) {
-      context.fillStyle = colour;
-      tongues.forEach(([across, up, half], i) => {
-        const x = middle + 0.72 * across * scale;
-        const tipX = middle + 1.05 * across * (0.5 + scale / 2) + 0.25 * (i - 1);
-        const [height, reach] = [up * scale, half * scale];
-        context.beginPath();
-        context.moveTo(x - reach, base);
-        context.bezierCurveTo(
-          x - 1.5 * reach, base + 0.35 * height,
-          tipX + 0.35 * reach, base + 0.5 * height,
-          tipX, base + height,
-        );
-        context.bezierCurveTo(
-          tipX + 0.9 * reach, base + 0.6 * height,
-          x + 1.5 * reach, base + 0.3 * height,
-          x + reach, base,
-        );
-        context.fill();
-      });
+  for (let which = 0; which < SCORCH_MARKS; which++) {
+    const cx = (which + 0.5) * SCORCH.width;
+    const cy = SCORCH.length / 2;
+    const traceRagged = (rx, ry, shift) => {
       context.beginPath();
-      context.ellipse(middle, base + 0.05, 1.45 * scale, 0.8 * scale, 0, 0, 2 * Math.PI);
+      const points = 40;
+      for (let i = 0; i < points; i++) {
+        const angle = (i / points) * 2 * Math.PI;
+        const reach = 1 + 0.12 * Math.sin(5 * angle + shift) + 0.08 * Math.sin(9 * angle + 1.7 * shift);
+        context.lineTo(cx + rx * reach * Math.cos(angle), cy + ry * reach * Math.sin(angle));
+      }
+      context.closePath();
+    };
+    traceRagged(1.55, 2.35, 2 * which + 1);
+    context.fillStyle = '#dec0a448';
+    context.fill();
+    traceRagged(1.02, 2.15, 2 * which + 1);
+    context.fillStyle = '#b6957c';
+    context.fill();
+    if (which !== 1) {
+      context.fillStyle = which === 0 ? '#df8a54' : '#e3ab6b';
+      context.beginPath();
+      context.arc(cx + (which === 0 ? 1.65 : -1.6), cy + (which === 0 ? -0.6 : 0.7), 0.28, 0, 2 * Math.PI);
       context.fill();
     }
+    if (which === 2) {
+      context.fillStyle = '#d48256';
+      context.beginPath();
+      context.arc(cx + 1.72, cy - 0.9, 0.22, 0, 2 * Math.PI);
+      context.fill();
+    }
+  }
+}
+
+// `FLAME_PARTS`' frames side by side: each of `FLAME_STAGES` painted in each
+// of `FLAME_TONGUES`' shapes with its base at the front, then a spark and a
+// puff of smoke.
+function paintFlames(context) {
+  const base = 1.1;
+  FLAME_STAGES.forEach((layers, stage) => {
+    FLAME_TONGUES.forEach((tongues, which) => {
+      const middle = (stage * FLAME_TONGUES.length + which + 0.5) * FLAME.width;
+      for (const [scale, colour] of layers) {
+        context.fillStyle = colour;
+        tongues.forEach(([across, up, half], i) => {
+          const x = middle + 0.72 * across * scale;
+          const tipX = middle + 1.04 * across * (0.48 + 0.52 * scale) + 0.25 * (i - 1);
+          const [height, reach] = [up * scale, half * scale];
+          context.beginPath();
+          context.moveTo(x - reach, base);
+          context.bezierCurveTo(
+            x - 1.45 * reach, base + 0.35 * height,
+            tipX - 0.3 * reach, base + 0.6 * height,
+            tipX, base + height,
+          );
+          context.bezierCurveTo(
+            tipX + 0.85 * reach, base + 0.6 * height,
+            x + 1.45 * reach, base + 0.35 * height,
+            x + reach, base,
+          );
+          context.fill();
+        });
+        context.beginPath();
+        context.ellipse(middle, base + 0.1, 2.0 * scale, 1.0 * scale, 0, 0, 2 * Math.PI);
+        context.fill();
+      }
+    });
   });
+
+  const sparkX = (FLAME_PARTS.spark + 0.5) * FLAME.width;
+  const sparkY = FLAME.length / 2;
+  for (const [radius, colour] of [[2.5, '#ff981c'], [1.5, '#fff6ad']]) {
+    context.fillStyle = colour;
+    context.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const angle = (i / 4) * Math.PI;
+      const reach = i % 2 === 0 ? radius : 0.38 * radius;
+      context.lineTo(sparkX + reach * Math.cos(angle), sparkY + reach * Math.sin(angle));
+    }
+    context.closePath();
+    context.fill();
+  }
+
+  const smokeX = (FLAME_PARTS.smoke + 0.5) * FLAME.width;
+  const smokeY = FLAME.length / 2;
+  for (const [radius, colour] of [[2.5, '#998b84bb'], [2.0, '#cbbdb5bb']]) {
+    context.fillStyle = colour;
+    context.beginPath();
+    const points = 32;
+    for (let i = 0; i < points; i++) {
+      const angle = (i / points) * 2 * Math.PI;
+      const reach = radius * (1 + 0.14 * Math.sin(3 * angle + 1) + 0.08 * Math.sin(5 * angle));
+      context.lineTo(smokeX + reach * Math.cos(angle), smokeY + reach * Math.sin(angle));
+    }
+    context.closePath();
+    context.fill();
+  }
 }
 
 // `DUST_MARKS`' marks side by side.
