@@ -813,6 +813,66 @@ function hasWebGL2() {
   }
 }
 
+function sameNumbers(a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function sameMovedProps(a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i][0] !== b[i][0] || a[i][1] !== b[i][1] || a[i][2] !== b[i][2]) return false;
+  }
+  return true;
+}
+
+function sameLights(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.front === b.front && a.back === b.back
+    && a.left === b.left && a.right === b.right;
+}
+
+function samePictureSize(a, b) {
+  return a === b || (Boolean(a) && Boolean(b) && a.width === b.width && a.dpr === b.dpr);
+}
+
+// Whether `a` and `b`, as `drawnAt` returns them, place the robot's
+// camera and the arena's visible props identically.
+function sameCameraSubject(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.x_cm === b.x_cm
+    && a.y_cm === b.y_cm
+    && a.heading_deg === b.heading_deg
+    && a.held_prop === b.held_prop
+    && sameMovedProps(a.moved_props, b.moved_props);
+}
+
+// Whether `a` and `b`, as `drawnAt` returns them, cast identical shadows.
+function sameShadowState(a, b) {
+  return sameCameraSubject(a, b)
+    && (!a || (
+      sameNumbers(a.wheel_deg, b.wheel_deg)
+      && sameNumbers(a.arm_deg, b.arm_deg)
+      && a.clamp_cm === b.clamp_cm
+    ));
+}
+
+// Whether `a` and `b`, as `drawnAt` returns them, show identically in
+// the main view (ignoring `time_s`, which advances while still).
+function sameDrawn(a, b) {
+  return sameShadowState(a, b)
+    && (!a || (
+      a.distance_cm === b.distance_cm
+      && a.beam_half_deg === b.beam_half_deg
+      && sameNumbers(a.collected_stars, b.collected_stars)
+    ));
+}
+
 // The 3D scene: the arena, the robot, its trail, and the cameras. It's
 // drawn only when what it shows has changed, not on each of the page's
 // frames, which would keep a laptop's graphics card busy with a robot
@@ -821,11 +881,20 @@ function hasWebGL2() {
 class View {
   constructor(container) {
     this._container = container;
-    // Whether `render` has something to draw: see `markChanged`.
+    // Whether `render` has something to draw: the main view, the shadow
+    // map, and the robot's camera picture are tracked separately so
+    // camera-only or overlay changes skip shadow and readback passes.
     this._changed = true;
-    // What `_isChanged` compares: `render`'s arguments, as JSON, and the
-    // camera, as they were last drawn.
-    this._drawnArguments = null;
+    this._shadowDirty = true;
+    this._shadowVersion = 0;
+    this._cameraPictureDirty = true;
+    this._cameraShadowVersion = -1;
+    // What `_isChanged` compares: `render`'s arguments and camera when
+    // last drawn, and the canvas size `_drawRobotCamera` last drew at.
+    this._drawn = null;
+    this._drawnPose = false;
+    this._drawnPicture = null;
+    this._cameraPictureSize = null;
     this._drawnCamera = null;
     // Whether the next frame is drawn, changed or not: see `render`.
     this._drawAgain = false;
@@ -930,8 +999,17 @@ class View {
     this._size = [0, 0];
   }
 
-  // Has the next `render` draw.
+  // Has the next `render` draw the scene, its shadows and the robot's
+  // camera picture.
   markChanged() {
+    this._changed = true;
+    this._shadowDirty = true;
+    this._cameraPictureDirty = true;
+  }
+
+  // Has the next `render` draw the main view alone, leaving the shadow
+  // map and the robot's camera picture as they are.
+  _markViewChanged() {
     this._changed = true;
   }
 
@@ -988,7 +1066,10 @@ class View {
       arena,
       this._renderer.capabilities.getMaxAnisotropy(),
       shown,
-      () => this.markChanged(),
+      () => {
+        this._changed = true;
+        this._cameraPictureDirty = true;
+      },
     );
     this._arenaGroup.userData.cardLabels.visible = this._cardLabelsShown;
     // Before the shown arena's materials are disposed, so the new ones
@@ -1034,6 +1115,8 @@ class View {
     }
     this._robot = this._newRobot(this._robotShape);
     this._robot.object.visible = false;
+    this._lights = null;
+    this._screenColour = null;
     if (this._robot.nameTag) this._robot.nameTag.visible = this._nameTagShown;
     this._soundMarks.setShape(this._robotShape, this._robot.height);
     this._robot.object.add(this._soundMarks.object);
@@ -1068,6 +1151,7 @@ class View {
       this.onFrame = null;
     }
     this._editing = editing;
+    if (editing) this._drawAgain = false;
     // A left drag is the editor's while editing: with Shift, Ctrl or ⌘
     // held, the controls would also move the view.
     this._topControls.mouseButtons.LEFT = editing ? null : THREE.MOUSE.ROTATE;
@@ -1093,6 +1177,7 @@ class View {
     if (on) {
       this.setCamera(this._mode);
     } else {
+      this._drawAgain = false;
       this._orbitControls.enabled = false;
       this._topControls.enabled = false;
     }
@@ -1127,7 +1212,7 @@ class View {
 
   // Draws the cards' ID labels or hides them, in this arena and the next.
   setCardLabelsShown(shown) {
-    this.markChanged();
+    this._markViewChanged();
     this._cardLabelsShown = shown;
     if (this._arenaGroup) this._arenaGroup.userData.cardLabels.visible = shown;
   }
@@ -1135,16 +1220,17 @@ class View {
   // Lights the robot's strips in `colours`, by side, as
   // `ScreenAndLights.lightColours` returns them; `null` leaves them unlit.
   setLights(colours) {
-    const lights = JSON.stringify(colours);
-    if (lights !== this._lights) this.markChanged();
-    this._lights = lights;
+    if (sameLights(colours, this._lights)) return;
+    this._lights = colours;
+    this._markViewChanged();
     this._robot?.setLights(colours);
   }
 
   // Draws the heading arrow in `colour`, as `Robot.setScreenColour` takes it.
   setScreenColour(colour) {
-    if (colour !== this._screenColour) this.markChanged();
+    if (colour === this._screenColour) return;
     this._screenColour = colour;
+    this._markViewChanged();
     this._robot?.setScreenColour(colour);
   }
 
@@ -1154,27 +1240,27 @@ class View {
     const bubbleShown = this._soundMarks.update(playing);
     // The rings spread all the while the bubble shows, and both going is
     // a change too.
-    if (bubbleShown || this._sounding) this.markChanged();
+    if (bubbleShown || this._sounding) this._markViewChanged();
     this._sounding = bubbleShown;
     if (this._robot?.nameTag) this._robot.nameTag.visible = this._nameTagShown && !bubbleShown;
   }
 
   // Draws the robot's name tag or hides it, on this robot and the next.
   setNameTagShown(shown) {
-    this.markChanged();
+    this._markViewChanged();
     this._nameTagShown = shown;
     if (this._robot?.nameTag) this._robot.nameTag.visible = shown;
   }
 
   // Draws the distance sensor's beam or hides it.
   setBeamShown(shown) {
-    this.markChanged();
+    this._markViewChanged();
     this._beamShown = shown;
   }
 
   // `mode` is 'orbit', 'top' or 'follow'.
   setCamera(mode) {
-    this.markChanged();
+    this._markViewChanged();
     this._mode = mode;
     this._orbitControls.enabled = mode === 'orbit';
     this._topControls.enabled = mode === 'top';
@@ -1201,7 +1287,7 @@ class View {
       this._robot.setClamp(drawn.clamp_cm);
       this._placeProps(drawn.held_prop, drawn.moved_props);
       const popping = this._arenaGroup.userData.stars.show(drawn.collected_stars, nowS);
-      if (popping) this.markChanged();
+      if (popping) this._markViewChanged();
       this._robot.setDistance(this._beamShown ? drawn.distance_cm : null, drawn.beam_half_deg);
     }
 
@@ -1217,38 +1303,64 @@ class View {
     }
     if (pose) this.trail.follow(pose, nowS, camera);
 
-    const changed = this._isChanged(drawn, picture, camera);
+    const hasPose = pose !== null;
+    const pictureSize = picture
+      ? { width: picture.clientWidth, dpr: window.devicePixelRatio }
+      : null;
+    const poseChanged = hasPose !== this._drawnPose;
+    const shadowInputChanged = poseChanged || !sameShadowState(drawn, this._drawn);
+    const cameraInputChanged = poseChanged || !sameCameraSubject(drawn, this._drawn);
+    const pictureChanged = !samePictureSize(pictureSize, this._drawnPicture);
+    const changed = this._isChanged(drawn, hasPose, pictureSize, pictureChanged, camera);
     if (!changed && !this._drawAgain && !this._editing) return;
-    if (pose && picture) this._drawRobotCamera(picture);
-    // Shadows are drawn once a frame, here, for the main view; the robot
-    // camera's pass uses the last frame's (`shadowMap.autoUpdate`), so
-    // the picture has the shadows of what changed only when drawn again.
-    this._renderer.shadowMap.needsUpdate = true;
+
+    if (shadowInputChanged) this._shadowDirty = true;
+    if (cameraInputChanged) this._cameraPictureDirty = true;
+    if (!picture) this._cameraPictureSize = null;
+
+    if (pose && picture) {
+      const needsCamera = this._cameraPictureDirty
+        || this._cameraShadowVersion !== this._shadowVersion
+        || !samePictureSize(pictureSize, this._cameraPictureSize);
+      if (needsCamera && this._drawRobotCamera(picture)) {
+        this._cameraPictureDirty = false;
+        this._cameraShadowVersion = this._shadowVersion;
+        this._cameraPictureSize = pictureSize;
+      }
+    }
+    // Shadows are drawn only when a shadow caster changed; the robot
+    // camera's pass above used the last frame's (`shadowMap.autoUpdate`),
+    // so `_drawAgain` refreshes it on the next frame without updating
+    // shadows again.
+    const updateShadows = this._shadowDirty && this._sun.castShadow;
+    if (updateShadows) {
+      this._renderer.shadowMap.needsUpdate = true;
+      this._shadowDirty = false;
+      this._shadowVersion += 1;
+    }
     this._renderer.render(this._scene, camera);
-    this._drawAgain = changed && picture !== null;
+    this._drawAgain = updateShadows && hasPose && picture !== null;
     this.keepPrograms();
     this.onFrame?.();
   }
 
-  // Returns whether anything `render` shows, given `drawn` and `picture`
-  // and seen by `camera`, has changed since this last returned true.
-  _isChanged(drawn, picture, camera) {
-    // All of `drawn` but its time, which goes on with the robot still.
-    const shown = JSON.stringify([
-      drawn && { ...drawn, time_s: 0 },
-      picture && [picture.clientWidth, window.devicePixelRatio],
-    ]);
+  // Returns whether anything `render` shows, given `drawn`, `hasPose`,
+  // `pictureSize` and `camera`, has changed since this last returned true.
+  _isChanged(drawn, hasPose, pictureSize, pictureChanged, camera) {
     const last = this._drawnCamera;
     const cameraMoved = last?.camera !== camera
       || last.position.distanceTo(camera.position) > CAMERA_STILL_CM
       || last.quaternion.angleTo(camera.quaternion) > CAMERA_STILL_RAD
       || !last.projection.equals(camera.projectionMatrix);
-    if (!this._changed && !this.trail.changed && shown === this._drawnArguments && !cameraMoved) {
+    if (!this._changed && !this.trail.changed && !pictureChanged
+      && hasPose === this._drawnPose && sameDrawn(drawn, this._drawn) && !cameraMoved) {
       return false;
     }
     this._changed = false;
     this.trail.changed = false;
-    this._drawnArguments = shown;
+    this._drawn = drawn;
+    this._drawnPose = hasPose;
+    this._drawnPicture = pictureSize;
     this._drawnCamera = {
       camera,
       position: camera.position.clone(),
@@ -1314,7 +1426,7 @@ class View {
       Math.round((width * cameraShape.height_px) / cameraShape.width_px),
       source.height,
     );
-    if (width <= 0 || height <= 0) return;
+    if (width <= 0 || height <= 0) return false;
     if (picture.width !== width || picture.height !== height) {
       picture.width = width;
       picture.height = height;
@@ -1346,6 +1458,7 @@ class View {
     // The viewport's origin is the canvas's bottom left.
     picture.getContext('2d')
       .drawImage(source, 0, source.height - height, width, height, 0, 0, width, height);
+    return true;
   }
 
   _follow(frameS) {
@@ -1386,7 +1499,7 @@ class View {
 
   _resize() {
     // Resizing clears the canvas.
-    this.markChanged();
+    this._markViewChanged();
     const width = this._container.clientWidth;
     const height = this._container.clientHeight;
     if (width === 0 || height === 0) return;

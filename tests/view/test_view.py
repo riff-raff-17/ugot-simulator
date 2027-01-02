@@ -37,7 +37,6 @@ from .helpers import (
     _TWO_FRAMES,
     PAGE_SIZE,
     TIMEOUT_S,
-    picture_stays_blank,
     readings,
     robot_shape,
     scene_picture,
@@ -112,33 +111,37 @@ def test_model_changed_elsewhere_leaves_what_the_student_is_choosing(
     expect(question).to_be_visible()
 
 
-def keep_drawing(page: Page, served) -> None:
-    """Has the view draw every frame, by the lights breathing, as it draws
-    only what changes, and waits for the SSE update to arrive.
-    """
-    server, *_ = served
-    server.controller.set_effect(0x00FF00, "breathing")
-    time.sleep(view_server.SEND_INTERVAL_S * 1.5)
-    page.evaluate(_TWO_FRAMES)
-
-
 def test_panel_shows_the_robots_camera_until_folded(page: Page, served):
-    keep_drawing(page, served)
+    _, simulation, clock, _ = served
     picture = page.locator("#camera-picture")
     expect(picture).to_be_visible()
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
     page.locator("#camera-section summary").click()
     expect(picture).to_be_hidden()
-    assert picture_stays_blank(page)
+    page.evaluate(_CLEAR_PICTURE)
+    simulation.start_move(mecanum.motion(0, 10, 0), 1)
+    clock.now_s += 1
+    expect(page.locator("#position")).to_have_text(
+        readings(simulation.snapshot())["#position"]
+    )
+    page.evaluate(_TWO_FRAMES)
+    assert not page.evaluate(_PICTURE_DRAWN)
 
 
 def test_camera_picture_isnt_drawn_with_the_panel_closed(page: Page, served):
-    keep_drawing(page, served)
+    _, simulation, clock, _ = served
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
     toggle = page.locator("#toggle-panel")
     toggle.click()
     expect(page.locator("#panel")).to_be_hidden()
-    assert picture_stays_blank(page)
+    page.evaluate(_CLEAR_PICTURE)
+    simulation.start_move(mecanum.motion(0, 10, 0), 1)
+    clock.now_s += 1
+    expect(page.locator("#position")).to_have_text(
+        readings(simulation.snapshot())["#position"]
+    )
+    page.evaluate(_TWO_FRAMES)
+    assert not page.evaluate(_PICTURE_DRAWN)
     toggle.click()
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
 
@@ -323,6 +326,79 @@ def test_camera_picture_left_showing_has_the_shadows_of_the_last_change(
         page.evaluate(_TWO_FRAMES)
     expect_drawing_stops(page)
     assert page.evaluate(picture) == left
+
+
+# Counts shadow-map render passes (`window.shadowPasses`) and copies into
+# `#camera-picture` (`window.cameraCopies`).
+_COUNT_PASSES = """(() => {
+  window.shadowPasses = 0;
+  window.cameraCopies = 0;
+  let bound = null;
+  let counted = false;
+  const gl = WebGL2RenderingContext.prototype;
+  const bind = gl.bindFramebuffer;
+  gl.bindFramebuffer = function (target, framebuffer) {
+    bound = framebuffer;
+    counted = false;
+    return bind.call(this, target, framebuffer);
+  };
+  for (const name of ['drawArrays', 'drawElements']) {
+    const draw = gl[name];
+    gl[name] = function (...args) {
+      if (bound !== null && !counted) {
+        window.shadowPasses += 1;
+        counted = true;
+      }
+      return draw.apply(this, args);
+    };
+  }
+  const copy = CanvasRenderingContext2D.prototype.drawImage;
+  CanvasRenderingContext2D.prototype.drawImage = function (...args) {
+    if (this.canvas.id === 'camera-picture') window.cameraCopies += 1;
+    return copy.apply(this, args);
+  };
+})();"""
+
+
+def test_non_shadow_changes_skip_shadow_map_and_camera_picture_passes(
+    open_page, served
+):
+    server, simulation, clock, _ = served
+    page = open_counting_draws(open_page, init_scripts=(_COUNT_PASSES,))
+    expect_drawing_stops(page)
+
+    page.evaluate("window.draws = 0; window.shadowPasses = 0; window.cameraCopies = 0")
+    page.locator("[data-camera=top]").click()
+    page.locator("[data-camera=orbit]").click()
+    page.locator("#beam").uncheck()
+    page.locator("#card-labels").uncheck()
+    page.locator("#trail").uncheck()
+    server.controller.set_effect(0x00FF00, "breathing")
+    server.audio.play("tone", "C5-1-4", 60)
+    expect_drawn(page)
+    page.evaluate(_TWO_FRAMES)
+    server.controller.set_effect(0x00FF00, "steady")
+    server.audio.stop()
+    expect_drawing_stops(page)
+    assert page.evaluate("[window.shadowPasses, window.cameraCopies]") == [0, 0]
+
+    # Moving the robot updates shadows and the camera picture; a single-step
+    # reset then updates shadows once (not again on the follow-up frame that
+    # refreshes the camera picture with the new shadows).
+    simulation.start_move(mecanum.motion(0, 10, 0), 1)
+    clock.now_s += 1
+    expect(page.locator("#position")).to_have_text(
+        readings(simulation.snapshot())["#position"]
+    )
+    expect_drawing_stops(page)
+
+    page.evaluate("window.shadowPasses = 0; window.cameraCopies = 0")
+    simulation.reset()
+    expect(page.locator("#position")).to_have_text(
+        readings(simulation.snapshot())["#position"]
+    )
+    expect_drawing_stops(page)
+    assert page.evaluate("[window.shadowPasses, window.cameraCopies]") == [1, 2]
 
 
 # Run in the page before its own scripts: holds back every animation
@@ -1015,23 +1091,21 @@ def test_view_is_drawn_while_a_collected_star_pops_up_and_then_stops(open_page, 
 
 def test_stars_arent_in_the_robots_camera_picture(page: Page, served):
     _, simulation, *_ = served
-    keep_drawing(page, served)
+    page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
     page.locator("#beam").uncheck()
 
-    def picture() -> str:
+    def picture(arena: Arena) -> str:
         page.evaluate(_CLEAR_PICTURE)
+        simulation.use_arena(arena)
         page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
         page.evaluate(_TWO_FRAMES)
         return page.evaluate(
             "() => document.getElementById('camera-picture').toDataURL()"
         )
 
-    simulation.use_arena(with_stars(Star(100, 160, 20)))
+    with_star = picture(with_stars(Star(100, 160, 20)))
     expect(page.locator("#star-score")).to_have_text("0 of 1")
-    with_star = picture()
-    simulation.use_arena(with_stars())
-    expect(page.locator("#star-score")).to_be_hidden()
-    assert picture() == with_star
+    assert picture(with_stars()) == with_star
 
 
 # Keeps the view's marks for what plays, once a frame has drawn them, as
