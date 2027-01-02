@@ -28,6 +28,9 @@ import {
 } from './look-drawing.js';
 import { share } from './robot.js';
 
+// Pixels per cm in a decal's paintings (`paintBody`, `paintCaps`, `paintArms`).
+const DECAL_PX_PER_CM = 32;
+
 // Each decal adds its parts to the robot; `parts` is `dressedRobot`'s.
 // Each paints the controller block (`paintBody`), the dark strip along
 // each arm (`paintArms`) and the motors' caps (`paintCaps`).
@@ -1056,7 +1059,7 @@ function paintBody(robot, paint, { sidesDiffer = false } = {}) {
         const high = lights.top - lights.bottom + 2 * LIGHT_CLEARANCE;
         context.clearRect(0, from, half, high);
         context.clearRect(length - half, from, half, high);
-      });
+      }, DECAL_PX_PER_CM);
     }
     robot.object.add(painted(shape, material));
   }
@@ -1071,7 +1074,7 @@ function paintCaps(robot, paint) {
     context.translate(radius, radius);
     context.scale(radius, radius);
     paint(context);
-  });
+  }, DECAL_PX_PER_CM);
   const geometry = keptShape(motorCaps, 'cap', () => new THREE.CircleGeometry(radius, SEGMENTS));
   for (const { side, x, y, z } of motorCaps) {
     const cap = painted(geometry, material);
@@ -1093,7 +1096,7 @@ function paintArms(robot, paint) {
     context.rect(0, 0, size.length, size.height);
     context.clip();
     paint(context, size);
-  });
+  }, DECAL_PX_PER_CM);
   for (const { group, strip, backward } of arms) {
     const middle = (strip.from + strip.to) / 2;
     const shape = keptShape(strip, 'strip', () => {

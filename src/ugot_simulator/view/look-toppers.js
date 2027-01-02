@@ -50,7 +50,7 @@ export const TOPPER_BUILDERS = {
     const { black, pale } = schemeShades(colours);
     const group = new THREE.Group();
 
-    const painting = paintedMaterial(FANG_WING.painting, (context) => paintFangWing(context, colours), 48);
+    const painting = paintedMaterial(FANG_WING.painting, (context) => paintFangWing(context, colours), 32);
     group.add(
       mesh(wingBlade(7.4, 4.4, wingY, 0.55, 0.12), painting),
       mesh(wingBlade(9.2, 2.2, wingY - 1.5, 0.3, 0.2), materials.dark),
@@ -121,6 +121,7 @@ export const TOPPER_BUILDERS = {
     group.add(mesh(bannerShape(onBanner), paintedMaterial(
       { length: BANNER.length, height: BANNER.painting.height },
       (context) => paintBanner(context, colours),
+      32,
     )));
     // Lashed to the whip.
     for (const y of BANNER.lashings) {
@@ -277,7 +278,7 @@ export const TOPPER_BUILDERS = {
       joints.shoulder, joints.elbow, joints.wrist, joints.thumb,
     ].map(place);
 
-    const skin = paintedMaterial(WINGS.painting, (context) => paintWing(context, colours), 512);
+    const skin = paintedMaterial(WINGS.painting, (context) => paintWing(context, colours), 256);
     const bones = tips.map((tip, i) => {
       const end = place(tip);
       // Bowed up, the top one the most.
@@ -889,10 +890,10 @@ function jetEngine(materials, colours) {
   const steel = partMaterial('accent', STEEL);
   const { black, pale } = schemeShades(colours);
   const cowl = paintedMaterial(
-    { length: 2 * Math.PI, height: cowlLength }, (context) => paintCowl(context, colours), 80,
+    { length: 2 * Math.PI, height: cowlLength }, (context) => paintCowl(context, colours), 40,
   );
   const petal = paintedMaterial(
-    { length: 1, height: 1 }, (context) => paintPetal(context, colours), 192,
+    { length: 1, height: 1 }, (context) => paintPetal(context, colours), 96,
   );
   const still = new THREE.Group();
   const add = (geometry, material, z = 0) => still.add(mesh(geometry, material, 0, 0, z));

@@ -277,9 +277,9 @@ const FACE_SHARE = 0.88;
 const WELL_DEPTH = 0.74;
 
 // The pixels across a painting of a wheel's face (`paintedFace`).
-const FACE_PX = 1024;
+const FACE_PX = 512;
 // And across each of `paintPlanets`' planets.
-const PLANET_PX = 256;
+const PLANET_PX = 128;
 
 // The `turbine` rim, its sizes across the face in shares of the wheel's
 // radius: the well's edge; its spinner, `height` cm high from `out` cm
