@@ -246,7 +246,11 @@
   /* Two rows, so a short window has room for what's under them. */
   #editor-tools { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 8px; }
   #editor-tools button { padding: 5px 2px; }
-  #editor-pictures { margin-top: 6px; }
+  #editor-view-bar {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 6px; margin-top: 6px;
+  }
+  #editor-fit { padding: 3px 8px; }
   /* Its sides reach out so as not to cut off a field's focus ring, and
      its scrollbar's width is kept free, so fields don't change width. */
   #editor-middle {
@@ -258,6 +262,8 @@
   /* Room for "Saved", so the buttons beside it don't move. */
   #editor-save { min-width: 5em; }
   #editor-foot > .buttons:last-child { margin-bottom: 0; }
+  #editor-file[hidden], #editor-default-note[hidden] { display: none; }
+  #editor-default-note { margin: 6px 0 0; }
   #editor-save-as-row { display: flex; gap: 6px; margin-top: 8px; }
   #editor-save-as-row[hidden] { display: none; }
   #editor-name { flex: 1; }
@@ -395,7 +401,12 @@
   }
   .confirm[hidden] { display: none; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: #7f1411; border-color: #b54541; background: #fff4f3; }
+  button.danger:hover:not(:disabled) { background: #fadbd8; }
   button:disabled { opacity: 0.5; cursor: default; }
+  /* Avoids a brief opacity flicker while fast `/arena/check` replies run
+     (such as holding arrow keys), while still dimming if a check lags. */
+  #editor-save:disabled, #editor-save-new:disabled { transition: opacity 0s linear 120ms; }
 </style>
 <script type="importmap">
 {
@@ -620,8 +631,11 @@
       <button type="button" data-tool="track" aria-pressed="false">Track</button>
       <button type="button" data-tool="star" aria-pressed="false">Star</button>
     </div>
-    <label id="editor-pictures"><input type="checkbox" id="editor-pictures-shown"
-      autocomplete="off" checked> Card pictures</label>
+    <div id="editor-view-bar">
+      <label id="editor-pictures"><input type="checkbox" id="editor-pictures-shown"
+        autocomplete="off" checked> Card pictures</label>
+      <button type="button" id="editor-fit" title="Reset zoom and pan (0)">Fit view</button>
+    </div>
 
     <!-- editor.js's `_showMiddle` shows the parts that apply. -->
     <div id="editor-middle">
@@ -651,10 +665,14 @@
       <details id="editor-keys">
         <summary><h2>Mouse and keys</h2></summary>
         <dl>
-          <dt>Delete</dt><dd>Remove what's chosen, or the last point or wall drawn</dd>
+          <dt>Ctrl/Cmd+S</dt><dd>Save the arena (Enter saves in the new file box)</dd>
+          <dt>Ctrl/Cmd+A</dt><dd>Choose everything in the arena</dd>
           <dt>Ctrl/Cmd+C</dt><dd>Copy what's chosen</dd>
           <dt>Ctrl/Cmd+V</dt><dd>Paste it at the pointer</dd>
+          <dt>Arrows</dt><dd>Move what's chosen a grid step (hold Alt for 1 cm)</dd>
+          <dt>Delete</dt><dd>Remove what's chosen, or the last point or wall drawn</dd>
           <dt>R</dt><dd>Turn a box, card or the start</dd>
+          <dt>0</dt><dd>Fit the whole arena in the view</dd>
           <dt>Esc or Enter</dt><dd>End a track or walls</dd>
           <dt>Esc</dt><dd>With nothing being drawn, go back to Select, or choose nothing</dd>
           <dt>Shift</dt><dd>Hold while you add a box, prop, card or star, to add several</dd>
@@ -670,6 +688,7 @@
     <div id="editor-foot">
       <h2>Problems</h2>
       <ul id="editor-problems"></ul>
+      <p id="editor-default-note" class="note" hidden>The default arena can't be changed. Name a new file to save.</p>
       <div id="editor-save-as-row" hidden>
         <input type="text" id="editor-name" autocomplete="off" placeholder="my-arena"
                aria-label="New file's name">
@@ -677,16 +696,16 @@
       </div>
       <p id="editor-save-status"></p>
       <div id="editor-leave-check" class="confirm" hidden>
-        <p>Leave without saving? Your changes will be lost.</p>
+        <p id="editor-leave-message">Your changes aren't saved yet. Save them first, or leave without saving.</p>
         <div class="buttons">
-          <button type="button" id="editor-leave">Leave</button>
+          <button type="button" id="editor-leave" class="danger">Leave without saving</button>
           <button type="button" id="editor-stay">Keep editing</button>
         </div>
       </div>
       <div class="buttons">
         <button type="button" id="editor-save" class="primary">Save</button>
         <button type="button" id="editor-save-as">Save as…</button>
-        <button type="button" id="editor-done">Done</button>
+        <button type="button" id="editor-done">Close</button>
       </div>
     </div>
   </section>
