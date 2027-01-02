@@ -175,10 +175,10 @@ const ids = ['editor', 'editor-overlay', 'editor-file', 'editor-prop-options',
   'editor-hint', 'editor-middle', 'editor-arena', 'editor-chosen',
   'editor-selected-title', 'editor-selected', 'editor-width',
   'editor-depth', 'editor-wall-height', 'editor-undo', 'editor-redo', 'editor-empty',
-  'editor-problems', 'editor-save-as-row', 'editor-name', 'editor-save', 'editor-save-as',
-  'editor-save-new', 'editor-done',
-  'editor-save-status', 'editor-leave-check', 'editor-leave', 'editor-stay',
-  'editor-pictures-shown'];
+  'editor-problems', 'editor-default-note', 'editor-save-as-row', 'editor-name',
+  'editor-save', 'editor-save-as', 'editor-save-new', 'editor-done',
+  'editor-save-status', 'editor-leave-check', 'editor-leave-message', 'editor-leave',
+  'editor-stay', 'editor-pictures-shown', 'editor-fit'];
 
 // Returns `value` rounded to `places` decimal places.
 function rounded(value, places = 2) {
@@ -555,6 +555,7 @@ export class Editor {
       this._markOverlayDirty();
     });
     e['editor-pictures-shown'].addEventListener('change', () => this._markOverlayDirty());
+    e['editor-fit'].addEventListener('click', () => this._fitView());
     const arenaField = (element, key, optional) => {
       element.addEventListener('change', () => {
         this._change(() => {
@@ -579,11 +580,20 @@ export class Editor {
       if (this._savingAs) e['editor-name'].focus();
     });
     e['editor-name'].addEventListener('input', () => this._showSaveState());
+    e['editor-name'].addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      if (!e['editor-save-new'].disabled) this._save(true);
+    });
     e['editor-done'].addEventListener('click', () => {
       if (!this._dirty()) {
         this._stop();
         return;
       }
+      e['editor-leave-message'].textContent = this._fileName
+        ? 'Your changes aren\'t saved yet. Save them first, or leave without saving.'
+        : 'Your changes aren\'t saved: the default arena can\'t be changed. '
+          + 'Name a new file above to save them, or leave without saving.';
       e['editor-leave-check'].hidden = false;
       // In a window too short for the panel, it can be out of sight.
       e['editor-leave-check'].scrollIntoView({ block: 'nearest' });
@@ -591,6 +601,7 @@ export class Editor {
     e['editor-leave'].addEventListener('click', () => this._stop());
     e['editor-stay'].addEventListener('click', () => {
       e['editor-leave-check'].hidden = true;
+      if (!this._fileName) e['editor-name'].focus();
     });
 
     const canvas = this._view.canvas;
@@ -691,6 +702,7 @@ export class Editor {
     e['editor-file'].textContent = this._fileName
       ? `Saves to ${this._fileName}.`
       : 'The default arena: save it as a new file.';
+    e['editor-default-note'].hidden = Boolean(this._fileName);
     e['editor-save'].hidden = !this._fileName;
     e['editor-save-as'].hidden = !this._fileName;
     e['editor-save-as-row'].hidden = Boolean(this._fileName) && !this._savingAs;
@@ -1082,6 +1094,7 @@ export class Editor {
     e['editor-save'].disabled = !usable || !dirty;
     e['editor-save'].textContent = dirty ? 'Save' : 'Saved';
     e['editor-save-new'].disabled = !usable || e['editor-name'].value.trim() === '';
+    e['editor-done'].classList.toggle('danger', dirty);
   }
 
   _showStatus(text, failed = false) {
@@ -1269,6 +1282,88 @@ export class Editor {
     }
     if (things.length) this._choose(things);
     else this._select(null);
+  }
+
+  // Chooses everything in the arena, switching to Select so it can be
+  // dragged or deleted at once.
+  _selectAll() {
+    this._setTool('select');
+    const things = [
+      ...LISTS.flatMap((kind) => this._draft[kind].map((_, index) => ({ kind, index }))),
+      { kind: 'start', index: 0 },
+    ];
+    this._choose(things);
+  }
+
+  // Moves what's chosen by `dx` and `dy` cm, pulling joined tracks along.
+  _nudge(dx, dy) {
+    if (this._group.length) {
+      const tracks = this._trackMove(this._group
+        .filter((thing) => thing.kind === 'tracks')
+        .map((thing) => thing.index));
+      this._change(() => {
+        for (const thing of this._group) {
+          if (thing.kind === 'tracks') continue;
+          const item = this._item(thing);
+          item.x_cm = rounded(item.x_cm + dx, 3);
+          item.y_cm = rounded(item.y_cm + dy, 3);
+        }
+        this._moveTracks(tracks, dx, dy);
+      });
+      return;
+    }
+    const selected = this._selected;
+    if (!selected) return;
+    if (selected.kind === 'tracks') {
+      if (selected.point === undefined) {
+        const move = this._trackMove([selected.index]);
+        this._change(() => this._moveTracks(move, dx, dy));
+        return;
+      }
+      const before = copy(this._draft);
+      const element = this._draft.tracks[selected.index].points[selected.point];
+      this._change(() => {
+        if (Array.isArray(element)) {
+          const was = [...element];
+          const target = movedPoint(was, dx, dy);
+          before.tracks.forEach((other, index) => {
+            other.points.forEach((point, at) => {
+              if (Array.isArray(point) && samePoint(point, was)) {
+                this._draft.tracks[index].points[at] = [...target];
+              }
+            });
+          });
+        } else {
+          element.centre = movedPoint(element.centre, dx, dy);
+          this._followJoins(before, selected.index, selected.point);
+        }
+      });
+      return;
+    }
+    this._change(() => {
+      const item = this._item(selected);
+      item.x_cm = rounded(item.x_cm + dx, 3);
+      item.y_cm = rounded(item.y_cm + dy, 3);
+    });
+  }
+
+  _fitView() {
+    this._view.fitTop();
+    this._markOverlayDirty();
+  }
+
+  _saveShortcut() {
+    const e = this._elements;
+    if (!this._fileName || this._savingAs) {
+      if (e['editor-name'].value.trim() === '') {
+        e['editor-name'].focus();
+        e['editor-name'].scrollIntoView({ block: 'nearest' });
+      } else if (!e['editor-save-new'].disabled) {
+        this._save(true);
+      }
+      return;
+    }
+    if (!e['editor-save'].disabled) this._save(false);
   }
 
   _deleteSelected() {
@@ -2629,13 +2724,20 @@ export class Editor {
       && this._tool !== 'select';
     // Until what's typed is kept, undoing it is the field's.
     const undoable = !(typing && this._isBeingTyped(focused));
-    if (command && event.key.toLowerCase() === 'z' && undoable) {
+    if (command && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 's') {
+      event.preventDefault();
+      this._saveShortcut();
+    } else if (command && event.key.toLowerCase() === 'z' && undoable) {
       event.preventDefault();
       if (event.shiftKey) this._redo();
       else this._undo();
     } else if (command && event.key.toLowerCase() === 'y' && undoable) {
       event.preventDefault();
       this._redo();
+    } else if (command && !typing && !event.shiftKey && !event.altKey
+      && event.key.toLowerCase() === 'a') {
+      event.preventDefault();
+      this._selectAll();
     } else if (command && !typing && !event.shiftKey && !event.altKey
       && event.key.toLowerCase() === 'c') {
       // Text selected on the page is still the browser's to copy.
@@ -2655,6 +2757,17 @@ export class Editor {
       event.preventDefault();
       if (this._drawing) this._removeLastDrawn();
       else this._deleteSelected();
+    } else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)
+      && !this._drawing && !this._gesture && (this._selected || this._group.length)) {
+      event.preventDefault();
+      const step = event.altKey ? 1 : GRID_CM;
+      const moves = {
+        ArrowLeft: [-step, 0],
+        ArrowRight: [step, 0],
+        ArrowUp: [0, step],
+        ArrowDown: [0, -step],
+      };
+      this._nudge(...moves[event.key]);
     } else if (event.key.toLowerCase() === 'r') {
       this._turnSelected(event.shiftKey);
     } else if (event.key.toLowerCase() === 'c') {
@@ -2662,6 +2775,8 @@ export class Editor {
       curve.checked = !curve.checked;
       if (this._drawing) this._drawing.curve = curve.checked;
       this._markOverlayDirty();
+    } else if (event.key === '0' && !event.altKey) {
+      this._fitView();
     }
   }
 

@@ -2066,3 +2066,162 @@ def test_stars_are_added_sized_and_saved(page: Page, served, tmp_path):
     page.locator("#editor-save").click()
     expect(page.locator("#editor-save")).to_have_text("Saved")
     assert "stars" not in load_arena(tmp_path / "stars.json")[1]
+
+
+def test_default_arena_close_and_save_shortcuts(page: Page, served):
+    _, simulation, *_ = served
+    start_editing(page)
+    expect(page.locator("#editor-done")).to_have_text("Close")
+    expect(page.locator("#editor-done")).not_to_have_class("danger")
+    expect(page.locator("#editor-leave")).to_have_text("Leave without saving")
+    expect(page.locator("#editor-default-note")).to_be_visible()
+
+    width = page.locator("#editor-width")
+    width.fill("320")
+    width.press("Enter")
+    expect(width).to_have_value("320")
+    expect(page.locator("#editor-done")).to_have_class("danger")
+
+    # Closing the default arena explains why it isn't saved, and Keep
+    # editing focuses the new-file name box.
+    page.locator("#editor-done").click()
+    expect(page.locator("#editor-leave-message")).to_contain_text(
+        "default arena can't be changed"
+    )
+    page.locator("#editor-stay").click()
+    expect(page.locator("#editor-name")).to_be_focused()
+
+    # Ctrl+S with no name focuses the name box; Enter in the name box saves.
+    page.locator("#editor-undo").focus()
+    page.keyboard.press("Control+s")
+    expect(page.locator("#editor-name")).to_be_focused()
+    page.locator("#editor-name").fill("saved-by-enter")
+    expect(page.locator("#editor-save-new")).to_be_enabled()
+    page.locator("#editor-name").press("Enter")
+    expect(page.locator("#editor-save-status")).to_contain_text(
+        "Saved to saved-by-enter.json"
+    )
+    expect(page.locator("#editor-default-note")).to_be_hidden()
+    expect(page.locator("#editor-done")).not_to_have_class("danger")
+    assert simulation.arena.width_cm == 320
+
+    # On a named file, Close turns red when unsaved, shows the named-file
+    # message, and Ctrl+S saves.
+    width.fill("340")
+    width.press("Enter")
+    expect(width).to_have_value("340")
+    expect(page.locator("#editor-done")).to_have_class("danger")
+    page.locator("#editor-done").click()
+    expect(page.locator("#editor-leave-message")).not_to_contain_text("default arena")
+    page.locator("#editor-stay").click()
+    expect(page.locator("#editor-save")).to_be_enabled()
+    page.keyboard.press("Control+s")
+    expect(page.locator("#editor-save")).to_have_text("Saved")
+    expect(page.locator("#editor-done")).not_to_have_class("danger")
+    assert simulation.arena.width_cm == 340
+
+
+def test_arrow_keys_nudge_selection_and_ctrl_a_selects_all(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+
+    # Nudge the first box (at 35, 210) by a grid step and by 1 cm with Alt.
+    first = arena.obstacles[0]
+    page.mouse.click(*on_page(page, arena, first.x_cm, first.y_cm))
+    expect(page.locator("#editor-selected-title")).to_have_text("Box 1")
+    page.keyboard.press("ArrowRight")
+    expect(chosen_field(page, "x, cm")).to_have_value(f"{first.x_cm + 5:g}")
+    page.keyboard.press("Alt+ArrowUp")
+    expect(chosen_field(page, "y, cm")).to_have_value(f"{first.y_cm + 1:g}")
+    page.keyboard.press("Control+z")
+    expect(chosen_field(page, "y, cm")).to_have_value(f"{first.y_cm:g}")
+
+    # Nudge the robot's start.
+    start = arena.start
+    page.mouse.click(*on_page(page, arena, start.x_cm, start.y_cm))
+    expect(page.locator("#editor-selected-title")).to_have_text("The robot's start")
+    page.keyboard.press("ArrowLeft")
+    expect(chosen_field(page, "x, cm")).to_have_value(f"{start.x_cm - 5:g}")
+
+    # Nudge a joined track point: both tracks sharing (150, 50) move together.
+    page.mouse.click(*on_page(page, arena, 150, 50))
+    page.keyboard.press("ArrowDown")
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+
+    # Ctrl+A chooses everything (even from another tool) and Delete leaves
+    # only the robot's start.
+    page.locator("[data-tool=box]").click()
+    page.keyboard.press("Control+a")
+    total = (
+        len(arena.obstacles)
+        + len(arena.props)
+        + len(arena.cards)
+        + len(arena.stars)
+        + len(arena.tracks)
+        + 1
+    )
+    expect(page.locator("#editor-selected-title")).to_have_text(
+        f"{total} things chosen"
+    )
+    page.keyboard.press("ArrowRight")
+    page.keyboard.press("Delete")
+    page.locator("#editor-name").fill("nudged-and-cleared")
+    expect(page.locator("#editor-save-new")).to_be_enabled()
+    page.locator("#editor-name").press("Enter")
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    assert simulation.arena.obstacles == ()
+    assert simulation.arena.props == ()
+    assert simulation.arena.cards == ()
+    assert simulation.arena.tracks == ()
+    assert simulation.arena.start.x_cm == start.x_cm
+
+
+def test_fit_view_button_and_zero_key_reset_zoom_and_pan(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+
+    def readout_at(x: float, y: float) -> str:
+        page.mouse.move(x, y)
+        page.evaluate(_TWO_FRAMES)
+        return page.evaluate(
+            """() => {
+              const labels = window.lastLabels || [];
+              return labels.at(-1) || '';
+            }"""
+        )
+
+    page.evaluate(
+        """() => {
+          const ctx = document.getElementById('editor-overlay').getContext('2d');
+          const origFillText = ctx.fillText.bind(ctx);
+          window.lastLabels = [];
+          ctx.fillText = (text, ...rest) => {
+            if (text.startsWith('x ')) window.lastLabels.push(text);
+            return origFillText(text, ...rest);
+          };
+        }"""
+    )
+
+    sx, sy = on_page(page, arena, 50, 50)
+    at_start = readout_at(sx, sy)
+
+    # Zoom in and right-drag pan so the same screen point maps elsewhere.
+    page.mouse.move(sx, sy)
+    page.mouse.wheel(0, -400)
+    page.mouse.down(button="right")
+    page.mouse.move(sx + 80, sy + 60, steps=5)
+    page.mouse.up(button="right")
+    assert readout_at(sx, sy) != at_start
+
+    # Fit view button resets zoom and pan.
+    page.locator("#editor-fit").click()
+    assert readout_at(sx, sy) == at_start
+
+    # Zoom again and press 0 to reset.
+    page.mouse.move(sx, sy)
+    page.mouse.wheel(0, -400)
+    assert readout_at(sx, sy) != at_start
+    page.keyboard.press("0")
+    assert readout_at(sx, sy) == at_start
