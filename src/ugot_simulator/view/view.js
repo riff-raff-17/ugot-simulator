@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
-  buildArena, disposeArena, placeThings, sceneX, sceneZ, standProp,
+  buildArena, disposeArena, placeThings, sameArenaStructure, sceneX, sceneZ, standProp,
 } from './arena.js';
 import { Driving, dropMouseFocus } from './drive.js';
 import { Editor } from './editor.js';
@@ -681,6 +681,7 @@ function frame(nowMs) {
   // Closed, the panel is out of sight with its section open.
   const seen = elements['camera-section'].open && !elements.panel.classList.contains('closed');
   view.render(drawnAt(nowS), nowS, seen ? picture : null);
+  if (editor?.editing) editor.drawOverlay();
 }
 
 // Returns the robot `DRAW_DELAY_S` behind the simulation's time at
@@ -1071,13 +1072,18 @@ class View {
         this._cameraPictureDirty = true;
       },
     );
-    this._arenaGroup.userData.cardLabels.visible = this._cardLabelsShown;
+    const labels = this._arenaGroup.userData.cardLabels;
+    labels.visible = this._cardLabelsShown;
     // Before the shown arena's materials are disposed, so the new ones
     // take their shader programs: three.js deletes a program once no
     // material uses it, and compiling it again is slow on Windows, where
     // the browser translates it for Direct3D. Any camera serves; it's
-    // used only to gather the lights.
+    // used only to gather the lights. While editing, `cardLabels` stay
+    // hidden and shadows are off, so compiling them would build a
+    // shadowless sprite shader that isn't drawn.
+    if (this._editing) this._arenaGroup.remove(labels);
     this._renderer.compile(this._arenaGroup, this._orbitCamera, this._scene);
+    if (this._editing) this._arenaGroup.add(labels);
     this._scene.add(this._arenaGroup);
     if (shown) {
       this._scene.remove(shown);
@@ -1094,12 +1100,24 @@ class View {
     this._resize();
   }
 
-  // Moves the boxes, props, cards and stars drawn to where the editor's
-  // `draft` has them, by arena.js's `placeThings`, until the next
-  // `showArena`.
+  // Updates the drawn arena to `arena`, rebuilding it only when its
+  // structure changed (`sameArenaStructure`), then moves things to where
+  // `draft` has them.
+  updateArena(arena, draft = arena) {
+    if (sameArenaStructure(this._arena, arena)) {
+      this._arena = arena;
+      this.placeThings(draft);
+      return;
+    }
+    this.showArena(arena);
+    this.placeThings(draft);
+  }
+
+  // Moves the boxes, props, cards, card labels and stars drawn to where
+  // the editor's `draft` has them, by arena.js's `placeThings`, until
+  // the next `showArena`.
   placeThings(draft) {
-    placeThings(this._arenaGroup, this._arena, draft);
-    this.markChanged();
+    if (placeThings(this._arenaGroup, this._arena, draft)) this.markChanged();
   }
 
   // Builds the robot again, by `makeRobot`, as after its look changes,
@@ -1222,7 +1240,7 @@ class View {
   setLights(colours) {
     if (sameLights(colours, this._lights)) return;
     this._lights = colours;
-    this._markViewChanged();
+    if (!this._editing) this._markViewChanged();
     this._robot?.setLights(colours);
   }
 
@@ -1230,7 +1248,7 @@ class View {
   setScreenColour(colour) {
     if (colour === this._screenColour) return;
     this._screenColour = colour;
-    this._markViewChanged();
+    if (!this._editing) this._markViewChanged();
     this._robot?.setScreenColour(colour);
   }
 
@@ -1240,7 +1258,7 @@ class View {
     const bubbleShown = this._soundMarks.update(playing);
     // The rings spread all the while the bubble shows, and both going is
     // a change too.
-    if (bubbleShown || this._sounding) this._markViewChanged();
+    if ((bubbleShown || this._sounding) && !this._editing) this._markViewChanged();
     this._sounding = bubbleShown;
     if (this._robot?.nameTag) this._robot.nameTag.visible = this._nameTagShown && !bubbleShown;
   }
@@ -1271,9 +1289,9 @@ class View {
   // changed, with the robot at `drawn` (from `drawnAt`, or `null` for no
   // robot yet), and what the robot's camera sees into the canvas
   // `picture`, unless it's `null`, or there's no robot yet or the arena is
-  // being edited. While it is, always draws, as the editor draws over it
-  // in `onFrame`. Requires calling on each of the page's frames, drawn or
-  // not, as the cameras and the trail go by the time between them.
+  // being edited. Calls `onFrame` after each frame drawn. Requires
+  // calling on each of the page's frames, drawn or not, as the cameras
+  // and the trail go by the time between them.
   render(drawn, nowS, picture = null) {
     this.fit();
     const frameS = this._lastFrameS === null ? 0 : nowS - this._lastFrameS;
@@ -1304,25 +1322,29 @@ class View {
     if (pose) this.trail.follow(pose, nowS, camera);
 
     const hasPose = pose !== null;
-    const pictureSize = picture
-      ? { width: picture.clientWidth, dpr: window.devicePixelRatio }
+    const effectiveDrawn = hasPose ? drawn : null;
+    const effectivePicture = hasPose ? picture : null;
+    const pictureSize = effectivePicture
+      ? { width: effectivePicture.clientWidth, dpr: window.devicePixelRatio }
       : null;
     const poseChanged = hasPose !== this._drawnPose;
-    const shadowInputChanged = poseChanged || !sameShadowState(drawn, this._drawn);
-    const cameraInputChanged = poseChanged || !sameCameraSubject(drawn, this._drawn);
+    const shadowInputChanged = poseChanged || !sameShadowState(effectiveDrawn, this._drawn);
+    const cameraInputChanged = poseChanged || !sameCameraSubject(effectiveDrawn, this._drawn);
     const pictureChanged = !samePictureSize(pictureSize, this._drawnPicture);
-    const changed = this._isChanged(drawn, hasPose, pictureSize, pictureChanged, camera);
-    if (!changed && !this._drawAgain && !this._editing) return;
+    const changed = this._isChanged(
+      effectiveDrawn, hasPose, pictureSize, pictureChanged, camera,
+    );
+    if (!changed && !this._drawAgain) return;
 
     if (shadowInputChanged) this._shadowDirty = true;
     if (cameraInputChanged) this._cameraPictureDirty = true;
-    if (!picture) this._cameraPictureSize = null;
+    if (!effectivePicture) this._cameraPictureSize = null;
 
-    if (pose && picture) {
+    if (pose && effectivePicture) {
       const needsCamera = this._cameraPictureDirty
         || this._cameraShadowVersion !== this._shadowVersion
         || !samePictureSize(pictureSize, this._cameraPictureSize);
-      if (needsCamera && this._drawRobotCamera(picture)) {
+      if (needsCamera && this._drawRobotCamera(effectivePicture)) {
         this._cameraPictureDirty = false;
         this._cameraShadowVersion = this._shadowVersion;
         this._cameraPictureSize = pictureSize;
@@ -1339,7 +1361,7 @@ class View {
       this._shadowVersion += 1;
     }
     this._renderer.render(this._scene, camera);
-    this._drawAgain = updateShadows && hasPose && picture !== null;
+    this._drawAgain = updateShadows && hasPose && effectivePicture !== null;
     this.keepPrograms();
     this.onFrame?.();
   }

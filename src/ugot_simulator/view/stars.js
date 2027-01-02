@@ -24,10 +24,12 @@ const POP_FADES_AT = 0.5;
 
 export class Stars {
   // `stars` is the `arena` event's list, and `place` returns where a point
-  // of the arena, `(xCm, yCm)`, is in the scene, `[x, z]`.
-  constructor(stars, place, maxAnisotropy) {
+  // of the arena, `(xCm, yCm)`, is in the scene, `[x, z]`. `picture`, if
+  // given, is a previous `Stars.picture` to reuse.
+  constructor(stars, place, maxAnisotropy, picture = null) {
     // Holds all it draws, which `disposeArena` frees.
     this.object = new THREE.Group();
+    this.picture = null;
     this._stars = stars;
     this._places = stars.map((star) => place(star.x_cm, star.y_cm));
     // The indices `show` was last given, or `null` before it's called.
@@ -37,14 +39,14 @@ export class Stars {
     this._popping = new Map();
     if (!stars.length) return;
 
-    const picture = starPicture(maxAnisotropy);
+    this.picture = picture ?? starPicture(maxAnisotropy);
     // One mesh for all of them, so they take one draw call; and lit as
     // the mat is, so it takes the mat's shader program (`View.showArena`
     // says why).
     this._lying = new THREE.Mesh(
       discsGeometry(stars.length),
       new THREE.MeshLambertMaterial({
-        map: picture, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+        map: this.picture, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
       }),
     );
     this._lying.receiveShadow = true;
@@ -55,7 +57,7 @@ export class Stars {
     // arena, not as the first star is collected.
     this._pops = stars.map(() => {
       const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: picture, transparent: true, depthTest: false,
+        map: this.picture, transparent: true, depthTest: false,
       }));
       sprite.visible = false;
       // Drawn after the scene, so nothing drawn later covers it.
@@ -66,10 +68,16 @@ export class Stars {
     this._layOut();
   }
 
-  // Moves each star to its `[x, z]` in `places`.
+  // Moves each star to its `[x, z]` in `places`. Returns whether any
+  // star moved.
   moveTo(places) {
+    if (places.length === this._places.length
+      && places.every(([x, z], i) => x === this._places[i][0] && z === this._places[i][1])) {
+      return false;
+    }
     this._places = places;
     if (this._stars.length) this._layOut();
+    return true;
   }
 
   // Shows the arena without the stars at the indices `collected`. Those

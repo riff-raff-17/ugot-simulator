@@ -74,19 +74,25 @@ export function sceneZ(arena, yCm) {
 // `userData.props` and `userData.cards`; and its `Stars`, in its
 // `userData.stars`. `maxAnisotropy` is the renderer's, for a mat that
 // stays sharp seen at a low angle. `shown`, a group this returned that
-// the new one replaces, if any, lends it its mat's picture when the
-// arena's size and tracks are the same, as drawing and uploading a new
-// one is slow for some computers' GPUs. Pass the new group to
-// `disposeArena` with `shown`. Calls `onPicture` each time a card's
-// picture that hadn't loaded yet shows on its card.
+// the new one replaces, if any, lends it unchanged mat, card, label and
+// star textures, as drawing and uploading new ones is slow for some
+// computers' GPUs. Pass the new group to `disposeArena` with `shown`.
+// Calls `onPicture` each time a card's picture that hadn't loaded yet
+// shows on its card.
 export function buildArena(arena, maxAnisotropy, shown = null, onPicture = () => {}) {
   const group = new THREE.Group();
+  const prior = shown?.userData.textures;
+  const textures = new Map();
+  group.userData.textures = textures;
+  group.userData.disposed = false;
+  const reuse = (key, make) => {
+    const texture = textures.get(key) ?? prior?.get(key) ?? make();
+    textures.set(key, texture);
+    return texture;
+  };
 
-  const matKey = JSON.stringify([arena.width_cm, arena.depth_cm, arena.tracks]);
-  const matPicture = shown?.userData.mat.key === matKey
-    ? shown.userData.mat.picture
-    : matTexture(arena, maxAnisotropy);
-  group.userData.mat = { key: matKey, picture: matPicture };
+  const matKey = `mat:${JSON.stringify([arena.width_cm, arena.depth_cm, arena.tracks])}`;
+  const matPicture = reuse(matKey, () => matTexture(arena, maxAnisotropy));
   const mat = new THREE.Mesh(
     new THREE.PlaneGeometry(arena.width_cm, arena.depth_cm),
     new THREE.MeshLambertMaterial({ map: matPicture }),
@@ -161,47 +167,153 @@ export function buildArena(arena, maxAnisotropy, shown = null, onPicture = () =>
 
   const labels = new THREE.Group();
   group.userData.cards = arena.cards.map((card) => {
-    const mesh = buildCard(arena, card, onPicture);
+    const mesh = buildCard(arena, card, onPicture, group, textures, prior, reuse);
     group.add(mesh);
-    labels.add(buildCardLabel(arena, card));
+    labels.add(buildCardLabel(arena, card, reuse));
     return mesh;
   });
   group.add(labels);
   group.userData.cardLabels = labels;
 
   const place = (xCm, yCm) => [sceneX(arena, xCm), sceneZ(arena, yCm)];
-  group.userData.stars = new Stars(arena.stars, place, maxAnisotropy);
-  group.add(group.userData.stars.object);
+  const stars = new Stars(arena.stars, place, maxAnisotropy, prior?.get('star') ?? null);
+  if (stars.picture) textures.set('star', stars.picture);
+  group.userData.stars = stars;
+  group.add(stars.object);
   return group;
 }
 
-// Moves the boxes, props, cards and stars of `group`, which `buildArena`
-// returned for `arena`, to where `draft`, the editor's, has them: a box
-// with the draft's width and depth, and a card facing as it does there.
-// Every other size is `arena`'s, as a draft can leave out a prop's and
-// has no card's. The cards' labels stay where they are, and so does a
-// kind the draft has more or fewer of, as which mesh is whose isn't
-// known.
+// Returns whether `a` and `b`, as the `arena` event and `/arena/check`
+// send them, need no `buildArena` between them: everything drawn in 3D
+// has the same size, tracks, counts, shapes, colours and card pictures,
+// so `placeThings` puts every box, prop, card and star where `b` has it.
+export function sameArenaStructure(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.width_cm !== b.width_cm || a.depth_cm !== b.depth_cm
+    || a.wall_height_cm !== b.wall_height_cm
+    || a.obstacles.length !== b.obstacles.length
+    || a.props.length !== b.props.length
+    || a.tracks.length !== b.tracks.length
+    || a.cards.length !== b.cards.length
+    || a.stars.length !== b.stars.length) {
+    return false;
+  }
+  for (let i = 0; i < a.obstacles.length; i++) {
+    const ao = a.obstacles[i];
+    const bo = b.obstacles[i];
+    if (ao.width_cm !== bo.width_cm || ao.depth_cm !== bo.depth_cm
+      || ao.height_cm !== bo.height_cm) {
+      return false;
+    }
+  }
+  for (let i = 0; i < a.props.length; i++) {
+    const ap = a.props[i];
+    const bp = b.props[i];
+    if (ap.shape !== bp.shape || ap.colour !== bp.colour || ap.size_cm !== bp.size_cm) {
+      return false;
+    }
+  }
+  for (let i = 0; i < a.tracks.length; i++) {
+    const ap = a.tracks[i].points;
+    const bp = b.tracks[i].points;
+    if (ap.length !== bp.length) return false;
+    for (let j = 0; j < ap.length; j++) {
+      if (ap[j][0] !== bp[j][0] || ap[j][1] !== bp[j][1]) return false;
+    }
+  }
+  for (let i = 0; i < a.cards.length; i++) {
+    const ac = a.cards[i];
+    const bc = b.cards[i];
+    if (ac.width_cm !== bc.width_cm || ac.height_cm !== bc.height_cm
+      || ac.thickness_cm !== bc.thickness_cm
+      || ('cells' in ac) !== ('cells' in bc)) {
+      return false;
+    }
+    if ('cells' in ac) {
+      if (ac.cells.length !== bc.cells.length) return false;
+      for (let j = 0; j < ac.cells.length; j++) {
+        if (ac.cells[j] !== bc.cells[j]) return false;
+      }
+    } else if (ac.picture_url !== bc.picture_url) {
+      return false;
+    }
+    if (JSON.stringify(ac.picture) !== JSON.stringify(bc.picture)) return false;
+  }
+  for (let i = 0; i < a.stars.length; i++) {
+    if (a.stars[i].size_cm !== b.stars[i].size_cm) return false;
+  }
+  return true;
+}
+
+// Moves the boxes, props, cards, card labels and stars of `group`, which
+// `buildArena` returned for `arena`, to where `draft`, the editor's or a
+// structurally matching arena, has them: a box with the draft's width
+// and depth, and a card facing as it does there. Every other size is
+// `arena`'s, as a draft can leave out a prop's and has no card's. A kind
+// the draft has more or fewer of stays where it is, as which mesh is
+// whose isn't known. Returns whether anything in `group` moved or scaled.
 export function placeThings(group, arena, draft) {
+  let moved = false;
   const place = (kind, stand) => {
     if (draft[kind].length !== arena[kind].length) return;
-    group.userData[kind].forEach((mesh, i) => stand(arena[kind][i], mesh, draft[kind][i]));
+    group.userData[kind].forEach((mesh, i) => {
+      if (stand(arena[kind][i], mesh, draft[kind][i], i)) moved = true;
+    });
   };
   place('obstacles', (built, mesh, to) => {
     // One built with no width or depth can't be scaled to have some.
-    if (!built.width_cm || !built.depth_cm) return;
-    standObstacle(arena, built, mesh, to.x_cm, to.y_cm);
-    mesh.scale.set(to.width_cm / built.width_cm, 1, to.depth_cm / built.depth_cm);
+    if (!built.width_cm || !built.depth_cm) return false;
+    const x = sceneX(arena, to.x_cm);
+    const y = built.height_cm / 2;
+    const z = sceneZ(arena, to.y_cm);
+    const sx = to.width_cm / built.width_cm;
+    const sz = to.depth_cm / built.depth_cm;
+    if (mesh.position.x === x && mesh.position.y === y && mesh.position.z === z
+      && mesh.scale.x === sx && mesh.scale.y === 1 && mesh.scale.z === sz) {
+      return false;
+    }
+    mesh.position.set(x, y, z);
+    mesh.scale.set(sx, 1, sz);
+    return true;
   });
-  place('props', (built, mesh, to) => standProp(arena, built, mesh, to.x_cm, to.y_cm));
-  place('cards', (built, mesh, to) => {
+  place('props', (built, mesh, to) => {
+    const x = sceneX(arena, to.x_cm);
+    const y = built.size_cm / 2;
+    const z = sceneZ(arena, to.y_cm);
+    if (mesh.position.x === x && mesh.position.y === y && mesh.position.z === z
+      && mesh.quaternion.x === 0 && mesh.quaternion.y === 0
+      && mesh.quaternion.z === 0 && mesh.quaternion.w === 1) {
+      return false;
+    }
+    standProp(arena, built, mesh, to.x_cm, to.y_cm);
+    return true;
+  });
+  place('cards', (built, mesh, to, i) => {
+    const x = sceneX(arena, to.x_cm);
+    const y = built.height_cm / 2;
+    const z = sceneZ(arena, to.y_cm);
+    const rotationY = (to.facing_deg * Math.PI) / 180 + Math.PI;
+    if (mesh.position.x === x && mesh.position.y === y && mesh.position.z === z
+      && mesh.rotation.y === rotationY) {
+      return false;
+    }
     standCard(arena, built, mesh, to.x_cm, to.y_cm, to.facing_deg);
+    group.userData.cardLabels.children[i].position.set(
+      x,
+      built.height_cm + LABEL_ABOVE_CM,
+      z,
+    );
+    return true;
   });
   if (draft.stars.length === arena.stars.length) {
-    group.userData.stars.moveTo(
+    if (group.userData.stars.moveTo(
       draft.stars.map((star) => [sceneX(arena, star.x_cm), sceneZ(arena, star.y_cm)]),
-    );
+    )) {
+      moved = true;
+    }
   }
+  return moved;
 }
 
 // Stands `obstacle`'s `mesh` on the floor, its centre at `xCm`, `yCm` in
@@ -238,11 +350,15 @@ export function textName(lines) {
 
 // Returns a mesh for one of the `arena` event's cards, as camera.py's
 // `_draw_things` draws it: white, with its tag or picture on its face.
-function buildCard(arena, card, onPicture) {
+function buildCard(arena, card, onPicture, group, textures, prior, reuse) {
   const plain = new THREE.MeshLambertMaterial({ color: COLOURS.card });
-  const tag = 'cells' in card;
-  const face = new THREE.MeshLambertMaterial({ map: tag ? tagTexture(card) : blankTexture() });
-  if (!tag) showPicture(face, card, onPicture);
+  let face;
+  if ('cells' in card) {
+    const key = `tag:${JSON.stringify([card.width_cm, card.picture.tag_cm, card.cells])}`;
+    face = new THREE.MeshLambertMaterial({ map: reuse(key, () => tagTexture(card)) });
+  } else {
+    face = pictureFace(card, onPicture, group, textures, prior);
+  }
   // BoxGeometry's sides, in order: +x, -x, +y, -y, +z and -z; +z, the
   // face, is turned to where the card faces.
   const mesh = new THREE.Mesh(
@@ -260,7 +376,7 @@ function buildCard(arena, card, onPicture) {
 // as the editor's `cardName` does, the same size on screen however far
 // away, and never hidden. The view's alone: the robot's camera doesn't
 // see it.
-function buildCardLabel(arena, card) {
+function buildCardLabel(arena, card, reuse) {
   const { picture } = card;
   let text;
   if ('tag_id' in picture) text = `ID ${picture.tag_id}`;
@@ -268,30 +384,8 @@ function buildCardLabel(arena, card) {
   else if ('posture' in picture) text = picture.posture;
   else if ('lines' in picture) text = textName(picture.lines);
   else text = `Face ${picture.person}`;
-  const [leastWidth, height] = LABEL_PX;
-  const font = `600 ${Math.round(height * 0.6)}px system-ui, sans-serif`;
-  const measure = document.createElement('canvas').getContext('2d');
-  measure.font = font;
-  // As wide as its text needs, with a margin of half its height.
-  const width = Math.max(leastWidth, Math.ceil(measure.measureText(text).width + height / 2));
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext('2d');
-  context.fillStyle = 'rgba(255, 255, 255, 0.9)';
-  context.strokeStyle = COLOURS.tag;
-  context.lineWidth = 3;
-  context.beginPath();
-  context.roundRect(2, 2, width - 4, height - 4, 12);
-  context.fill();
-  context.stroke();
-  context.fillStyle = COLOURS.tag;
-  context.font = font;
-  context.textAlign = 'center';
-  context.textBaseline = 'middle';
-  context.fillText(text, width / 2, height / 2);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
+  const texture = reuse(`label:${text}`, () => labelTexture(text));
+  const { width, height } = texture.image;
   const label = new THREE.Sprite(
     new THREE.SpriteMaterial({ map: texture, sizeAttenuation: false, depthTest: false }),
   );
@@ -316,6 +410,35 @@ function buildCardLabel(arena, card) {
   // Drawn after the scene, so nothing drawn later covers it.
   label.renderOrder = 1;
   return label;
+}
+
+// Returns a card label's texture for `text`.
+function labelTexture(text) {
+  const [leastWidth, height] = LABEL_PX;
+  const font = `600 ${Math.round(height * 0.6)}px system-ui, sans-serif`;
+  const measure = document.createElement('canvas').getContext('2d');
+  measure.font = font;
+  // As wide as its text needs, with a margin of half its height.
+  const width = Math.max(leastWidth, Math.ceil(measure.measureText(text).width + height / 2));
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d');
+  context.fillStyle = 'rgba(255, 255, 255, 0.9)';
+  context.strokeStyle = COLOURS.tag;
+  context.lineWidth = 3;
+  context.beginPath();
+  context.roundRect(2, 2, width - 4, height - 4, 12);
+  context.fill();
+  context.stroke();
+  context.fillStyle = COLOURS.tag;
+  context.font = font;
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.fillText(text, width / 2, height / 2);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
 }
 
 // Returns a tag card's face: its tag's `cells` in the middle of a white
@@ -377,38 +500,60 @@ export function pictureImage(url) {
   return image;
 }
 
-// Has `material`, a card's face, show the picture at the card's
-// `picture_url`, as camera.py's `_paste` does, once it has loaded: a texture
-// of its own, as one keeps the size it was first drawn at. The
-// material keeps a map meanwhile, so the picture compiles no shader
-// again. Calls `onPicture` once it shows, if it hadn't loaded yet.
-function showPicture(material, card, onPicture) {
-  const image = pictureImage(card.picture_url);
-  const show = () => {
-    const texture = new THREE.Texture(image);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.needsUpdate = true;
-    material.map.dispose();
-    material.map = texture;
-  };
-  if (image.complete && image.naturalWidth) {
-    show();
-    return;
-  }
-  image.addEventListener('load', () => {
-    show();
-    onPicture();
-  }, { once: true });
+function loadedPictureTexture(image) {
+  const texture = new THREE.Texture(image);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
 }
 
-// Frees the GPU memory of a group `buildArena` returned, except its
-// mat's picture if `successor`, the group that replaces it, took it.
+// Returns the face material for a picture card, reusing `prior`'s or
+// `textures`'s loaded texture for `card.picture_url` when available, or
+// showing `blankTexture` until the image loads so the material compiles
+// no shader again. Calls `onPicture` once an unloaded image shows.
+function pictureFace(card, onPicture, group, textures, prior) {
+  const key = `picture:${card.picture_url}`;
+  const existing = textures.get(key) ?? prior?.get(key);
+  if (existing) {
+    textures.set(key, existing);
+    return new THREE.MeshLambertMaterial({ map: existing });
+  }
+  const image = pictureImage(card.picture_url);
+  if (image.complete && image.naturalWidth) {
+    const texture = loadedPictureTexture(image);
+    textures.set(key, texture);
+    return new THREE.MeshLambertMaterial({ map: texture });
+  }
+  const material = new THREE.MeshLambertMaterial({ map: blankTexture() });
+  image.addEventListener('load', () => {
+    if (group.userData.disposed) return;
+    let texture = textures.get(key);
+    if (!texture) {
+      texture = loadedPictureTexture(image);
+      textures.set(key, texture);
+    }
+    material.map.dispose();
+    material.map = texture;
+    onPicture();
+  }, { once: true });
+  return material;
+}
+
+// Frees the GPU memory of a group `buildArena` returned, except textures
+// that `successor`, the group that replaces it, reused.
 export function disposeArena(group, successor = null) {
-  const kept = successor?.userData.mat.picture;
+  group.userData.disposed = true;
+  const kept = new Set(successor?.userData.textures?.values());
+  const disposed = new Set();
+  const drop = (texture) => {
+    if (!texture || kept.has(texture) || disposed.has(texture)) return;
+    disposed.add(texture);
+    texture.dispose();
+  };
   group.traverse((object) => {
     if (object.isSprite) {
       // Sprites share one geometry, which stays.
-      object.material.map.dispose();
+      drop(object.material.map);
       object.material.dispose();
       return;
     }
@@ -416,7 +561,7 @@ export function disposeArena(group, successor = null) {
     object.geometry.dispose();
     // A card's mesh has a material for each side.
     for (const material of [object.material].flat()) {
-      if (material.map && material.map !== kept) material.map.dispose();
+      drop(material.map);
       material.dispose();
     }
   });

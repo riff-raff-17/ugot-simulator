@@ -171,7 +171,7 @@ export class Trail {
   }
 
   _moveTo(pose) {
-    if (!samePose(pose, this._last)) this.changed = true;
+    if (this.object.visible && !samePose(pose, this._last)) this.changed = true;
     if (this._last) this._marks.move(this._last, pose, this._nowS);
     else if (this._poses.length === 0) this._poses.push(pose);
     this._marks.reach?.(pose);

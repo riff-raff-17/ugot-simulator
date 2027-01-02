@@ -9,7 +9,7 @@ from dataclasses import replace
 import pytest
 from playwright.sync_api import Locator, Page, expect
 
-from ugot_simulator import view_server
+from ugot_simulator import mecanum, view_server
 from ugot_simulator.arena import (
     MAX_HEIGHT_CM,
     MAX_SIDE_CM,
@@ -17,11 +17,13 @@ from ugot_simulator.arena import (
     QUARTER_PIECES,
     Arena,
     Body,
+    Card,
     Face,
     Hand,
     Junction,
     Pose,
     Star,
+    Tag,
     Text,
     arc_points,
 )
@@ -32,12 +34,12 @@ from ugot_simulator.arena_file import (
 )
 
 from .helpers import (
+    _CLEAR_PICTURE,
     _COUNT_SHADER_COMPILES,
     _PICTURE_DRAWN,
     _TWO_FRAMES,
     PAGE_SIZE,
     TIMEOUT_S,
-    picture_stays_blank,
     start_editing,
 )
 
@@ -78,13 +80,194 @@ def use_arena_file(page: Page, name: str) -> None:
     )
 
 
-def test_camera_picture_isnt_drawn_while_editing(page: Page):
+def test_camera_picture_isnt_drawn_while_editing(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
     start_editing(page)
-    assert picture_stays_blank(page)
+    # Zoom so the editor draws 3D frames while checking the camera stays blank.
+    page.evaluate(_CLEAR_PICTURE)
+    page.mouse.move(*on_page(page, arena, 150, 150))
+    page.mouse.wheel(0, -120)
+    page.evaluate(_TWO_FRAMES)
+    assert not page.evaluate(_PICTURE_DRAWN)
 
     page.locator("#editor-done").click()
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
+
+
+# Run in the page before its own scripts: counts WebGL draws in
+# `window.draws` and 2D `#editor-overlay` clears in `window.overlayDraws`.
+_COUNT_EDITOR_DRAWS = """(() => {
+  window.draws = 0;
+  window.overlayDraws = 0;
+  for (const context of [WebGLRenderingContext, WebGL2RenderingContext]) {
+    for (const name of ['drawElements', 'drawArrays']) {
+      const draw = context.prototype[name];
+      context.prototype[name] = function (...args) {
+        window.draws += 1;
+        return draw.apply(this, args);
+      };
+    }
+  }
+  const clear = CanvasRenderingContext2D.prototype.clearRect;
+  CanvasRenderingContext2D.prototype.clearRect = function (...args) {
+    if (this.canvas?.id === 'editor-overlay') window.overlayDraws += 1;
+    return clear.apply(this, args);
+  };
+})();"""
+
+
+def test_editor_draws_on_demand_and_decouples_overlay(open_page, served):
+    server, simulation, clock, _ = served
+    arena = simulation.arena
+    page = open_page(init_scripts=(_COUNT_EDITOR_DRAWS,))
+    start_editing(page)
+    page.evaluate(_KEEP_ARENA_GROUP)
+    page.evaluate(_TWO_FRAMES)
+
+    # Idle editing draws neither WebGL nor the 2D overlay, even while the
+    # robot drives with breathing lights and audio in the background.
+    page.evaluate("window.draws = 0; window.overlayDraws = 0")
+    simulation.start_move(mecanum.motion(0, 10, 0), 1)
+    server.controller.set_effect(0x00FF00, "breathing")
+    server.audio.play("tone", "C5-1-4", 60)
+    clock.now_s += 0.5
+    time.sleep(view_server.SEND_INTERVAL_S * 1.5)
+    page.evaluate(_TWO_FRAMES)
+    assert page.evaluate("[window.draws, window.overlayDraws]") == [0, 0]
+
+    # Hovering, toggling card pictures, and dragging the robot's start
+    # redraw the 2D overlay without any 3D WebGL draws or arena rebuilds.
+    page.mouse.move(*on_page(page, arena, 100, 100))
+    page.evaluate(_TWO_FRAMES)
+    assert page.evaluate("window.draws") == 0
+    assert page.evaluate("window.overlayDraws") > 0
+
+    page.evaluate("window.draws = 0; window.overlayDraws = 0")
+    page.locator("#editor-pictures-shown").uncheck()
+    page.evaluate(_TWO_FRAMES)
+    assert page.evaluate("window.draws") == 0
+    assert page.evaluate("window.overlayDraws") > 0
+
+    page.evaluate("window.draws = 0; window.overlayDraws = 0")
+    start = arena.start
+    page.mouse.move(*on_page(page, arena, start.x_cm, start.y_cm))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, start.x_cm + 20, start.y_cm), steps=3)
+    page.mouse.up()
+    page.evaluate(_TWO_FRAMES)
+    assert page.evaluate("[window.draws, window.arenasDrawn]") == [0, 0]
+    assert page.evaluate("window.overlayDraws") > 0
+
+    # Moving a box updates the 3D scene in place without rebuilding the arena.
+    page.evaluate("window.draws = 0; window.overlayDraws = 0")
+    page.mouse.move(*on_page(page, arena, 35, 210))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 55, 210), steps=3)
+    with page.expect_response("**/arena/check"):
+        page.mouse.up()
+    page.evaluate(_TWO_FRAMES)
+    assert page.evaluate("window.draws") > 0
+    assert page.evaluate("window.arenasDrawn") == 0
+
+    # Once idle again, both stop drawing.
+    for _ in range(3):
+        page.evaluate("window.draws = 0; window.overlayDraws = 0")
+        page.evaluate(_TWO_FRAMES)
+        if page.evaluate("[window.draws, window.overlayDraws]") == [0, 0]:
+            break
+    assert page.evaluate("[window.draws, window.overlayDraws]") == [0, 0]
+
+
+# Run in the page before its own scripts: counts live WebGL textures in
+# `window.textures` and texture uploads in `window.uploads`.
+_COUNT_TEXTURES = """(() => {
+  window.textures = 0;
+  window.uploads = 0;
+  for (const context of [WebGLRenderingContext, WebGL2RenderingContext]) {
+    const create = context.prototype.createTexture;
+    context.prototype.createTexture = function (...args) {
+      window.textures += 1;
+      return create.apply(this, args);
+    };
+    const drop = context.prototype.deleteTexture;
+    context.prototype.deleteTexture = function (...args) {
+      window.textures -= 1;
+      return drop.apply(this, args);
+    };
+    for (const name of ['texImage2D', 'texSubImage2D']) {
+      const upload = context.prototype[name];
+      context.prototype[name] = function (...args) {
+        window.uploads += 1;
+        return upload.apply(this, args);
+      };
+    }
+  }
+})();"""
+
+
+def test_rebuilds_reuse_unchanged_textures_without_leaking(open_page, served):
+    _, simulation, *_ = served
+    simulation.use_arena(
+        Arena(
+            200,
+            200,
+            15,
+            (),
+            Pose(100, 100, 0),
+            cards=(
+                Card(50, 150, 180, Tag(0, 10)),
+                Card(150, 150, 180, Face("A", "happy", "none", 10)),
+            ),
+            stars=(Star(100, 50, 20),),
+        )
+    )
+    page = open_page(init_scripts=(_COUNT_TEXTURES,))
+    # Wait for the face card picture to load and upload before editing.
+    page.wait_for_function(
+        """() => performance.getEntriesByType('resource')
+          .some((r) => r.name.includes('card-picture') && r.responseEnd > 0)""",
+        timeout=TIMEOUT_S * 1000,
+    )
+    start_editing(page)
+    page.evaluate(_TWO_FRAMES)
+    textures_before = page.evaluate("window.textures")
+    uploads_before = page.evaluate("window.uploads")
+
+    # Changing wall height rebuilds the arena while reusing mat, tag,
+    # picture, label and star textures.
+    walls = page.locator("#editor-wall-height")
+    with page.expect_response("**/arena/check"):
+        walls.fill("20")
+        walls.dispatch_event("change")
+    page.evaluate(_TWO_FRAMES)
+    assert page.evaluate("window.uploads") == uploads_before
+    assert page.evaluate("window.textures") == textures_before
+
+    # Emptying drops the cards' and star's textures; repeated empty/undo
+    # cycles leak none, and leaving editing restores the initial count.
+    with page.expect_response("**/arena/check"):
+        page.locator("#editor-empty").click()
+    page.evaluate(_TWO_FRAMES)
+    assert page.evaluate("window.textures") < textures_before
+
+    with page.expect_response("**/arena/check"):
+        page.keyboard.press("Control+z")
+    page.evaluate(_TWO_FRAMES)
+    textures_undone = page.evaluate("window.textures")
+
+    with page.expect_response("**/arena/check"):
+        page.locator("#editor-empty").click()
+    with page.expect_response("**/arena/check"):
+        page.keyboard.press("Control+z")
+    page.evaluate(_TWO_FRAMES)
+    assert page.evaluate("window.textures") == textures_undone
+
+    page.locator("#editor-done").click()
+    page.locator("#editor-leave").click()
+    page.evaluate(_TWO_FRAMES)
+    assert page.evaluate("window.textures") == textures_before
 
 
 def test_arena_redrawn_while_editing_compiles_no_shaders_again(open_page):
@@ -208,10 +391,13 @@ def test_dragged_box_keeps_up_with_the_draft_while_checks_are_answered_late(
     _, simulation, *_ = served
     arena = simulation.arena
     page.evaluate(_KEEP_ARENA_GROUP)
+    # Re-send the arena so `_KEEP_ARENA_GROUP` captures the initial group;
+    # opening the editor doesn't rebuild an unchanged arena.
+    simulation.use_arena(replace(arena))
+    page.wait_for_function("window.arenasDrawn > 0", timeout=TIMEOUT_S * 1000)
     start_editing(page)
     # Its right side is taken hold of only once it's chosen.
     page.mouse.click(*on_page(page, arena, 35, 210))
-    page.wait_for_function("window.arenasDrawn > 0", timeout=TIMEOUT_S * 1000)
     page.evaluate(_HOLD_CHECK_ANSWERS)
 
     def sides() -> list[float]:

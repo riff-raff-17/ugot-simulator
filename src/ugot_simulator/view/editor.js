@@ -429,7 +429,26 @@ export class Editor {
     // What the field with the focus read when it got it, or when it was
     // last kept or shown (`_isBeingTyped`).
     this._settledText = '';
+    // Whether the 2D overlay needs redrawing, its last device pixel
+    // ratio, and card images already watched for `load`.
+    this._overlayDirty = false;
+    this._overlayScale = 0;
+    this._watchedImages = new WeakSet();
     this._listen();
+  }
+
+  _markOverlayDirty() {
+    this._overlayDirty = true;
+  }
+
+  // Draws the 2D overlay if anything it shows has changed since the last
+  // frame, or if the device pixel ratio changed.
+  drawOverlay() {
+    const scale = window.devicePixelRatio || 1;
+    if (!this._overlayDirty && scale === this._overlayScale) return;
+    this._overlayDirty = false;
+    this._overlayScale = scale;
+    this._drawOverlay(scale);
   }
 
   // Starts editing the arena in `message`, an `arena` event's.
@@ -492,11 +511,13 @@ export class Editor {
     this._elements.editor.hidden = false;
     this._elements['editor-leave-check'].hidden = true;
     this._showStatus('');
+    this._overlayDirty = true;
+    this._overlayScale = 0;
     this._overlay.hidden = false;
     this._view.setEditing(true, TILE_ROOM_PX);
     // From above, a card's label would cover it: `_drawTiles` names it.
     this._view.setCardLabelsShown(false);
-    this._view.onFrame = () => this._drawOverlay();
+    this._view.onFrame = () => this._markOverlayDirty();
     this._changed();
   }
 
@@ -509,6 +530,7 @@ export class Editor {
 
   _stop() {
     this.editing = false;
+    this._overlayDirty = false;
     this._elements.editor.hidden = true;
     this._overlay.hidden = true;
     this._chooser.close();
@@ -530,7 +552,9 @@ export class Editor {
     }
     e['editor-curve'].addEventListener('change', () => {
       if (this._drawing) this._drawing.curve = e['editor-curve'].checked;
+      this._markOverlayDirty();
     });
+    e['editor-pictures-shown'].addEventListener('change', () => this._markOverlayDirty());
     const arenaField = (element, key, optional) => {
       element.addEventListener('change', () => {
         this._change(() => {
@@ -574,7 +598,10 @@ export class Editor {
     canvas.addEventListener('pointermove', (event) => this._onPointerMove(event));
     canvas.addEventListener('pointerup', (event) => this._onPointerUp(event));
     canvas.addEventListener('pointerleave', () => {
-      if (this.editing && !this._gesture) this._pointer = null;
+      if (this.editing && !this._gesture && this._pointer !== null) {
+        this._pointer = null;
+        this._markOverlayDirty();
+      }
     });
     canvas.addEventListener('dblclick', () => {
       if (this.editing && this._drawing) this._endDrawing();
@@ -588,7 +615,10 @@ export class Editor {
     }
     for (const type of ['keydown', 'keyup']) {
       window.addEventListener(type, (event) => {
-        this._free = event.altKey;
+        if (this._free !== event.altKey) {
+          this._free = event.altKey;
+          if (this.editing) this._markOverlayDirty();
+        }
         this._backIfShiftLetGo(event);
       });
     }
@@ -688,6 +718,7 @@ export class Editor {
   // them again: a field that's removed loses the focus, and what's typed
   // in it, and the page's keys go to `_onKey`, where Backspace deletes.
   _showSelected() {
+    this._markOverlayDirty();
     const selected = this._selected;
     const item = selected ? this._item(selected) : null;
     this._showMiddle();
@@ -1011,6 +1042,7 @@ export class Editor {
   }
 
   _showProblems() {
+    this._markOverlayDirty();
     const list = this._elements['editor-problems'];
     const answer = this._answer;
     if (!answer) {
@@ -1100,10 +1132,18 @@ export class Editor {
     }
     this._cardImages = this._draft.cards
       .map((card) => pictureImage(cardPictureUrl(card, this._rules.defaults)));
+    for (const image of this._cardImages) {
+      if ((image.complete && image.naturalWidth) || this._watchedImages.has(image)) continue;
+      this._watchedImages.add(image);
+      image.addEventListener('load', () => {
+        if (this.editing) this._markOverlayDirty();
+      }, { once: true });
+    }
     const context = this._overlay.getContext('2d');
     context.font = NAME_FONT;
     this._cardNames = this._draft.cards
       .map((card) => fitted(context, cardName(card), NAME_MOST_PX));
+    this._markOverlayDirty();
     this._showFile();
     this._showArenaFields();
     this._showSelected();
@@ -1434,9 +1474,8 @@ export class Editor {
       if (!response.ok) throw new Error(answer.error);
       this._answer = { sent, ...answer };
       if (this.editing && answer.arena) {
-        this._view.showArena(answer.arena);
         // The draft may have changed since it was sent.
-        this._view.placeThings(this._draft);
+        this._view.updateArena(answer.arena, this._draft);
       }
     } catch {
       this._answer = { sent, failed: true, problems: [] };
@@ -1904,6 +1943,7 @@ export class Editor {
     }
     const p = this._at(event);
     this._pointer = p;
+    this._markOverlayDirty();
     this._gesture = {
       start: p,
       startClient: [event.clientX, event.clientY],
@@ -1948,6 +1988,7 @@ export class Editor {
     const p = this._at(event);
     this._pointer = p;
     this._free = event.altKey;
+    this._markOverlayDirty();
     this._backIfShiftLetGo(event);
     const gesture = this._gesture;
     if (!gesture) {
@@ -1978,6 +2019,7 @@ export class Editor {
     if (!this.editing || event.button !== 0 || !this._gesture) return;
     const gesture = this._gesture;
     this._gesture = null;
+    this._markOverlayDirty();
     const p = this._at(event);
     const free = event.altKey;
     if (this._tool === 'select') {
@@ -2567,7 +2609,9 @@ export class Editor {
   }
 
   _endDrawing() {
+    if (!this._drawing) return;
     this._drawing = null;
+    this._markOverlayDirty();
   }
 
   _onKey(event) {
@@ -2617,14 +2661,14 @@ export class Editor {
       const curve = this._elements['editor-curve'];
       curve.checked = !curve.checked;
       if (this._drawing) this._drawing.curve = curve.checked;
+      this._markOverlayDirty();
     }
   }
 
   // --- The overlay ---
 
-  _drawOverlay() {
+  _drawOverlay(scale) {
     const canvas = this._overlay;
-    const scale = window.devicePixelRatio || 1;
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
     if (canvas.width !== Math.round(width * scale) || canvas.height !== Math.round(height * scale)) {
