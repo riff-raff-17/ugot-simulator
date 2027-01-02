@@ -1177,6 +1177,18 @@ class View {
     if (this._robot) this._robot.object.visible = false;
   }
 
+  // Resets the top camera's zoom and pan to frame the whole arena.
+  fitTop() {
+    if (!this._arena) return;
+    const size = Math.max(this._arena.width_cm, this._arena.depth_cm);
+    this._topCamera.position.set(0, 2 * size, 0);
+    this._topCamera.zoom = 1;
+    this._topControls.target.set(0, 0, 0);
+    this._frameTop();
+    this._topControls.update();
+    this.markChanged();
+  }
+
   get canvas() {
     return this._renderer.domElement;
   }
