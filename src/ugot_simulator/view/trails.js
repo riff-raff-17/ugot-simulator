@@ -36,14 +36,69 @@ const RIBBON_STEP_CM = 1;
 // in radians.
 const CORNER_STEP = Math.PI / 8;
 
+// Whether `buildMarks` keeps each trail's pictures (`keepTrailPaintings`),
+// those kept by trail and robot shape, the set of kept textures so
+// `Quads.dispose` leaves them, and the entry being built with.
+let keepingPictures = false;
+const keptPictures = new Map();
+const sharedPictures = new Set();
+let usingPictures = null;
+
+// Keeps trail pictures made by `Trail` until `forgetTrailPaintings`, so
+// trying trails on sends none to the graphics card again.
+export function keepTrailPaintings() {
+  keepingPictures = true;
+}
+
+// Stops keeping trail pictures and frees those kept since
+// `keepTrailPaintings`.
+export function forgetTrailPaintings() {
+  keepingPictures = false;
+  for (const texture of sharedPictures) texture.dispose();
+  sharedPictures.clear();
+  keptPictures.clear();
+}
+
+function shapeKeyOf(shape) {
+  if (!shape) return null;
+  return JSON.stringify([
+    shape.track_cm, shape.wheelbase_cm, shape.wheel_width_cm, shape.wheel_diameter_cm,
+  ]);
+}
+
+function buildMarks(name, shape, most) {
+  if (!keepingPictures) return TRAIL_BUILDERS[name](shape, most);
+  const key = `${name} ${name === 'classic' ? '' : shapeKeyOf(shape)}`;
+  const existing = keptPictures.get(key);
+  const textures = existing ?? [];
+  usingPictures = { textures, count: 0 };
+  try {
+    const marks = TRAIL_BUILDERS[name](shape, most);
+    if (!existing) {
+      keptPictures.set(key, textures);
+      for (const texture of textures) sharedPictures.add(texture);
+    }
+    return marks;
+  } catch (error) {
+    if (!existing) {
+      for (const texture of textures) texture.dispose();
+    }
+    throw error;
+  } finally {
+    usingPictures = null;
+  }
+}
+
 // The trail behind one robot, as `object`, for a scene. It grows by
 // `add` and `follow`, and is drawn again in another way by `setLook`. A
 // trail that fails gives way to the classic one, with a warning in the
 // console.
 export class Trail {
   // `most` is the most quads its marks have. All the room for them is
-  // sent to the GPU when it's first drawn.
-  constructor(most = MOST_QUADS) {
+  // sent to the GPU when it's first drawn. `name`, one of `TRAILS`, and
+  // `shape`, the `arena` event's `robot`, build it in that trail straight
+  // away rather than starting from `classic`.
+  constructor(most = MOST_QUADS, name = 'classic', shape = null) {
     this._most = most;
     this.object = new THREE.Group();
     // Whether it looks different since this was last set to false, which
@@ -55,19 +110,22 @@ export class Trail {
     this._last = null;
     // The page's time at the last `follow`, in seconds.
     this._nowS = -Infinity;
-    this._name = 'classic';
-    this._shapeKey = null;
-    this._marks = TRAIL_BUILDERS.classic(null, most);
-    this.object.add(...this._marks.meshes);
+    this._name = name;
+    this._shapeKey = shapeKeyOf(shape);
+    this._marks = null;
+    this._guard(() => {
+      this._marks = buildMarks(name, shape, most);
+      this.object.add(...this._marks.meshes);
+    });
   }
 
   // Draws the trail as `name`, one of `TRAILS`, for a robot of `shape`,
   // the `arena` event's `robot`: all of it, where it was another.
   setLook(name, shape) {
-    const shapeKey = JSON.stringify([shape.track_cm, shape.wheelbase_cm, shape.wheel_width_cm]);
+    const shapeKey = shapeKeyOf(shape);
     if (name === this._name && shapeKey === this._shapeKey) return;
     this._shapeKey = shapeKey;
-    this._guard(() => this._use(name, TRAIL_BUILDERS[name](shape, this._most)));
+    this._guard(() => this._use(name, buildMarks(name, shape, this._most)));
   }
 
   // Draws the trail or hides it; hidden, it still grows.
@@ -128,8 +186,10 @@ export class Trail {
     });
     if (this._last && this._poses.length > 0) marks.move(this._poses.at(-1), this._last, -Infinity);
     if (this._last) marks.reach?.(this._last);
-    this.object.remove(...this._marks.meshes);
-    this._marks.dispose();
+    if (this._marks) {
+      this.object.remove(...this._marks.meshes);
+      this._marks.dispose();
+    }
     this._name = name;
     this._marks = marks;
     this.object.add(...marks.meshes);
@@ -142,7 +202,7 @@ export class Trail {
       draw();
     } catch (error) {
       console.warn('The robot\'s trail could not be drawn, so it is the classic one.', error);
-      this._use('classic', TRAIL_BUILDERS.classic(null, this._most));
+      this._use('classic', buildMarks('classic', null, this._most));
     }
   }
 }
@@ -309,7 +369,7 @@ class Quads {
 
   dispose() {
     this.mesh.geometry.dispose();
-    this.mesh.material.map.dispose();
+    if (!sharedPictures.has(this.mesh.material.map)) this.mesh.material.map.dispose();
     this.mesh.material.dispose();
   }
 }
@@ -872,9 +932,9 @@ class Fire {
     this.laid = new Quads({
       map: picture(SCORCH.width, SCORCH.length, paintScorch), most, order: -3,
     });
-    const flames = () => picture(FLAME.width * FLAME_TONGUES.length, FLAME.length, paintFlames);
-    this._lying = new Quads({ map: flames(), most: MOST_FLAMES, order: -2 });
-    this._standing = new Quads({ map: flames(), most: MOST_FLAMES, flat: false, order: -1 });
+    const flames = picture(FLAME.width * FLAME_TONGUES.length, FLAME.length, paintFlames);
+    this._lying = new Quads({ map: flames, most: MOST_FLAMES, order: -2 });
+    this._standing = new Quads({ map: flames, most: MOST_FLAMES, flat: false, order: -1 });
     this.meshes = [this.laid.mesh, this._lying.mesh, this._standing.mesh];
     // The flames alight, oldest first: `{ x, z, way, seed, litS }`, by
     // the page's time.
@@ -1420,8 +1480,15 @@ function scatter(seed, which) {
 }
 
 // Returns a picture `width` by `length` cm, painted by `paint` as
-// `Ribbon`'s is.
+// `Ribbon`'s is: inside `buildMarks` while keeping pictures, the one kept.
 function picture(width, length, paint, pxPerCm = MARK_PX_PER_CM) {
+  if (usingPictures) {
+    const existing = usingPictures.textures[usingPictures.count];
+    if (existing) {
+      usingPictures.count += 1;
+      return existing;
+    }
+  }
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(width * pxPerCm);
   canvas.height = Math.round(length * pxPerCm);
@@ -1432,6 +1499,10 @@ function picture(width, length, paint, pxPerCm = MARK_PX_PER_CM) {
   texture.colorSpace = THREE.SRGBColorSpace;
   // Sharp at a low angle; three.js lowers it to the most the GPU has.
   texture.anisotropy = 16;
+  if (usingPictures) {
+    usingPictures.textures[usingPictures.count] = texture;
+    usingPictures.count += 1;
+  }
   return texture;
 }
 

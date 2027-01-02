@@ -1072,7 +1072,7 @@ function paintCaps(robot, paint) {
     context.scale(radius, radius);
     paint(context);
   });
-  const geometry = new THREE.CircleGeometry(radius, SEGMENTS);
+  const geometry = keptShape(motorCaps, 'cap', () => new THREE.CircleGeometry(radius, SEGMENTS));
   for (const { side, x, y, z } of motorCaps) {
     const cap = painted(geometry, material);
     cap.position.set(x + side * STAND_OFF, y, z);

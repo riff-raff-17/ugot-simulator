@@ -489,11 +489,14 @@ _COUNT_PROGRAMS = """(() => {
 
 
 # Run in the page before its own scripts: counts, in `window.uploads`, the
-# pictures sent to the graphics card, and in `window.textures`, the
-# textures it has.
+# pictures sent to the graphics card, in `window.textures`, the textures
+# it has, and in `window.bufferCreates` / `window.buffers`, geometry
+# buffers created and live.
 _COUNT_TEXTURES = """(() => {
   window.uploads = 0;
   window.textures = 0;
+  window.bufferCreates = 0;
+  window.buffers = 0;
   const gl = WebGL2RenderingContext.prototype;
   const count = (name, add) => {
     const own = gl[name];
@@ -507,15 +510,18 @@ _COUNT_TEXTURES = """(() => {
   count('texSubImage2D', sent);
   count('createTexture', () => { window.textures += 1; });
   count('deleteTexture', () => { window.textures -= 1; });
+  count('createBuffer', () => { window.bufferCreates += 1; window.buffers += 1; });
+  count('deleteBuffer', () => { window.buffers -= 1; });
 })();"""
 
 
 @pytest.mark.ci_seconds(61)
 def test_garage_compiles_no_shaders_and_reuses_painted_pictures(open_page):
-    """Compiling shaders (`View.keepPrograms`) or re-uploading painted
-    pictures (`keepPaintings`) makes the garage stutter on Windows:
-    neither happens when opening, drawing thumbnails, hovering choices,
-    or reopening with a name, and textures are freed on close.
+    """Compiling shaders (`View.keepPrograms`), re-uploading painted
+    pictures (`keepPaintings`, `keepTrailPaintings`) or rebuilding part
+    geometries (`keepBuilt`) makes the garage stutter on Windows: none
+    happens when hovering choices or revisiting preset colours, and all
+    cached resources are freed on close.
     """
     page = open_page(init_scripts=(_COUNT_PROGRAMS, _COUNT_TEXTURES))
     page.wait_for_function(_PICTURE_DRAWN, timeout=TIMEOUT_S * 1000)
@@ -532,7 +538,7 @@ def test_garage_compiles_no_shaders_and_reuses_painted_pictures(open_page):
 
     programs_before = count("programsLinked")
     assert programs_before > 0
-    # The garage keeps its shadow once it has opened.
+    # The garage keeps its shadow and turntable once it has opened.
     open_garage(page)
     page.locator("#garage-done").click()
     textures_before = count("textures")
@@ -542,7 +548,8 @@ def test_garage_compiles_no_shaders_and_reuses_painted_pictures(open_page):
         show_part(page, part)
         wait_for_pictures(page, part)
         assert count("programsLinked") == programs_before, part
-        sent = count("uploads") if part in ("rim", "decal", "topper") else None
+        sent = count("uploads") if part in ("rim", "decal", "topper", "trail") else None
+        built = count("bufferCreates") if part in ("decal", "topper") else None
         if sent is not None:
             assert sent > 0
         for picture in page.locator(
@@ -552,9 +559,35 @@ def test_garage_compiles_no_shaders_and_reuses_painted_pictures(open_page):
             assert count("programsLinked", _ONE_FRAME) == programs_before, part
             if sent is not None:
                 assert page.evaluate("window.uploads") == sent, part
+            if built is not None:
+                assert page.evaluate("window.bufferCreates") == built, part
+        # Rim thumbnails only see one wheel, so the other side's buffers
+        # upload on the first hover; hovering again creates none.
+        if part == "rim":
+            built = count("bufferCreates")
+            for picture in page.locator(
+                '#garage-tiles [data-part="rim"] [data-value]'
+            ).all():
+                picture.hover()
+                assert count("bufferCreates", _ONE_FRAME) == built
+
+    # Revisiting preset colours with parts and a name on sends no pictures.
+    choose(page, "rim", "reactor")
+    choose(page, "decal", "flash")
+    choose(page, "topper", "wings")
+    page.locator("#garage-name").fill("Zip")
+    show_part(page, "scheme")
+    for scheme in ("midnight", "lava"):
+        tile(page, "scheme", scheme).hover()
+        page.evaluate(_ONE_FRAME)
+    warmed = count("uploads")
+    for scheme in ("midnight", "lava"):
+        tile(page, "scheme", scheme).hover()
+        assert count("uploads", _ONE_FRAME) == warmed, scheme
+    choose(page, "rim", "classic")
+    choose(page, "topper", "none")
 
     # Its colours changed again and again, as while a colour is picked.
-    choose(page, "decal", "flash")
     choose(page, "scheme", "custom")
     page.evaluate(_TWO_FRAMES)
     kept = count("textures")
@@ -570,13 +603,24 @@ def test_garage_compiles_no_shaders_and_reuses_painted_pictures(open_page):
     # Two sets of the decal's at most: three each.
     assert count("textures") <= kept + 3
     choose(page, "decal", "none")
+    choose(page, "scheme", "classic")
 
     name_and_close()
     assert count("textures") == textures_before
+    # Decal surfaces (`keptShape`) stay for the page; cached rim and topper
+    # buffers are freed on close, so opening, caching them, and closing again
+    # leaves the count unchanged.
+    buffers_after = count("buffers")
     once = count("programsLinked")
     open_garage(page)
+    show_part(page, "rim")
+    wait_for_pictures(page, "rim")
+    show_part(page, "topper")
+    wait_for_pictures(page, "topper")
     name_and_close()
     assert count("programsLinked") == once
+    assert count("textures") == textures_before
+    assert count("buffers") == buffers_after
 
 
 @pytest.mark.ci_seconds(11)
