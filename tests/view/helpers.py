@@ -131,7 +131,7 @@ _CLEAR_PICTURE = """() => {
 def picture_stays_blank(page: Page) -> bool:
     """Returns whether the panel's camera picture, cleared, is still blank
     once the page has drawn two more frames. Requires the view to be
-    drawing meanwhile, as the garage or the editor has it.
+    drawing meanwhile, as the garage does.
     """
     page.evaluate(_CLEAR_PICTURE)
     page.evaluate(_TWO_FRAMES)
