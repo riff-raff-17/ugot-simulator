@@ -34,9 +34,10 @@ It can't tell when the window was covered, or Edge drew without a graphics
 card.
 
 It installs the simulator and Playwright into a throwaway environment,
-which it deletes. It writes `RESULTS`, every round's numbers, in the
-folder it's run from. Exits 0 for PASS or NO SLOWER, 1 for FAIL, and 2 for
-CAN'T TELL or when it couldn't run.
+which it deletes. It writes `RESULTS`, every round's numbers, and
+`REPORT`, the table and verdict, in the folder it's run from. Exits 0
+for PASS or NO SLOWER, 1 for FAIL, and 2 for CAN'T TELL or when it
+couldn't run.
 
 To try the script itself without Edge, --browser takes another browser's
 program, run without a window, and each --browser-arg an argument for it.
@@ -68,6 +69,7 @@ VIEW_URL = "http://127.0.0.1:8050/"
 PORTS = (50051, 8050)
 PLAYWRIGHT = "playwright==1.66.0"
 RESULTS = "garage-lag-check.json"
+REPORT = "garage-lag-check.txt"
 
 # Stuttered on Windows at each choice pointed at on `KEPT_TABS` (#285).
 KNOWN_LAG = "v0.19.0"
@@ -472,11 +474,19 @@ def check(args: argparse.Namespace) -> int:
             Path(args.results).write_text(json.dumps(rounds), encoding="utf-8")
 
     first = rounds[against][0]
-    print(f"\n{first['renderer']}, {first['usual']:.1f} ms between frames\n")
-    print(report(rounds))
-    print(f"\n{answer}")
-    for reason in reasons:
-        print(f"  {reason}")
+    summary = "\n".join(
+        [
+            f"{first['renderer']}, {first['usual']:.1f} ms between frames",
+            "",
+            report(rounds),
+            "",
+            answer,
+            *(f"  {reason}" for reason in reasons),
+        ]
+    )
+    Path(args.results).with_name(REPORT).write_text(summary + "\n", encoding="utf-8")
+    print(f"\n{summary}")
+    print(f"\nSummary: {REPORT}, in this folder")
     return {"PASS": 0, "NO SLOWER": 0, "FAIL": 1}.get(answer, 2)
 
 
