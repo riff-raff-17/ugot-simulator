@@ -2292,3 +2292,145 @@ def test_placement_previews_draw_for_box_prop_star_and_card(page: Page, served):
     free = next(d for d in previews() if d["kind"] == "rect")
     page.keyboard.up("Alt")
     assert (free["x"] + free["w"] / 2) > (snapped["x"] + snapped["w"] / 2) + 5
+
+
+def test_next_card_is_as_the_last_one_chosen_is_now(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+
+    # Add a card and switch it to Face C, happy, 8 cm.
+    page.locator("[data-tool=card]").click()
+    page.mouse.click(*on_page(page, arena, 60, 120))
+    chosen_field(page, "Shows").select_option("face")
+    chosen_field(page, "Person").select_option("C")
+    chosen_field(page, "Emotion").select_option("happy")
+    chosen_field(page, "Face width, cm").fill("8")
+    chosen_field(page, "Face width, cm").press("Enter")
+
+    # Next card placed remembers Face C, happy, 8 cm.
+    page.locator("[data-tool=card]").click()
+    page.mouse.click(*on_page(page, arena, 240, 120))
+    expect(chosen_field(page, "Shows")).to_have_value("face")
+    expect(chosen_field(page, "Person")).to_have_value("C")
+    expect(chosen_field(page, "Emotion")).to_have_value("happy")
+    expect(chosen_field(page, "Face width, cm")).to_have_value("8")
+
+    # Switch that card back to AprilTag with tag_cm=12: the next card is
+    # also a 12 cm AprilTag, with the next unused tag ID.
+    chosen_field(page, "Shows").select_option("tag")
+    chosen_field(page, "Tag size, cm").fill("12")
+    chosen_field(page, "Tag size, cm").press("Enter")
+    first_tag_id = int(chosen_field(page, "Tag ID").input_value())
+
+    page.locator("[data-tool=card]").click()
+    page.mouse.click(*on_page(page, arena, 60, 80))
+    expect(chosen_field(page, "Shows")).to_have_value("tag")
+    expect(chosen_field(page, "Tag size, cm")).to_have_value("12")
+    expect(chosen_field(page, "Tag ID")).to_have_value(str(first_tag_id + 1))
+
+    page.locator("#editor-name").fill("card-memory")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    face_card, tag1, tag2 = simulation.arena.cards[-3:]
+    assert face_card.picture == Face("C", "happy", "none", 8)
+    assert tag1.picture == Tag(first_tag_id, 12)
+    assert tag2.picture == Tag(first_tag_id + 1, 12)
+
+
+def test_multi_selection_edits_shared_fields_and_rotates_together(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+
+    # Change Box 1's height so Box 1 (25) and Box 2 (30) differ, then
+    # Shift-click both and set Height to 45 together.
+    b1, b2 = arena.obstacles
+    page.mouse.click(*on_page(page, arena, b1.x_cm, b1.y_cm))
+    chosen_field(page, "Height, cm").fill("25")
+    chosen_field(page, "Height, cm").press("Enter")
+    page.keyboard.down("Shift")
+    page.mouse.click(*on_page(page, arena, b2.x_cm, b2.y_cm))
+    page.keyboard.up("Shift")
+    expect(page.locator("#editor-selected-title")).to_have_text("2 things chosen")
+    height = chosen_field(page, "Height, cm")
+    expect(height).to_have_value("")
+    expect(height).to_have_attribute("placeholder", "Mixed")
+    height.fill("45")
+    height.press("Enter")
+    expect(height).to_have_value("45")
+    page.keyboard.press("Control+z")
+    expect(height).to_have_value("")
+    expect(height).to_have_attribute("placeholder", "Mixed")
+    height.fill("45")
+    height.press("Enter")
+
+    # Select two props of different shape and colour, then bulk-edit both.
+    p1, p2 = arena.props[0], arena.props[1]
+    page.mouse.click(*on_page(page, arena, p1.x_cm, p1.y_cm))
+    page.keyboard.down("Shift")
+    page.mouse.click(*on_page(page, arena, p2.x_cm, p2.y_cm))
+    page.keyboard.up("Shift")
+    expect(chosen_field(page, "Shape")).to_have_value("")
+    expect(chosen_field(page, "Colour")).to_have_value("")
+    chosen_field(page, "Colour").select_option("purple")
+    chosen_field(page, "Size, cm").fill("8")
+    chosen_field(page, "Size, cm").press("Enter")
+
+    # Select two stars with different sizes, bulk-set to 12, then clear.
+    page.locator("[data-tool=star]").click()
+    page.mouse.click(*on_page(page, arena, 50, 120))
+    chosen_field(page, "Size, cm").fill("10")
+    chosen_field(page, "Size, cm").press("Enter")
+    page.locator("[data-tool=star]").click()
+    page.mouse.click(*on_page(page, arena, 250, 120))
+    chosen_field(page, "Size, cm").fill("14")
+    chosen_field(page, "Size, cm").press("Enter")
+    page.keyboard.down("Shift")
+    page.mouse.click(*on_page(page, arena, 50, 120))
+    page.keyboard.up("Shift")
+    star_size = chosen_field(page, "Size, cm")
+    expect(star_size).to_have_attribute("placeholder", "Mixed")
+    star_size.fill("12")
+    star_size.press("Enter")
+    expect(star_size).to_have_value("12")
+
+    # Select two cards with different facings, set Facing to 0 together.
+    c1, c2 = arena.cards[0], arena.cards[1]
+    page.mouse.click(*on_page(page, arena, c1.x_cm, c1.y_cm))
+    page.keyboard.down("Shift")
+    page.mouse.click(*on_page(page, arena, c2.x_cm, c2.y_cm))
+    page.keyboard.up("Shift")
+    expect(chosen_field(page, "Facing")).to_have_value("")
+    chosen_field(page, "Facing").select_option("0")
+    expect(chosen_field(page, "Facing")).to_have_value("0")
+
+    # Select a rectangular box and a card (mixed kinds): no shared fields,
+    # and R rotates both together in one step.
+    page.locator("[data-tool=box]").click()
+    page.mouse.move(*on_page(page, arena, 20, 60))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 60, 80), steps=5)
+    page.mouse.up()
+    page.locator("[data-tool=select]").click()
+    # Select the new 40x20 box plus Card 4 (left wall, facing 270).
+    c4 = arena.cards[3]
+    page.keyboard.down("Shift")
+    page.mouse.click(*on_page(page, arena, c4.x_cm, c4.y_cm))
+    page.keyboard.up("Shift")
+    expect(page.locator("#editor-selected label.field")).to_have_count(0)
+    page.keyboard.press("r")
+
+    page.locator("#editor-name").fill("group-edits")
+    page.locator("#editor-save-new").click()
+    expect(page.locator("#editor-save-status")).to_contain_text("Saved")
+    assert [o.height_cm for o in simulation.arena.obstacles[:2]] == [45, 45]
+    assert [(p.colour, p.size_cm) for p in simulation.arena.props[:2]] == [
+        ("purple", 8),
+        ("purple", 8),
+    ]
+    assert [s.size_cm for s in simulation.arena.stars] == [12, 12]
+    assert [c.facing_deg for c in simulation.arena.cards[:2]] == [0, 0]
+    turned_box = simulation.arena.obstacles[-1]
+    assert (turned_box.width_cm, turned_box.depth_cm) == (20, 40)
+    assert simulation.arena.cards[3].facing_deg == 0
