@@ -2066,3 +2066,229 @@ def test_stars_are_added_sized_and_saved(page: Page, served, tmp_path):
     page.locator("#editor-save").click()
     expect(page.locator("#editor-save")).to_have_text("Saved")
     assert "stars" not in load_arena(tmp_path / "stars.json")[1]
+
+
+def test_box_corner_handles_resize_diagonally_and_thin_walls_keep_edge_handles(
+    page: Page, served
+):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+
+    def drag(start: tuple[float, float], end: tuple[float, float]) -> None:
+        page.mouse.move(*on_page(page, arena, *start))
+        page.mouse.down()
+        page.mouse.move(*on_page(page, arena, *end), steps=5)
+        page.mouse.up()
+
+    # Draw a 30x30 box from (30, 50) to (60, 80) and verify corner cursors.
+    page.locator("[data-tool=box]").click()
+    drag((30, 50), (60, 80))
+    page.locator("[data-tool=select]").click()
+    canvas = page.locator("#scene canvas:not(#editor-overlay)")
+    for corner, expected_cursor in (
+        ((30, 80), "nwse-resize"),
+        ((60, 50), "nwse-resize"),
+        ((60, 80), "nesw-resize"),
+        ((30, 50), "nesw-resize"),
+    ):
+        page.mouse.move(*on_page(page, arena, *corner))
+        assert canvas.evaluate("el => el.style.cursor") == expected_cursor
+
+    # Drag top-right corner diagonally to (80, 110): bottom-left stays at (30, 50).
+    drag((60, 80), (80, 110))
+    expect(chosen_field(page, "Width, cm")).to_have_value("50")
+    expect(chosen_field(page, "Depth, cm")).to_have_value("60")
+    expect(chosen_field(page, "x, cm")).to_have_value("55")
+    expect(chosen_field(page, "y, cm")).to_have_value("80")
+
+    # Add a neighbouring box at (100..120, 100..130) and drag the top-right
+    # corner onto its side: snapping stops short of overlapping it.
+    page.locator("[data-tool=box]").click()
+    drag((100, 100), (120, 130))
+    page.locator("[data-tool=select]").click()
+    page.mouse.click(*on_page(page, arena, 55, 80))
+    drag((80, 110), (101, 120))
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+    expect(chosen_field(page, "Width, cm")).to_have_value("70")
+    expect(chosen_field(page, "Depth, cm")).to_have_value("70")
+
+    # A thin wall keeps only its long-axis handles, never diagonal corners.
+    page.locator("[data-tool=wall]").click()
+    drag((160, 60), (220, 60))
+    page.locator("[data-tool=select]").click()
+    page.mouse.move(*on_page(page, arena, 220, 60))
+    assert canvas.evaluate("el => el.style.cursor") == "ew-resize"
+    drag((220, 60), (240, 90))
+    expect(chosen_field(page, "Width, cm")).to_have_value("80")
+    expect(chosen_field(page, "Depth, cm")).to_have_value("2")
+
+
+def test_r_turns_a_box_and_keeps_it_against_its_wall(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+
+    page.locator("[data-tool=box]").click()
+    page.mouse.move(*on_page(page, arena, 0, 80))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 40, 100), steps=5)
+    page.mouse.up()
+    expect(chosen_field(page, "Width, cm")).to_have_value("40")
+    expect(chosen_field(page, "Depth, cm")).to_have_value("20")
+    expect(chosen_field(page, "x, cm")).to_have_value("20")
+
+    # Pressing R swaps width and depth and keeps the left side against x = 0.
+    page.keyboard.press("r")
+    expect(chosen_field(page, "Width, cm")).to_have_value("20")
+    expect(chosen_field(page, "Depth, cm")).to_have_value("40")
+    expect(chosen_field(page, "x, cm")).to_have_value("10")
+    expect(chosen_field(page, "y, cm")).to_have_value("90")
+    expect(page.locator("#editor-problems")).to_contain_text("None")
+
+    page.keyboard.press("Control+z")
+    expect(chosen_field(page, "Width, cm")).to_have_value("40")
+    expect(chosen_field(page, "Depth, cm")).to_have_value("20")
+    expect(chosen_field(page, "x, cm")).to_have_value("20")
+
+
+def test_pointer_readout_shows_live_sizes_and_stays_inside_canvas(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    page.evaluate(
+        """() => {
+          const canvas = document.getElementById('editor-overlay');
+          const ctx = canvas.getContext('2d');
+          const origFillText = ctx.fillText.bind(ctx);
+          window.lastLabels = [];
+          const origClear = ctx.clearRect.bind(ctx);
+          ctx.clearRect = (...args) => {
+            window.lastLabels = [];
+            return origClear(...args);
+          };
+          ctx.fillText = (text, x, y, ...rest) => {
+            window.lastLabels.push({
+              text, x, y, w: ctx.measureText(text).width,
+              cw: canvas.clientWidth, ch: canvas.clientHeight,
+            });
+            return origFillText(text, x, y, ...rest);
+          };
+        }"""
+    )
+
+    def readout() -> dict:
+        page.evaluate(_TWO_FRAMES)
+        labels = page.evaluate("window.lastLabels")
+        return next(
+            label for label in reversed(labels) if label["text"].startswith("x ")
+        )
+
+    # Drawing a box shows W x D cm.
+    page.locator("[data-tool=box]").click()
+    page.mouse.move(*on_page(page, arena, 50, 60))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 90, 85), steps=5)
+    assert "40 × 25 cm" in readout()["text"]
+    page.mouse.up()
+
+    # Resizing a box corner shows live W x D cm.
+    page.locator("[data-tool=select]").click()
+    page.mouse.move(*on_page(page, arena, 90, 85))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 110, 100), steps=5)
+    assert "60 × 40 cm" in readout()["text"]
+    page.mouse.up()
+
+    # Drawing a wall shows its length in cm.
+    page.locator("[data-tool=wall]").click()
+    page.mouse.move(*on_page(page, arena, 150, 60))
+    page.mouse.down()
+    page.mouse.move(*on_page(page, arena, 210, 60), steps=5)
+    assert "60 cm" in readout()["text"]
+    page.mouse.up()
+
+    # Drawing a straight track piece shows its length in cm.
+    page.locator("[data-tool=track]").click()
+    page.mouse.click(*on_page(page, arena, 150, 120))
+    page.mouse.move(*on_page(page, arena, 150, 170), steps=3)
+    assert "50 cm" in readout()["text"]
+    page.keyboard.press("Escape")
+
+    # Near the canvas's bottom-right edge, the readout stays inside it.
+    box = page.locator("#editor-overlay").bounding_box()
+    assert box is not None
+    page.mouse.move(box["x"] + box["width"] - 5, box["y"] + box["height"] - 5)
+    label = readout()
+    assert label["x"] >= 0
+    assert label["x"] + label["w"] <= label["cw"]
+    assert 0 <= label["y"] <= label["ch"]
+
+
+def test_placement_previews_draw_for_box_prop_star_and_card(page: Page, served):
+    _, simulation, *_ = served
+    arena = simulation.arena
+    start_editing(page)
+    page.evaluate(
+        """() => {
+          const ctx = document.getElementById('editor-overlay').getContext('2d');
+          window.previewDraws = [];
+          const origClear = ctx.clearRect.bind(ctx);
+          ctx.clearRect = (...args) => {
+            window.previewDraws = [];
+            return origClear(...args);
+          };
+          const origStrokeRect = ctx.strokeRect.bind(ctx);
+          ctx.strokeRect = (x, y, w, h) => {
+            if (ctx.strokeStyle.includes('31, 111, 214')) {
+              window.previewDraws.push({ kind: 'rect', x, y, w, h });
+            }
+            return origStrokeRect(x, y, w, h);
+          };
+          const origArc = ctx.arc.bind(ctx);
+          ctx.arc = (x, y, r, ...rest) => {
+            if (ctx.strokeStyle.includes('31, 111, 214')) {
+              window.previewDraws.push({ kind: 'arc', x, y, r });
+            }
+            return origArc(x, y, r, ...rest);
+          };
+        }"""
+    )
+
+    def previews() -> list[dict]:
+        page.evaluate(_TWO_FRAMES)
+        return page.evaluate("window.previewDraws")
+
+    # Box tool shows the click-size preview before any drag.
+    page.locator("[data-tool=box]").click()
+    page.mouse.move(*on_page(page, arena, 100, 100))
+    rects = [d for d in previews() if d["kind"] == "rect"]
+    assert len(rects) == 1 and rects[0]["w"] > 5 and rects[0]["h"] > 5
+
+    # Prop tool previews a circle for a ball and a rectangle for a cube.
+    page.locator("[data-tool=prop]").click()
+    page.locator("#editor-prop-shape").select_option("ball")
+    page.mouse.move(*on_page(page, arena, 100, 100))
+    assert any(d["kind"] == "arc" for d in previews())
+    page.locator("#editor-prop-shape").select_option("cube")
+    page.mouse.move(*on_page(page, arena, 110, 100))
+    assert any(d["kind"] == "rect" for d in previews())
+
+    # Star tool previews a circle.
+    page.locator("[data-tool=star]").click()
+    page.mouse.move(*on_page(page, arena, 100, 100))
+    assert any(d["kind"] == "arc" for d in previews())
+
+    # Card tool snaps its preview to a nearby wall unless Alt is held.
+    page.locator("[data-tool=card]").click()
+    page.mouse.move(*on_page(page, arena, 10, 100))
+    snapped = next(d for d in previews() if d["kind"] == "rect")
+    wall_x, _ = on_page(page, arena, 0, 100)
+    overlay_x = page.locator("#editor-overlay").bounding_box()["x"]
+    assert abs((snapped["x"] + snapped["w"] / 2) - (wall_x - overlay_x)) < 3
+
+    page.keyboard.down("Alt")
+    page.mouse.move(*on_page(page, arena, 10, 100))
+    free = next(d for d in previews() if d["kind"] == "rect")
+    page.keyboard.up("Alt")
+    assert (free["x"] + free["w"] / 2) > (snapped["x"] + snapped["w"] / 2) + 5
